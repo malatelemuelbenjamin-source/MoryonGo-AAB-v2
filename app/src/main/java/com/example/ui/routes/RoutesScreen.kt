@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,25 +73,44 @@ fun RoutesScreen(
     val savedIds = uiState.userState.savedRouteIds.toSet()
 
     var query by remember { mutableStateOf("") }
-    var filterMode by remember { mutableStateOf("all") } // "all", "observed", "saved"
+    var filterMode by remember { mutableStateOf("all") } // "all", "near_you", "observed", "saved"
+    var sortMode by remember { mutableStateOf("nearest") } // "nearest", "name"
     var expandedRouteId by remember { mutableStateOf<String?>(null) }
 
-    val filteredRoutes = remember(uiState.routes, query, filterMode, savedIds) {
+    val routeProximity = remember(uiState.routes, uiState.stops, uiState.userLocation) {
+        val stopById = uiState.stops.associateBy { it.id }
+        uiState.routes.associate { route ->
+            val routeStops = route.stopIds.mapNotNull { stopById[it] }
+            val nearest = routeStops.minByOrNull { s ->
+                GeoMath.roadApproxKm(uiState.userLocation.lat, uiState.userLocation.lng, s.lat, s.lng)
+            }
+            val distKm = nearest?.let {
+                GeoMath.roadApproxKm(uiState.userLocation.lat, uiState.userLocation.lng, it.lat, it.lng)
+            } ?: Double.MAX_VALUE
+            route.id to (nearest to distKm)
+        }
+    }
+
+    val filteredRoutes = remember(uiState.routes, query, filterMode, sortMode, savedIds, routeProximity) {
         val q = query.trim().lowercase()
-        uiState.routes.filter { route ->
+        val base = uiState.routes.filter { route ->
             val matchesQuery = q.isEmpty() ||
                 route.name.lowercase().contains(q) ||
                 route.code.lowercase().contains(q) ||
                 route.origin.lowercase().contains(q) ||
                 route.destination.lowercase().contains(q) ||
                 route.notes.lowercase().contains(q)
+            val distKm = routeProximity[route.id]?.second ?: Double.MAX_VALUE
             val matchesFilter = when (filterMode) {
+                "near_you" -> distKm <= 6.0
                 "observed" -> route.fareRegular != null
                 "saved" -> route.id in savedIds
                 else -> true
             }
             matchesQuery && matchesFilter
         }
+        if (sortMode == "name") base.sortedBy { it.name }
+        else base.sortedBy { routeProximity[it.id]?.second ?: Double.MAX_VALUE }
     }
 
     Column(
@@ -174,12 +194,14 @@ fun RoutesScreen(
                 )
 
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        "all" to "All (${uiState.routes.size})",
-                        "observed" to "Observed fares",
-                        "saved" to "Saved (${savedIds.size})"
-                    ).forEach { (key, label) ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val filters = listOf(
+                        "all" to (if (isFil) "Lahat (${uiState.routes.size})" else "All (${uiState.routes.size})"),
+                        "near_you" to (if (isFil) "Malapit sa iyo" else "Near you"),
+                        "observed" to (if (isFil) "May pamasahe" else "Driver fares"),
+                        "saved" to (if (isFil) "Naka-save (${savedIds.size})" else "Saved (${savedIds.size})")
+                    )
+                    items(filters, key = { it.first }) { (key, label) ->
                         FilterChip(
                             selected = filterMode == key,
                             onClick = { filterMode = key },
@@ -189,6 +211,23 @@ fun RoutesScreen(
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier.testTag("routes_filter_$key")
+                        )
+                    }
+                    item(key = "sort_toggle") {
+                        FilterChip(
+                            selected = sortMode == "nearest",
+                            onClick = { sortMode = if (sortMode == "nearest") "name" else "nearest" },
+                            label = {
+                                Text(
+                                    text = if (sortMode == "nearest") {
+                                        if (isFil) "Sort: Pinakamalapit" else "Sort: Nearest"
+                                    } else {
+                                        "Sort: A–Z"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            modifier = Modifier.testTag("routes_sort_toggle")
                         )
                     }
                 }
@@ -225,9 +264,12 @@ fun RoutesScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(filteredRoutes, key = { it.id }) { route ->
+                    val prox = routeProximity[route.id]
                     RouteListCard(
                         route = route,
                         stops = route.stopIds.mapNotNull { id -> uiState.stops.firstOrNull { it.id == id } },
+                        nearestStop = prox?.first,
+                        nearestKm = prox?.second,
                         fareType = fareType,
                         isSaved = route.id in savedIds,
                         isExpanded = expandedRouteId == route.id,
@@ -247,6 +289,8 @@ fun RoutesScreen(
 private fun RouteListCard(
     route: TransitRoute,
     stops: List<Stop>,
+    nearestStop: Stop?,
+    nearestKm: Double?,
     fareType: String,
     isSaved: Boolean,
     isExpanded: Boolean,
@@ -327,6 +371,14 @@ private fun RouteListCard(
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        if (nearestStop != null && nearestKm != null && nearestKm < 100.0) {
+                            Text(
+                                text = "Nearest boarding: ${nearestStop.name} · %.1f km from you".format(nearestKm),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = extra.leaf,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
                         if (route.notes.isNotBlank()) {
                             Text(
                                 text = route.notes,

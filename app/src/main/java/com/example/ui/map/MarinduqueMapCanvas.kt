@@ -102,20 +102,27 @@ private object OsmTileCache {
 
     fun get(key: String): ImageBitmap? = cache.get(key)
 
-    suspend fun loadTile(z: Int, x: Int, y: Int): ImageBitmap? {
-        val key = "$z/$x/$y"
+    suspend fun loadTile(style: String, z: Int, x: Int, y: Int): ImageBitmap? {
+        val key = "$style/$z/$x/$y"
         cache.get(key)?.let { return it }
         synchronized(inFlight) {
             if (!inFlight.add(key)) return null
         }
         return try {
             withContext(Dispatchers.IO) {
-                // 100% free, zero-API-key public street basemap CDN (never returns osm.wiki/Blocked or API key required)
-                val mirrors = listOf(
-                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
-                    "https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
-                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/$z/$y/$x"
-                )
+                // 100% free, zero-API-key public basemap CDN (never returns osm.wiki/Blocked or API key required)
+                val mirrors = if (style == "satellite") {
+                    listOf(
+                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x",
+                        "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
+                    )
+                } else {
+                    listOf(
+                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
+                        "https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
+                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/$z/$y/$x"
+                    )
+                }
                 for (tileUrl in mirrors) {
                     val bmp = runCatching {
                         val conn = (URL(tileUrl).openConnection() as HttpURLConnection).apply {
@@ -195,10 +202,12 @@ fun MarinduqueMapCanvas(
     val latestOnStopTap by rememberUpdatedState(onStopTap)
     val latestOnBuildingTap by rememberUpdatedState(onBuildingTap)
 
-    // Fetch visible street map tiles in parallel when mapStyle == "osm" (clamped to z9..17, scaled smoothly up to z18.2)
+    // Fetch visible street or satellite tiles in parallel when mapStyle is "osm" or "satellite"
     LaunchedEffect(mapStyle, centerLat, centerLng, zoomLevel.roundToInt(), canvasSize) {
-        if (mapStyle != "osm" || canvasSize.width == 0 || canvasSize.height == 0) return@LaunchedEffect
-        val tileZ = zoomLevel.roundToInt().coerceIn(9, 17)
+        val hasTiles = mapStyle == "osm" || mapStyle == "satellite"
+        if (!hasTiles || canvasSize.width == 0 || canvasSize.height == 0) return@LaunchedEffect
+        val maxTileZ = if (mapStyle == "satellite") 18 else 17
+        val tileZ = zoomLevel.roundToInt().coerceIn(9, maxTileZ)
         val scale = 2.0.pow(zoomLevel.toDouble() - tileZ)
         val cx = lngToWorldX(centerLng, tileZ.toDouble())
         val cy = latToWorldY(centerLat, tileZ.toDouble())
@@ -213,7 +222,7 @@ fun MarinduqueMapCanvas(
         val needed = mutableListOf<Pair<Int, Int>>()
         for (tx in minTx..maxTx) {
             for (ty in minTy..maxTy) {
-                if (tx in 0..maxIndex && ty in 0..maxIndex && OsmTileCache.get("$tileZ/$tx/$ty") == null) {
+                if (tx in 0..maxIndex && ty in 0..maxIndex && OsmTileCache.get("$mapStyle/$tileZ/$tx/$ty") == null) {
                     needed += tx to ty
                 }
             }
@@ -223,7 +232,7 @@ fun MarinduqueMapCanvas(
         coroutineScope {
             needed.take(20).map { (tx, ty) ->
                 async {
-                    val loaded = OsmTileCache.loadTile(tileZ, tx, ty)
+                    val loaded = OsmTileCache.loadTile(mapStyle, tileZ, tx, ty)
                     if (loaded != null) {
                         tileTrigger++
                     }
@@ -233,23 +242,27 @@ fun MarinduqueMapCanvas(
     }
 
     val isNight = mapStyle == "night"
+    val isDarkLabels = isNight || mapStyle == "satellite"
     val oceanColor = when (mapStyle) {
         "night" -> Color(0xFF0D1721)
+        "satellite" -> Color(0xFF0B2336)
         "osm" -> Color(0xFFAAD3DF)
         else -> Color(0xFFD2E5E4)
     }
     val landColor = when (mapStyle) {
         "night" -> Color(0xFF1F1B16)
+        "satellite" -> Color(0xFF1C3528)
         "osm" -> Color(0xFFF2EFE9)
         else -> Color(0xFFF4EBD8)
     }
     val landStroke = when (mapStyle) {
         "night" -> Color(0xFF453629)
+        "satellite" -> Color(0xFF2D5944)
         "osm" -> Color(0xFFB5C7C4)
         else -> Color(0xFFCBB99A)
     }
-    val labelTextColor = if (isNight) android.graphics.Color.parseColor("#F7ECDB") else android.graphics.Color.parseColor("#2A1E15")
-    val labelHaloColor = if (isNight) android.graphics.Color.parseColor("#DD120D0A") else android.graphics.Color.parseColor("#EEFFFCF4")
+    val labelTextColor = if (isDarkLabels) android.graphics.Color.parseColor("#F7ECDB") else android.graphics.Color.parseColor("#2A1E15")
+    val labelHaloColor = if (isDarkLabels) android.graphics.Color.parseColor("#DD120D0A") else android.graphics.Color.parseColor("#EEFFFCF4")
     val haloPaint = remember(labelHaloColor) {
         android.graphics.Paint().apply {
             isAntiAlias = true
@@ -400,9 +413,10 @@ fun MarinduqueMapCanvas(
                 isNight = isNight
             )
 
-            // 2. If street tile layer is active, overlay verified zero-key street tiles (z9..17 scaled smoothly up to z18.2)
-            if (mapStyle == "osm") {
-                val tileZ = zoomLevel.roundToInt().coerceIn(9, 17)
+            // 2. If street or satellite tile layer is active, overlay verified zero-key tiles
+            if (mapStyle == "osm" || mapStyle == "satellite") {
+                val maxTileZ = if (mapStyle == "satellite") 18 else 17
+                val tileZ = zoomLevel.roundToInt().coerceIn(9, maxTileZ)
                 val scale = 2.0.pow(z - tileZ)
                 val tilePx = (256.0 * scale).roundToInt().coerceAtLeast(1)
                 val zCx = lngToWorldX(centerLng, tileZ.toDouble())
@@ -416,7 +430,7 @@ fun MarinduqueMapCanvas(
                 for (tx in minTx..maxTx) {
                     for (ty in minTy..maxTy) {
                         if (tx in 0..maxIndex && ty in 0..maxIndex) {
-                            val bmp = OsmTileCache.get("$tileZ/$tx/$ty")
+                            val bmp = OsmTileCache.get("$mapStyle/$tileZ/$tx/$ty")
                             if (bmp != null) {
                                 val dx = ((tx * 256.0 - zCx) * scale + halfW).roundToInt()
                                 val dy = ((ty * 256.0 - zCy) * scale + halfH).roundToInt()

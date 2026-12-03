@@ -114,16 +114,15 @@ fun MapScreen(
     onSavePlace: (String, Stop) -> Unit,
     onUpdateLocation: (Double, Double, String) -> Unit,
     onCycleMapStyle: () -> Unit,
+    onSetMapStyle: (String) -> Unit = {},
     onEnsureOsmLayer: () -> Unit = {},
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
+    onOpenReportRide: () -> Unit = {},
     onOpenSani: () -> Unit,
     onOpenProfile: () -> Unit,
     onShowToast: (String) -> Unit
 ) {
-    BackHandler(enabled = isFullscreen) {
-        onToggleFullscreen()
-    }
     val context = LocalContext.current
     val extra = LocalMoryonColors.current
     val isFil = uiState.userState.preferences.language == "fil"
@@ -136,6 +135,20 @@ fun MapScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showTripSheet by remember { mutableStateOf(false) }
     var showNearbySheet by remember { mutableStateOf(false) }
+    var showLayerSheet by remember { mutableStateOf(false) }
+    var showWeatherSheet by remember { mutableStateOf(false) }
+    var isPickingOnMap by remember { mutableStateOf(false) }
+    var isNavigatingTrip by remember { mutableStateOf(false) }
+    var navStepIndex by remember { mutableStateOf(0) }
+    var showArrivalDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isPickingOnMap || isNavigatingTrip || isFullscreen) {
+        when {
+            isPickingOnMap -> isPickingOnMap = false
+            isNavigatingTrip -> isNavigatingTrip = false
+            isFullscreen -> onToggleFullscreen()
+        }
+    }
 
     // 3D Buildings & Interactive 3D Model Viewer state
     var is3DMode by remember { mutableStateOf(false) }
@@ -209,11 +222,26 @@ fun MapScreen(
     // Center camera when a trip plan becomes active
     LaunchedEffect(uiState.activePlan) {
         val plan = uiState.activePlan
+        isNavigatingTrip = false
+        navStepIndex = 0
         if (plan != null && plan.geometry.isNotEmpty()) {
             val mid = plan.geometry[plan.geometry.size / 2]
             centerLat = mid[1]
             centerLng = mid[0]
             zoomLevel = 10.9f
+        }
+    }
+
+    // Pan camera smoothly to active step during live Start Trip navigation
+    LaunchedEffect(isNavigatingTrip, navStepIndex, uiState.activePlan) {
+        val plan = uiState.activePlan
+        if (isNavigatingTrip && plan != null) {
+            val leg = plan.legs.getOrNull(navStepIndex)
+            if (leg != null) {
+                centerLat = (leg.fromLat + leg.toLat) / 2.0
+                centerLng = (leg.fromLng + leg.toLng) / 2.0
+                zoomLevel = if (leg.type == "walk") 15.6f else 12.2f
+            }
         }
     }
 
@@ -384,7 +412,14 @@ fun MapScreen(
                         .background(extra.line)
                 )
                 Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showWeatherSheet = true }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("map_weather_button")
+                ) {
                     Text(
                         text = greeting,
                         style = MaterialTheme.typography.labelMedium,
@@ -406,9 +441,9 @@ fun MapScreen(
                     )
                 }
 
-                // Map layer switcher button
+                // Map layer picker button (Street, Satellite, Night, Parchment)
                 Surface(
-                    onClick = onCycleMapStyle,
+                    onClick = { showLayerSheet = true },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, extra.line),
@@ -506,9 +541,10 @@ fun MapScreen(
                         )
                     } else {
                         val layerTag = when (uiState.userState.preferences.mapStyle) {
-                            "osm" -> "OSM"
+                            "osm" -> "STREET"
+                            "satellite" -> "SAT"
                             "night" -> "NIGHT"
-                            else -> "MAP"
+                            else -> "ISLAND"
                         }
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -575,11 +611,46 @@ fun MapScreen(
 
             Spacer(Modifier.height(6.dp))
 
-            // Quick destination chips + Nearby chip
+            // Quick destination chips: Saved Shortcuts (Home/Work/School) + Town Hubs + Pick on Map + Nearby
+            val savedShortcuts = remember(uiState.userState.savedPlaces) {
+                uiState.userState.savedPlaces.take(3)
+            }
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(end = 8.dp)
             ) {
+                items(savedShortcuts, key = { "sc_${it.id}" }) { place ->
+                    Surface(
+                        onClick = {
+                            onPlanTrip(
+                                uiState.originPoint,
+                                GeoPoint(place.label.ifBlank { place.name }, place.lat, place.lng)
+                            )
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = extra.leafSoft,
+                        border = BorderStroke(1.dp, extra.leaf.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("shortcut_pill_${place.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Place,
+                                contentDescription = null,
+                                tint = extra.leaf,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = place.label.ifBlank { place.name },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = extra.leaf
+                            )
+                        }
+                    }
+                }
                 items(quickPills, key = { it.id }) { stop ->
                     Surface(
                         onClick = { onSelectStop(stop) },
@@ -612,6 +683,22 @@ fun MapScreen(
                         }
                     }
                 }
+                item(key = "pick_on_map_pill") {
+                    Surface(
+                        onClick = { isPickingOnMap = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                        border = BorderStroke(1.dp, extra.line),
+                        modifier = Modifier.testTag("pick_on_map_button")
+                    ) {
+                        Text(
+                            text = if (isFil) "Pin sa Mapa" else "Pick on map",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                        )
+                    }
+                }
                 item(key = "nearby_pill") {
                     Surface(
                         onClick = { showNearbySheet = true },
@@ -624,7 +711,7 @@ fun MapScreen(
                             text = if (isFil) "Malapit" else "Nearby",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                         )
                     }
                 }
@@ -919,14 +1006,35 @@ fun MapScreen(
             }
         }
 
-        // 4. Bottom contextual panel + subtle OpenStreetMap attribution
+        // 4. Move-Map Pin Picker OR Bottom contextual panel + subtle attribution
+        if (isPickingOnMap) {
+            MapPinPickerOverlay(
+                centerLat = centerLat,
+                centerLng = centerLng,
+                isFil = isFil,
+                onCancel = { isPickingOnMap = false },
+                onConfirm = {
+                    val pinnedLat = centerLat
+                    val pinnedLng = centerLng
+                    isPickingOnMap = false
+                    val nearest = TripPlannerEngine.nearestStops(
+                        GeoPoint("", pinnedLat, pinnedLng),
+                        uiState.stops,
+                        1
+                    ).firstOrNull()
+                    val label = nearest?.let { "Near ${it.first.name}" } ?: "Pinned location"
+                    onPlanTrip(uiState.originPoint, GeoPoint(label, pinnedLat, pinnedLng))
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            if (uiState.userState.preferences.mapStyle == "osm") {
+            if (uiState.userState.preferences.mapStyle == "osm" || uiState.userState.preferences.mapStyle == "satellite") {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
@@ -942,9 +1050,30 @@ fun MapScreen(
                 }
             }
             when {
+                uiState.activePlan != null && isNavigatingTrip -> {
+                    ActiveJourneyNavigationCard(
+                        plan = uiState.activePlan,
+                        stepIndex = navStepIndex,
+                        isFil = isFil,
+                        onPrevStep = { if (navStepIndex > 0) navStepIndex-- },
+                        onNextStep = {
+                            if (navStepIndex < uiState.activePlan.legs.lastIndex) navStepIndex++
+                        },
+                        onArrive = {
+                            isNavigatingTrip = false
+                            showArrivalDialog = true
+                        },
+                        onStopTrip = { isNavigatingTrip = false }
+                    )
+                }
                 uiState.activePlan != null -> {
                     ActiveTripPlanCard(
                         plan = uiState.activePlan,
+                        isFil = isFil,
+                        onStartTrip = {
+                            navStepIndex = 0
+                            isNavigatingTrip = true
+                        },
                         onSwap = onSwapOriginDest,
                         onSave = onSaveActiveTrip,
                         onClear = onClearPlan
@@ -1068,6 +1197,7 @@ fun MapScreen(
                 }
             }
         }
+        }
     }
 
     // Trip Planner Modal Sheet
@@ -1081,12 +1211,66 @@ fun MapScreen(
             TripPlannerSheetContent(
                 stops = uiState.stops,
                 initialOrigin = uiState.originPoint,
+                onPickOnMap = {
+                    showTripSheet = false
+                    isPickingOnMap = true
+                },
                 onPlan = { from, to ->
                     showTripSheet = false
                     onPlanTrip(from, to)
                 }
             )
         }
+    }
+
+    // Map Layer Picker Modal Sheet (Street, Satellite, Night, Island Parchment)
+    if (showLayerSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showLayerSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            MapLayerPickerSheetContent(
+                currentStyle = uiState.userState.preferences.mapStyle,
+                isFil = isFil,
+                onSelectStyle = { style ->
+                    showLayerSheet = false
+                    onSetMapStyle(style)
+                }
+            )
+        }
+    }
+
+    // Live Marinduque Weather & Commute Advisory Sheet
+    if (showWeatherSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showWeatherSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            WeatherAdvisorySheetContent(
+                weather = uiState.weather,
+                isFil = isFil
+            )
+        }
+    }
+
+    // Trip Arrival Summary Dialog (with Report Ride / Overcharging link)
+    if (showArrivalDialog && uiState.activePlan != null) {
+        TripArrivalDialog(
+            plan = uiState.activePlan,
+            isFil = isFil,
+            onReportRide = {
+                showArrivalDialog = false
+                onOpenReportRide()
+            },
+            onDone = {
+                showArrivalDialog = false
+                onClearPlan()
+            }
+        )
     }
 
     // Nearby Stops Modal Sheet
@@ -1370,6 +1554,8 @@ private fun HighlightedRouteCard(
 @Composable
 private fun ActiveTripPlanCard(
     plan: TripPlan,
+    isFil: Boolean = false,
+    onStartTrip: () -> Unit = {},
     onSwap: () -> Unit,
     onSave: () -> Unit,
     onClear: () -> Unit
@@ -1522,6 +1708,15 @@ private fun ActiveTripPlanCard(
                     }
                 }
             }
+
+            Spacer(Modifier.height(10.dp))
+            CrimsonGradientButton(
+                text = if (isFil) "Simulan ang Biyahe" else "Start Trip",
+                onClick = onStartTrip,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("start_trip_button")
+            )
         }
     }
 }
@@ -1530,6 +1725,7 @@ private fun ActiveTripPlanCard(
 private fun TripPlannerSheetContent(
     stops: List<Stop>,
     initialOrigin: GeoPoint,
+    onPickOnMap: () -> Unit = {},
     onPlan: (GeoPoint, GeoPoint) -> Unit
 ) {
     val extra = LocalMoryonColors.current
@@ -1646,16 +1842,29 @@ private fun TripPlannerSheetContent(
         }
 
         Spacer(Modifier.height(14.dp))
-        CrimsonGradientButton(
-            text = "Find jeepney route",
-            enabled = selectedOrigin != null && selectedDest != null && selectedOrigin?.id != selectedDest?.id,
-            onClick = {
-                val o = selectedOrigin ?: return@CrimsonGradientButton
-                val d = selectedDest ?: return@CrimsonGradientButton
-                onPlan(GeoPoint(o.name, o.lat, o.lng), GeoPoint(d.name, d.lat, d.lng))
-            },
-            modifier = Modifier.fillMaxWidth().testTag("confirm_plan_trip_button")
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = onPickOnMap,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("planner_pick_on_map_button")
+            ) {
+                Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Pick on map")
+            }
+            CrimsonGradientButton(
+                text = "Find jeepney route",
+                enabled = selectedOrigin != null && selectedDest != null && selectedOrigin?.id != selectedDest?.id,
+                onClick = {
+                    val o = selectedOrigin ?: return@CrimsonGradientButton
+                    val d = selectedDest ?: return@CrimsonGradientButton
+                    onPlan(GeoPoint(o.name, o.lat, o.lng), GeoPoint(d.name, d.lat, d.lng))
+                },
+                modifier = Modifier.weight(1f).testTag("confirm_plan_trip_button")
+            )
+        }
     }
 }
 

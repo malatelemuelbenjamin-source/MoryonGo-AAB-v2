@@ -54,22 +54,26 @@
     routes: [],
     municipalities: [],
     allBarangays: [],
-    weather: { tempC: null, condition: null },
+    weather: { tempC: null, condition: null, humidity: null, windKmh: null },
+    isOffline: typeof navigator !== "undefined" ? !navigator.onLine : false,
     prefs: {
       themeMode: "system",
       language: "en",
       fareType: "regular",
       textSize: "normal",
       highContrast: false,
-      mapStyle: "osm" // osm | parchment | night
+      mapStyle: "osm" // osm | satellite | parchment | night
     },
     camera: { lat: 13.395, lng: 121.955, zoom: 10.6 },
     userLocation: { name: "Boac Town Center", lat: 13.44661, lng: 121.84173 },
     mapSearch: "",
     selectedStop: null,
     highlightedRouteId: null,
-    // 3D Buildings & 3D Model Viewer state (mirrors Android MapScreen.kt)
+    // 3D Buildings, Fullscreen, Pin Picker & Live Journey state (mirrors Android MapScreen.kt)
     isMapFullscreen: false,
+    isPickingOnMap: false,
+    isNavigatingTrip: false,
+    navStepIndex: 0,
     is3DMode: false,
     buildings: [],
     isLoadingBuildings: false,
@@ -80,6 +84,8 @@
     destinationPoint: null,
     activePlan: null,
     routesSearch: "",
+    routesFilter: "all", // all | near_you | observed | saved
+    routesSort: "nearest", // nearest | name
     expandedRouteId: null,
     communityFilter: "all",
     expandedPostId: null,
@@ -702,12 +708,13 @@
     const toScreen = (lo, la) => [w / 2 + (lngToWorldX(lo, zoom) - cx), h / 2 + (latToWorldY(la, zoom) - cy)];
 
     // Backdrop ocean
-    ctx.fillStyle = style === "osm" ? "#AAD3DF" : (isNight ? "#0E1A22" : "#CBE0DC");
+    ctx.fillStyle = style === "satellite" ? "#0B2336" : (style === "osm" ? "#AAD3DF" : (isNight ? "#0E1A22" : "#CBE0DC"));
     ctx.fillRect(0, 0, w, h);
 
-    if (style === "osm") {
-      // 100% free, zero-API-key public street basemap CDN (never returns osm.wiki/Blocked or API key required)
-      const tz = Math.max(9, Math.min(17, Math.round(zoom)));
+    if (style === "osm" || style === "satellite") {
+      // 100% free, zero-API-key public basemap CDN (Street z9..17, Satellite z9..18)
+      const maxTz = style === "satellite" ? 18 : 17;
+      const tz = Math.max(9, Math.min(maxTz, Math.round(zoom)));
       const scale = Math.pow(2, zoom - tz);
       const tileSize = 256 * scale;
       const n = Math.pow(2, tz);
@@ -721,7 +728,7 @@
       for (let tx = startX; tx <= endX; tx++) {
         for (let ty = startY; ty <= endY; ty++) {
           if (tx < 0 || ty < 0 || tx >= n || ty >= n) continue;
-          const key = `${tz}/${tx}/${ty}`;
+          const key = `${style}/${tz}/${tx}/${ty}`;
           const sx = w / 2 + (tx - centerTileX) * tileSize;
           const sy = h / 2 + (ty - centerTileY) * tileSize;
           const cached = tileCache.get(key);
@@ -733,15 +740,25 @@
             img.onload = () => { if (state.tab === "map" && !state.subScreen) drawMapCanvas(); };
             img.onerror = () => {
               img._fallbackStep += 1;
-              if (img._fallbackStep === 1) {
-                img.src = `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${tz}/${ty}/${tx}`;
-              } else if (img._fallbackStep === 2) {
-                img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${tz}/${ty}/${tx}`;
+              if (style === "satellite") {
+                if (img._fallbackStep === 1) {
+                  img.src = `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${tz}/${ty}/${tx}`;
+                } else {
+                  tileCache.delete(key);
+                }
               } else {
-                tileCache.delete(key);
+                if (img._fallbackStep === 1) {
+                  img.src = `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${tz}/${ty}/${tx}`;
+                } else if (img._fallbackStep === 2) {
+                  img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${tz}/${ty}/${tx}`;
+                } else {
+                  tileCache.delete(key);
+                }
               }
             };
-            img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${tz}/${ty}/${tx}`;
+            img.src = style === "satellite"
+              ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${tz}/${ty}/${tx}`
+              : `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${tz}/${ty}/${tx}`;
             tileCache.set(key, img);
           }
         }
@@ -885,14 +902,15 @@
         }
 
         // Label for named businesses/landmarks when zoomed in
+        const lightLabels = style === "satellite" || (isNight && style !== "osm");
         if ((b.hasOfficialName && zoom >= 16.2) || isSel) {
           const lbl = b.name.slice(0, 22);
           ctx.font = "700 10.5px -apple-system, sans-serif";
           ctx.textAlign = "center";
-          ctx.strokeStyle = isNight && style !== "osm" ? "rgba(18,13,10,0.88)" : "rgba(255,252,244,0.92)";
+          ctx.strokeStyle = lightLabels ? "rgba(18,13,10,0.88)" : "rgba(255,252,244,0.92)";
           ctx.lineWidth = 3;
           ctx.strokeText(lbl, cxB, cyB - extrudePx - 6);
-          ctx.fillStyle = isNight && style !== "osm" ? "#F7ECDB" : "#1D1611";
+          ctx.fillStyle = lightLabels ? "#F7ECDB" : "#1D1611";
           ctx.fillText(lbl, cxB, cyB - extrudePx - 6);
           ctx.textAlign = "left";
         }
@@ -903,6 +921,7 @@
 
     // Draw stops
     const stopHits = [];
+    const lightStopLabels = style === "satellite" || (isNight && style !== "osm");
     for (const s of state.stops) {
       const [x, y] = toScreen(s.lng, s.lat);
       if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
@@ -920,8 +939,8 @@
       if (isSelected || isMajor || zoom >= 11.7) {
         const lbl = s.name.replace(" Town Center", "");
         ctx.font = isSelected ? "700 12px -apple-system, sans-serif" : "600 11px -apple-system, sans-serif";
-        ctx.fillStyle = isNight && style !== "osm" ? "#F7ECDB" : "#1D1611";
-        ctx.strokeStyle = isNight && style !== "osm" ? "rgba(18,13,10,0.85)" : "rgba(255,252,244,0.9)";
+        ctx.fillStyle = lightStopLabels ? "#F7ECDB" : "#1D1611";
+        ctx.strokeStyle = lightStopLabels ? "rgba(18,13,10,0.88)" : "rgba(255,252,244,0.9)";
         ctx.lineWidth = 3;
         ctx.strokeText(lbl, x + 8, y + 4);
         ctx.fillText(lbl, x + 8, y + 4);
@@ -1043,9 +1062,11 @@
     const weatherStr = state.weather.tempC !== null
       ? `${Math.round(state.weather.tempC)}°C · ${state.weather.condition || "Marinduque"}`
       : "Marinduque Island";
-    const layerTag = state.prefs.mapStyle === "osm" ? "OSM" : (state.prefs.mapStyle === "night" ? "NIGHT" : "MAP");
+    const layerTag = state.prefs.mapStyle === "osm" ? "STREET"
+      : (state.prefs.mapStyle === "satellite" ? "SAT" : (state.prefs.mapStyle === "night" ? "NIGHT" : "ISLAND"));
     const quickIds = ["balanacan", "boac", "gasan", "santacruz", "torrijos"];
     const quickStops = quickIds.map((id) => state.stops.find((s) => s.id === id)).filter(Boolean);
+    const savedShortcuts = (state.savedPlaces || []).slice(0, 3);
 
     const q = state.mapSearch.trim().toLowerCase();
     const hits = q
@@ -1054,7 +1075,60 @@
 
     const highlighted = state.routes.find((r) => r.id === state.highlightedRouteId);
     let bottomCard = "";
-    if (state.activePlan) {
+    if (state.isPickingOnMap) {
+      bottomCard = `
+        <div class="moryon-card pad-14 stack-10">
+          <div>
+            <div class="title-md">${fil ? "Pumili ng lokasyon sa mapa" : "Choose destination on map"}</div>
+            <div class="body-sm">${state.camera.lat.toFixed(5)}° N, ${state.camera.lng.toFixed(5)}° E · Marinduque</div>
+          </div>
+          <div class="row">
+            <button class="outline-btn" id="cancelPinPickBtn" type="button" style="width:auto;min-height:46px;padding:0 16px">${fil ? "Kansela" : "Cancel"}</button>
+            <button class="crimson-btn" id="confirmPinPickBtn" type="button" style="min-height:46px">${fil ? "Kumpirmahin" : "Confirm Destination"}</button>
+          </div>
+        </div>
+      `;
+    } else if (state.activePlan && state.isNavigatingTrip) {
+      const p = state.activePlan;
+      const idx = Math.max(0, Math.min(p.legs.length - 1, state.navStepIndex));
+      const leg = p.legs[idx];
+      const pct = p.legs.length ? Math.round(((idx + 1) / p.legs.length) * 100) : 100;
+      const isLast = idx >= p.legs.length - 1;
+      const fareLabel = p.totalFare ? formatPeso(p.totalFare) : "Ask driver";
+      bottomCard = `
+        <div class="moryon-card pad-14 stack-10">
+          <div class="row-between">
+            <span class="mode-badge tricycle">${fil ? `HAKBANG ${idx + 1} SA ${p.legs.length}` : `STEP ${idx + 1} OF ${p.legs.length}`}</span>
+            <span class="body-sm">${Math.round(p.totalMinutes)} min · ${fareLabel}</span>
+            <button id="stopJourneyBtn" type="button" style="border:none;background:transparent;color:var(--ink-soft);font-size:1.05rem;cursor:pointer">✕</button>
+          </div>
+          <div class="journey-progress-track"><div class="journey-progress-fill" style="width:${pct}%"></div></div>
+          ${leg ? (leg.type === "walk" ? `
+            <div class="row" style="gap:10px">
+              <div style="width:38px;height:38px;border-radius:50%;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-size:1.1rem">🚶</div>
+              <div class="grow">
+                <div class="title-sm">${fil ? `Maglakad patungong ${esc(leg.toName)}` : `Walk to ${esc(leg.toName)}`}</div>
+                <div class="body-sm">${Math.round(leg.km * 1000)} m · ${Math.round(leg.min)} min</div>
+              </div>
+            </div>
+          ` : `
+            <div class="row" style="gap:10px">
+              <span class="route-pill" style="background:${esc(leg.color)}">${esc(leg.routeCode)}</span>
+              <div class="grow">
+                <div class="title-sm">${fil ? "Sumakay ng Jeepney" : "Ride Jeepney"}</div>
+                <div class="body-sm">${esc(leg.fromName)} → ${esc(leg.toName)} (${leg.km.toFixed(1)} km)</div>
+              </div>
+            </div>
+          `) : ""}
+          <div class="row">
+            <button class="outline-btn" id="prevStepBtn" type="button" ${idx <= 0 ? "disabled" : ""} style="width:auto;min-height:44px;padding:0 14px">←</button>
+            ${isLast
+              ? `<button class="crimson-btn" id="arrivedTripBtn" type="button" style="min-height:44px">${fil ? "Nakarating na ako!" : "I've Arrived"}</button>`
+              : `<button class="crimson-btn" id="nextStepBtn" type="button" style="min-height:44px">${fil ? "Susunod na hakbang" : "Next Step"}</button>`}
+          </div>
+        </div>
+      `;
+    } else if (state.activePlan) {
       const p = state.activePlan;
       const fareLabel = p.totalFare ? formatPeso(p.totalFare) : "Ask driver";
       const legsHtml = p.legs.map((l) =>
@@ -1085,9 +1159,10 @@
           <div class="stack-8">${legsHtml}</div>
           <div class="row">
             <button class="outline-btn" id="swapPlanBtn" type="button" style="min-height:40px">⇅ Swap</button>
-            <button class="outline-btn" id="saveTripBtn" type="button" style="min-height:40px">★ Save trip</button>
+            <button class="outline-btn" id="saveTripBtn" type="button" style="min-height:40px">★ Save</button>
             <button class="outline-btn" id="clearPlanBtn" type="button" style="min-height:40px">✕ Clear</button>
           </div>
+          <button class="crimson-btn" id="startTripBtn" type="button" style="min-height:44px">${fil ? "Simulan ang Biyahe" : "Start Trip"}</button>
         </div>
       `;
     } else if (highlighted) {
@@ -1162,8 +1237,15 @@
 
     const filtered3DCount = getFilteredBuildings().length;
     return `
-      <div class="map-container">
+        <div class="map-container">
         <canvas id="marinduqueCanvas"></canvas>
+
+        ${state.isPickingOnMap ? `
+          <div class="pin-crosshair-wrap">
+            <span class="pin-crosshair-pill">${fil ? "Igalaw ang mapa" : "Move map to pick"}</span>
+            <span style="font-size:2rem;filter:drop-shadow(0 3px 4px rgba(0,0,0,0.35))">📍</span>
+          </div>
+        ` : ""}
 
         ${state.isMapFullscreen ? `
           <div class="map-fullscreen-bar">
@@ -1179,11 +1261,11 @@
             <img class="brand-badge" src="/moryongo_badge.jpg" alt="MoryonGo" style="width:28px;height:28px" />
             <div class="wordmark" style="font-size:0.92rem"><span>MORYON</span><span class="go">GO</span></div>
             <div class="v-divider"></div>
-            <div class="greeting-col">
+            <div class="greeting-col" id="mapWeatherBtn" style="cursor:pointer" title="View Marinduque weather & commute advisory">
               <div class="greeting-title">${esc(getGreeting())}</div>
               <div class="greeting-sub">${esc(weatherStr)}</div>
             </div>
-            <button class="circle-btn" id="mapLayerBtn" type="button" title="Switch map layer" aria-label="Switch map layer">
+            <button class="circle-btn" id="mapLayerBtn" type="button" title="Map type & layers" aria-label="Map type and layers">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"/></svg>
             </button>
             <button class="circle-btn avatar" id="mapProfileBtn" type="button" title="Profile & More" aria-label="Profile">
@@ -1212,12 +1294,19 @@
           ` : ""}
 
           <div class="quick-pills-row">
+            ${savedShortcuts.map((pl) => `
+              <button class="quick-pill" data-shortcut-id="${esc(pl.id)}" type="button" style="background:var(--leaf-soft);border-color:rgba(47,111,78,0.45);color:var(--leaf)">
+                <span>📍</span>
+                <span>${esc(pl.label || pl.name)}</span>
+              </button>
+            `).join("")}
             ${quickStops.map((s) => `
               <button class="quick-pill ${state.selectedStop?.id === s.id ? "selected" : ""}" data-quick-stop="${esc(s.id)}" type="button">
                 <span class="grad-dot"></span>
                 <span>${esc(s.name.replace(" Town Center", ""))}</span>
               </button>
             `).join("")}
+            <button class="quick-pill" id="pickOnMapBtn" type="button">${fil ? "Pin sa Mapa" : "Pick on map"}</button>
             <button class="quick-pill nearby" id="openNearbyBtn" type="button">${fil ? "Malapit" : "Nearby"}</button>
           </div>
 
@@ -1261,7 +1350,7 @@
         </div>
 
         <div class="map-bottom-dock">
-          ${state.prefs.mapStyle === "osm" ? `<div style="margin-bottom:6px"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="display:inline-block;background:color-mix(in srgb,var(--surface) 88%,transparent);border:1px solid var(--line);border-radius:8px;padding:2px 7px;font-size:0.68rem;font-weight:600;color:var(--ink-soft);text-decoration:none">© Esri · © OpenStreetMap</a></div>` : ""}
+          ${(state.prefs.mapStyle === "osm" || state.prefs.mapStyle === "satellite") ? `<div style="margin-bottom:6px"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="display:inline-block;background:color-mix(in srgb,var(--surface) 88%,transparent);border:1px solid var(--line);border-radius:8px;padding:2px 7px;font-size:0.68rem;font-weight:600;color:var(--ink-soft);text-decoration:none">© Esri · © OpenStreetMap</a></div>` : ""}
           ${bottomCard}
         </div>
       </div>
@@ -1271,7 +1360,29 @@
   // 2. ROUTES TAB
   function renderRoutesScreen() {
     const q = state.routesSearch.trim().toLowerCase();
-    const list = state.routes.filter((r) => !q || r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q) || r.origin.toLowerCase().includes(q) || r.destination.toLowerCase().includes(q));
+    const proxMap = new Map();
+    for (const r of state.routes) {
+      let bestStop = null;
+      let bestKm = Infinity;
+      for (const sid of (r.stopIds || [])) {
+        const st = state.stops.find((s) => s.id === sid);
+        if (!st) continue;
+        const d = haversineKm(state.userLocation.lat, state.userLocation.lng, st.lat, st.lng) * 1.24;
+        if (d < bestKm) { bestKm = d; bestStop = st; }
+      }
+      proxMap.set(r.id, { stop: bestStop, km: bestKm });
+    }
+    let list = state.routes.filter((r) => {
+      const matchQ = !q || r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q) || r.origin.toLowerCase().includes(q) || r.destination.toLowerCase().includes(q);
+      if (!matchQ) return false;
+      if (state.routesFilter === "near_you") return (proxMap.get(r.id)?.km ?? Infinity) <= 6.0;
+      if (state.routesFilter === "observed") return !!latestDriverFare(r.id, "jeepney");
+      if (state.routesFilter === "saved") return state.savedRouteIds.includes(r.id);
+      return true;
+    });
+    list = [...list].sort((a, b) => state.routesSort === "name"
+      ? a.name.localeCompare(b.name)
+      : (proxMap.get(a.id)?.km ?? Infinity) - (proxMap.get(b.id)?.km ?? Infinity));
     return `
       <header class="tab-header stack-10">
         <div>
@@ -1279,6 +1390,15 @@
           <p class="body-sm">Marinduque Jeepney corridors · Tap to inspect stops</p>
         </div>
         <input id="routesSearchInput" class="field-input" type="search" placeholder="Search routes, towns, or codes…" value="${esc(state.routesSearch)}" />
+        <div class="chip-scroll">
+          ${[
+            ["all", `All (${state.routes.length})`],
+            ["near_you", "Near you"],
+            ["observed", "Driver fares"],
+            ["saved", `Saved (${state.savedRouteIds.length})`]
+          ].map(([k, lbl]) => `<button class="filter-chip ${state.routesFilter === k ? "active" : ""}" data-route-filter="${k}" type="button">${lbl}</button>`).join("")}
+          <button class="filter-chip secondary ${state.routesSort === "nearest" ? "active" : ""}" id="routesSortBtn" type="button">${state.routesSort === "nearest" ? "Sort: Nearest" : "Sort: A–Z"}</button>
+        </div>
       </header>
       <div class="scroll-body">
         ${list.map((r) => {
@@ -1287,6 +1407,7 @@
           const fare = latestDriverFare(r.id, "jeepney");
           const amt = fare ? applyFareType(fare.fareRegular, state.prefs.fareType) : null;
           const stopNames = (r.stopIds || []).map((id) => state.stops.find((s) => s.id === id)?.name || id);
+          const prox = proxMap.get(r.id);
           return `
             <div class="moryon-card pad-14 stack-10">
               <div class="row-between">
@@ -1300,6 +1421,7 @@
               </div>
               <div class="toggle-expand-route" data-route-id="${esc(r.id)}" style="cursor:pointer">
                 <div class="title-md">${esc(r.name)}</div>
+                ${prox && prox.stop && isFinite(prox.km) ? `<div class="body-sm" style="color:var(--leaf);font-weight:700">Nearest boarding: ${esc(prox.stop.name)} · ${prox.km.toFixed(1)} km from you</div>` : ""}
                 <div class="body-sm">${r.distanceKm.toFixed(1)} km · ${stopNames.length} stops · ${fare ? `Driver ${esc(fare.authorName)} (#${esc(fare.driverBodyNumber)})` : "Confirm fare with driver"}</div>
               </div>
               <div class="row-between">
@@ -1780,8 +1902,9 @@
     return `
       ${renderSubHeader("Report a ride", "Overcharging, harassment, or unsafe driving")}
       <div class="scroll-body">
-        <div class="moryon-card pad-14" style="background:var(--primary-soft);border-color:rgba(179,18,44,0.3)">
-          <p class="body-sm" style="color:var(--primary-deep)">⚠️ MoryonGo stores this report for review. It is not an emergency hotline — for immediate danger call 911.</p>
+        <div class="moryon-card pad-14 stack-10" style="background:var(--primary-soft);border-color:rgba(179,18,44,0.3)">
+          <p class="body-sm" style="color:var(--primary-deep)">⚠️ MoryonGo stores this report for review. For immediate danger or emergency, call 911 right away.</p>
+          <a href="tel:911" class="crimson-btn" style="text-decoration:none;min-height:44px">📞 Emergency? Call 911</a>
         </div>
         <form id="rideReportForm" class="moryon-card pad-14 stack-10">
           <div class="title-md">What happened?</div>
@@ -2162,6 +2285,91 @@
     });
   }
 
+  function openLayerPickerModal() {
+    const fil = state.prefs.language === "fil";
+    const opts = [
+      ["osm", fil ? "Kalsada (Default)" : "Street Map", fil ? "Mga kalsada at 3D" : "Roads & 3D ready", "🗺️", "linear-gradient(135deg,#F3EBD6,#AAD3DF)"],
+      ["satellite", "Satellite", fil ? "Kuha mula sa himpapawid" : "Real aerial imagery", "🛰️", "linear-gradient(135deg,#1F4E3D,#0E3249)"],
+      ["night", fil ? "Gabi" : "Night Mode", fil ? "Para sa biyaheng gabi" : "Low-glare night map", "🌙", "linear-gradient(135deg,#1A1612,#0D1721)"],
+      ["parchment", fil ? "Isla (Offline)" : "Island Map", fil ? "Offline vector map" : "Lightweight offline", "🏝️", "linear-gradient(135deg,#F4EBD8,#D2E5E4)"]
+    ];
+    openModal(`
+      <div class="row-between"><div class="title-md">${fil ? "Uri ng Mapa" : "Map type & layers"}</div><button class="back-btn" id="mClose" type="button">✕</button></div>
+      <div class="layer-grid">
+        ${opts.map(([id, title, sub, icon, bg]) => `
+          <button class="layer-card ${state.prefs.mapStyle === id ? "active" : ""}" data-pick-layer="${id}" type="button">
+            <div class="layer-swatch" style="background:${bg}">${icon}</div>
+            <div class="title-sm">${esc(title)}</div>
+            <div class="body-sm">${esc(sub)}</div>
+          </button>
+        `).join("")}
+      </div>
+    `, () => {
+      document.getElementById("mClose").onclick = closeModal;
+      document.querySelectorAll("[data-pick-layer]").forEach((btn) => {
+        btn.onclick = () => {
+          state.prefs.mapStyle = btn.dataset.pickLayer;
+          writeJson(KEYS.prefs, state.prefs);
+          closeModal();
+          render();
+        };
+      });
+    });
+  }
+
+  function openWeatherModal() {
+    const fil = state.prefs.language === "fil";
+    const w = state.weather;
+    const cond = w.condition || "Marinduque Weather";
+    const isRainy = /rain|drizzle|shower|storm/i.test(cond);
+    openModal(`
+      <div class="row-between"><div class="title-md">${fil ? "Lagay ng Panahon · Marinduque" : "Marinduque Live Weather"}</div><button class="back-btn" id="mClose" type="button">✕</button></div>
+      <div class="moryon-card pad-14 row" style="gap:12px">
+        <div style="width:48px;height:48px;border-radius:14px;background:${isRainy ? "linear-gradient(135deg,#1F4E79,#3A7CA5)" : "linear-gradient(135deg,var(--primary-bright),var(--primary))"};color:#fff;display:flex;align-items:center;justify-content:center;font-size:1.5rem">${isRainy ? "🌧️" : "☀️"}</div>
+        <div class="grow">
+          <div class="title-md">${w.tempC !== null ? `${Math.round(w.tempC)}°C · ${esc(cond)}` : esc(cond)}</div>
+          <div class="body-sm">Humidity: ${w.humidity ?? "—"}% · Wind: ${w.windKmh !== null ? `${Math.round(w.windKmh)} km/h` : "—"}</div>
+        </div>
+      </div>
+      <div class="moryon-card pad-14" style="background:${isRainy ? "var(--primary-soft)" : "var(--leaf-soft)"}">
+        <div class="title-sm" style="color:${isRainy ? "var(--primary)" : "var(--leaf)"}">${isRainy ? (fil ? "Paalala sa Maulang Biyahe" : "Rainy Commute Advisory") : (fil ? "Maayos ang Biyahe" : "Good Commuting Conditions")}</div>
+        <p class="body-sm" style="color:var(--ink);margin-top:4px">${isRainy
+          ? "Carry rain gear and allow extra boarding time along Boac, Gasan, Mogpog, and Santa Cruz."
+          : "Clear conditions for jeepney and tricycle travel across Marinduque and Balanacan Port."}</p>
+      </div>
+    `, () => { document.getElementById("mClose").onclick = closeModal; });
+  }
+
+  function openTripArrivalModal() {
+    const p = state.activePlan;
+    if (!p) return;
+    const fil = state.prefs.language === "fil";
+    const fareLabel = p.totalFare ? formatPeso(p.totalFare) : "Ask driver";
+    openModal(`
+      <div class="stack-10" style="text-align:center">
+        <div style="font-size:2.4rem">✅</div>
+        <div class="title-md">${fil ? "Nakarating ka na!" : "You've arrived!"}</div>
+        <div class="body-sm">${esc(p.fromName)} → ${esc(p.toName)}<br/>${Math.round(p.totalMinutes)} min · ${p.totalDistanceKm.toFixed(1)} km · ${fareLabel}</div>
+        <button class="outline-btn danger" id="arrReportBtn" type="button">⚠️ ${fil ? "Mag-report ng overcharging o problema" : "Report overcharging or ride issue"}</button>
+        <button class="crimson-btn" id="arrDoneBtn" type="button">${fil ? "Tapos na" : "Done"}</button>
+      </div>
+    `, () => {
+      document.getElementById("arrReportBtn").onclick = () => {
+        closeModal();
+        state.isNavigatingTrip = false;
+        state.subScreen = "report_ride";
+        render();
+      };
+      document.getElementById("arrDoneBtn").onclick = () => {
+        closeModal();
+        state.isNavigatingTrip = false;
+        state.activePlan = null;
+        state.destinationPoint = null;
+        render();
+      };
+    });
+  }
+
   function openTripPlannerModal() {
     const opts = state.stops.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
     openModal(`
@@ -2169,17 +2377,27 @@
       <div class="stack-10">
         <div><div class="label-xs" style="margin-bottom:4px">ORIGIN</div><select id="tpOrigin" class="field-select">${opts}</select></div>
         <div><div class="label-xs" style="margin-bottom:4px">DESTINATION</div><select id="tpDest" class="field-select">${opts}</select></div>
-        <button class="crimson-btn" id="tpGoBtn" type="button">Find Jeepney route</button>
+        <div class="row">
+          <button class="outline-btn" id="tpPickMapBtn" type="button" style="width:auto;padding:0 14px">📍 Pick on map</button>
+          <button class="crimson-btn" id="tpGoBtn" type="button">Find Jeepney route</button>
+        </div>
       </div>
     `, () => {
       document.getElementById("mClose").onclick = closeModal;
       document.getElementById("tpOrigin").value = state.stops.find((s) => s.name === state.originPoint.name)?.id || "boac";
       document.getElementById("tpDest").value = "balanacan";
+      document.getElementById("tpPickMapBtn").onclick = () => {
+        closeModal();
+        state.isPickingOnMap = true;
+        render();
+      };
       document.getElementById("tpGoBtn").onclick = () => {
         const s1 = state.stops.find((s) => s.id === document.getElementById("tpOrigin").value);
         const s2 = state.stops.find((s) => s.id === document.getElementById("tpDest").value);
         if (s1 && s2) {
           const p = planTrip({ name: s1.name, lat: s1.lat, lng: s1.lng }, { name: s2.name, lat: s2.lat, lng: s2.lng });
+          state.isNavigatingTrip = false;
+          state.navStepIndex = 0;
           closeModal();
           if (!p) showToast("Select two different Marinduque stops");
           render();
@@ -2368,6 +2586,10 @@
     else if (state.tab === "saved") root.innerHTML = renderSavedScreen();
     else if (state.tab === "more") root.innerHTML = renderMoreScreen();
 
+    if (state.isOffline) {
+      root.insertAdjacentHTML("afterbegin", `<div class="offline-ribbon">${state.prefs.language === "fil" ? "Offline mode · Available pa rin ang mga ruta at 218 barangay" : "Offline mode · Marinduque routes & 218 barangays remain available"}</div>`);
+    }
+
     bindScreenEvents();
     if (!isSub && state.tab === "map") requestAnimationFrame(drawMapCanvas);
   }
@@ -2410,16 +2632,40 @@
         }
       };
     });
+    const weatherBtn = document.getElementById("mapWeatherBtn");
+    if (weatherBtn) weatherBtn.onclick = openWeatherModal;
     const layerBtn = document.getElementById("mapLayerBtn");
-    if (layerBtn) layerBtn.onclick = () => {
-      const next = state.prefs.mapStyle === "parchment" ? "osm" : (state.prefs.mapStyle === "osm" ? "night" : "parchment");
-      state.prefs.mapStyle = next;
-      writeJson(KEYS.prefs, state.prefs);
-      showToast(next === "osm" ? "OpenStreetMap tile layer" : (next === "night" ? "Night commute map" : "Island Parchment map"));
-      render();
-    };
+    if (layerBtn) layerBtn.onclick = openLayerPickerModal;
     const profBtn = document.getElementById("mapProfileBtn");
     if (profBtn) profBtn.onclick = () => { state.tab = "more"; state.subScreen = null; render(); };
+
+    document.querySelectorAll("[data-shortcut-id]").forEach((btn) => {
+      btn.onclick = () => {
+        const pl = state.savedPlaces.find((p) => p.id === btn.dataset.shortcutId);
+        if (pl) {
+          planTrip(state.originPoint, { name: pl.label || pl.name, lat: pl.lat, lng: pl.lng });
+          state.isNavigatingTrip = false;
+          state.navStepIndex = 0;
+          render();
+        }
+      };
+    });
+    const pickMapBtn = document.getElementById("pickOnMapBtn");
+    if (pickMapBtn) pickMapBtn.onclick = () => { state.isPickingOnMap = true; render(); };
+    const cancelPinBtn = document.getElementById("cancelPinPickBtn");
+    if (cancelPinBtn) cancelPinBtn.onclick = () => { state.isPickingOnMap = false; render(); };
+    const confirmPinBtn = document.getElementById("confirmPinPickBtn");
+    if (confirmPinBtn) confirmPinBtn.onclick = () => {
+      const lat = state.camera.lat;
+      const lng = state.camera.lng;
+      state.isPickingOnMap = false;
+      const near = nearestStops({ lat, lng }, 1)[0];
+      const label = near ? `Near ${near.stop.name}` : "Pinned location";
+      planTrip(state.originPoint, { name: label, lat, lng });
+      state.isNavigatingTrip = false;
+      state.navStepIndex = 0;
+      render();
+    };
 
     // Fullscreen Map Toggle
     const fsBtn = document.getElementById("toggleFullscreenBtn");
@@ -2541,9 +2787,25 @@
       showToast(`Saved ${s.name}`);
     };
     const swapPlan = document.getElementById("swapPlanBtn");
-    if (swapPlan && state.destinationPoint) swapPlan.onclick = () => { planTrip(state.destinationPoint, state.originPoint); render(); };
+    if (swapPlan && state.destinationPoint) swapPlan.onclick = () => { planTrip(state.destinationPoint, state.originPoint); state.isNavigatingTrip = false; state.navStepIndex = 0; render(); };
     const clrPlan = document.getElementById("clearPlanBtn");
-    if (clrPlan) clrPlan.onclick = () => { state.activePlan = null; state.destinationPoint = null; render(); };
+    if (clrPlan) clrPlan.onclick = () => { state.activePlan = null; state.destinationPoint = null; state.isNavigatingTrip = false; state.navStepIndex = 0; render(); };
+    const startTripBtn = document.getElementById("startTripBtn");
+    if (startTripBtn) startTripBtn.onclick = () => {
+      state.isNavigatingTrip = true;
+      state.navStepIndex = 0;
+      render();
+    };
+    const stopJourneyBtn = document.getElementById("stopJourneyBtn");
+    if (stopJourneyBtn) stopJourneyBtn.onclick = () => { state.isNavigatingTrip = false; render(); };
+    const prevStepBtn = document.getElementById("prevStepBtn");
+    if (prevStepBtn) prevStepBtn.onclick = () => { if (state.navStepIndex > 0) { state.navStepIndex -= 1; render(); } };
+    const nextStepBtn = document.getElementById("nextStepBtn");
+    if (nextStepBtn && state.activePlan) nextStepBtn.onclick = () => {
+      if (state.navStepIndex < state.activePlan.legs.length - 1) { state.navStepIndex += 1; render(); }
+    };
+    const arrivedBtn = document.getElementById("arrivedTripBtn");
+    if (arrivedBtn) arrivedBtn.onclick = openTripArrivalModal;
     const saveTrip = document.getElementById("saveTripBtn");
     if (saveTrip && state.activePlan) saveTrip.onclick = () => {
       const p = state.activePlan;
@@ -2560,6 +2822,14 @@
     };
 
     // Routes events
+    document.querySelectorAll("[data-route-filter]").forEach((btn) => {
+      btn.onclick = () => { state.routesFilter = btn.dataset.routeFilter; render(); };
+    });
+    const rSort = document.getElementById("routesSortBtn");
+    if (rSort) rSort.onclick = () => {
+      state.routesSort = state.routesSort === "nearest" ? "name" : "nearest";
+      render();
+    };
     const rSearch = document.getElementById("routesSearchInput");
     if (rSearch) rSearch.oninput = () => {
       state.routesSearch = rSearch.value;
@@ -2835,13 +3105,15 @@
 
   async function fetchWeather() {
     try {
-      const res = await fetch("https://api.open-meteo.com/v1/forecast?latitude=13.4466&longitude=121.8417&current=temperature_2m,weather_code");
+      const res = await fetch("https://api.open-meteo.com/v1/forecast?latitude=13.4466&longitude=121.8417&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code");
       const json = await res.json();
       const temp = json?.current?.temperature_2m;
+      const hum = json?.current?.relative_humidity_2m;
+      const wind = json?.current?.wind_speed_10m;
       const code = json?.current?.weather_code;
-      const cond = code === 0 ? "Clear" : (code <= 3 ? "Partly cloudy" : (code >= 61 ? "Rain showers" : "Cloudy"));
+      const cond = code === 0 ? "Clear sky" : (code <= 3 ? "Partly cloudy" : (code >= 61 ? "Rain showers" : "Cloudy"));
       if (typeof temp === "number") {
-        state.weather = { tempC: temp, condition: cond };
+        state.weather = { tempC: temp, condition: cond, humidity: typeof hum === "number" ? Math.round(hum) : null, windKmh: typeof wind === "number" ? wind : null };
         if (state.tab === "map" && !state.subScreen) render();
       }
     } catch (_) {}
@@ -2863,10 +3135,12 @@
     });
     window.addEventListener("popstate", () => { syncUrlPath(); render(); });
     window.addEventListener("resize", () => { if (!state.subScreen && state.tab === "map") drawMapCanvas(); });
+    window.addEventListener("online", () => { state.isOffline = false; render(); });
+    window.addEventListener("offline", () => { state.isOffline = true; render(); });
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && state.isMapFullscreen) {
-        state.isMapFullscreen = false;
-        render();
+      if (e.key === "Escape") {
+        if (state.isPickingOnMap) { state.isPickingOnMap = false; render(); }
+        else if (state.isMapFullscreen) { state.isMapFullscreen = false; render(); }
       }
     });
 

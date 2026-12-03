@@ -1,13 +1,21 @@
 package com.example
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Forum
@@ -30,12 +38,15 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -203,6 +214,24 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
         }
 
         var isMapFullscreen by remember { mutableStateOf(false) }
+        var isOffline by remember { mutableStateOf(false) }
+        DisposableEffect(context) {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            fun checkOnline(): Boolean {
+                val net = cm?.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(net) ?: return false
+                return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+            isOffline = !checkOnline()
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { isOffline = false }
+                override fun onLost(network: Network) { isOffline = !checkOnline() }
+            }
+            runCatching { cm?.registerDefaultNetworkCallback(callback) }
+            onDispose {
+                runCatching { cm?.unregisterNetworkCallback(callback) }
+            }
+        }
         val isOnMapTab = currentDestination == null || currentDestination.hasRoute<MapDest>()
         LaunchedEffect(isOnMapTab) {
             if (!isOnMapTab && isMapFullscreen) {
@@ -278,49 +307,82 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             } else {
-                NavHost(
-                    navController = navController,
-                    startDestination = MapDest,
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    composable<MapDest> {
-                        MapScreen(
-                            uiState = uiState,
-                            onSelectStop = viewModel::selectStop,
-                            onPlanTrip = viewModel::planTrip,
-                            onPlanTripToStop = viewModel::planTripToStop,
-                            onSwapOriginDest = viewModel::swapOriginDestination,
-                            onClearPlan = viewModel::clearActivePlan,
-                            onSaveActiveTrip = viewModel::saveActiveTrip,
-                            onSavePlace = viewModel::savePlace,
-                            onUpdateLocation = viewModel::updateUserLocation,
-                            onCycleMapStyle = {
-                                val next = when (prefs.mapStyle) {
-                                    "parchment" -> "osm"
-                                    "osm" -> "night"
-                                    else -> "parchment"
-                                }
-                                viewModel.updatePreferences { it.copy(mapStyle = next) }
-                                viewModel.showToast(
-                                    when (next) {
-                                        "osm" -> "OpenStreetMap tile layer"
-                                        "night" -> "Night commute map"
-                                        else -> "Island Parchment map"
-                                    }
-                                )
-                            },
-                            onEnsureOsmLayer = {
-                                viewModel.updatePreferences { it.copy(mapStyle = "osm") }
-                            },
-                            isFullscreen = isMapFullscreen,
-                            onToggleFullscreen = { isMapFullscreen = !isMapFullscreen },
-                            onOpenSani = { navController.navigate(SaniDest) },
-                            onOpenProfile = { navigateTopTab(MoreDest) },
-                            onShowToast = viewModel::showToast
-                        )
+                    if (isOffline) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.primary)
+                                .statusBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("offline_ribbon"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (prefs.language == "fil") {
+                                    "Offline mode · Available pa rin ang mga ruta at 218 barangay"
+                                } else {
+                                    "Offline mode · Marinduque routes & 218 barangays remain available"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
+                    NavHost(
+                        navController = navController,
+                        startDestination = MapDest,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        composable<MapDest> {
+                            MapScreen(
+                                uiState = uiState,
+                                onSelectStop = viewModel::selectStop,
+                                onPlanTrip = viewModel::planTrip,
+                                onPlanTripToStop = viewModel::planTripToStop,
+                                onSwapOriginDest = viewModel::swapOriginDestination,
+                                onClearPlan = viewModel::clearActivePlan,
+                                onSaveActiveTrip = viewModel::saveActiveTrip,
+                                onSavePlace = viewModel::savePlace,
+                                onUpdateLocation = viewModel::updateUserLocation,
+                                onCycleMapStyle = {
+                                    val next = when (prefs.mapStyle) {
+                                        "osm" -> "satellite"
+                                        "satellite" -> "night"
+                                        "night" -> "parchment"
+                                        else -> "osm"
+                                    }
+                                    viewModel.updatePreferences { it.copy(mapStyle = next) }
+                                },
+                                onSetMapStyle = { style ->
+                                    viewModel.updatePreferences { it.copy(mapStyle = style) }
+                                    viewModel.showToast(
+                                        when (style) {
+                                            "osm" -> "Street map layer"
+                                            "satellite" -> "Satellite imagery layer"
+                                            "night" -> "Night commute map"
+                                            else -> "Offline Island map"
+                                        }
+                                    )
+                                },
+                                onEnsureOsmLayer = {
+                                    viewModel.updatePreferences { it.copy(mapStyle = "osm") }
+                                },
+                                isFullscreen = isMapFullscreen,
+                                onToggleFullscreen = { isMapFullscreen = !isMapFullscreen },
+                                onOpenReportRide = { navController.navigate(ReportRideDest) },
+                                onOpenSani = { navController.navigate(SaniDest) },
+                                onOpenProfile = { navigateTopTab(MoreDest) },
+                                onShowToast = viewModel::showToast
+                            )
+                        }
 
                     composable<RoutesDest> {
                         RoutesScreen(
@@ -453,6 +515,7 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                             topic = args.topic,
                             onBack = { navController.popBackStack() }
                         )
+                    }
                     }
                 }
             }
