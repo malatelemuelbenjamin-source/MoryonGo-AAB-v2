@@ -705,7 +705,7 @@
     ctx.fillRect(0, 0, w, h);
 
     if (style === "osm") {
-      // Live free OpenStreetMap tiles (no crossOrigin header so tiles never CORS-block, plus osmfr fallback)
+      // Live free OpenStreetMap-powered CARTO Voyager tiles (policy-compliant CDN, never blocked)
       const tz = Math.max(9, Math.min(18, Math.round(zoom)));
       const scale = Math.pow(2, zoom - tz);
       const tileSize = 256 * scale;
@@ -716,6 +716,7 @@
       const endX = Math.ceil(centerTileX + w / (2 * tileSize) + 1);
       const startY = Math.floor(centerTileY - h / (2 * tileSize) - 1);
       const endY = Math.ceil(centerTileY + h / (2 * tileSize) + 1);
+      const cartoHosts = ["a", "b", "c", "d"];
 
       for (let tx = startX; tx <= endX; tx++) {
         for (let ty = startY; ty <= endY; ty++) {
@@ -727,18 +728,21 @@
           if (cached && cached.complete && cached.naturalWidth > 0) {
             ctx.drawImage(cached, sx, sy, tileSize + 0.6, tileSize + 0.6);
           } else if (!cached) {
+            const host = cartoHosts[(tx + ty) & 3];
             const img = new Image();
-            img.referrerPolicy = "no-referrer";
+            img._fallbackStep = 0;
             img.onload = () => { if (state.tab === "map" && !state.subScreen) drawMapCanvas(); };
             img.onerror = () => {
-              if (!img._triedFallback) {
-                img._triedFallback = true;
-                img.src = `https://a.tile.openstreetmap.fr/osmfr/${tz}/${tx}/${ty}.png`;
+              img._fallbackStep += 1;
+              if (img._fallbackStep === 1) {
+                img.src = `https://a.tile.openstreetmap.fr/hot/${tz}/${tx}/${ty}.png`;
+              } else if (img._fallbackStep === 2) {
+                img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${tz}/${ty}/${tx}`;
               } else {
                 tileCache.delete(key);
               }
             };
-            img.src = `https://tile.openstreetmap.org/${tz}/${tx}/${ty}.png`;
+            img.src = `https://${host}.basemaps.cartocdn.com/rastertiles/voyager/${tz}/${tx}/${ty}.png`;
             tileCache.set(key, img);
           }
         }
@@ -1244,7 +1248,7 @@
         </div>
 
         <div class="map-bottom-dock">
-          ${state.prefs.mapStyle === "osm" ? `<div style="margin-bottom:6px"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="display:inline-block;background:color-mix(in srgb,var(--surface) 88%,transparent);border:1px solid var(--line);border-radius:8px;padding:2px 7px;font-size:0.68rem;font-weight:600;color:var(--ink-soft);text-decoration:none">© OpenStreetMap contributors</a></div>` : ""}
+          ${state.prefs.mapStyle === "osm" ? `<div style="margin-bottom:6px"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="display:inline-block;background:color-mix(in srgb,var(--surface) 88%,transparent);border:1px solid var(--line);border-radius:8px;padding:2px 7px;font-size:0.68rem;font-weight:600;color:var(--ink-soft);text-decoration:none">© OpenStreetMap · CARTO</a></div>` : ""}
           ${bottomCard}
         </div>
       </div>
