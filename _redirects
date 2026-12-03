@@ -1,0 +1,18 @@
+# Netlify / Cloudflare Pages: extensionless na ruta papunta sa flat na *.html
+/about  /about.html  200
+/admin  /admin.html  200
+/community  /community.html  200
+/contact  /contact.html  200
+/fare  /fare.html  200
+/guidelines  /guidelines.html  200
+/more  /more.html  200
+/more/report-issue  /more/report-issue.html  200
+/more/report-ride  /more/report-ride.html  200
+/more/sani  /more/sani.html  200
+/privacy  /privacy.html  200
+/routes  /routes.html  200
+/saved  /saved.html  200
+/support  /support.html  200
+/terms  /terms.html  200
+/welcome  /welcome.html  200
+/*  /404.html  404
