@@ -1,0 +1,39 @@
+MORYONGO WEB 2.0 — READY TO UPLOAD
+==================================
+
+Walang build step, walang npm install. Static site lang: i-upload ang ZIP o ang
+mga file nito at tapos.
+
+VERCEL
+  Dashboard > Add New > Project > drag ang ZIP na ito, o:
+     vercel deploy --prod
+  Framework preset: Other. Walang build command, walang output directory.
+  Nasa loob ang vercel.json (cleanUrls) kaya gumagana ang /about, /routes, /more/report-ride.
+
+NETLIFY
+  app.netlify.com/drop > i-drag ang ZIP. Nasa loob ang _redirects kaya
+  gumagana ang extensionless na ruta. Walang build command.
+
+CLOUDFLARE PAGES
+  Workers & Pages > Create > Pages > Upload assets > i-drag ang ZIP.
+  Binabasa rin ng Pages ang _redirects.
+
+GITHUB PAGES / S3 / anumang static host
+  I-unzip at i-commit ang mga file, tapos gawing Pages source ang branch folder.
+  Walang clean URLs doon, kaya ang 404.html ay may maliit na script: kapag
+  /about ang hinihingi at may about.html, awtomatikong doon pupunta.
+
+MAHALAGA
+  Ilagay sa ROOT ng domain — absolute ang mga asset path (/next-assets/...).
+  Huwag ilagay sa subfolder tulad ng /app/ at hindi maglo-load ang JS at CSS.
+
+MGA FILE
+  index.html              ang app
+  about.html, routes.html, ...   flat na pahina (extensionless ang link)
+  next-assets/            JS at CSS
+  local-api.js            offline data layer
+  icon.svg, *.txt         assets at RSC payload ng export
+  vercel.json             clean URLs para sa Vercel
+  _redirects              clean URLs para sa Netlify at Cloudflare Pages
+
+Live na bersyon: https://moryongo-web-a2bypz.freebuff.site
