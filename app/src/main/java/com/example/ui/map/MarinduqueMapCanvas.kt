@@ -32,7 +32,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.example.data.BuildingCategory
 import com.example.data.GeoPoint
+import com.example.data.OsmBuilding
 import com.example.data.Stop
 import com.example.data.TransitRoute
 import com.example.data.TripPlan
@@ -150,8 +152,12 @@ fun MarinduqueMapCanvas(
     centerLat: Double,
     centerLng: Double,
     zoomLevel: Float,
+    buildings: List<OsmBuilding> = emptyList(),
+    selectedBuilding: OsmBuilding? = null,
+    is3DMode: Boolean = false,
     onCameraMove: (lat: Double, lng: Double, zoom: Float) -> Unit,
     onStopTap: (Stop) -> Unit,
+    onBuildingTap: (OsmBuilding) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -161,13 +167,16 @@ fun MarinduqueMapCanvas(
     val latestLng by rememberUpdatedState(centerLng)
     val latestZoom by rememberUpdatedState(zoomLevel)
     val latestStops by rememberUpdatedState(stops)
+    val latestBuildings by rememberUpdatedState(buildings)
+    val latestIs3D by rememberUpdatedState(is3DMode)
     val latestOnCameraMove by rememberUpdatedState(onCameraMove)
     val latestOnStopTap by rememberUpdatedState(onStopTap)
+    val latestOnBuildingTap by rememberUpdatedState(onBuildingTap)
 
     // Fetch visible OpenStreetMap tiles asynchronously when mapStyle == "osm"
     LaunchedEffect(mapStyle, centerLat, centerLng, zoomLevel.roundToInt(), canvasSize) {
         if (mapStyle != "osm" || canvasSize.width == 0 || canvasSize.height == 0) return@LaunchedEffect
-        val tileZ = zoomLevel.roundToInt().coerceIn(9, 15)
+        val tileZ = zoomLevel.roundToInt().coerceIn(9, 18)
         val cx = lngToWorldX(centerLng, tileZ.toDouble())
         val cy = latToWorldY(centerLat, tileZ.toDouble())
         val halfW = canvasSize.width / 2.0
@@ -239,7 +248,7 @@ fun MarinduqueMapCanvas(
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     val z = latestZoom.toDouble()
-                    val newZoom = (z + ln(zoom.toDouble()) / ln(2.0)).coerceIn(9.5, 14.8)
+                    val newZoom = (z + ln(zoom.toDouble()) / ln(2.0)).coerceIn(9.5, 18.2)
                     val cx = lngToWorldX(latestLng, z) - pan.x
                     val cy = latToWorldY(latestLat, z) - pan.y
                     val nextLng = worldXToLng(cx, z).coerceIn(121.65, 122.25)
@@ -256,8 +265,9 @@ fun MarinduqueMapCanvas(
                     val halfW = canvasSize.width / 2f
                     val halfH = canvasSize.height / 2f
 
+                    // 1. Check stop pins first
                     var bestStop: Stop? = null
-                    var bestDist = 72f // Generous 48dp+ hit radius in px
+                    var bestDist = 56f
                     for (stop in latestStops) {
                         val sx = (lngToWorldX(stop.lng, z) - cx).toFloat() + halfW
                         val sy = (latToWorldY(stop.lat, z) - cy).toFloat() + halfH
@@ -269,6 +279,46 @@ fun MarinduqueMapCanvas(
                     }
                     if (bestStop != null) {
                         latestOnStopTap(bestStop)
+                        return@detectTapGestures
+                    }
+
+                    // 2. Check 3D buildings/businesses/houses (front-to-back) when 3D mode is active
+                    if (latestIs3D && z >= 14.8 && latestBuildings.isNotEmpty()) {
+                        val metersPerPx = (156543.03392 * cos(latestLat * PI / 180.0)) / 2.0.pow(z)
+                        val pxPerMeter = (1.0 / metersPerPx).toFloat()
+                        val sortedFrontToBack = latestBuildings.sortedByDescending { b ->
+                            (latToWorldY(b.centerLat, z) - cy).toFloat() + halfH
+                        }
+                        for (b in sortedFrontToBack) {
+                            val basePts = b.polygon.map { (lat, lng) ->
+                                Offset(
+                                    x = (lngToWorldX(lng, z) - cx).toFloat() + halfW,
+                                    y = (latToWorldY(lat, z) - cy).toFloat() + halfH
+                                )
+                            }
+                            val extrudePx = (b.heightMeters * pxPerMeter * 0.62f).coerceIn(6f, 96f)
+                            val roofPts = basePts.map { Offset(it.x, it.y - extrudePx) }
+                            if (pointInScreenPoly(tapOffset, roofPts) || pointInScreenPoly(tapOffset, basePts)) {
+                                latestOnBuildingTap(b)
+                                return@detectTapGestures
+                            }
+                        }
+                        // Fallback generous nearest-building check within 28px of centroid
+                        var nearestB: OsmBuilding? = null
+                        var nearestD = 30f
+                        for (b in sortedFrontToBack) {
+                            val bx = (lngToWorldX(b.centerLng, z) - cx).toFloat() + halfW
+                            val by = (latToWorldY(b.centerLat, z) - cy).toFloat() + halfH
+                            val extrudePx = (b.heightMeters * pxPerMeter * 0.62f).coerceIn(6f, 96f)
+                            val d = hypot(tapOffset.x - bx, tapOffset.y - (by - extrudePx * 0.5f))
+                            if (d < nearestD) {
+                                nearestD = d
+                                nearestB = b
+                            }
+                        }
+                        if (nearestB != null) {
+                            latestOnBuildingTap(nearestB)
+                        }
                     }
                 }
             }
@@ -301,7 +351,7 @@ fun MarinduqueMapCanvas(
 
             // 2. If OSM tile layer is active, overlay real OpenStreetMap tiles
             if (mapStyle == "osm") {
-                val tileZ = zoomLevel.roundToInt().coerceIn(9, 15)
+                val tileZ = zoomLevel.roundToInt().coerceIn(9, 18)
                 val scale = 2.0.pow(z - tileZ)
                 val tilePx = (256.0 * scale).roundToInt().coerceAtLeast(1)
                 val zCx = lngToWorldX(centerLng, tileZ.toDouble())
@@ -400,6 +450,20 @@ fun MarinduqueMapCanvas(
                     path = planPath,
                     color = Color(0xFFE0384C),
                     style = Stroke(width = 9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            // 4b. Draw 3D extruded OpenStreetMap buildings, businesses & houses when 3D mode is active
+            if (is3DMode && zoomLevel >= 14.8f && buildings.isNotEmpty()) {
+                drawExtruded3DBuildings(
+                    buildings = buildings,
+                    selectedBuildingId = selectedBuilding?.id,
+                    centerLat = centerLat,
+                    zoom = z,
+                    isNight = isNight,
+                    toScreen = ::toScreen,
+                    haloPaint = haloPaint,
+                    textPaint = textPaint
                 )
             }
 
@@ -523,3 +587,158 @@ private fun DrawScope.drawMarinduqueIslandVector(
         drawCircle(color = landStroke, radius = 9f, center = p, style = Stroke(width = 2f))
     }
 }
+
+private fun pointInScreenPoly(pt: Offset, poly: List<Offset>): Boolean {
+    if (poly.size < 3) return false
+    var inside = false
+    var j = poly.lastIndex
+    for (i in poly.indices) {
+        val yi = poly[i].y
+        val xi = poly[i].x
+        val yj = poly[j].y
+        val xj = poly[j].x
+        val intersect = ((yi > pt.y) != (yj > pt.y)) &&
+            (pt.x < (xj - xi) * (pt.y - yi) / ((yj - yi) + 1e-6f) + xi)
+        if (intersect) inside = !inside
+        j = i
+    }
+    return inside
+}
+
+private fun DrawScope.drawExtruded3DBuildings(
+    buildings: List<OsmBuilding>,
+    selectedBuildingId: String?,
+    centerLat: Double,
+    zoom: Double,
+    isNight: Boolean,
+    toScreen: (Double, Double) -> Offset,
+    haloPaint: android.graphics.Paint,
+    textPaint: android.graphics.Paint
+) {
+    val metersPerPx = (156543.03392 * cos(centerLat * PI / 180.0)) / 2.0.pow(zoom)
+    val pxPerMeter = (1.0 / metersPerPx).toFloat()
+
+    // Depth-sort buildings back-to-front by screen Y centroid (painter's algorithm)
+    val projected = buildings.mapNotNull { b ->
+        if (b.polygon.size < 3) return@mapNotNull null
+        val cPos = toScreen(b.centerLat, b.centerLng)
+        if (cPos.x < -140f || cPos.x > size.width + 140f || cPos.y < -140f || cPos.y > size.height + 140f) {
+            return@mapNotNull null
+        }
+        val basePts = b.polygon.map { (lat, lng) -> toScreen(lat, lng) }
+        val extrudePx = (b.heightMeters * pxPerMeter * 0.62f).coerceIn(6f, 96f)
+        Triple(b, basePts, Pair(cPos, extrudePx))
+    }.sortedBy { it.third.first.y }
+
+    val smallLabelHalo = android.graphics.Paint(haloPaint).apply {
+        textSize = 22f
+        strokeWidth = 6f
+        textAlign = android.graphics.Paint.Align.CENTER
+    }
+    val smallLabelText = android.graphics.Paint(textPaint).apply {
+        textSize = 22f
+        textAlign = android.graphics.Paint.Align.CENTER
+    }
+
+    for ((b, basePts, meta) in projected) {
+        val (cPos, extrudePx) = meta
+        val isSelected = b.id == selectedBuildingId
+
+        val roofColor = when {
+            isSelected -> Color(0xFFD6223C)
+            isNight -> when (b.category) {
+                BuildingCategory.BUSINESS -> Color(0xFF9C3A38)
+                BuildingCategory.CIVIC -> Color(0xFF2B6B4D)
+                BuildingCategory.HOUSE -> Color(0xFF6B533E)
+                BuildingCategory.BUILDING -> Color(0xFF56483C)
+            }
+            else -> when (b.category) {
+                BuildingCategory.BUSINESS -> Color(0xFFC84A42)
+                BuildingCategory.CIVIC -> Color(0xFF2F6F4E)
+                BuildingCategory.HOUSE -> Color(0xFFBA8454)
+                BuildingCategory.BUILDING -> Color(0xFF9A8066)
+            }
+        }
+        val wallLight = if (isNight) Color(0xFF3E352D) else Color(0xFFF3E9D8)
+        val wallDark = if (isNight) Color(0xFF27201B) else Color(0xFFD2C0A4)
+        val roofPts = basePts.map { Offset(it.x, it.y - extrudePx) }
+
+        // 1. Cast ground shadow slightly to bottom-right
+        val shadowOffset = (extrudePx * 0.36f).coerceIn(3f, 22f)
+        val shadowPath = Path()
+        basePts.forEachIndexed { idx, p ->
+            val sx = p.x + shadowOffset
+            val sy = p.y + shadowOffset * 0.55f
+            if (idx == 0) shadowPath.moveTo(sx, sy) else shadowPath.lineTo(sx, sy)
+        }
+        shadowPath.close()
+        drawPath(shadowPath, color = Color.Black.copy(alpha = if (isNight) 0.36f else 0.18f))
+
+        // 2. Extruded 3D side walls
+        for (i in basePts.indices) {
+            val p1 = basePts[i]
+            val p2 = basePts[(i + 1) % basePts.size]
+            val r1 = roofPts[i]
+            val r2 = roofPts[(i + 1) % roofPts.size]
+            val wallPath = Path().apply {
+                moveTo(p1.x, p1.y)
+                lineTo(p2.x, p2.y)
+                lineTo(r2.x, r2.y)
+                lineTo(r1.x, r1.y)
+                close()
+            }
+            val dx = p2.x - p1.x
+            val wallFill = if (isSelected) {
+                if (dx >= 0f) Color(0xFFF2B6BE) else Color(0xFFD98792)
+            } else {
+                if (dx >= 0f) wallLight else wallDark
+            }
+            drawPath(wallPath, color = wallFill)
+            drawPath(
+                wallPath,
+                color = Color.Black.copy(alpha = if (isNight) 0.42f else 0.16f),
+                style = Stroke(width = 0.9f)
+            )
+        }
+
+        // 3. Lifted 3D roof polygon
+        val roofPath = Path()
+        roofPts.forEachIndexed { idx, p ->
+            if (idx == 0) roofPath.moveTo(p.x, p.y) else roofPath.lineTo(p.x, p.y)
+        }
+        roofPath.close()
+        drawPath(roofPath, color = roofColor)
+        drawPath(
+            roofPath,
+            color = if (isSelected) Color.White else Color.Black.copy(alpha = 0.28f),
+            style = Stroke(width = if (isSelected) 3.0f else 1.2f, join = StrokeJoin.Round)
+        )
+
+        // Subtle roof peak highlight for gabled houses & churches
+        if (b.roofStyle == "gabled" && roofPts.size >= 3) {
+            val roofCenter = Offset(cPos.x, cPos.y - extrudePx - (extrudePx * 0.16f).coerceIn(2f, 9f))
+            drawLine(
+                color = Color.White.copy(alpha = 0.25f),
+                start = roofPts.first(),
+                end = roofCenter,
+                strokeWidth = 1.1f
+            )
+            drawLine(
+                color = Color.White.copy(alpha = 0.25f),
+                start = roofPts[roofPts.size / 2],
+                end = roofCenter,
+                strokeWidth = 1.1f
+            )
+        }
+
+        // 4. Floating label for named businesses / civic landmarks when zoomed close
+        if ((b.hasOfficialName && zoom >= 16.2) || isSelected) {
+            val labelText = b.name.take(22)
+            val lx = cPos.x
+            val ly = cPos.y - extrudePx - 10f
+            drawContext.canvas.nativeCanvas.drawText(labelText, lx, ly, smallLabelHalo)
+            drawContext.canvas.nativeCanvas.drawText(labelText, lx, ly, smallLabelText)
+        }
+    }
+}
+

@@ -44,6 +44,8 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,7 +75,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.BuildingCategory
 import com.example.data.GeoPoint
+import com.example.data.OsmBuilding
+import com.example.data.OsmBuildingRepository
 import com.example.data.Stop
 import com.example.data.TransitRoute
 import com.example.data.TripPlan
@@ -89,6 +94,7 @@ import com.example.ui.components.parseHexColor
 import com.example.ui.theme.LocalMoryonColors
 import com.example.ui.theme.MorionCrimson
 import com.example.ui.theme.MorionCrimsonBright
+import kotlinx.coroutines.delay
 import java.util.Calendar
 import kotlin.math.roundToInt
 
@@ -122,12 +128,57 @@ fun MapScreen(
     var showTripSheet by remember { mutableStateOf(false) }
     var showNearbySheet by remember { mutableStateOf(false) }
 
+    // 3D Buildings & Interactive 3D Model Viewer state
+    var is3DMode by remember { mutableStateOf(false) }
+    var buildings by remember { mutableStateOf<List<OsmBuilding>>(emptyList()) }
+    var isLoadingBuildings by remember { mutableStateOf(false) }
+    var buildingError by remember { mutableStateOf<String?>(null) }
+    var buildingFilter by remember { mutableStateOf("all") } // all | business | house | civic
+    var selectedBuilding by remember { mutableStateOf<OsmBuilding?>(null) }
+    var showBuildingViewer by remember { mutableStateOf(false) }
+    var reload3DTick by remember { mutableStateOf(0) }
+
+    val filteredBuildings = remember(buildings, buildingFilter) {
+        when (buildingFilter) {
+            "business" -> buildings.filter { it.category == BuildingCategory.BUSINESS }
+            "house" -> buildings.filter { it.category == BuildingCategory.HOUSE }
+            "civic" -> buildings.filter { it.category == BuildingCategory.CIVIC }
+            else -> buildings
+        }
+    }
+
+    // Fetch real Marinduque OpenStreetMap buildings/businesses/houses when 3D mode is active & zoomed in
+    LaunchedEffect(is3DMode, centerLat, centerLng, zoomLevel >= 14.8f, reload3DTick) {
+        if (!is3DMode || zoomLevel < 14.8f) {
+            isLoadingBuildings = false
+            return@LaunchedEffect
+        }
+        delay(380L)
+        isLoadingBuildings = true
+        buildingError = null
+        val res = OsmBuildingRepository.fetchBuildingsAround(
+            centerLat = centerLat,
+            centerLng = centerLng
+        )
+        isLoadingBuildings = false
+        if (res.error != null && res.buildings.isEmpty()) {
+            buildingError = res.error
+        } else {
+            buildings = res.buildings
+        }
+    }
+
     // Center camera gently when user selects a stop
     LaunchedEffect(uiState.selectedStop) {
         uiState.selectedStop?.let { stop ->
+            selectedBuilding = null
             centerLat = stop.lat
             centerLng = stop.lng
-            if (zoomLevel < 11.4f) zoomLevel = 11.6f
+            if (is3DMode) {
+                if (zoomLevel < 16.4f) zoomLevel = 16.6f
+            } else if (zoomLevel < 11.4f) {
+                zoomLevel = 11.6f
+            }
         }
     }
 
@@ -211,12 +262,23 @@ fun MapScreen(
             centerLat = centerLat,
             centerLng = centerLng,
             zoomLevel = zoomLevel,
+            buildings = filteredBuildings,
+            selectedBuilding = selectedBuilding,
+            is3DMode = is3DMode,
             onCameraMove = { lat, lng, z ->
                 centerLat = lat
                 centerLng = lng
                 zoomLevel = z
             },
-            onStopTap = onSelectStop,
+            onStopTap = { stop ->
+                selectedBuilding = null
+                onSelectStop(stop)
+            },
+            onBuildingTap = { b ->
+                onSelectStop(null)
+                selectedBuilding = b
+                showBuildingViewer = true
+            },
             modifier = Modifier.fillMaxSize()
         )
 
@@ -497,9 +559,116 @@ fun MapScreen(
                     }
                 }
             }
+
+            // 3D Mode status & category filter bar (only visible when 3D mode is ON)
+            AnimatedVisibility(visible = is3DMode) {
+                Column(modifier = Modifier.padding(top = 8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (isLoadingBuildings) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.ViewInAr,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            val statusText = when {
+                                zoomLevel < 14.8f -> if (isFil) "Mag-zoom in para makita ang 3D gusali" else "Zoom in to inspect 3D buildings"
+                                isLoadingBuildings -> if (isFil) "Kinukuha ang 3D mapa ng gusali..." else "Loading live Marinduque 3D buildings..."
+                                buildingError != null -> if (isFil) "Hindi ma-load ang 3D. Pindutin para subukan ulit" else "3D load paused. Tap Retry"
+                                filteredBuildings.isEmpty() -> if (isFil) "Walang nakalistang gusali rito — galawin ang mapa" else "No mapped buildings here — pan to any town"
+                                else -> if (isFil) "${filteredBuildings.size} 3D · Pindutin ang gusali o bahay" else "${filteredBuildings.size} 3D · Tap any building, shop, or house"
+                            }
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (zoomLevel < 14.8f) {
+                                Surface(
+                                    onClick = { zoomLevel = 16.8f },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primary
+                                ) {
+                                    Text(
+                                        text = "Zoom 3D",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            } else if (buildingError != null) {
+                                Surface(
+                                    onClick = { reload3DTick++ },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "Retry",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val filters = listOf(
+                            "all" to (if (isFil) "Lahat" else "All 3D"),
+                            "business" to (if (isFil) "Negosyo" else "Business"),
+                            "house" to (if (isFil) "Bahay" else "Houses"),
+                            "civic" to (if (isFil) "Pampubliko" else "Civic")
+                        )
+                        items(filters, key = { it.first }) { (key, label) ->
+                            val active = buildingFilter == key
+                            Surface(
+                                onClick = { buildingFilter = key },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (active) MaterialTheme.colorScheme.primary else extra.line
+                                )
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        // 3. Right floating map controls (Zoom, My Location, SANI quick-launch)
+        // 3. Right floating map controls (3D Toggle, Zoom, My Location, SANI quick-launch)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -507,6 +676,57 @@ fun MapScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // 3D Buildings & Model Viewer toggle button
+            Surface(
+                onClick = {
+                    val turningOn = !is3DMode
+                    is3DMode = turningOn
+                    if (turningOn) {
+                        if (zoomLevel < 15.6f) {
+                            // If viewing whole island, smoothly zoom to Boac Poblacion or selected stop
+                            val target = uiState.selectedStop
+                            if (target != null) {
+                                centerLat = target.lat
+                                centerLng = target.lng
+                            } else if (zoomLevel < 12.0f) {
+                                centerLat = 13.4466
+                                centerLng = 121.8417
+                            }
+                            zoomLevel = 16.8f
+                        }
+                    } else {
+                        selectedBuilding = null
+                        showBuildingViewer = false
+                    }
+                },
+                shape = CircleShape,
+                color = if (is3DMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, if (is3DMode) MaterialTheme.colorScheme.primary else extra.line),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("map_3d_toggle_button")
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ViewInAr,
+                        contentDescription = if (is3DMode) "Disable 3D buildings" else "Enable 3D buildings",
+                        tint = if (is3DMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "3D",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (is3DMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -515,14 +735,14 @@ fun MapScreen(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     IconButton(
-                        onClick = { zoomLevel = (zoomLevel + 0.7f).coerceAtMost(14.8f) },
+                        onClick = { zoomLevel = (zoomLevel + 0.8f).coerceAtMost(18.2f) },
                         modifier = Modifier.size(44.dp).testTag("map_zoom_in")
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "Zoom in", modifier = Modifier.size(20.dp))
                     }
                     HorizontalDivider(modifier = Modifier.width(24.dp), color = extra.line)
                     IconButton(
-                        onClick = { zoomLevel = (zoomLevel - 0.7f).coerceAtLeast(9.5f) },
+                        onClick = { zoomLevel = (zoomLevel - 0.8f).coerceAtLeast(9.5f) },
                         modifier = Modifier.size(44.dp).testTag("map_zoom_out")
                     ) {
                         Icon(Icons.Default.Remove, contentDescription = "Zoom out", modifier = Modifier.size(20.dp))
@@ -640,6 +860,19 @@ fun MapScreen(
                             }
                         },
                         onClear = onClearPlan
+                    )
+                }
+                selectedBuilding != null -> {
+                    val b = selectedBuilding!!
+                    SelectedBuildingCard(
+                        building = b,
+                        isFil = isFil,
+                        onInspect3D = { showBuildingViewer = true },
+                        onDirections = {
+                            onPlanTrip(uiState.originPoint, GeoPoint(b.name, b.centerLat, b.centerLng))
+                            selectedBuilding = null
+                        },
+                        onDismiss = { selectedBuilding = null }
                     )
                 }
                 uiState.selectedStop != null -> {
@@ -794,6 +1027,97 @@ fun MapScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // Interactive 3D Building / Business / House Model Viewer Modal Sheet
+    if (showBuildingViewer && selectedBuilding != null) {
+        val b = selectedBuilding!!
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showBuildingViewer = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Building3DViewerSheetContent(
+                building = b,
+                isFil = isFil,
+                onDirections = {
+                    showBuildingViewer = false
+                    onPlanTrip(uiState.originPoint, GeoPoint(b.name, b.centerLat, b.centerLng))
+                },
+                onSavePlace = {
+                    onSavePlace(
+                        b.name,
+                        Stop(
+                            id = "osm_${b.id.replace("/", "_")}",
+                            name = b.name,
+                            barangay = b.address,
+                            lat = b.centerLat,
+                            lng = b.centerLng,
+                            kind = b.category.label.lowercase()
+                        )
+                    )
+                },
+                onClose = { showBuildingViewer = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectedBuildingCard(
+    building: OsmBuilding,
+    isFil: Boolean,
+    onInspect3D: () -> Unit,
+    onDirections: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    MoryonCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${(if (isFil) building.category.filLabel else building.category.label).uppercase()} · 3D MODEL",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = building.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${building.subType} · ${building.levels} fl · ${building.areaSqM.roundToInt().coerceAtLeast(1)} m²",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Close building card")
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CrimsonGradientButton(
+                    text = if (isFil) "Buksan ang 3D Model" else "Inspect 3D Model",
+                    onClick = onInspect3D,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("open_3d_model_button")
+                )
+                OutlinedButton(
+                    onClick = onDirections,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text(if (isFil) "Ruta" else "Directions")
                 }
             }
         }

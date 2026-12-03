@@ -26,6 +26,24 @@
   const TRES_REYES = [[121.836, 13.252], [121.846, 13.236], [121.828, 13.226]];
 
   const tileCache = new Map();
+  const buildingTileCache = new Map();
+  let buildingFetchTimer = null;
+  let buildingFetchSeq = 0;
+  let viewer3DRaf = null;
+
+  const OVERPASS_ENDPOINTS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+  ];
+  const MUNI_CENTERS = [
+    ["Boac", 13.4466, 121.8417],
+    ["Mogpog", 13.4748, 121.8606],
+    ["Santa Cruz", 13.4765, 122.0285],
+    ["Torrijos", 13.3220, 122.0835],
+    ["Buenavista", 13.2547, 121.9438],
+    ["Gasan", 13.3266, 121.8473]
+  ];
 
   const state = {
     tab: "map", // map | routes | community | saved | more
@@ -49,6 +67,13 @@
     mapSearch: "",
     selectedStop: null,
     highlightedRouteId: null,
+    // 3D Buildings & 3D Model Viewer state (mirrors Android MapScreen.kt)
+    is3DMode: false,
+    buildings: [],
+    isLoadingBuildings: false,
+    buildingError: null,
+    buildingFilter: "all", // all | business | house | civic
+    selectedBuilding: null,
     originPoint: { name: "Boac Town Center", lat: 13.44661, lng: 121.84173 },
     destinationPoint: null,
     activePlan: null,
@@ -308,6 +333,301 @@
     return (Math.atan(Math.sinh(n)) * 180) / Math.PI;
   }
 
+  // Real OpenStreetMap Overpass 3D Building / Business / House loader (matches OsmBuildingRepository.kt)
+  function prettyOsmTag(raw) {
+    return String(raw || "").split(/[_-]/).filter(Boolean).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
+  }
+
+  function nearestMuniName(lat, lng) {
+    let best = "Boac", bestD = Infinity;
+    for (const [name, mLat, mLng] of MUNI_CENTERS) {
+      const d = Math.hypot(lat - mLat, lng - mLng);
+      if (d < bestD) { bestD = d; best = name; }
+    }
+    return best;
+  }
+
+  function computeFootprintAreaSqM(pts, refLat) {
+    if (pts.length < 3) return 0;
+    const cosLat = Math.cos(refLat * Math.PI / 180);
+    const mLat = 111320, mLng = 111320 * cosLat;
+    let sum = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [la1, lo1] = pts[i];
+      const [la2, lo2] = pts[(i + 1) % pts.length];
+      sum += (lo1 * mLng) * (la2 * mLat) - (lo2 * mLng) * (la1 * mLat);
+    }
+    return Math.abs(sum) * 0.5;
+  }
+
+  function pointInGeoPoly(lat, lng, poly) {
+    if (poly.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const yi = poly[i][0], xi = poly[i][1];
+      const yj = poly[j][0], xj = poly[j][1];
+      const hit = ((yi > lat) !== (yj > lat)) && (lng < ((xj - xi) * (lat - yi)) / ((yj - yi) + 1e-12) + xi);
+      if (hit) inside = !inside;
+    }
+    return inside;
+  }
+
+  function pointInScreenPoly(px, py, poly) {
+    if (poly.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1];
+      const xj = poly[j][0], yj = poly[j][1];
+      const hit = ((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / ((yj - yi) + 1e-6) + xi);
+      if (hit) inside = !inside;
+    }
+    return inside;
+  }
+
+  function buildOsmBuildingObj(id, pts, tags) {
+    const cLat = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+    const cLng = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const areaSqM = computeFootprintAreaSqM(pts, cLat);
+
+    const bType = (tags.building || "").toLowerCase();
+    const shop = (tags.shop || "").toLowerCase();
+    const amenity = (tags.amenity || "").toLowerCase();
+    const office = (tags.office || "").toLowerCase();
+    const tourism = (tags.tourism || "").toLowerCase();
+
+    const bizAmen = new Set(["restaurant", "cafe", "fast_food", "bank", "pharmacy", "fuel", "marketplace", "bar", "clinic", "atm"]);
+    const bizBldg = new Set(["commercial", "retail", "office", "hotel", "supermarket", "shop", "warehouse", "industrial"]);
+    const bizTour = new Set(["hotel", "guest_house", "resort", "motel", "hostel"]);
+    const civicAmen = new Set(["school", "college", "university", "hospital", "place_of_worship", "townhall", "police", "fire_station", "library", "community_centre", "public_building", "post_office"]);
+    const civicBldg = new Set(["church", "cathedral", "chapel", "school", "university", "hospital", "civic", "public", "government", "grandstand", "sports_hall"]);
+    const houseBldg = new Set(["house", "residential", "detached", "semidetached_house", "bungalow", "terrace", "apartments", "hut", "cabin", "farm"]);
+
+    let category = "building";
+    if (shop || office || bizTour.has(tourism) || bizAmen.has(amenity) || bizBldg.has(bType)) category = "business";
+    else if (civicAmen.has(amenity) || civicBldg.has(bType)) category = "civic";
+    else if (houseBldg.has(bType) || (areaSqM >= 16 && areaSqM <= 185 && !shop && !amenity && !office)) category = "house";
+
+    const official = tags.name || tags.brand || tags.operator || "";
+    const hasOfficialName = Boolean(official.trim());
+    const subType = shop ? `Shop · ${prettyOsmTag(shop)}`
+      : amenity ? prettyOsmTag(amenity)
+      : tourism ? prettyOsmTag(tourism)
+      : office ? `Office · ${prettyOsmTag(office)}`
+      : (bType && bType !== "yes") ? prettyOsmTag(bType)
+      : category === "house" ? "Residential House"
+      : category === "business" ? "Commercial Building"
+      : category === "civic" ? "Civic Structure"
+      : "Marinduque Structure";
+
+    const nearest = nearestMuniName(cLat, cLng);
+    const name = hasOfficialName ? official.trim()
+      : category === "house" ? `Residential House · ${nearest}`
+      : category === "business" ? `${subType} · ${nearest}`
+      : category === "civic" ? `${subType} · ${nearest}`
+      : `Building · ${nearest}`;
+
+    const parsedLv = parseFloat(tags["building:levels"]);
+    const defaultLv = category === "civic" ? (bType === "church" || bType === "cathedral" ? 3 : 2)
+      : category === "business" ? 2
+      : category === "house" ? (areaSqM > 130 ? 2 : 1)
+      : (areaSqM > 250 ? 2 : 1);
+    const levels = isFinite(parsedLv) ? Math.max(1, Math.min(12, Math.round(parsedLv))) : defaultLv;
+
+    const parsedH = parseFloat(String(tags.height || "").replace(/m/i, "").trim());
+    const heightMeters = isFinite(parsedH)
+      ? Math.max(3, Math.min(45, parsedH))
+      : (bType === "church" || bType === "cathedral") ? 13.5
+      : category === "civic" ? Math.max(6.8, levels * 3.6)
+      : category === "business" ? Math.max(5.6, levels * 3.3)
+      : Math.max(4.2, levels * 3.1);
+
+    const roofTag = (tags["roof:shape"] || "").toLowerCase();
+    const roofStyle = (roofTag === "gabled" || roofTag === "hipped" || roofTag === "pyramidal") ? "gabled"
+      : roofTag === "flat" ? "flat"
+      : (category === "house" || bType === "church" || bType === "cathedral" || bType === "chapel" || bType === "school") ? "gabled"
+      : "flat";
+
+    const addrParts = [
+      tags["addr:street"],
+      tags["addr:barangay"] || tags["addr:suburb"] || tags["addr:village"],
+      `${tags["addr:city"] || tags["addr:municipality"] || nearest}, Marinduque`
+    ].filter(Boolean);
+
+    return {
+      id, name, hasOfficialName, category, subType,
+      polygon: pts, centerLat: cLat, centerLng: cLng,
+      heightMeters, levels, areaSqM, roofStyle,
+      address: addrParts.join(", "),
+      tags
+    };
+  }
+
+  function parseOverpassResponse(data) {
+    const elements = data?.elements || [];
+    const nodeMap = new Map();
+    const poiNodes = [];
+    const ways = [];
+
+    for (const el of elements) {
+      if (el.type === "node" && isFinite(el.lat) && isFinite(el.lon)) {
+        nodeMap.set(el.id, [el.lat, el.lon]);
+        if (el.tags && (el.tags.shop || el.tags.amenity || el.tags.tourism || el.tags.office)) {
+          poiNodes.push(el);
+        }
+      } else if (el.type === "way" && el.tags && el.tags.building) {
+        ways.push(el);
+      }
+    }
+
+    const parsed = [];
+    for (const w of ways) {
+      const pts = [];
+      for (const nid of w.nodes || []) {
+        const pt = nodeMap.get(nid);
+        if (pt) pts.push(pt);
+      }
+      if (pts.length >= 4 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) {
+        pts.pop();
+      }
+      if (pts.length < 3) continue;
+      parsed.push(buildOsmBuildingObj(`way/${w.id}`, pts, w.tags || {}));
+      if (parsed.length >= 380) break;
+    }
+
+    for (const poi of poiNodes) {
+      const pTags = poi.tags || {};
+      if (!pTags.name) continue;
+      let attached = false;
+      for (let i = 0; i < parsed.length; i++) {
+        if (!parsed[i].hasOfficialName && pointInGeoPoly(poi.lat, poi.lon, parsed[i].polygon)) {
+          parsed[i] = buildOsmBuildingObj(parsed[i].id, parsed[i].polygon, { ...parsed[i].tags, ...pTags });
+          attached = true;
+          break;
+        }
+      }
+      if (!attached && parsed.length < 420) {
+        const near = parsed.some((b) => Math.hypot((b.centerLat - poi.lat) * 111320, (b.centerLng - poi.lon) * 108200) < 10);
+        if (!near) {
+          const dLat = 0.000048, dLng = 0.000056;
+          const rect = [
+            [poi.lat - dLat, poi.lon - dLng],
+            [poi.lat - dLat, poi.lon + dLng],
+            [poi.lat + dLat, poi.lon + dLng],
+            [poi.lat + dLat, poi.lon - dLng]
+          ];
+          parsed.push(buildOsmBuildingObj(`node/${poi.id}`, rect, pTags));
+        }
+      }
+    }
+    return parsed;
+  }
+
+  function getFilteredBuildings() {
+    if (state.buildingFilter === "business") return state.buildings.filter((b) => b.category === "business");
+    if (state.buildingFilter === "house") return state.buildings.filter((b) => b.category === "house");
+    if (state.buildingFilter === "civic") return state.buildings.filter((b) => b.category === "civic");
+    return state.buildings;
+  }
+
+  function update3DStatusBarDom() {
+    const statusEl = document.getElementById("bar3dStatusWrap");
+    if (!statusEl) return;
+    const fil = state.prefs.language === "fil";
+    const list = getFilteredBuildings();
+    let msg = "";
+    let actionHtml = "";
+    if (state.camera.zoom < 14.8) {
+      msg = fil ? "Mag-zoom in para makita ang 3D gusali" : "Zoom in to inspect 3D buildings";
+      actionHtml = `<button class="bar-3d-action" id="quickZoom3dBtn" type="button">Zoom 3D</button>`;
+    } else if (state.isLoadingBuildings) {
+      msg = fil ? "Kinukuha ang 3D mapa ng gusali..." : "Loading live Marinduque 3D buildings...";
+    } else if (state.buildingError) {
+      msg = fil ? "Hindi ma-load ang 3D. Subukan ulit" : "3D load paused. Tap Retry";
+      actionHtml = `<button class="bar-3d-action" id="retry3dBtn" type="button">Retry</button>`;
+    } else if (!list.length) {
+      msg = fil ? "Walang nakalistang gusali rito — galawin ang mapa" : "No mapped buildings here — pan to any town";
+    } else {
+      msg = fil ? `${list.length} 3D · Pindutin ang gusali o bahay` : `${list.length} 3D · Tap any building, shop, or house`;
+    }
+    statusEl.innerHTML = `
+      ${state.isLoadingBuildings ? `<span class="spinner-3d"></span>` : `<span style="color:var(--primary);font-weight:900">3D</span>`}
+      <span class="grow" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(msg)}</span>
+      ${actionHtml}
+    `;
+    const qz = document.getElementById("quickZoom3dBtn");
+    if (qz) qz.onclick = () => { state.camera.zoom = 16.8; drawMapCanvas(); scheduleFetch3DBuildings(true); };
+    const rt = document.getElementById("retry3dBtn");
+    if (rt) rt.onclick = () => scheduleFetch3DBuildings(true);
+  }
+
+  function scheduleFetch3DBuildings(immediate = false) {
+    if (buildingFetchTimer) clearTimeout(buildingFetchTimer);
+    if (!state.is3DMode || state.camera.zoom < 14.8) {
+      state.isLoadingBuildings = false;
+      update3DStatusBarDom();
+      return;
+    }
+    const cLat = Math.max(13.16, Math.min(13.58, state.camera.lat));
+    const cLng = Math.max(121.79, Math.min(122.20, state.camera.lng));
+    const key = `${Math.floor(cLat / 0.006)}:${Math.floor(cLng / 0.006)}`;
+    if (buildingTileCache.has(key)) {
+      state.buildings = buildingTileCache.get(key);
+      state.isLoadingBuildings = false;
+      state.buildingError = null;
+      update3DStatusBarDom();
+      drawMapCanvas();
+      return;
+    }
+    buildingFetchTimer = setTimeout(async () => {
+      const seq = ++buildingFetchSeq;
+      state.isLoadingBuildings = true;
+      state.buildingError = null;
+      update3DStatusBarDom();
+
+      const s = Math.max(13.14, cLat - 0.0055);
+      const n = Math.min(13.60, cLat + 0.0055);
+      const w = Math.max(121.78, cLng - 0.0055);
+      const e = Math.min(122.22, cLng + 0.0055);
+      const q = `[out:json][timeout:10];(way["building"](${s},${w},${n},${e});node["shop"](${s},${w},${n},${e});node["amenity"](${s},${w},${n},${e});node["tourism"](${s},${w},${n},${e});node["office"](${s},${w},${n},${e}););out body;>;out skel qt;`;
+
+      let ok = false;
+      for (const ep of OVERPASS_ENDPOINTS) {
+        try {
+          const ctrl = new AbortController();
+          const tId = setTimeout(() => ctrl.abort(), 9000);
+          const res = await fetch(ep, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: "data=" + encodeURIComponent(q),
+            signal: ctrl.signal
+          });
+          clearTimeout(tId);
+          if (!res.ok) continue;
+          const json = await res.json();
+          if (seq !== buildingFetchSeq) return;
+          const list = parseOverpassResponse(json);
+          buildingTileCache.set(key, list);
+          if (buildingTileCache.size > 48) {
+            const firstKey = buildingTileCache.keys().next().value;
+            buildingTileCache.delete(firstKey);
+          }
+          state.buildings = list;
+          state.isLoadingBuildings = false;
+          state.buildingError = null;
+          ok = true;
+          break;
+        } catch (_) {}
+      }
+      if (seq !== buildingFetchSeq) return;
+      if (!ok) {
+        state.isLoadingBuildings = false;
+        state.buildingError = "Overpass unavailable";
+      }
+      update3DStatusBarDom();
+      if (state.tab === "map" && !state.subScreen) drawMapCanvas();
+    }, immediate ? 60 : 380);
+  }
+
   function drawMapCanvas() {
     const canvas = document.getElementById("marinduqueCanvas");
     if (!canvas) return;
@@ -333,8 +653,8 @@
     ctx.fillRect(0, 0, w, h);
 
     if (style === "osm") {
-      // Live OpenStreetMap tiles
-      const tz = Math.max(9, Math.min(15, Math.round(zoom)));
+      // Live OpenStreetMap tiles (supports zoom up to 18 for street/building 3D inspection)
+      const tz = Math.max(9, Math.min(18, Math.round(zoom)));
       const scale = Math.pow(2, zoom - tz);
       const tileSize = 256 * scale;
       const n = Math.pow(2, tz);
@@ -418,6 +738,106 @@
     }
     ctx.globalAlpha = 1;
 
+    // Draw 3D extruded OpenStreetMap buildings, businesses & houses when 3D mode is active
+    const buildingHits = [];
+    if (state.is3DMode && zoom >= 14.8) {
+      const bList = getFilteredBuildings();
+      const metersPerPx = (156543.03392 * Math.cos(lat * Math.PI / 180)) / Math.pow(2, zoom);
+      const pxPerMeter = 1 / metersPerPx;
+
+      const projected = [];
+      for (const b of bList) {
+        if (!b.polygon || b.polygon.length < 3) continue;
+        const [cxB, cyB] = toScreen(b.centerLng, b.centerLat);
+        if (cxB < -120 || cxB > w + 120 || cyB < -120 || cyB > h + 120) continue;
+        const basePts = b.polygon.map(([bLa, bLo]) => toScreen(bLo, bLa));
+        const extrudePx = Math.max(6, Math.min(92, b.heightMeters * pxPerMeter * 0.62));
+        projected.push({ b, basePts, cxB, cyB, extrudePx });
+      }
+      projected.sort((a, b) => a.cyB - b.cyB);
+
+      for (const item of projected) {
+        const { b, basePts, cxB, cyB, extrudePx } = item;
+        const isSel = state.selectedBuilding && state.selectedBuilding.id === b.id;
+        const roofPts = basePts.map(([x, y]) => [x, y - extrudePx]);
+
+        const roofColor = isSel ? "#D6223C"
+          : isNight ? (b.category === "business" ? "#9C3A38" : b.category === "civic" ? "#2B6B4D" : b.category === "house" ? "#6B533E" : "#56483C")
+          : (b.category === "business" ? "#C84A42" : b.category === "civic" ? "#2F6F4E" : b.category === "house" ? "#BA8454" : "#9A8066");
+        const wallLight = isNight ? "#3E352D" : "#F3E9D8";
+        const wallDark = isNight ? "#27201B" : "#D2C0A4";
+
+        // 1. Cast shadow
+        const sh = Math.max(3, Math.min(20, extrudePx * 0.36));
+        ctx.beginPath();
+        basePts.forEach(([x, y], i) => {
+          if (i === 0) ctx.moveTo(x + sh, y + sh * 0.55);
+          else ctx.lineTo(x + sh, y + sh * 0.55);
+        });
+        ctx.closePath();
+        ctx.fillStyle = isNight ? "rgba(0,0,0,0.36)" : "rgba(0,0,0,0.18)";
+        ctx.fill();
+
+        // 2. Vertical 3D walls
+        for (let i = 0; i < basePts.length; i++) {
+          const p1 = basePts[i], p2 = basePts[(i + 1) % basePts.length];
+          const r1 = roofPts[i], r2 = roofPts[(i + 1) % roofPts.length];
+          ctx.beginPath();
+          ctx.moveTo(p1[0], p1[1]);
+          ctx.lineTo(p2[0], p2[1]);
+          ctx.lineTo(r2[0], r2[1]);
+          ctx.lineTo(r1[0], r1[1]);
+          ctx.closePath();
+          const dx = p2[0] - p1[0];
+          ctx.fillStyle = isSel ? (dx >= 0 ? "#F2B6BE" : "#D98792") : (dx >= 0 ? wallLight : wallDark);
+          ctx.fill();
+          ctx.strokeStyle = isNight ? "rgba(0,0,0,0.42)" : "rgba(0,0,0,0.16)";
+          ctx.lineWidth = 0.85;
+          ctx.stroke();
+        }
+
+        // 3. Lifted 3D roof
+        ctx.beginPath();
+        roofPts.forEach(([x, y], i) => {
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = roofColor;
+        ctx.fill();
+        ctx.strokeStyle = isSel ? "#FFFFFF" : "rgba(0,0,0,0.28)";
+        ctx.lineWidth = isSel ? 2.4 : 1.0;
+        ctx.stroke();
+
+        // Subtle gabled ridge line on houses & churches
+        if (b.roofStyle === "gabled" && roofPts.length >= 3) {
+          const rx = cxB, ry = cyB - extrudePx - Math.max(2, Math.min(8, extrudePx * 0.16));
+          ctx.beginPath();
+          ctx.moveTo(roofPts[0][0], roofPts[0][1]);
+          ctx.lineTo(rx, ry);
+          ctx.lineTo(roofPts[Math.floor(roofPts.length / 2)][0], roofPts[Math.floor(roofPts.length / 2)][1]);
+          ctx.strokeStyle = "rgba(255,255,255,0.28)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        // Label for named businesses/landmarks when zoomed in
+        if ((b.hasOfficialName && zoom >= 16.2) || isSel) {
+          const lbl = b.name.slice(0, 22);
+          ctx.font = "700 10.5px -apple-system, sans-serif";
+          ctx.textAlign = "center";
+          ctx.strokeStyle = isNight && style !== "osm" ? "rgba(18,13,10,0.88)" : "rgba(255,252,244,0.92)";
+          ctx.lineWidth = 3;
+          ctx.strokeText(lbl, cxB, cyB - extrudePx - 6);
+          ctx.fillStyle = isNight && style !== "osm" ? "#F7ECDB" : "#1D1611";
+          ctx.fillText(lbl, cxB, cyB - extrudePx - 6);
+          ctx.textAlign = "left";
+        }
+
+        buildingHits.push({ b, basePts, roofPts, cxB, cyB, extrudePx });
+      }
+    }
+
     // Draw stops
     const stopHits = [];
     for (const s of state.stops) {
@@ -487,19 +907,55 @@
             if (d < best) { best = d; hit = item.stop; }
           }
           if (hit) {
+            state.selectedBuilding = null;
             state.selectedStop = hit;
             state.highlightedRouteId = null;
             render();
+            return;
           }
+          // Check 3D buildings front-to-back
+          if (state.is3DMode && state.camera.zoom >= 14.8 && (canvas._buildingHits || []).length) {
+            const bHits = canvas._buildingHits;
+            for (let i = bHits.length - 1; i >= 0; i--) {
+              const bh = bHits[i];
+              if (pointInScreenPoly(tx, ty, bh.roofPts) || pointInScreenPoly(tx, ty, bh.basePts)) {
+                state.selectedStop = null;
+                state.highlightedRouteId = null;
+                state.selectedBuilding = bh.b;
+                render();
+                openBuilding3DViewerModal(bh.b);
+                return;
+              }
+            }
+            // Generous centroid fallback within 22px
+            let nearB = null, nearD = 22;
+            for (let i = bHits.length - 1; i >= 0; i--) {
+              const bh = bHits[i];
+              const d = Math.hypot(tx - bh.cxB, ty - (bh.cyB - bh.extrudePx * 0.5));
+              if (d < nearD) { nearD = d; nearB = bh.b; }
+            }
+            if (nearB) {
+              state.selectedStop = null;
+              state.highlightedRouteId = null;
+              state.selectedBuilding = nearB;
+              render();
+              openBuilding3DViewerModal(nearB);
+              return;
+            }
+          }
+        } else if (state.is3DMode) {
+          scheduleFetch3DBuildings(false);
         }
       });
       canvas.addEventListener("wheel", (e) => {
         e.preventDefault();
-        state.camera.zoom = Math.max(9.5, Math.min(14.8, state.camera.zoom + (e.deltaY < 0 ? 0.5 : -0.5)));
+        state.camera.zoom = Math.max(9.5, Math.min(18.2, state.camera.zoom + (e.deltaY < 0 ? 0.55 : -0.55)));
         drawMapCanvas();
+        if (state.is3DMode) scheduleFetch3DBuildings(false);
       }, { passive: false });
     }
     canvas._stopHits = stopHits;
+    canvas._buildingHits = buildingHits;
   }
 
   function renderSubHeader(title, subtitle) {
@@ -590,6 +1046,28 @@
           </div>
         </div>
       `;
+    } else if (state.selectedBuilding) {
+      const b = state.selectedBuilding;
+      const catLabel = b.category === "business" ? (fil ? "NEGOSYO" : "BUSINESS")
+        : b.category === "house" ? (fil ? "BAHAY" : "HOUSE")
+        : b.category === "civic" ? (fil ? "PAMPUBLIKO" : "CIVIC & LANDMARK")
+        : (fil ? "GUSALI" : "BUILDING");
+      bottomCard = `
+        <div class="moryon-card pad-14 stack-10">
+          <div class="row-between">
+            <div class="grow">
+              <div class="label-xs" style="color:var(--primary)">${catLabel} · 3D MODEL</div>
+              <div class="title-md">${esc(b.name)}</div>
+              <div class="body-sm">${esc(b.subType)} · ${b.levels} fl · ${Math.max(1, Math.round(b.areaSqM))} m²</div>
+            </div>
+            <button id="closeBuildingBtn" type="button" style="border:none;background:transparent;color:var(--ink-soft);font-size:1.1rem;cursor:pointer">✕</button>
+          </div>
+          <div class="row">
+            <button class="crimson-btn" id="inspectBuilding3dBtn" type="button" style="min-height:44px">${fil ? "Buksan ang 3D Model" : "Inspect 3D Model"}</button>
+            <button class="outline-btn" id="directionsToBuildingBtn" type="button" style="min-height:44px;width:auto;padding:0 14px">${fil ? "Ruta" : "Directions"}</button>
+          </div>
+        </div>
+      `;
     } else if (state.selectedStop) {
       const st = state.selectedStop;
       const serving = state.routes.filter((r) => r.stopIds.includes(st.id));
@@ -671,9 +1149,27 @@
             `).join("")}
             <button class="quick-pill nearby" id="openNearbyBtn" type="button">${fil ? "Malapit" : "Nearby"}</button>
           </div>
+
+          ${state.is3DMode ? `
+            <div class="bar-3d-status" id="bar3dStatusWrap"></div>
+            <div class="bar-3d-filters">
+              ${[
+                ["all", fil ? "Lahat" : "All 3D"],
+                ["business", fil ? "Negosyo" : "Business"],
+                ["house", fil ? "Bahay" : "Houses"],
+                ["civic", fil ? "Pampubliko" : "Civic"]
+              ].map(([k, lbl]) => `
+                <button class="filter-3d-chip ${state.buildingFilter === k ? "active" : ""}" data-3d-filter="${k}" type="button">${lbl}</button>
+              `).join("")}
+            </div>
+          ` : ""}
         </div>
 
         <div class="map-right-controls">
+          <button class="toggle-3d-fab ${state.is3DMode ? "active" : ""}" id="toggle3dBtn" type="button" aria-label="Toggle 3D buildings">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2L3 7v10l9 5 9-5V7l-9-5zm0 2.18L18.6 7.8 12 11.42 5.4 7.8 12 4.18zM5 9.65l6 3.3v6.87l-6-3.33V9.65zm8 10.17v-6.87l6-3.3v6.84l-6 3.33z"/></svg>
+            <span>3D</span>
+          </button>
           <div class="zoom-capsule">
             <button class="zoom-btn" id="zoomInBtn" type="button" aria-label="Zoom in">+</button>
             <div class="zoom-div"></div>
@@ -1291,7 +1787,299 @@
   }
 
   function closeModal() {
+    if (viewer3DRaf) { cancelAnimationFrame(viewer3DRaf); viewer3DRaf = null; }
     document.getElementById("modalRoot").innerHTML = "";
+  }
+
+  function shadeHexRgb(r, g, b, factor) {
+    const f = Math.max(0.45, Math.min(1.25, factor));
+    return `rgb(${Math.min(255, Math.round(r * f))},${Math.min(255, Math.round(g * f))},${Math.min(255, Math.round(b * f))})`;
+  }
+
+  // Interactive 360° 3D Building / Business / House Model Viewer (exact mirror of Building3DViewerSheet.kt)
+  function openBuilding3DViewerModal(b) {
+    const fil = state.prefs.language === "fil";
+    const catBg = b.category === "business" ? "rgba(179,18,44,0.14)" : b.category === "civic" ? "rgba(47,111,78,0.14)" : b.category === "house" ? "rgba(201,150,46,0.16)" : "rgba(123,99,76,0.15)";
+    const catColor = b.category === "business" ? "#B3122C" : b.category === "civic" ? "#2F6F4E" : b.category === "house" ? "#A6771E" : "#7B634C";
+    const catText = b.category === "business" ? (fil ? "Negosyo" : "Business")
+      : b.category === "civic" ? (fil ? "Pampubliko" : "Civic & Landmark")
+      : b.category === "house" ? (fil ? "Bahay" : "House")
+      : (fil ? "Gusali" : "Building");
+
+    const extraChips = [];
+    if (b.tags?.cuisine) extraChips.push(`Cuisine: ${b.tags.cuisine}`);
+    if (b.tags?.opening_hours) extraChips.push(`Hours: ${b.tags.opening_hours}`);
+    if (b.tags?.phone) extraChips.push(`Phone: ${b.tags.phone}`);
+    if (b.tags?.religion) extraChips.push(`Religion: ${b.tags.religion}`);
+    extraChips.push(`GPS: ${b.centerLat.toFixed(5)}, ${b.centerLng.toFixed(5)}`);
+    extraChips.push(`OSM ${b.id}`);
+
+    openModal(`
+      <div class="row" style="align-items:flex-start">
+        <div style="width:44px;height:44px;border-radius:12px;background:${catBg};color:${catColor};display:flex;align-items:center;justify-content:center;flex-shrink:0">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L3 7v10l9 5 9-5V7l-9-5zm0 2.18L18.6 7.8 12 11.42 5.4 7.8 12 4.18zM5 9.65l6 3.3v6.87l-6-3.33V9.65zm8 10.17v-6.87l6-3.3v6.84l-6 3.33z"/></svg>
+        </div>
+        <div class="grow">
+          <div class="row" style="gap:6px;margin-bottom:4px">
+            <span class="cat-badge-3d" style="background:${catBg};color:${catColor}">${esc(catText)}</span>
+            <span class="cat-badge-3d" style="background:var(--surface-2);color:var(--ink-soft)">3D OSM</span>
+          </div>
+          <div class="title-md">${esc(b.name)}</div>
+          <div class="body-sm">${esc(b.subType)} · ${esc(b.address)}</div>
+        </div>
+        <button class="back-btn" id="mClose3d" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="viewer-3d-stage">
+        <canvas id="building3dCanvas"></canvas>
+        <div class="viewer-3d-hint">${fil ? "I-drag para paikutin (360°)" : "Drag to orbit 360°"}</div>
+        <div class="viewer-3d-controls">
+          <button class="viewer-pill-btn active" id="v3dSpinBtn" type="button" title="Toggle auto spin">⏸</button>
+          <button class="viewer-pill-btn" id="v3dWireBtn" type="button" title="Toggle wireframe">▦</button>
+          <button class="viewer-pill-btn" id="v3dResetBtn" type="button" title="Reset view">↺</button>
+        </div>
+        <div class="viewer-3d-zoom">
+          <button class="viewer-pill-btn" id="v3dZoomOut" type="button" title="Zoom out">−</button>
+          <button class="viewer-pill-btn" id="v3dZoomIn" type="button" title="Zoom in">+</button>
+        </div>
+      </div>
+
+      <div class="metrics-3d-grid">
+        <div class="metric-3d-tile"><div class="m-lbl">${fil ? "TAAS (EST.)" : "HEIGHT (EST.)"}</div><div class="m-val">${b.heightMeters.toFixed(1)} m</div></div>
+        <div class="metric-3d-tile"><div class="m-lbl">${fil ? "PALAPAG" : "LEVELS"}</div><div class="m-val">${b.levels} ${b.levels === 1 ? "floor" : "floors"}</div></div>
+        <div class="metric-3d-tile"><div class="m-lbl">${fil ? "SUKAT" : "FOOTPRINT"}</div><div class="m-val">${Math.max(1, Math.round(b.areaSqM))} m²</div></div>
+      </div>
+
+      <div class="chip-wrap">${extraChips.map((c) => `<span class="tag-3d-chip">${esc(c)}</span>`).join("")}</div>
+
+      <div class="row">
+        <button class="crimson-btn" id="v3dDirBtn" type="button">${fil ? "Ruta papunta dito" : "Directions here"}</button>
+        <button class="outline-btn" id="v3dSaveBtn" type="button" style="width:auto;padding:0 16px">${fil ? "I-save" : "Save"}</button>
+      </div>
+    `, () => {
+      document.getElementById("mClose3d").onclick = closeModal;
+      document.getElementById("v3dDirBtn").onclick = () => {
+        closeModal();
+        planTrip(state.originPoint, { name: b.name, lat: b.centerLat, lng: b.centerLng });
+        render();
+      };
+      document.getElementById("v3dSaveBtn").onclick = () => {
+        state.savedPlaces.unshift({ id: "pl_" + Date.now(), label: b.name, name: b.address || b.subType, lat: b.centerLat, lng: b.centerLng });
+        writeJson(KEYS.savedPlaces, state.savedPlaces);
+        showToast(`Saved ${b.name}`);
+      };
+
+      // Local metric mesh matching Building3DViewerSheet.kt
+      const cosLat = Math.cos(b.centerLat * Math.PI / 180);
+      const mLat = 111320, mLng = 111320 * cosLat;
+      const pts = b.polygon.map(([la, lo]) => [(lo - b.centerLng) * mLng, (la - b.centerLat) * mLat]);
+      const maxR = Math.max(4.5, ...pts.map(([x, z]) => Math.hypot(x, z)));
+      const bH = Math.max(3.5, Math.min(40, b.heightMeters));
+
+      let signedArea = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const [x1, z1] = pts[i], [x2, z2] = pts[(i + 1) % pts.length];
+        signedArea += (x1 * z2 - x2 * z1);
+      }
+      const winding = signedArea >= 0 ? 1 : -1;
+
+      const roofRgb = b.category === "business" ? [196, 66, 60]
+        : b.category === "civic" ? [47, 111, 78]
+        : b.category === "house" ? [181, 123, 72]
+        : [140, 114, 88];
+      const wallRgb = b.category === "business" ? [243, 231, 211]
+        : b.category === "civic" ? [246, 239, 225]
+        : b.category === "house" ? [250, 243, 230]
+        : [235, 224, 205];
+      const winRgb = b.category === "business" ? [46, 92, 117] : b.category === "civic" ? [41, 74, 94] : [62, 97, 120];
+
+      let yawDeg = 38, pitchDeg = 30, camScale = 1.0, autoSpin = true, wireframe = false;
+      const canvas = document.getElementById("building3dCanvas");
+      const spinBtn = document.getElementById("v3dSpinBtn");
+      const wireBtn = document.getElementById("v3dWireBtn");
+
+      spinBtn.onclick = () => { autoSpin = !autoSpin; spinBtn.classList.toggle("active", autoSpin); spinBtn.textContent = autoSpin ? "⏸" : "▶"; };
+      wireBtn.onclick = () => { wireframe = !wireframe; wireBtn.classList.toggle("active", wireframe); };
+      document.getElementById("v3dResetBtn").onclick = () => { yawDeg = 38; pitchDeg = 30; camScale = 1.0; autoSpin = true; spinBtn.classList.add("active"); spinBtn.textContent = "⏸"; };
+      document.getElementById("v3dZoomIn").onclick = () => { camScale = Math.min(2.1, camScale + 0.18); };
+      document.getElementById("v3dZoomOut").onclick = () => { camScale = Math.max(0.55, camScale - 0.18); };
+
+      let dragging = false, lx = 0, ly = 0;
+      canvas.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        autoSpin = false;
+        spinBtn.classList.remove("active");
+        spinBtn.textContent = "▶";
+        lx = e.clientX; ly = e.clientY;
+        canvas.setPointerCapture(e.pointerId);
+      });
+      canvas.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        yawDeg = (yawDeg + (e.clientX - lx) * 0.55) % 360;
+        pitchDeg = Math.max(12, Math.min(78, pitchDeg + (e.clientY - ly) * 0.35));
+        lx = e.clientX; ly = e.clientY;
+      });
+      canvas.addEventListener("pointerup", () => { dragging = false; });
+      canvas.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        camScale = Math.max(0.55, Math.min(2.1, camScale + (e.deltaY < 0 ? 0.12 : -0.12)));
+      }, { passive: false });
+
+      const sun = [0.55, 0.72, 0.42];
+      function drawFrame() {
+        if (!document.getElementById("building3dCanvas")) return;
+        if (autoSpin) yawDeg = (yawDeg + 0.45) % 360;
+
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(240, rect.width);
+        const h = Math.max(220, rect.height);
+        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+          canvas.width = Math.floor(w * dpr);
+          canvas.height = Math.floor(h * dpr);
+        }
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        const cx = w / 2, cy = h * 0.57;
+        const yr = yawDeg * Math.PI / 180;
+        const pr = pitchDeg * Math.PI / 180;
+        const cosY = Math.cos(yr), sinY = Math.sin(yr);
+        const cosP = Math.cos(pr), sinP = Math.sin(pr);
+        const fitSpan = Math.max(12, maxR * 2.25, bH * 1.45);
+        const baseScale = (Math.min(w, h) * 0.72 / fitSpan) * camScale;
+        const camDist = fitSpan * 3.4;
+
+        const project = (x, y, z) => {
+          const ys = y - bH * 0.35;
+          const rx = x * cosY - z * sinY;
+          const rz = x * sinY + z * cosY;
+          const ry = ys * cosP - rz * sinP;
+          const rz2 = ys * sinP + rz * cosP;
+          const denom = Math.max(fitSpan * 0.6, camDist - rz2);
+          const persp = camDist / denom;
+          return [cx + rx * baseScale * persp, cy - ry * baseScale * persp, rz2];
+        };
+
+        // Ground grid
+        const gHalf = Math.max(10, maxR * 1.45);
+        ctx.strokeStyle = "rgba(107,133,150,0.28)";
+        ctx.lineWidth = 1;
+        for (let i = -6; i <= 6; i++) {
+          const t = (i / 6) * gHalf;
+          const a = project(t, 0, -gHalf), bPt = project(t, 0, gHalf);
+          ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(bPt[0], bPt[1]); ctx.stroke();
+          const c = project(-gHalf, 0, t), dPt = project(gHalf, 0, t);
+          ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(dPt[0], dPt[1]); ctx.stroke();
+        }
+        ctx.font = "700 11px -apple-system, sans-serif";
+        ctx.fillStyle = "#BBD2E0";
+        ctx.textAlign = "center";
+        for (const [lbl, gx, gz] of [["N", 0, gHalf * 1.12], ["S", 0, -gHalf * 1.12], ["E", gHalf * 1.12, 0], ["W", -gHalf * 1.12, 0]]) {
+          const p = project(gx, 0, gz);
+          ctx.fillText(lbl, p[0], p[1] + 4);
+        }
+
+        // Drop shadow
+        ctx.beginPath();
+        pts.forEach(([fx, fz], i) => {
+          const p = project(fx + 1.4, 0.02, fz - 1.4);
+          if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+        });
+        ctx.closePath();
+        ctx.fillStyle = "rgba(0,0,0,0.34)";
+        ctx.fill();
+
+        const faces = [];
+        for (let i = 0; i < pts.length; i++) {
+          const [x1, z1] = pts[i], [x2, z2] = pts[(i + 1) % pts.length];
+          const dx = x2 - x1, dz = z2 - z1;
+          const len = Math.hypot(dx, dz);
+          if (len < 0.25) continue;
+          const nx = (dz / len) * winding, nz = (-dx / len) * winding;
+          const lf = 0.72 + (nx * sun[0] + nz * sun[2]) * 0.28;
+
+          faces.push({
+            pts: [[x1, 0, z1], [x2, 0, z2], [x2, bH, z2], [x1, bH, z1]],
+            fill: wireframe ? `rgba(${wallRgb[0]},${wallRgb[1]},${wallRgb[2]},0.14)` : shadeHexRgb(wallRgb[0], wallRgb[1], wallRgb[2], lf),
+            stroke: wireframe ? "#7CE8B4" : "rgba(67,55,44,0.55)",
+            lw: wireframe ? 1.6 : 1.0,
+            win: false
+          });
+
+          if (!wireframe && len >= 3.2) {
+            const cols = Math.max(1, Math.min(7, Math.floor(len / 2.8)));
+            const floors = Math.max(1, Math.min(6, b.levels));
+            const floorH = bH / floors;
+            for (let fl = 0; fl < floors; fl++) {
+              const wb = fl * floorH + floorH * (fl === 0 && b.category === "business" ? 0.12 : 0.30);
+              const wt = fl * floorH + floorH * (fl === 0 && b.category === "business" ? 0.80 : 0.74);
+              for (let c = 0; c < cols; c++) {
+                const t0 = (c + 0.22) / cols, t1 = (c + 0.78) / cols;
+                const wx0 = x1 + dx * t0 + nx * 0.06, wz0 = z1 + dz * t0 + nz * 0.06;
+                const wx1 = x1 + dx * t1 + nx * 0.06, wz1 = z1 + dz * t1 + nz * 0.06;
+                const rgb = (fl === 0 && b.category === "business") ? [31, 78, 104] : winRgb;
+                faces.push({
+                  pts: [[wx0, wb, wz0], [wx1, wb, wz1], [wx1, wt, wz1], [wx0, wt, wz0]],
+                  fill: shadeHexRgb(rgb[0], rgb[1], rgb[2], lf + 0.08),
+                  stroke: "rgba(255,255,255,0.28)",
+                  lw: 0.8,
+                  win: true
+                });
+              }
+            }
+          }
+        }
+
+        // Roof
+        if (b.roofStyle === "gabled" && pts.length <= 16) {
+          const peakH = bH + Math.max(1.3, Math.min(3.6, maxR * 0.34));
+          for (let i = 0; i < pts.length; i++) {
+            const [x1, z1] = pts[i], [x2, z2] = pts[(i + 1) % pts.length];
+            const mx = (x1 + x2) * 0.5, mz = (z1 + z2) * 0.5;
+            const ml = Math.max(0.1, Math.hypot(mx, mz));
+            const sh = 0.84 + ((mx / ml) * sun[0] + (mz / ml) * sun[2]) * 0.22;
+            faces.push({
+              pts: [[x1, bH, z1], [x2, bH, z2], [0, peakH, 0]],
+              fill: wireframe ? `rgba(${roofRgb[0]},${roofRgb[1]},${roofRgb[2]},0.22)` : shadeHexRgb(roofRgb[0], roofRgb[1], roofRgb[2], sh),
+              stroke: wireframe ? "#7CE8B4" : "rgba(43,29,20,0.45)",
+              lw: wireframe ? 1.6 : 1.1,
+              win: false
+            });
+          }
+        } else {
+          faces.push({
+            pts: pts.map(([x, z]) => [x, bH, z]),
+            fill: wireframe ? `rgba(${roofRgb[0]},${roofRgb[1]},${roofRgb[2]},0.22)` : shadeHexRgb(roofRgb[0], roofRgb[1], roofRgb[2], 1.06),
+            stroke: wireframe ? "#7CE8B4" : "rgba(43,29,20,0.5)",
+            lw: wireframe ? 1.8 : 1.2,
+            win: false
+          });
+        }
+
+        const sorted = faces.map((f) => {
+          const prj = f.pts.map(([x, y, z]) => project(x, y, z));
+          const depth = prj.reduce((acc, p) => acc + p[2], 0) / prj.length + (f.win ? 0.18 : 0);
+          return { f, prj, depth };
+        }).sort((a, b2) => a.depth - b2.depth);
+
+        for (const { f, prj } of sorted) {
+          ctx.beginPath();
+          prj.forEach((p, idx) => { if (idx === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); });
+          ctx.closePath();
+          ctx.fillStyle = f.fill;
+          ctx.fill();
+          ctx.strokeStyle = f.stroke;
+          ctx.lineWidth = f.lw;
+          ctx.lineJoin = "round";
+          ctx.stroke();
+        }
+
+        viewer3DRaf = requestAnimationFrame(drawFrame);
+      }
+      viewer3DRaf = requestAnimationFrame(drawFrame);
+    });
   }
 
   function openTripPlannerModal() {
@@ -1523,12 +2311,18 @@
         const st = state.stops.find((s) => s.id === id);
         if (st) {
           state.mapSearch = "";
+          state.selectedBuilding = null;
           state.selectedStop = st;
           state.highlightedRouteId = null;
           state.camera.lat = st.lat;
           state.camera.lng = st.lng;
-          if (state.camera.zoom < 11.4) state.camera.zoom = 11.6;
+          if (state.is3DMode) {
+            if (state.camera.zoom < 16.4) state.camera.zoom = 16.6;
+          } else if (state.camera.zoom < 11.4) {
+            state.camera.zoom = 11.6;
+          }
           render();
+          if (state.is3DMode) scheduleFetch3DBuildings(true);
         }
       };
     });
@@ -1542,10 +2336,51 @@
     };
     const profBtn = document.getElementById("mapProfileBtn");
     if (profBtn) profBtn.onclick = () => { state.tab = "more"; state.subScreen = null; render(); };
+
+    // 3D Toggle & Filters
+    const t3dBtn = document.getElementById("toggle3dBtn");
+    if (t3dBtn) t3dBtn.onclick = () => {
+      state.is3DMode = !state.is3DMode;
+      if (state.is3DMode) {
+        if (state.camera.zoom < 15.6) {
+          if (state.selectedStop) {
+            state.camera.lat = state.selectedStop.lat;
+            state.camera.lng = state.selectedStop.lng;
+          } else if (state.camera.zoom < 12.0) {
+            state.camera.lat = 13.4466;
+            state.camera.lng = 121.8417;
+          }
+          state.camera.zoom = 16.8;
+        }
+        render();
+        scheduleFetch3DBuildings(true);
+      } else {
+        state.selectedBuilding = null;
+        render();
+      }
+    };
+    document.querySelectorAll("[data-3d-filter]").forEach((el) => {
+      el.onclick = () => {
+        state.buildingFilter = el.dataset["3dFilter"];
+        render();
+      };
+    });
+    if (state.is3DMode && state.tab === "map" && !state.subScreen) {
+      update3DStatusBarDom();
+    }
+
     const zIn = document.getElementById("zoomInBtn");
-    if (zIn) zIn.onclick = () => { state.camera.zoom = Math.min(14.8, state.camera.zoom + 0.7); drawMapCanvas(); };
+    if (zIn) zIn.onclick = () => {
+      state.camera.zoom = Math.min(18.2, state.camera.zoom + 0.8);
+      drawMapCanvas();
+      if (state.is3DMode) scheduleFetch3DBuildings(false);
+    };
     const zOut = document.getElementById("zoomOutBtn");
-    if (zOut) zOut.onclick = () => { state.camera.zoom = Math.max(9.5, state.camera.zoom - 0.7); drawMapCanvas(); };
+    if (zOut) zOut.onclick = () => {
+      state.camera.zoom = Math.max(9.5, state.camera.zoom - 0.8);
+      drawMapCanvas();
+      if (state.is3DMode) scheduleFetch3DBuildings(false);
+    };
     const locBtn = document.getElementById("myLocationBtn");
     if (locBtn) locBtn.onclick = () => {
       if (navigator.geolocation) {
@@ -1555,14 +2390,16 @@
             const inMrq = latitude >= 13.0 && latitude <= 13.7 && longitude >= 121.6 && longitude <= 122.3;
             state.camera.lat = inMrq ? latitude : 13.44661;
             state.camera.lng = inMrq ? longitude : 121.84173;
-            state.camera.zoom = 12.2;
+            state.camera.zoom = state.is3DMode ? 16.8 : 12.2;
             showToast(inMrq ? "Centered on your Marinduque GPS" : "Centered on Boac Town Center");
             drawMapCanvas();
+            if (state.is3DMode) scheduleFetch3DBuildings(true);
           },
           () => {
-            state.camera.lat = 13.44661; state.camera.lng = 121.84173; state.camera.zoom = 12.0;
+            state.camera.lat = 13.44661; state.camera.lng = 121.84173; state.camera.zoom = state.is3DMode ? 16.8 : 12.0;
             showToast("Centered on Boac Town Center");
             drawMapCanvas();
+            if (state.is3DMode) scheduleFetch3DBuildings(true);
           }
         );
       }
@@ -1573,6 +2410,17 @@
     if (openTp) openTp.onclick = openTripPlannerModal;
     const openNear = document.getElementById("openNearbyBtn");
     if (openNear) openNear.onclick = openNearbyModal;
+    const closeBld = document.getElementById("closeBuildingBtn");
+    if (closeBld) closeBld.onclick = () => { state.selectedBuilding = null; render(); };
+    const inspBld = document.getElementById("inspectBuilding3dBtn");
+    if (inspBld && state.selectedBuilding) inspBld.onclick = () => openBuilding3DViewerModal(state.selectedBuilding);
+    const dirBld = document.getElementById("directionsToBuildingBtn");
+    if (dirBld && state.selectedBuilding) dirBld.onclick = () => {
+      const b = state.selectedBuilding;
+      state.selectedBuilding = null;
+      planTrip(state.originPoint, { name: b.name, lat: b.centerLat, lng: b.centerLng });
+      render();
+    };
     const closeStop = document.getElementById("closeStopBtn");
     if (closeStop) closeStop.onclick = () => { state.selectedStop = null; render(); };
     const clrHi = document.getElementById("clearHighlightBtn");
