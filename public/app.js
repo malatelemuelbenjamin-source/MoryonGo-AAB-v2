@@ -33,9 +33,10 @@
 
   const OVERPASS_ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+    "https://overpass.private.coffee/api/interpreter",
+    "https://lz4.overpass-api.de/api/interpreter"
   ];
+  const OSM_CELL_SIZE = 0.0045;
   const MUNI_CENTERS = [
     ["Boac", 13.4466, 121.8417],
     ["Mogpog", 13.4748, 121.8606],
@@ -60,7 +61,7 @@
       fareType: "regular",
       textSize: "normal",
       highContrast: false,
-      mapStyle: "parchment" // parchment | osm | night
+      mapStyle: "osm" // osm | parchment | night
     },
     camera: { lat: 13.395, lng: 121.955, zoom: 10.6 },
     userLocation: { name: "Boac Town Center", lat: 13.44661, lng: 121.84173 },
@@ -529,6 +530,20 @@
     return state.buildings;
   }
 
+  function collectNearbyCachedBuildings(cellLat, cellLng) {
+    const merged = new Map();
+    for (let dLa = -1; dLa <= 1; dLa++) {
+      for (let dLo = -1; dLo <= 1; dLo++) {
+        const list = buildingTileCache.get(`${cellLat + dLa}:${cellLng + dLo}`);
+        if (!list) continue;
+        for (const b of list) {
+          if (!merged.has(b.id)) merged.set(b.id, b);
+        }
+      }
+    }
+    return Array.from(merged.values()).slice(0, 450);
+  }
+
   function update3DStatusBarDom() {
     const statusEl = document.getElementById("bar3dStatusWrap");
     if (!statusEl) return;
@@ -546,6 +561,7 @@
       actionHtml = `<button class="bar-3d-action" id="retry3dBtn" type="button">Retry</button>`;
     } else if (!list.length) {
       msg = fil ? "Walang nakalistang gusali rito — galawin ang mapa" : "No mapped buildings here — pan to any town";
+      actionHtml = `<button class="bar-3d-action" id="jumpBoac3dBtn" type="button">Boac 3D</button>`;
     } else {
       msg = fil ? `${list.length} 3D · Pindutin ang gusali o bahay` : `${list.length} 3D · Tap any building, shop, or house`;
     }
@@ -558,6 +574,15 @@
     if (qz) qz.onclick = () => { state.camera.zoom = 16.8; drawMapCanvas(); scheduleFetch3DBuildings(true); };
     const rt = document.getElementById("retry3dBtn");
     if (rt) rt.onclick = () => scheduleFetch3DBuildings(true);
+    const jb = document.getElementById("jumpBoac3dBtn");
+    if (jb) jb.onclick = () => {
+      state.buildingFilter = "all";
+      state.camera.lat = 13.4466;
+      state.camera.lng = 121.8417;
+      state.camera.zoom = 16.8;
+      render();
+      scheduleFetch3DBuildings(true);
+    };
   }
 
   function scheduleFetch3DBuildings(immediate = false) {
@@ -567,11 +592,13 @@
       update3DStatusBarDom();
       return;
     }
-    const cLat = Math.max(13.16, Math.min(13.58, state.camera.lat));
-    const cLng = Math.max(121.79, Math.min(122.20, state.camera.lng));
-    const key = `${Math.floor(cLat / 0.006)}:${Math.floor(cLng / 0.006)}`;
+    const cLat = Math.max(13.15, Math.min(13.59, state.camera.lat));
+    const cLng = Math.max(121.79, Math.min(122.21, state.camera.lng));
+    const cellLat = Math.floor(cLat / OSM_CELL_SIZE);
+    const cellLng = Math.floor(cLng / OSM_CELL_SIZE);
+    const key = `${cellLat}:${cellLng}`;
     if (buildingTileCache.has(key)) {
-      state.buildings = buildingTileCache.get(key);
+      state.buildings = collectNearbyCachedBuildings(cellLat, cellLng);
       state.isLoadingBuildings = false;
       state.buildingError = null;
       update3DStatusBarDom();
@@ -584,48 +611,73 @@
       state.buildingError = null;
       update3DStatusBarDom();
 
-      const s = Math.max(13.14, cLat - 0.0055);
-      const n = Math.min(13.60, cLat + 0.0055);
-      const w = Math.max(121.78, cLng - 0.0055);
-      const e = Math.min(122.22, cLng + 0.0055);
-      const q = `[out:json][timeout:10];(way["building"](${s},${w},${n},${e});node["shop"](${s},${w},${n},${e});node["amenity"](${s},${w},${n},${e});node["tourism"](${s},${w},${n},${e});node["office"](${s},${w},${n},${e}););out body;>;out skel qt;`;
+      const margin = 0.0006;
+      const s = Math.max(13.14, cellLat * OSM_CELL_SIZE - margin).toFixed(5);
+      const n = Math.min(13.60, (cellLat + 1) * OSM_CELL_SIZE + margin).toFixed(5);
+      const w = Math.max(121.78, cellLng * OSM_CELL_SIZE - margin).toFixed(5);
+      const e = Math.min(122.22, (cellLng + 1) * OSM_CELL_SIZE + margin).toFixed(5);
 
       let ok = false;
-      for (const ep of OVERPASS_ENDPOINTS) {
-        try {
-          const ctrl = new AbortController();
-          const tId = setTimeout(() => ctrl.abort(), 9000);
-          const res = await fetch(ep, {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: "data=" + encodeURIComponent(q),
-            signal: ctrl.signal
-          });
-          clearTimeout(tId);
-          if (!res.ok) continue;
+
+      // 1. Primary: Official OpenStreetMap free REST API (fast, CORS-friendly, zero Overpass timeouts)
+      try {
+        const ctrl = new AbortController();
+        const tId = setTimeout(() => ctrl.abort(), 8500);
+        const osmUrl = `https://api.openstreetmap.org/api/0.6/map.json?bbox=${w},${s},${e},${n}`;
+        const res = await fetch(osmUrl, { headers: { Accept: "application/json" }, signal: ctrl.signal });
+        clearTimeout(tId);
+        if (res.ok) {
           const json = await res.json();
           if (seq !== buildingFetchSeq) return;
           const list = parseOverpassResponse(json);
           buildingTileCache.set(key, list);
-          if (buildingTileCache.size > 48) {
-            const firstKey = buildingTileCache.keys().next().value;
-            buildingTileCache.delete(firstKey);
-          }
-          state.buildings = list;
+          if (buildingTileCache.size > 64) buildingTileCache.delete(buildingTileCache.keys().next().value);
+          state.buildings = collectNearbyCachedBuildings(cellLat, cellLng);
           state.isLoadingBuildings = false;
           state.buildingError = null;
           ok = true;
-          break;
-        } catch (_) {}
+        }
+      } catch (_) {}
+
+      // 2. Fallbacks: Free Overpass mirrors
+      if (!ok) {
+        const q = `[out:json][timeout:10];(way["building"](${s},${w},${n},${e});node["shop"](${s},${w},${n},${e});node["amenity"](${s},${w},${n},${e});node["tourism"](${s},${w},${n},${e}););out body;>;out skel qt;`;
+        for (const ep of OVERPASS_ENDPOINTS) {
+          try {
+            const ctrl = new AbortController();
+            const tId = setTimeout(() => ctrl.abort(), 8500);
+            const res = await fetch(ep, {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              body: "data=" + encodeURIComponent(q),
+              signal: ctrl.signal
+            });
+            clearTimeout(tId);
+            if (!res.ok) continue;
+            const json = await res.json();
+            if (seq !== buildingFetchSeq) return;
+            const list = parseOverpassResponse(json);
+            buildingTileCache.set(key, list);
+            if (buildingTileCache.size > 64) buildingTileCache.delete(buildingTileCache.keys().next().value);
+            state.buildings = collectNearbyCachedBuildings(cellLat, cellLng);
+            state.isLoadingBuildings = false;
+            state.buildingError = null;
+            ok = true;
+            break;
+          } catch (_) {}
+        }
       }
+
       if (seq !== buildingFetchSeq) return;
       if (!ok) {
+        const nearby = collectNearbyCachedBuildings(cellLat, cellLng);
+        state.buildings = nearby;
         state.isLoadingBuildings = false;
-        state.buildingError = "Overpass unavailable";
+        state.buildingError = nearby.length ? null : "OpenStreetMap busy";
       }
       update3DStatusBarDom();
       if (state.tab === "map" && !state.subScreen) drawMapCanvas();
-    }, immediate ? 60 : 380);
+    }, immediate ? 40 : 220);
   }
 
   function drawMapCanvas() {
@@ -641,7 +693,7 @@
     const w = rect.width;
     const h = rect.height;
     const { lat, lng, zoom } = state.camera;
-    const style = state.prefs.mapStyle || "parchment";
+    const style = state.prefs.mapStyle || "osm";
     const isNight = style === "night" || (style === "parchment" && document.documentElement.getAttribute("data-theme") === "dark");
 
     const cx = lngToWorldX(lng, zoom);
@@ -653,7 +705,7 @@
     ctx.fillRect(0, 0, w, h);
 
     if (style === "osm") {
-      // Live OpenStreetMap tiles (supports zoom up to 18 for street/building 3D inspection)
+      // Live free OpenStreetMap tiles (no crossOrigin header so tiles never CORS-block, plus osmfr fallback)
       const tz = Math.max(9, Math.min(18, Math.round(zoom)));
       const scale = Math.pow(2, zoom - tz);
       const tileSize = 256 * scale;
@@ -676,8 +728,16 @@
             ctx.drawImage(cached, sx, sy, tileSize + 0.6, tileSize + 0.6);
           } else if (!cached) {
             const img = new Image();
-            img.crossOrigin = "anonymous";
+            img.referrerPolicy = "no-referrer";
             img.onload = () => { if (state.tab === "map" && !state.subScreen) drawMapCanvas(); };
+            img.onerror = () => {
+              if (!img._triedFallback) {
+                img._triedFallback = true;
+                img.src = `https://a.tile.openstreetmap.fr/osmfr/${tz}/${tx}/${ty}.png`;
+              } else {
+                tileCache.delete(key);
+              }
+            };
             img.src = `https://tile.openstreetmap.org/${tz}/${tx}/${ty}.png`;
             tileCache.set(key, img);
           }
@@ -1183,7 +1243,10 @@
           </button>
         </div>
 
-        <div class="map-bottom-dock">${bottomCard}</div>
+        <div class="map-bottom-dock">
+          ${state.prefs.mapStyle === "osm" ? `<div style="margin-bottom:6px"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="display:inline-block;background:color-mix(in srgb,var(--surface) 88%,transparent);border:1px solid var(--line);border-radius:8px;padding:2px 7px;font-size:0.68rem;font-weight:600;color:var(--ink-soft);text-decoration:none">© OpenStreetMap contributors</a></div>` : ""}
+          ${bottomCard}
+        </div>
       </div>
     `;
   }
@@ -2342,6 +2405,11 @@
     if (t3dBtn) t3dBtn.onclick = () => {
       state.is3DMode = !state.is3DMode;
       if (state.is3DMode) {
+        // Ensure free OpenStreetMap street layer is visible beneath 3D buildings
+        if (state.prefs.mapStyle !== "osm") {
+          state.prefs.mapStyle = "osm";
+          writeJson(KEYS.prefs, state.prefs);
+        }
         if (state.camera.zoom < 15.6) {
           if (state.selectedStop) {
             state.camera.lat = state.selectedStop.lat;

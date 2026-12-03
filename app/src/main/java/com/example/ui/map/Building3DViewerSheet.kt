@@ -97,19 +97,22 @@ private data class BuildingMesh3D(
 )
 
 private fun buildLocalMesh(building: OsmBuilding): BuildingMesh3D {
-    val cosLat = cos(building.centerLat * PI / 180.0).toFloat()
+    val cosLat = cos(building.centerLat * PI / 180.0).toFloat().coerceAtLeast(0.2f)
     val mPerDegLat = 111320f
     val mPerDegLng = 111320f * cosLat
-    val pts = building.polygon.map { (lat, lng) ->
+    val rawPts = building.polygon.mapNotNull { (lat, lng) ->
+        if (!lat.isFinite() || !lng.isFinite()) return@mapNotNull null
         val x = ((lng - building.centerLng) * mPerDegLng).toFloat()
         val z = ((lat - building.centerLat) * mPerDegLat).toFloat()
-        x to z
+        if (x.isFinite() && z.isFinite()) x to z else null
     }
-    val maxR = pts.maxOfOrNull { hypot(it.first, it.second) }?.coerceAtLeast(4.5f) ?: 8f
+    val pts = if (rawPts.size >= 3) rawPts else listOf(-5f to -5f, 5f to -5f, 5f to 5f, -5f to 5f)
+    val maxR = pts.maxOfOrNull { hypot(it.first, it.second) }?.takeIf { it.isFinite() }?.coerceIn(4.5f, 180f) ?: 8f
+    val safeH = building.heightMeters.takeIf { it.isFinite() }?.coerceIn(3.5f, 40f) ?: 6f
     return BuildingMesh3D(
         footprintMeters = pts,
         maxRadius = maxR,
-        height = building.heightMeters.coerceIn(3.5f, 40f)
+        height = safeH
     )
 }
 
@@ -174,6 +177,16 @@ fun Building3DViewerSheetContent(
         BuildingCategory.BUSINESS -> Color(0xFF2E5C75)
         BuildingCategory.CIVIC -> Color(0xFF294A5E)
         else -> Color(0xFF3E6178)
+    }
+
+    val compassPaint = remember {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            textSize = 24f
+            color = android.graphics.Color.parseColor("#BBD2E0")
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
     }
 
     Column(
@@ -346,13 +359,6 @@ fun Building3DViewerSheetContent(
                     }
 
                     // Draw N/E/S/W compass ticks on the ground plane
-                    val compassPaint = android.graphics.Paint().apply {
-                        isAntiAlias = true
-                        textSize = 24f
-                        color = android.graphics.Color.parseColor("#BBD2E0")
-                        textAlign = android.graphics.Paint.Align.CENTER
-                        typeface = android.graphics.Typeface.DEFAULT_BOLD
-                    }
                     val compassPts = listOf(
                         "N" to Vec3(0f, 0f, gridHalf * 1.12f),
                         "S" to Vec3(0f, 0f, -gridHalf * 1.12f),
@@ -361,7 +367,9 @@ fun Building3DViewerSheetContent(
                     )
                     for ((label, pt) in compassPts) {
                         val p = project(pt).first
-                        drawContext.canvas.nativeCanvas.drawText(label, p.x, p.y + 8f, compassPaint)
+                        if (p.x.isFinite() && p.y.isFinite()) {
+                            drawContext.canvas.nativeCanvas.drawText(label, p.x, p.y + 8f, compassPaint)
+                        }
                     }
 
                     // 2. Soft ground drop shadow
@@ -484,10 +492,15 @@ fun Building3DViewerSheetContent(
                         )
                     }
 
-                    // 4. Painter's algorithm sort (back to front by average rotated depth; windows slightly in front of parent wall)
-                    val sorted = faces.map { face ->
+                    // 4. Painter's algorithm sort (back to front by average rotated depth; 100% NaN-safe)
+                    val sorted = faces.mapNotNull { face ->
+                        if (face.points.size < 3) return@mapNotNull null
                         val projected = face.points.map { project(it) }
-                        val avgDepth = projected.map { it.second }.average().toFloat() + if (face.isWindow) 0.18f else 0f
+                        if (projected.any { !it.first.x.isFinite() || !it.first.y.isFinite() || !it.second.isFinite() }) {
+                            return@mapNotNull null
+                        }
+                        val avgDepth = (projected.map { it.second }.average().toFloat() + if (face.isWindow) 0.18f else 0f)
+                            .takeIf { it.isFinite() } ?: 0f
                         Triple(face, projected.map { it.first }, avgDepth)
                     }.sortedBy { it.third }
 

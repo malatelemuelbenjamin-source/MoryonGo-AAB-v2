@@ -60,7 +60,7 @@ class MoryonCloudRepository(
                     "fareType" to "regular",
                     "textSize" to "normal",
                     "highContrast" to false,
-                    "mapStyle" to "parchment",
+                    "mapStyle" to "osm",
                     "savedRouteIds" to emptyList<String>(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -337,7 +337,7 @@ class MoryonCloudRepository(
             val lang = if (prefs.language in setOf("en", "fil")) prefs.language else "en"
             val fare = if (prefs.fareType in setOf("regular", "discounted")) prefs.fareType else "regular"
             val text = if (prefs.textSize in setOf("normal", "large", "xlarge")) prefs.textSize else "normal"
-            val mapStyle = if (prefs.mapStyle in setOf("parchment", "osm", "night")) prefs.mapStyle else "parchment"
+            val mapStyle = if (prefs.mapStyle in setOf("parchment", "osm", "night")) prefs.mapStyle else "osm"
 
             db.collection("users").document(userId).update(
                 mapOf(

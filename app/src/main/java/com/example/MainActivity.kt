@@ -301,6 +301,9 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                     }
                                 )
                             },
+                            onEnsureOsmLayer = {
+                                viewModel.updatePreferences { it.copy(mapStyle = "osm") }
+                            },
                             onOpenSani = { navController.navigate(SaniDest) },
                             onOpenProfile = { navigateTopTab(MoreDest) },
                             onShowToast = viewModel::showToast

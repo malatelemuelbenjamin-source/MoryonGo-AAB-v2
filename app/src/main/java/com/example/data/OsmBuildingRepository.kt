@@ -6,13 +6,13 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class BuildingCategory(val label: String, val filLabel: String) {
@@ -34,7 +34,7 @@ data class OsmBuilding(
     val heightMeters: Float,
     val levels: Int,
     val areaSqM: Double,
-    val roofStyle: String, // "gabled" | "flat" | "pitched"
+    val roofStyle: String, // "gabled" | "flat"
     val address: String,
     val tags: Map<String, String>
 )
@@ -42,19 +42,21 @@ data class OsmBuilding(
 data class BuildingFetchResult(
     val buildings: List<OsmBuilding>,
     val fromCache: Boolean = false,
+    val source: String = "openstreetmap.org",
     val error: String? = null
 )
 
 object OsmBuildingRepository {
-    private val endpoints = listOf(
+    // Fallback free Overpass mirrors (used only if official api.openstreetmap.org fails)
+    private val overpassEndpoints = listOf(
         "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+        "https://overpass.private.coffee/api/interpreter",
+        "https://lz4.overpass-api.de/api/interpreter"
     )
 
-    private val tileCache = object : LinkedHashMap<String, List<OsmBuilding>>(32, 0.75f, true) {
+    private val tileCache = object : LinkedHashMap<String, List<OsmBuilding>>(48, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<OsmBuilding>>?): Boolean {
-            return size > 48
+            return size > 64
         }
     }
 
@@ -67,91 +69,143 @@ object OsmBuildingRepository {
         Triple("Gasan", 13.3266, 121.8473)
     )
 
-    private const val CELL_SIZE = 0.006 // ~660m cell grid
+    const val CELL_SIZE = 0.0045 // ~500m grid cell (fast, compact, zero timeout)
+
+    fun cellKeyFor(lat: Double, lng: Double): Pair<Int, Int> {
+        val clampedLat = lat.coerceIn(13.15, 13.59)
+        val clampedLng = lng.coerceIn(121.79, 122.21)
+        return floor(clampedLat / CELL_SIZE).toInt() to floor(clampedLng / CELL_SIZE).toInt()
+    }
+
+    /**
+     * Collects cached buildings from the current cell + immediate neighbor cells so panning is seamless.
+     */
+    private fun collectNearbyCached(cellLat: Int, cellLng: Int): List<OsmBuilding> {
+        val merged = LinkedHashMap<String, OsmBuilding>()
+        synchronized(tileCache) {
+            for (dLat in -1..1) {
+                for (dLng in -1..1) {
+                    val list = tileCache["${cellLat + dLat}:${cellLng + dLng}"] ?: continue
+                    for (b in list) {
+                        merged.putIfAbsent(b.id, b)
+                    }
+                }
+            }
+        }
+        return merged.values.take(450)
+    }
 
     /**
      * Loads real OpenStreetMap building footprints, businesses, and houses
-     * around the requested center inside Marinduque.
+     * directly from free OpenStreetMap (api.openstreetmap.org) with Overpass fallbacks.
      */
     suspend fun fetchBuildingsAround(
         centerLat: Double,
-        centerLng: Double,
-        spanLat: Double = 0.0055,
-        spanLng: Double = 0.0055
+        centerLng: Double
     ): BuildingFetchResult {
-        val clampedLat = centerLat.coerceIn(13.16, 13.58)
-        val clampedLng = centerLng.coerceIn(121.79, 122.20)
-        val cellLat = floor(clampedLat / CELL_SIZE).toInt()
-        val cellLng = floor(clampedLng / CELL_SIZE).toInt()
+        val clampedLat = centerLat.coerceIn(13.15, 13.59)
+        val clampedLng = centerLng.coerceIn(121.79, 122.21)
+        val (cellLat, cellLng) = cellKeyFor(clampedLat, clampedLng)
         val cacheKey = "$cellLat:$cellLng"
 
-        synchronized(tileCache) {
-            tileCache[cacheKey]?.let { cached ->
-                return BuildingFetchResult(buildings = cached, fromCache = true)
-            }
+        val alreadyCached = synchronized(tileCache) { tileCache.containsKey(cacheKey) }
+        if (alreadyCached) {
+            return BuildingFetchResult(
+                buildings = collectNearbyCached(cellLat, cellLng),
+                fromCache = true,
+                source = "openstreetmap.org"
+            )
         }
 
-        val halfLat = spanLat.coerceIn(0.0028, 0.0075)
-        val halfLng = spanLng.coerceIn(0.0028, 0.0075)
-        val south = (clampedLat - halfLat).coerceAtLeast(13.14)
-        val north = (clampedLat + halfLat).coerceAtMost(13.60)
-        val west = (clampedLng - halfLng).coerceAtLeast(121.78)
-        val east = (clampedLng + halfLng).coerceAtMost(122.22)
-
-        val query = """
-            [out:json][timeout:10];
-            (
-              way["building"]($south,$west,$north,$east);
-              node["shop"]($south,$west,$north,$east);
-              node["amenity"]($south,$west,$north,$east);
-              node["tourism"]($south,$west,$north,$east);
-              node["office"]($south,$west,$north,$east);
-            );
-            out body;
-            >;
-            out skel qt;
-        """.trimIndent()
+        // Exact bounding box for this grid cell + small overlap margin
+        val margin = 0.0006
+        val south = (cellLat * CELL_SIZE - margin).coerceAtLeast(13.14)
+        val north = ((cellLat + 1) * CELL_SIZE + margin).coerceAtMost(13.60)
+        val west = (cellLng * CELL_SIZE - margin).coerceAtLeast(121.78)
+        val east = ((cellLng + 1) * CELL_SIZE + margin).coerceAtMost(122.22)
 
         return withContext(Dispatchers.IO) {
-            var lastError: String? = null
-            for (endpoint in endpoints) {
+            // 1. Primary: Official OpenStreetMap free REST Map API (fast, reliable, zero Overpass timeouts)
+            val osmDirect = runCatching {
+                val bbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", west, south, east, north)
+                val url = URL("https://api.openstreetmap.org/api/0.6/map.json?bbox=$bbox")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 6500
+                    readTimeout = 8500
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "MoryonGo-Android/1.0 (https://www.openstreetmap.org Marinduque 3D)")
+                }
+                try {
+                    if (conn.responseCode != 200) error("OSM HTTP ${conn.responseCode}")
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    parseOsmElementsJson(body)
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            if (osmDirect.isSuccess) {
+                val list = osmDirect.getOrThrow()
+                synchronized(tileCache) { tileCache[cacheKey] = list }
+                return@withContext BuildingFetchResult(
+                    buildings = collectNearbyCached(cellLat, cellLng),
+                    fromCache = false,
+                    source = "openstreetmap.org"
+                )
+            }
+
+            // 2. Fallbacks: Free Overpass mirrors (compact query)
+            val sStr = String.format(Locale.US, "%.5f", south)
+            val wStr = String.format(Locale.US, "%.5f", west)
+            val nStr = String.format(Locale.US, "%.5f", north)
+            val eStr = String.format(Locale.US, "%.5f", east)
+            val query = "[out:json][timeout:10];(way[\"building\"]($sStr,$wStr,$nStr,$eStr);node[\"shop\"]($sStr,$wStr,$nStr,$eStr);node[\"amenity\"]($sStr,$wStr,$nStr,$eStr);node[\"tourism\"]($sStr,$wStr,$nStr,$eStr););out body;>;out skel qt;"
+
+            var lastError = osmDirect.exceptionOrNull()?.message
+            for (endpoint in overpassEndpoints) {
                 val result = runCatching {
                     val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
-                        connectTimeout = 7000
-                        readTimeout = 9000
+                        connectTimeout = 6500
+                        readTimeout = 8500
                         doOutput = true
                         setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                        setRequestProperty("User-Agent", "MoryonGo-Android/1.0 (Marinduque 3D map)")
+                        setRequestProperty("User-Agent", "MoryonGo-Android/1.0 (Marinduque 3D)")
                     }
-                    val payload = "data=" + URLEncoder.encode(query, "UTF-8")
-                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                    val code = conn.responseCode
-                    if (code != 200) {
-                        error("HTTP $code")
+                    try {
+                        val payload = "data=" + URLEncoder.encode(query, "UTF-8")
+                        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                        if (conn.responseCode != 200) error("Overpass HTTP ${conn.responseCode}")
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        parseOsmElementsJson(body)
+                    } finally {
+                        conn.disconnect()
                     }
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    parseOverpassJson(body)
                 }
                 if (result.isSuccess) {
-                    val buildings = result.getOrThrow()
-                    synchronized(tileCache) {
-                        tileCache[cacheKey] = buildings
-                    }
-                    return@withContext BuildingFetchResult(buildings = buildings, fromCache = false)
+                    val list = result.getOrThrow()
+                    synchronized(tileCache) { tileCache[cacheKey] = list }
+                    return@withContext BuildingFetchResult(
+                        buildings = collectNearbyCached(cellLat, cellLng),
+                        fromCache = false,
+                        source = "overpass"
+                    )
                 } else {
-                    lastError = result.exceptionOrNull()?.message ?: "Network error"
+                    lastError = result.exceptionOrNull()?.message
                 }
             }
+
+            // Return any already-cached neighboring buildings gracefully instead of breaking the map
+            val fallbackCached = collectNearbyCached(cellLat, cellLng)
             BuildingFetchResult(
-                buildings = emptyList(),
-                fromCache = false,
-                error = lastError ?: "Could not load 3D buildings"
+                buildings = fallbackCached,
+                fromCache = fallbackCached.isNotEmpty(),
+                error = if (fallbackCached.isEmpty()) (lastError ?: "Could not load OpenStreetMap 3D buildings") else null
             )
         }
     }
 
-    private fun parseOverpassJson(raw: String): List<OsmBuilding> {
+    private fun parseOsmElementsJson(raw: String): List<OsmBuilding> {
         val root = JSONObject(raw)
         val elements = root.optJSONArray("elements") ?: return emptyList()
 
@@ -166,7 +220,7 @@ object OsmBuildingRepository {
                     val id = el.optLong("id")
                     val lat = el.optDouble("lat", Double.NaN)
                     val lon = el.optDouble("lon", Double.NaN)
-                    if (!lat.isNaN() && !lon.isNaN()) {
+                    if (lat.isFinite() && lon.isFinite()) {
                         nodeCoords[id] = lat to lon
                         val tags = el.optJSONObject("tags")
                         if (tags != null && (
@@ -190,34 +244,32 @@ object OsmBuildingRepository {
         val parsed = mutableListOf<OsmBuilding>()
         for (way in buildingWays) {
             val id = way.optLong("id")
-            val nds = way.optJSONArray("nodes") ?: continue
             val pts = mutableListOf<Pair<Double, Double>>()
-            for (j in 0 until nds.length()) {
-                val pt = nodeCoords[nds.optLong(j)]
-                if (pt != null) pts += pt
+            val nds = way.optJSONArray("nodes")
+            if (nds != null) {
+                for (j in 0 until nds.length()) {
+                    val pt = nodeCoords[nds.optLong(j)]
+                    if (pt != null && pt.first.isFinite() && pt.second.isFinite()) {
+                        if (pts.isEmpty() || pts.last() != pt) pts += pt
+                    }
+                }
             }
-            // Drop duplicate closing node
             if (pts.size >= 4 && pts.first() == pts.last()) {
                 pts.removeAt(pts.lastIndex)
             }
             if (pts.size < 3) continue
 
             val tags = extractTags(way.optJSONObject("tags"))
-            val building = buildOsmBuilding(
-                id = "way/$id",
-                pts = pts,
-                tags = tags
-            )
-            parsed += building
-            if (parsed.size >= 380) break
+            parsed += buildOsmBuilding(id = "way/$id", pts = pts, tags = tags)
+            if (parsed.size >= 340) break
         }
 
-        // Attach OSM business/civic POI nodes to enclosing buildings or create footprint models
-        val usedPoiIds = mutableSetOf<Long>()
+        // Attach OSM business/civic POI nodes to enclosing buildings or build clean footprints
         for (poi in poiNodes) {
             val poiId = poi.optLong("id")
-            val lat = poi.optDouble("lat")
-            val lon = poi.optDouble("lon")
+            val lat = poi.optDouble("lat", Double.NaN)
+            val lon = poi.optDouble("lon", Double.NaN)
+            if (!lat.isFinite() || !lon.isFinite()) continue
             val tags = extractTags(poi.optJSONObject("tags"))
             val poiName = tags["name"] ?: continue
 
@@ -231,21 +283,18 @@ object OsmBuildingRepository {
             }
             if (attachedIndex >= 0) {
                 val existing = parsed[attachedIndex]
-                val mergedTags = existing.tags + tags
                 parsed[attachedIndex] = buildOsmBuilding(
                     id = existing.id,
                     pts = existing.polygon,
-                    tags = mergedTags
+                    tags = existing.tags + tags
                 )
-                usedPoiIds += poiId
             } else {
-                // Only add standalone POI footprint if no building already sits right on top of it
                 val nearExisting = parsed.any {
                     hypot((it.centerLat - lat) * 111320.0, (it.centerLng - lon) * 108200.0) < 10.0
                 }
-                if (!nearExisting && parsed.size < 420) {
-                    val dLat = 0.000048 // ~5.3m half-size
-                    val dLng = 0.000056 // ~6.0m half-size
+                if (!nearExisting && parsed.size < 380) {
+                    val dLat = 0.000048
+                    val dLng = 0.000056
                     val rect = listOf(
                         (lat - dLat) to (lon - dLng),
                         (lat - dLat) to (lon + dLng),
@@ -257,7 +306,6 @@ object OsmBuildingRepository {
                         pts = rect,
                         tags = tags + ("name" to poiName)
                     )
-                    usedPoiIds += poiId
                 }
             }
         }
@@ -282,9 +330,9 @@ object OsmBuildingRepository {
         pts: List<Pair<Double, Double>>,
         tags: Map<String, String>
     ): OsmBuilding {
-        val cLat = pts.map { it.first }.average()
-        val cLng = pts.map { it.second }.average()
-        val area = computeAreaSqM(pts, cLat)
+        val cLat = pts.map { it.first }.average().takeIf { it.isFinite() } ?: 13.4466
+        val cLng = pts.map { it.second }.average().takeIf { it.isFinite() } ?: 121.8417
+        val area = computeAreaSqM(pts, cLat).takeIf { it.isFinite() && it > 0.0 } ?: 45.0
 
         val bType = tags["building"]?.lowercase().orEmpty()
         val shop = tags["shop"]?.lowercase().orEmpty()
@@ -335,12 +383,12 @@ object OsmBuildingRepository {
             else -> "Building · $nearestMuni"
         }
 
-        val parsedLevels = tags["building:levels"]?.toFloatOrNull()?.roundToInt()?.coerceIn(1, 12)
-        val parsedHeight = tags["height"]?.replace("m", "", ignoreCase = true)?.trim()?.toFloatOrNull()?.coerceIn(3f, 45f)
+        val parsedLevels = tags["building:levels"]?.toFloatOrNull()?.takeIf { it.isFinite() }?.roundToInt()?.coerceIn(1, 12)
+        val parsedHeight = tags["height"]?.replace("m", "", ignoreCase = true)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(3f, 45f)
 
         val defaultLevels = when (category) {
             BuildingCategory.CIVIC -> if (bType in setOf("church", "cathedral")) 3 else 2
-            BuildingCategory.BUSINESS -> if (area > 220.0) 2 else 2
+            BuildingCategory.BUSINESS -> 2
             BuildingCategory.HOUSE -> if (area > 130.0) 2 else 1
             BuildingCategory.BUILDING -> if (area > 250.0) 2 else 1
         }
@@ -388,7 +436,7 @@ object OsmBuildingRepository {
     }
 
     private fun prettyTag(raw: String): String =
-        raw.split("_", "-").joinToString(" ") { part ->
+        raw.split("_", "-").filter { it.isNotBlank() }.joinToString(" ") { part ->
             part.replaceFirstChar { it.uppercase() }
         }
 

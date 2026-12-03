@@ -111,6 +111,7 @@ fun MapScreen(
     onSavePlace: (String, Stop) -> Unit,
     onUpdateLocation: (Double, Double, String) -> Unit,
     onCycleMapStyle: () -> Unit,
+    onEnsureOsmLayer: () -> Unit = {},
     onOpenSani: () -> Unit,
     onOpenProfile: () -> Unit,
     onShowToast: (String) -> Unit
@@ -147,13 +148,17 @@ fun MapScreen(
         }
     }
 
-    // Fetch real Marinduque OpenStreetMap buildings/businesses/houses when 3D mode is active & zoomed in
-    LaunchedEffect(is3DMode, centerLat, centerLng, zoomLevel >= 14.8f, reload3DTick) {
-        if (!is3DMode || zoomLevel < 14.8f) {
+    val (osmCellLat, osmCellLng) = OsmBuildingRepository.cellKeyFor(centerLat, centerLng)
+    val in3DZoom = zoomLevel >= 14.8f
+
+    // Fetch real Marinduque OpenStreetMap buildings/businesses/houses keyed by quantized grid cell
+    // so smooth finger panning inside a town never cancels an in-flight OSM request
+    LaunchedEffect(is3DMode, osmCellLat, osmCellLng, in3DZoom, reload3DTick) {
+        if (!is3DMode || !in3DZoom) {
             isLoadingBuildings = false
             return@LaunchedEffect
         }
-        delay(380L)
+        delay(220L)
         isLoadingBuildings = true
         buildingError = null
         val res = OsmBuildingRepository.fetchBuildingsAround(
@@ -632,6 +637,24 @@ fun MapScreen(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
+                            } else if (!isLoadingBuildings && filteredBuildings.isEmpty()) {
+                                Surface(
+                                    onClick = {
+                                        buildingFilter = "all"
+                                        centerLat = 13.4466
+                                        centerLng = 121.8417
+                                        zoomLevel = 16.8f
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "Boac 3D",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -682,8 +705,11 @@ fun MapScreen(
                     val turningOn = !is3DMode
                     is3DMode = turningOn
                     if (turningOn) {
+                        // Ensure free OpenStreetMap street layer is visible beneath 3D buildings
+                        if (uiState.userState.preferences.mapStyle != "osm") {
+                            onEnsureOsmLayer()
+                        }
                         if (zoomLevel < 15.6f) {
-                            // If viewing whole island, smoothly zoom to Boac Poblacion or selected stop
                             val target = uiState.selectedStop
                             if (target != null) {
                                 centerLat = target.lat
@@ -807,13 +833,28 @@ fun MapScreen(
             }
         }
 
-        // 4. Bottom contextual panel (Active Plan / Highlighted Route / Selected Stop / Search Destination CTA)
+        // 4. Bottom contextual panel + subtle OpenStreetMap attribution
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
+            if (uiState.userState.preferences.mapStyle == "osm") {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                    border = BorderStroke(1.dp, extra.line),
+                    modifier = Modifier.padding(bottom = 6.dp)
+                ) {
+                    Text(
+                        text = "© OpenStreetMap contributors",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
             when {
                 uiState.activePlan != null -> {
                     ActiveTripPlanCard(

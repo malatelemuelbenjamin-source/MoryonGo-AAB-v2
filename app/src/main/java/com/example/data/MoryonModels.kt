@@ -183,7 +183,7 @@ data class UserPreferences(
     val fareType: String = "regular", // "regular", "discounted"
     val textSize: String = "normal", // "normal", "large", "xlarge"
     val highContrast: Boolean = false,
-    val mapStyle: String = "parchment" // "parchment", "osm", "night"
+    val mapStyle: String = "osm" // "osm", "parchment", "night"
 ) {
     val textScale: Float
         get() = when (textSize) {
@@ -237,7 +237,7 @@ data class FirestoreUserProfile(
     val fareType: String = "regular",
     val textSize: String = "normal",
     val highContrast: Boolean = false,
-    val mapStyle: String = "parchment",
+    val mapStyle: String = "osm",
     val savedRouteIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

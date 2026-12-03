@@ -40,6 +40,9 @@ import com.example.data.TransitRoute
 import com.example.data.TripPlan
 import com.example.ui.components.parseHexColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -94,31 +97,47 @@ private val TRES_REYES_ISLANDS = listOf(
 )
 
 private object OsmTileCache {
-    private val cache = object : LruCache<String, ImageBitmap>(64) {}
-    private val failedKeys = mutableSetOf<String>()
+    private val cache = object : LruCache<String, ImageBitmap>(128) {}
+    private val inFlight = mutableSetOf<String>()
 
     fun get(key: String): ImageBitmap? = cache.get(key)
 
     suspend fun loadTile(z: Int, x: Int, y: Int): ImageBitmap? {
         val key = "$z/$x/$y"
         cache.get(key)?.let { return it }
-        if (key in failedKeys) return null
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val url = URL("https://tile.openstreetmap.org/$z/$x/$y.png")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4000
-                    readTimeout = 4000
-                    setRequestProperty("User-Agent", "MoryonGo-Android/1.0 (Marinduque commuter navigation)")
+        synchronized(inFlight) {
+            if (!inFlight.add(key)) return null
+        }
+        return try {
+            withContext(Dispatchers.IO) {
+                val mirrors = listOf(
+                    "https://tile.openstreetmap.org/$z/$x/$y.png",
+                    "https://a.tile.openstreetmap.fr/osmfr/$z/$x/$y.png"
+                )
+                for (tileUrl in mirrors) {
+                    val bmp = runCatching {
+                        val conn = (URL(tileUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 4500
+                            readTimeout = 4500
+                            setRequestProperty("User-Agent", "MoryonGo-Android/1.0 (https://www.openstreetmap.org)")
+                        }
+                        try {
+                            if (conn.responseCode == 200) {
+                                conn.inputStream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+                            } else null
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }.getOrNull()
+                    if (bmp != null) {
+                        cache.put(key, bmp)
+                        return@withContext bmp
+                    }
                 }
-                if (conn.responseCode == 200) {
-                    val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                    bmp?.asImageBitmap()?.also { cache.put(key, it) }
-                } else {
-                    failedKeys += key
-                    null
-                }
-            }.getOrNull()
+                null
+            }
+        } finally {
+            synchronized(inFlight) { inFlight.remove(key) }
         }
     }
 }
@@ -173,7 +192,7 @@ fun MarinduqueMapCanvas(
     val latestOnStopTap by rememberUpdatedState(onStopTap)
     val latestOnBuildingTap by rememberUpdatedState(onBuildingTap)
 
-    // Fetch visible OpenStreetMap tiles asynchronously when mapStyle == "osm"
+    // Fetch visible free OpenStreetMap tiles in parallel when mapStyle == "osm"
     LaunchedEffect(mapStyle, centerLat, centerLng, zoomLevel.roundToInt(), canvasSize) {
         if (mapStyle != "osm" || canvasSize.width == 0 || canvasSize.height == 0) return@LaunchedEffect
         val tileZ = zoomLevel.roundToInt().coerceIn(9, 18)
@@ -187,18 +206,25 @@ fun MarinduqueMapCanvas(
         val maxTy = floor((cy + halfH) / 256.0).toInt()
         val maxIndex = (1 shl tileZ) - 1
 
+        val needed = mutableListOf<Pair<Int, Int>>()
         for (tx in minTx..maxTx) {
             for (ty in minTy..maxTy) {
-                if (tx in 0..maxIndex && ty in 0..maxIndex) {
-                    val key = "$tileZ/$tx/$ty"
-                    if (OsmTileCache.get(key) == null) {
-                        val loaded = OsmTileCache.loadTile(tileZ, tx, ty)
-                        if (loaded != null) {
-                            tileTrigger++
-                        }
-                    }
+                if (tx in 0..maxIndex && ty in 0..maxIndex && OsmTileCache.get("$tileZ/$tx/$ty") == null) {
+                    needed += tx to ty
                 }
             }
+        }
+        if (needed.isEmpty()) return@LaunchedEffect
+
+        coroutineScope {
+            needed.take(20).map { (tx, ty) ->
+                async {
+                    val loaded = OsmTileCache.loadTile(tileZ, tx, ty)
+                    if (loaded != null) {
+                        tileTrigger++
+                    }
+                }
+            }.awaitAll()
         }
     }
 
@@ -236,6 +262,27 @@ fun MarinduqueMapCanvas(
             textSize = 28f
             color = labelTextColor
             style = android.graphics.Paint.Style.FILL
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+    }
+    val smallLabelHaloPaint = remember(labelHaloColor) {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            textSize = 22f
+            color = labelHaloColor
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 6f
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+    }
+    val smallLabelTextPaint = remember(labelTextColor) {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            textSize = 22f
+            color = labelTextColor
+            style = android.graphics.Paint.Style.FILL
+            textAlign = android.graphics.Paint.Align.CENTER
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
     }
@@ -462,8 +509,8 @@ fun MarinduqueMapCanvas(
                     zoom = z,
                     isNight = isNight,
                     toScreen = ::toScreen,
-                    haloPaint = haloPaint,
-                    textPaint = textPaint
+                    smallLabelHalo = smallLabelHaloPaint,
+                    smallLabelText = smallLabelTextPaint
                 )
             }
 
@@ -612,33 +659,28 @@ private fun DrawScope.drawExtruded3DBuildings(
     zoom: Double,
     isNight: Boolean,
     toScreen: (Double, Double) -> Offset,
-    haloPaint: android.graphics.Paint,
-    textPaint: android.graphics.Paint
+    smallLabelHalo: android.graphics.Paint,
+    smallLabelText: android.graphics.Paint
 ) {
-    val metersPerPx = (156543.03392 * cos(centerLat * PI / 180.0)) / 2.0.pow(zoom)
+    val metersPerPx = ((156543.03392 * cos(centerLat * PI / 180.0)) / 2.0.pow(zoom)).coerceAtLeast(0.05)
     val pxPerMeter = (1.0 / metersPerPx).toFloat()
 
     // Depth-sort buildings back-to-front by screen Y centroid (painter's algorithm)
     val projected = buildings.mapNotNull { b ->
-        if (b.polygon.size < 3) return@mapNotNull null
+        if (b.polygon.size < 3 || !b.centerLat.isFinite() || !b.centerLng.isFinite()) return@mapNotNull null
         val cPos = toScreen(b.centerLat, b.centerLng)
+        if (!cPos.x.isFinite() || !cPos.y.isFinite()) return@mapNotNull null
         if (cPos.x < -140f || cPos.x > size.width + 140f || cPos.y < -140f || cPos.y > size.height + 140f) {
             return@mapNotNull null
         }
-        val basePts = b.polygon.map { (lat, lng) -> toScreen(lat, lng) }
-        val extrudePx = (b.heightMeters * pxPerMeter * 0.62f).coerceIn(6f, 96f)
+        val basePts = b.polygon.mapNotNull { (lat, lng) ->
+            val p = toScreen(lat, lng)
+            if (p.x.isFinite() && p.y.isFinite()) p else null
+        }
+        if (basePts.size < 3) return@mapNotNull null
+        val extrudePx = (b.heightMeters * pxPerMeter * 0.62f).takeIf { it.isFinite() }?.coerceIn(6f, 96f) ?: 14f
         Triple(b, basePts, Pair(cPos, extrudePx))
     }.sortedBy { it.third.first.y }
-
-    val smallLabelHalo = android.graphics.Paint(haloPaint).apply {
-        textSize = 22f
-        strokeWidth = 6f
-        textAlign = android.graphics.Paint.Align.CENTER
-    }
-    val smallLabelText = android.graphics.Paint(textPaint).apply {
-        textSize = 22f
-        textAlign = android.graphics.Paint.Align.CENTER
-    }
 
     for ((b, basePts, meta) in projected) {
         val (cPos, extrudePx) = meta
