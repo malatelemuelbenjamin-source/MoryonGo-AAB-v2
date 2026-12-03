@@ -705,8 +705,8 @@
     ctx.fillRect(0, 0, w, h);
 
     if (style === "osm") {
-      // 100% free, zero-API-key OpenStreetMap tile mirrors verified live at zoom 9..18
-      const tz = Math.max(9, Math.min(18, Math.round(zoom)));
+      // 100% free, zero-API-key public street basemap CDN (never returns osm.wiki/Blocked or API key required)
+      const tz = Math.max(9, Math.min(17, Math.round(zoom)));
       const scale = Math.pow(2, zoom - tz);
       const tileSize = 256 * scale;
       const n = Math.pow(2, tz);
@@ -733,14 +733,14 @@
             img.onerror = () => {
               img._fallbackStep += 1;
               if (img._fallbackStep === 1) {
-                img.src = `https://tile.openstreetmap.de/${tz}/${tx}/${ty}.png`;
+                img.src = `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${tz}/${ty}/${tx}`;
               } else if (img._fallbackStep === 2) {
-                img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${tz}/${ty}/${tx}`;
+                img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${tz}/${ty}/${tx}`;
               } else {
                 tileCache.delete(key);
               }
             };
-            img.src = `https://a.tile.openstreetmap.fr/hot/${tz}/${tx}/${ty}.png`;
+            img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${tz}/${ty}/${tx}`;
             tileCache.set(key, img);
           }
         }
@@ -1246,7 +1246,7 @@
         </div>
 
         <div class="map-bottom-dock">
-          ${state.prefs.mapStyle === "osm" ? `<div style="margin-bottom:6px"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="display:inline-block;background:color-mix(in srgb,var(--surface) 88%,transparent);border:1px solid var(--line);border-radius:8px;padding:2px 7px;font-size:0.68rem;font-weight:600;color:var(--ink-soft);text-decoration:none">© OpenStreetMap contributors</a></div>` : ""}
+          ${state.prefs.mapStyle === "osm" ? `<div style="margin-bottom:6px"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="display:inline-block;background:color-mix(in srgb,var(--surface) 88%,transparent);border:1px solid var(--line);border-radius:8px;padding:2px 7px;font-size:0.68rem;font-weight:600;color:var(--ink-soft);text-decoration:none">© Esri · © OpenStreetMap</a></div>` : ""}
           ${bottomCard}
         </div>
       </div>

@@ -110,11 +110,11 @@ private object OsmTileCache {
         }
         return try {
             withContext(Dispatchers.IO) {
-                // 100% free, zero-API-key OpenStreetMap tile mirrors verified live at zoom 9..18
+                // 100% free, zero-API-key public street basemap CDN (never returns osm.wiki/Blocked or API key required)
                 val mirrors = listOf(
-                    "https://a.tile.openstreetmap.fr/hot/$z/$x/$y.png",
-                    "https://tile.openstreetmap.de/$z/$x/$y.png",
-                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x"
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
+                    "https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/$z/$y/$x"
                 )
                 for (tileUrl in mirrors) {
                     val bmp = runCatching {
@@ -122,7 +122,7 @@ private object OsmTileCache {
                             connectTimeout = 5000
                             readTimeout = 5000
                             setRequestProperty("User-Agent", "MoryonGo/1.0 (Android; com.aistudio.moryongo.mrqnav)")
-                            setRequestProperty("Accept", "image/png,image/jpeg,image/*;q=0.9")
+                            setRequestProperty("Accept", "image/jpeg,image/png,image/*;q=0.9")
                         }
                         try {
                             if (conn.responseCode == 200) {
@@ -195,14 +195,15 @@ fun MarinduqueMapCanvas(
     val latestOnStopTap by rememberUpdatedState(onStopTap)
     val latestOnBuildingTap by rememberUpdatedState(onBuildingTap)
 
-    // Fetch visible free OpenStreetMap tiles in parallel when mapStyle == "osm"
+    // Fetch visible street map tiles in parallel when mapStyle == "osm" (clamped to z9..17, scaled smoothly up to z18.2)
     LaunchedEffect(mapStyle, centerLat, centerLng, zoomLevel.roundToInt(), canvasSize) {
         if (mapStyle != "osm" || canvasSize.width == 0 || canvasSize.height == 0) return@LaunchedEffect
-        val tileZ = zoomLevel.roundToInt().coerceIn(9, 18)
+        val tileZ = zoomLevel.roundToInt().coerceIn(9, 17)
+        val scale = 2.0.pow(zoomLevel.toDouble() - tileZ)
         val cx = lngToWorldX(centerLng, tileZ.toDouble())
         val cy = latToWorldY(centerLat, tileZ.toDouble())
-        val halfW = canvasSize.width / 2.0
-        val halfH = canvasSize.height / 2.0
+        val halfW = (canvasSize.width / 2.0) / scale
+        val halfH = (canvasSize.height / 2.0) / scale
         val minTx = floor((cx - halfW) / 256.0).toInt()
         val maxTx = floor((cx + halfW) / 256.0).toInt()
         val minTy = floor((cy - halfH) / 256.0).toInt()
@@ -399,9 +400,9 @@ fun MarinduqueMapCanvas(
                 isNight = isNight
             )
 
-            // 2. If OSM tile layer is active, overlay real OpenStreetMap tiles
+            // 2. If street tile layer is active, overlay verified zero-key street tiles (z9..17 scaled smoothly up to z18.2)
             if (mapStyle == "osm") {
-                val tileZ = zoomLevel.roundToInt().coerceIn(9, 18)
+                val tileZ = zoomLevel.roundToInt().coerceIn(9, 17)
                 val scale = 2.0.pow(z - tileZ)
                 val tilePx = (256.0 * scale).roundToInt().coerceAtLeast(1)
                 val zCx = lngToWorldX(centerLng, tileZ.toDouble())

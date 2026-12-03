@@ -848,7 +848,7 @@ fun MapScreen(
                     modifier = Modifier.padding(bottom = 6.dp)
                 ) {
                     Text(
-                        text = "© OpenStreetMap contributors",
+                        text = "© Esri · © OpenStreetMap",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
