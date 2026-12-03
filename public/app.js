@@ -1,204 +1,417 @@
 (function () {
-  const STORAGE_DRIVER_KEY = "moryongo.driverProfile.v1";
-  const STORAGE_FARES_KEY = "moryongo.driverFares.v1";
-  const STORAGE_THEME_KEY = "moryongo.theme";
+  const KEYS = {
+    prefs: "moryongo.prefs.v2",
+    driver: "moryongo.driver.v2",
+    fares: "moryongo.fares.v2",
+    posts: "moryongo.posts.v2",
+    savedPlaces: "moryongo.places.v2",
+    savedRoutes: "moryongo.routes.v2",
+    savedTrips: "moryongo.trips.v2",
+    rideReports: "moryongo.rideReports.v2",
+    routeIssues: "moryongo.routeIssues.v2"
+  };
+
+  // Exact Marinduque coastline polygons from MarinduqueMapCanvas.kt
+  const MARINDUQUE_COASTLINE = [
+    [121.864, 13.536], [121.882, 13.545], [121.925, 13.550], [121.968, 13.534],
+    [122.012, 13.528], [122.054, 13.494], [122.078, 13.465], [122.094, 13.428],
+    [122.104, 13.382], [122.108, 13.332], [122.095, 13.285], [122.062, 13.235],
+    [122.022, 13.204], [121.976, 13.214], [121.936, 13.246], [121.894, 13.274],
+    [121.852, 13.304], [121.832, 13.344], [121.816, 13.388], [121.812, 13.438],
+    [121.828, 13.478], [121.842, 13.516], [121.864, 13.536]
+  ];
+  const MANIWAYA_ISLAND = [
+    [122.106, 13.540], [122.134, 13.544], [122.142, 13.522], [122.118, 13.516], [122.104, 13.528]
+  ];
+  const TRES_REYES = [[121.836, 13.252], [121.846, 13.236], [121.828, 13.226]];
+
+  const tileCache = new Map();
 
   const state = {
-    tab: "map",
+    tab: "map", // map | routes | community | saved | more
+    subScreen: null, // null | driver_portal | fare_guide | sani | report_ride | report_issue | info
+    infoTopic: "about",
     stops: [],
     routes: [],
     municipalities: [],
     allBarangays: [],
-    driverProfile: null,
-    driverFares: [], // strictly published by registered Jeepney/Tricycle drivers; zero fake fares
-    highlightedRouteId: null,
+    weather: { tempC: null, condition: null },
+    prefs: {
+      themeMode: "system",
+      language: "en",
+      fareType: "regular",
+      textSize: "normal",
+      highContrast: false,
+      mapStyle: "parchment" // parchment | osm | night
+    },
+    camera: { lat: 13.395, lng: 121.955, zoom: 10.6 },
+    userLocation: { name: "Boac Town Center", lat: 13.44661, lng: 121.84173 },
+    mapSearch: "",
     selectedStop: null,
-    originStopId: "boac",
-    destStopId: "balanacan",
-    fareCategory: "regular", // regular | discounted
-    fareModeFilter: "all", // all | jeepney | tricycle
-    fareSubTab: "barangays", // barangays | routes
-    selectedMunicipality: "All",
-    barangaySearch: "",
+    highlightedRouteId: null,
+    originPoint: { name: "Boac Town Center", lat: 13.44661, lng: 121.84173 },
+    destinationPoint: null,
+    activePlan: null,
+    routesSearch: "",
+    expandedRouteId: null,
+    communityFilter: "all",
+    expandedPostId: null,
+    savedSubTab: 0, // 0 Places | 1 Routes | 2 Trips
+    // Driver & Fare state (zero fake fares, zero fake posts)
+    driverProfile: null,
     editingDriver: false,
-    publishTargetType: "barangay", // barangay | route
-    publishMunicipality: "Boac",
+    fareReports: [],
+    posts: [],
+    savedPlaces: [],
+    savedRouteIds: [],
+    savedTrips: [],
+    rideReports: [],
+    routeIssues: [],
+    // Fare Guide UI state (strictly read-only for commuters)
+    fareGuideTab: "barangays", // barangays | routes
+    fareGuideMode: "all", // all | jeepney | tricycle
+    fareGuideMuni: "All",
+    fareGuideSearch: "",
+    // SANI
     saniMessages: [
       {
-        from: "bot",
-        text: "Kumusta! I'm SANI, your Marinduque Jeepney & Tricycle assistant. Ask about routes between towns (e.g., \"Boac to Balanacan Port\" or \"Boac to Gasan\") or check driver-published fares."
+        id: "welcome",
+        fromUser: false,
+        text: "Hi! I'm SANI, your Marinduque commute assistant. Ask me about jeepney & tricycle routes, driver-published fares, nearby stops, or directions — for example \"How do I get to Balanacan Port from Boac?\"",
+        suggestions: [
+          "How do I get from Boac to Balanacan Port?",
+          "Magkano ang pamasahe papuntang Gasan?",
+          "Saan ang pinakamalapit na sakayan?"
+        ]
       }
     ]
   };
 
-  function loadLocalDriverState() {
+  function readJson(key, fallback) {
     try {
-      const savedDriver = localStorage.getItem(STORAGE_DRIVER_KEY);
-      if (savedDriver) {
-        const parsed = JSON.parse(savedDriver);
-        if (parsed && (parsed.vehicleType === "jeepney" || parsed.vehicleType === "tricycle")) {
-          state.driverProfile = parsed;
-        }
-      }
-      const savedFares = localStorage.getItem(STORAGE_FARES_KEY);
-      if (savedFares) {
-        const list = JSON.parse(savedFares);
-        if (Array.isArray(list)) {
-          state.driverFares = list.filter(
-            (f) => f && f.fareRegular > 0 && (f.vehicleType === "jeepney" || f.vehicleType === "tricycle")
-          );
-        }
-      }
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function writeJson(key, val) {
+    try {
+      if (val === null || val === undefined) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(val));
     } catch (_) {}
   }
 
-  function persistDriverState() {
-    try {
-      if (state.driverProfile) {
-        localStorage.setItem(STORAGE_DRIVER_KEY, JSON.stringify(state.driverProfile));
-      } else {
-        localStorage.removeItem(STORAGE_DRIVER_KEY);
-      }
-      localStorage.setItem(STORAGE_FARES_KEY, JSON.stringify(state.driverFares));
-    } catch (_) {}
+  function loadPersisted() {
+    state.prefs = { ...state.prefs, ...readJson(KEYS.prefs, {}) };
+    const drv = readJson(KEYS.driver, null);
+    state.driverProfile = drv && (drv.vehicleType === "jeepney" || drv.vehicleType === "tricycle") ? drv : null;
+    state.fareReports = (readJson(KEYS.fares, []) || []).filter(
+      (f) => f && f.fareRegular > 0 && (f.vehicleType === "jeepney" || f.vehicleType === "tricycle")
+    );
+    state.posts = readJson(KEYS.posts, []);
+    state.savedPlaces = readJson(KEYS.savedPlaces, []);
+    state.savedRouteIds = readJson(KEYS.savedRoutes, []);
+    state.savedTrips = readJson(KEYS.savedTrips, []);
+    state.rideReports = readJson(KEYS.rideReports, []);
+    state.routeIssues = readJson(KEYS.routeIssues, []);
   }
 
-  function showToast(msg) {
-    const el = document.getElementById("toast");
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.add("show");
-    clearTimeout(showToast._t);
-    showToast._t = setTimeout(() => el.classList.remove("show"), 2600);
-  }
-
-  function formatPeso(val) {
-    if (typeof val !== "number" || !isFinite(val) || val <= 0) return "Ask driver";
-    const rounded = Math.round(val * 100) / 100;
-    return Number.isInteger(rounded) ? `₱${rounded}` : `₱${rounded.toFixed(2)}`;
-  }
-
-  function applyDiscount(regular, category) {
-    if (typeof regular !== "number" || regular <= 0) return null;
-    if (category === "discounted") return Math.round(regular * 0.8 * 100) / 100;
-    return regular;
-  }
-
-  function escapeHtml(str) {
-    return String(str || "")
+  function esc(str) {
+    return String(str ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
   }
 
-  function syncRouteFromPath() {
-    const p = window.location.pathname.replace(/^\/+|\/+$/g, "").toLowerCase();
-    if (p === "routes") state.tab = "routes";
-    else if (p === "fare") state.tab = "fare";
-    else if (p === "driver" || p === "driver-portal") state.tab = "driver";
-    else if (p === "sani" || p === "more/sani") state.tab = "sani";
-    else state.tab = "map";
+  function showToast(msg) {
+    const el = document.getElementById("snackbar");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove("show"), 2500);
   }
 
-  function navigateTab(tab) {
-    state.tab = tab;
-    const pathMap = {
-      map: "/",
-      routes: "/routes",
-      fare: "/fare",
-      driver: "/driver",
-      sani: "/sani"
-    };
-    const nextPath = pathMap[tab] || "/";
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState({}, "", nextPath);
-    }
-    render();
+  function applyThemeAndPrefs() {
+    const sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    const isDark = state.prefs.themeMode === "dark" || (state.prefs.themeMode === "system" && sysDark);
+    document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+    document.documentElement.setAttribute("data-contrast", state.prefs.highContrast ? "high" : "normal");
+    document.documentElement.setAttribute("data-text-size", state.prefs.textSize || "normal");
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", isDark ? "#120D0A" : "#F6EFE1");
   }
 
-  function findLatestDriverFare(targetId, modeFilter = "all") {
-    for (const f of state.driverFares) {
-      if (f.targetId !== targetId) continue;
-      if (modeFilter !== "all" && f.vehicleType !== modeFilter) continue;
-      return f;
+  function formatPeso(v) {
+    if (typeof v !== "number" || !isFinite(v) || v <= 0) return "Ask driver";
+    const r = Math.round(v * 100) / 100;
+    return Number.isInteger(r) ? `₱${r}` : `₱${r.toFixed(2)}`;
+  }
+
+  function applyFareType(regular, fareType) {
+    if (typeof regular !== "number" || regular <= 0) return null;
+    return fareType === "discounted" ? Math.round(regular * 0.8 * 100) / 100 : regular;
+  }
+
+  function haversineKm(lat1, lng1, lat2, lng2) {
+    const R = 6371;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLng = ((lng2 - lng1) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function latestDriverFare(targetId, mode = "all") {
+    for (const r of state.fareReports) {
+      if (r.routeId !== targetId) continue;
+      if (mode !== "all" && r.vehicleType !== mode) continue;
+      return r;
     }
     return null;
   }
 
-  function findDirectRoutes(fromId, toId) {
-    if (!fromId || !toId || fromId === toId) return [];
-    return state.routes.filter(
-      (r) => Array.isArray(r.stopIds) && r.stopIds.includes(fromId) && r.stopIds.includes(toId)
-    );
+  function getGreeting() {
+    const hr = new Date().getHours();
+    const fil = state.prefs.language === "fil";
+    if (hr < 12) return fil ? "Magandang umaga" : "Good morning";
+    if (hr < 18) return fil ? "Magandang hapon" : "Good afternoon";
+    return fil ? "Magandang gabi" : "Good evening";
   }
 
-  function renderMapCanvas() {
-    const canvas = document.getElementById("mapCanvas");
+  function nearestStops(point, limit = 6) {
+    return state.stops
+      .map((s) => ({ stop: s, km: haversineKm(point.lat, point.lng, s.lat, s.lng) * 1.24 }))
+      .sort((a, b) => a.km - b.km)
+      .slice(0, limit);
+  }
+
+  // Real graph-based Jeepney trip planner (zero fake fares)
+  function planTrip(fromPt, toPt) {
+    const fromNear = nearestStops(fromPt, 4);
+    const toNear = nearestStops(toPt, 4);
+    if (!fromNear.length || !toNear.length) return null;
+
+    let best = null;
+    for (const fn of fromNear) {
+      for (const tn of toNear) {
+        if (fn.stop.id === tn.stop.id) continue;
+        // Direct jeepney route
+        for (const r of state.routes) {
+          const i1 = r.stopIds.indexOf(fn.stop.id);
+          const i2 = r.stopIds.indexOf(tn.stop.id);
+          if (i1 !== -1 && i2 !== -1) {
+            const rideKm = Math.max(0.8, haversineKm(fn.stop.lat, fn.stop.lng, tn.stop.lat, tn.stop.lng) * 1.28);
+            const rideMin = (rideKm / 17.0) * 60 + 3;
+            const walkMin = ((fn.km + tn.km) / 4.6) * 60;
+            const totalMin = rideMin + walkMin;
+            const fareRec = latestDriverFare(r.id, "jeepney");
+            const fareAmt = fareRec ? applyFareType(fareRec.fareRegular, state.prefs.fareType) : null;
+            const cand = {
+              fromName: fromPt.name,
+              toName: toPt.name,
+              totalMinutes: totalMin,
+              totalDistanceKm: fn.km + rideKm + tn.km,
+              totalFare: fareAmt,
+              hasUnverifiedFare: fareAmt === null,
+              transfers: 0,
+              fareType: state.prefs.fareType,
+              legs: [
+                ...(fn.km > 0.08 ? [{ type: "walk", fromName: fromPt.name, toName: fn.stop.name, km: fn.km, min: (fn.km / 4.6) * 60 }] : []),
+                {
+                  type: "ride",
+                  routeId: r.id,
+                  routeCode: r.code,
+                  routeName: r.name,
+                  color: r.color,
+                  fromName: fn.stop.name,
+                  toName: tn.stop.name,
+                  km: rideKm,
+                  min: rideMin,
+                  fare: fareAmt,
+                  driverLabel: fareRec ? `Driver ${fareRec.authorName} (#${fareRec.driverBodyNumber})` : null
+                },
+                ...(tn.km > 0.08 ? [{ type: "walk", fromName: tn.stop.name, toName: toPt.name, km: tn.km, min: (tn.km / 4.6) * 60 }] : [])
+              ],
+              geometry: r.coords || []
+            };
+            if (!best || cand.totalMinutes < best.totalMinutes) best = cand;
+          }
+        }
+      }
+    }
+
+    // 1-transfer fallback via Boac or Santa Cruz
+    if (!best) {
+      const hubs = ["boac", "santacruz", "mogpog", "gasan"];
+      for (const hubId of hubs) {
+        const hub = state.stops.find((s) => s.id === hubId);
+        if (!hub) continue;
+        const r1 = state.routes.find((r) => r.stopIds.includes(fromNear[0].stop.id) && r.stopIds.includes(hubId));
+        const r2 = state.routes.find((r) => r.stopIds.includes(hubId) && r.stopIds.includes(toNear[0].stop.id));
+        if (r1 && r2 && r1.id !== r2.id) {
+          const k1 = Math.max(1, haversineKm(fromNear[0].stop.lat, fromNear[0].stop.lng, hub.lat, hub.lng) * 1.28);
+          const k2 = Math.max(1, haversineKm(hub.lat, hub.lng, toNear[0].stop.lat, toNear[0].stop.lng) * 1.28);
+          const f1 = latestDriverFare(r1.id, "jeepney");
+          const f2 = latestDriverFare(r2.id, "jeepney");
+          const a1 = f1 ? applyFareType(f1.fareRegular, state.prefs.fareType) : null;
+          const a2 = f2 ? applyFareType(f2.fareRegular, state.prefs.fareType) : null;
+          const bothHaveFare = a1 !== null && a2 !== null;
+          best = {
+            fromName: fromPt.name,
+            toName: toPt.name,
+            totalMinutes: ((k1 + k2) / 17.0) * 60 + 14,
+            totalDistanceKm: k1 + k2,
+            totalFare: bothHaveFare ? a1 + a2 : null,
+            hasUnverifiedFare: !bothHaveFare,
+            transfers: 1,
+            fareType: state.prefs.fareType,
+            legs: [
+              { type: "ride", routeId: r1.id, routeCode: r1.code, routeName: r1.name, color: r1.color, fromName: fromNear[0].stop.name, toName: hub.name, km: k1, min: (k1 / 17.0) * 60 + 3, fare: a1 },
+              { type: "ride", routeId: r2.id, routeCode: r2.code, routeName: r2.name, color: r2.color, fromName: hub.name, toName: toNear[0].stop.name, km: k2, min: (k2 / 17.0) * 60 + 3, fare: a2 }
+            ],
+            geometry: [...(r1.coords || []), ...(r2.coords || [])]
+          };
+          break;
+        }
+      }
+    }
+
+    state.originPoint = fromPt;
+    state.destinationPoint = toPt;
+    state.activePlan = best;
+    state.selectedStop = null;
+    state.highlightedRouteId = null;
+    if (best && best.geometry.length) {
+      const mid = best.geometry[Math.floor(best.geometry.length / 2)];
+      state.camera.lat = mid[1];
+      state.camera.lng = mid[0];
+      state.camera.zoom = 10.9;
+    }
+    return best;
+  }
+
+  // Web Mercator projection matching MarinduqueMapCanvas.kt
+  function lngToWorldX(lng, zoom) { return ((lng + 180) / 360) * 256 * Math.pow(2, zoom); }
+  function latToWorldY(lat, zoom) {
+    const rad = Math.max(-85, Math.min(85, lat)) * (Math.PI / 180);
+    const merc = Math.log(Math.tan(Math.PI / 4 + rad / 2));
+    return ((1 - merc / Math.PI) / 2) * 256 * Math.pow(2, zoom);
+  }
+  function worldXToLng(wx, zoom) { return (wx / (256 * Math.pow(2, zoom))) * 360 - 180; }
+  function worldYToLat(wy, zoom) {
+    const n = Math.PI - (2 * Math.PI * wy) / (256 * Math.pow(2, zoom));
+    return (Math.atan(Math.sinh(n)) * 180) / Math.PI;
+  }
+
+  function drawMapCanvas() {
+    const canvas = document.getElementById("marinduqueCanvas");
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(300, Math.floor(rect.width * dpr));
-    canvas.height = Math.max(220, Math.floor(rect.height * dpr));
+    canvas.height = Math.max(300, Math.floor(rect.height * dpr));
     const ctx = canvas.getContext("2d");
     ctx.scale(dpr, dpr);
 
     const w = rect.width;
     const h = rect.height;
-    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+    const { lat, lng, zoom } = state.camera;
+    const style = state.prefs.mapStyle || "parchment";
+    const isNight = style === "night" || (style === "parchment" && document.documentElement.getAttribute("data-theme") === "dark");
 
-    // Ocean backdrop
-    ctx.fillStyle = isDark ? "#0f1e26" : "#d8e9e4";
+    const cx = lngToWorldX(lng, zoom);
+    const cy = latToWorldY(lat, zoom);
+    const toScreen = (lo, la) => [w / 2 + (lngToWorldX(lo, zoom) - cx), h / 2 + (latToWorldY(la, zoom) - cy)];
+
+    // Backdrop ocean
+    ctx.fillStyle = style === "osm" ? "#AAD3DF" : (isNight ? "#0E1A22" : "#CBE0DC");
     ctx.fillRect(0, 0, w, h);
 
-    // Bounding box of Marinduque
-    const minLat = 13.16, maxLat = 13.60;
-    const minLng = 121.74, maxLng = 122.18;
-    const pad = 26;
-    const scaleX = (w - pad * 2) / (maxLng - minLng);
-    const scaleY = (h - pad * 2) / (maxLat - minLat);
-    const scale = Math.min(scaleX, scaleY);
-    const offsetX = (w - (maxLng - minLng) * scale) / 2;
-    const offsetY = (h - (maxLat - minLat) * scale) / 2;
+    if (style === "osm") {
+      // Live OpenStreetMap tiles
+      const tz = Math.max(9, Math.min(15, Math.round(zoom)));
+      const scale = Math.pow(2, zoom - tz);
+      const tileSize = 256 * scale;
+      const n = Math.pow(2, tz);
+      const centerTileX = lngToWorldX(lng, tz) / 256;
+      const centerTileY = latToWorldY(lat, tz) / 256;
+      const startX = Math.floor(centerTileX - w / (2 * tileSize) - 1);
+      const endX = Math.ceil(centerTileX + w / (2 * tileSize) + 1);
+      const startY = Math.floor(centerTileY - h / (2 * tileSize) - 1);
+      const endY = Math.ceil(centerTileY + h / (2 * tileSize) + 1);
 
-    const project = (lng, lat) => [
-      offsetX + (lng - minLng) * scale,
-      h - (offsetY + (lat - minLat) * scale)
-    ];
+      for (let tx = startX; tx <= endX; tx++) {
+        for (let ty = startY; ty <= endY; ty++) {
+          if (tx < 0 || ty < 0 || tx >= n || ty >= n) continue;
+          const key = `${tz}/${tx}/${ty}`;
+          const sx = w / 2 + (tx - centerTileX) * tileSize;
+          const sy = h / 2 + (ty - centerTileY) * tileSize;
+          const cached = tileCache.get(key);
+          if (cached && cached.complete && cached.naturalWidth > 0) {
+            ctx.drawImage(cached, sx, sy, tileSize + 0.6, tileSize + 0.6);
+          } else if (!cached) {
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            img.onload = () => { if (state.tab === "map" && !state.subScreen) drawMapCanvas(); };
+            img.src = `https://tile.openstreetmap.org/${tz}/${tx}/${ty}.png`;
+            tileCache.set(key, img);
+          }
+        }
+      }
+    } else {
+      // Parchment / Night illustrated island map matching MarinduqueMapCanvas.kt
+      const drawPoly = (pts, fill, stroke) => {
+        ctx.beginPath();
+        pts.forEach(([lo, la], i) => {
+          const [x, y] = toScreen(lo, la);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      };
+      const landFill = isNight ? "#1E251F" : "#EFE6D1";
+      const landStroke = isNight ? "#3A493B" : "#C5B492";
+      drawPoly(MARINDUQUE_COASTLINE, landFill, landStroke);
+      drawPoly(MANIWAYA_ISLAND, landFill, landStroke);
+      TRES_REYES.forEach(([lo, la]) => {
+        const [x, y] = toScreen(lo, la);
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = landFill;
+        ctx.fill();
+        ctx.strokeStyle = landStroke;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      });
+    }
 
-    // Approximate Marinduque heart-shaped island polygon
-    const island = [
-      [121.86, 13.55], [121.95, 13.54], [122.05, 13.50], [122.11, 13.43],
-      [122.13, 13.34], [122.07, 13.25], [121.96, 13.21], [121.86, 13.26],
-      [121.82, 13.36], [121.80, 13.46], [121.84, 13.53]
-    ];
-    ctx.beginPath();
-    island.forEach(([lng, lat], i) => {
-      const [x, y] = project(lng, lat);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.closePath();
-    ctx.fillStyle = isDark ? "#232920" : "#efe6d1";
-    ctx.fill();
-    ctx.strokeStyle = isDark ? "#3b4738" : "#c7b897";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Draw all 9 Jeepney routes from real OSRM road coordinates
+    // Draw all 9 Jeepney routes (OSRM geometry)
+    const activeIds = state.activePlan ? new Set(state.activePlan.legs.filter((l) => l.routeId).map((l) => l.routeId)) : null;
     for (const r of state.routes) {
-      const coords = r.coords || [];
-      if (coords.length < 2) continue;
-      const isHighlighted = !state.highlightedRouteId || state.highlightedRouteId === r.id;
+      if (!r.coords || r.coords.length < 2) continue;
+      const focused =
+        (state.highlightedRouteId && state.highlightedRouteId === r.id) ||
+        (activeIds && activeIds.has(r.id));
+      const dimmed = (state.highlightedRouteId && state.highlightedRouteId !== r.id) || (activeIds && !activeIds.has(r.id));
       ctx.beginPath();
-      coords.forEach(([lng, lat], idx) => {
-        const [x, y] = project(lng, lat);
+      r.coords.forEach(([lo, la], idx) => {
+        const [x, y] = toScreen(lo, la);
         if (idx === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
-      ctx.strokeStyle = r.color || "#b3122c";
-      ctx.globalAlpha = isHighlighted ? 0.92 : 0.22;
-      ctx.lineWidth = state.highlightedRouteId === r.id ? 4.2 : 2.3;
+      ctx.strokeStyle = r.color || "#B3122C";
+      ctx.globalAlpha = dimmed ? 0.18 : (focused ? 1.0 : 0.82);
+      ctx.lineWidth = focused ? 4.8 : 2.6;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.stroke();
@@ -208,786 +421,1513 @@
     // Draw stops
     const stopHits = [];
     for (const s of state.stops) {
-      const [x, y] = project(s.lng, s.lat);
-      const isTerminal = s.kind === "terminal" || s.kind === "port";
+      const [x, y] = toScreen(s.lng, s.lat);
+      if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
       const isSelected = state.selectedStop && state.selectedStop.id === s.id;
+      const isMajor = s.kind === "terminal" || s.kind === "port" || s.id === "boac" || s.id === "gasan" || s.id === "santacruz" || s.id === "torrijos" || s.id === "buenavista" || s.id === "mogpog";
+      const rad = isSelected ? 7.5 : (isMajor ? 5.2 : 3.6);
       ctx.beginPath();
-      ctx.arc(x, y, isSelected ? 7 : (isTerminal ? 5.2 : 3.6), 0, Math.PI * 2);
-      ctx.fillStyle = isSelected ? "#b3122c" : (isTerminal ? "#c89b3c" : "#1f6b48");
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = isSelected ? "#B3122C" : (isMajor ? "#C9962E" : "#2F6F4E");
       ctx.fill();
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 1.8;
       ctx.stroke();
 
-      if (isTerminal || isSelected) {
-        ctx.font = "600 11px -apple-system, BlinkMacSystemFont, sans-serif";
-        ctx.fillStyle = isDark ? "#f7efe2" : "#221712";
-        ctx.fillText(s.name, x + 8, y + 4);
+      if (isSelected || isMajor || zoom >= 11.7) {
+        const lbl = s.name.replace(" Town Center", "");
+        ctx.font = isSelected ? "700 12px -apple-system, sans-serif" : "600 11px -apple-system, sans-serif";
+        ctx.fillStyle = isNight && style !== "osm" ? "#F7ECDB" : "#1D1611";
+        ctx.strokeStyle = isNight && style !== "osm" ? "rgba(18,13,10,0.85)" : "rgba(255,252,244,0.9)";
+        ctx.lineWidth = 3;
+        ctx.strokeText(lbl, x + 8, y + 4);
+        ctx.fillText(lbl, x + 8, y + 4);
       }
       stopHits.push({ stop: s, x, y });
     }
 
-    canvas.onclick = (e) => {
-      const r = canvas.getBoundingClientRect();
-      const cx = e.clientX - r.left;
-      const cy = e.clientY - r.top;
-      let nearest = null;
-      let bestDist = 20;
-      for (const item of stopHits) {
-        const d = Math.hypot(item.x - cx, item.y - cy);
-        if (d < bestDist) {
-          bestDist = d;
-          nearest = item.stop;
+    // Pan & Tap gesture handlers (attach once per canvas)
+    if (!canvas._bound) {
+      canvas._bound = true;
+      let dragging = false;
+      let moved = 0;
+      let lastX = 0, lastY = 0;
+
+      canvas.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        moved = 0;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        canvas.setPointerCapture(e.pointerId);
+      });
+      canvas.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        moved += Math.hypot(dx, dy);
+        lastX = e.clientX;
+        lastY = e.clientY;
+        const z = state.camera.zoom;
+        const newWx = lngToWorldX(state.camera.lng, z) - dx;
+        const newWy = latToWorldY(state.camera.lat, z) - dy;
+        state.camera.lng = Math.max(121.6, Math.min(122.3, worldXToLng(newWx, z)));
+        state.camera.lat = Math.max(13.05, Math.min(13.7, worldYToLat(newWy, z)));
+        drawMapCanvas();
+      });
+      canvas.addEventListener("pointerup", (e) => {
+        if (!dragging) return;
+        dragging = false;
+        if (moved < 8) {
+          const r = canvas.getBoundingClientRect();
+          const tx = e.clientX - r.left;
+          const ty = e.clientY - r.top;
+          let hit = null, best = 24;
+          for (const item of canvas._stopHits || []) {
+            const d = Math.hypot(item.x - tx, item.y - ty);
+            if (d < best) { best = d; hit = item.stop; }
+          }
+          if (hit) {
+            state.selectedStop = hit;
+            state.highlightedRouteId = null;
+            render();
+          }
         }
-      }
-      if (nearest) {
-        state.selectedStop = nearest;
-        render();
-      }
-    };
+      });
+      canvas.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        state.camera.zoom = Math.max(9.5, Math.min(14.8, state.camera.zoom + (e.deltaY < 0 ? 0.5 : -0.5)));
+        drawMapCanvas();
+      }, { passive: false });
+    }
+    canvas._stopHits = stopHits;
   }
 
-  function renderMapTab() {
-    const direct = findDirectRoutes(state.originStopId, state.destStopId);
-    const fromStop = state.stops.find((s) => s.id === state.originStopId);
-    const toStop = state.stops.find((s) => s.id === state.destStopId);
+  function renderSubHeader(title, subtitle) {
+    return `
+      <header class="sub-header">
+        <button class="back-btn" id="subBackBtn" type="button" aria-label="Back">←</button>
+        <div class="grow">
+          <div class="sub-header-brand">
+            <img class="brand-badge-sm" src="/moryongo_badge.jpg" alt="" />
+            <span>MORYONGO</span>
+          </div>
+          <h1>${esc(title)}</h1>
+          ${subtitle ? `<p>${esc(subtitle)}</p>` : ""}
+        </div>
+      </header>
+    `;
+  }
 
-    const stopOptions = state.stops
-      .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`)
-      .join("");
+  // 1. MAP TAB (Full-bleed map + exact Android floating chrome)
+  function renderMapScreen() {
+    const fil = state.prefs.language === "fil";
+    const weatherStr = state.weather.tempC !== null
+      ? `${Math.round(state.weather.tempC)}°C · ${state.weather.condition || "Marinduque"}`
+      : "Marinduque Island";
+    const layerTag = state.prefs.mapStyle === "osm" ? "OSM" : (state.prefs.mapStyle === "night" ? "NIGHT" : "MAP");
+    const quickIds = ["balanacan", "boac", "gasan", "santacruz", "torrijos"];
+    const quickStops = quickIds.map((id) => state.stops.find((s) => s.id === id)).filter(Boolean);
 
-    let planHtml = "";
-    if (state.originStopId === state.destStopId) {
-      planHtml = `<p class="subtle">Select two different stops in Marinduque to check direct Jeepney routes.</p>`;
-    } else if (direct.length === 0) {
-      planHtml = `<p class="subtle">No single direct Jeepney corridor connects <strong>${escapeHtml(fromStop?.name)}</strong> and <strong>${escapeHtml(toStop?.name)}</strong>. Transfer at <strong>Boac Town Center</strong> or <strong>Santa Cruz</strong>, or take a local Tricycle for barangay legs.</p>`;
-    } else {
-      planHtml = `<div class="list">` + direct.map((r) => {
-        const fare = findLatestDriverFare(r.id, "jeepney");
-        const amt = fare ? applyDiscount(fare.fareRegular, state.fareCategory) : null;
-        return `
-          <div class="list-item">
-            <div>
-              <div class="row">
-                <span class="route-pill" style="background:${escapeHtml(r.color)}">${escapeHtml(r.code)}</span>
-                <span class="badge jeepney">Jeepney</span>
-              </div>
-              <strong style="display:block;margin-top:4px">${escapeHtml(r.name)}</strong>
-              <span class="subtle">${r.distanceKm ? `${r.distanceKm.toFixed(1)} km · ` : ""}${fare ? `Driver ${escapeHtml(fare.driverName)} (#${escapeHtml(fare.driverBodyNumber)})` : "Confirm official fare with driver"}</span>
+    const q = state.mapSearch.trim().toLowerCase();
+    const hits = q
+      ? state.stops.filter((s) => s.name.toLowerCase().includes(q) || (s.barangay || "").toLowerCase().includes(q)).slice(0, 6)
+      : [];
+
+    const highlighted = state.routes.find((r) => r.id === state.highlightedRouteId);
+    let bottomCard = "";
+    if (state.activePlan) {
+      const p = state.activePlan;
+      const fareLabel = p.totalFare ? formatPeso(p.totalFare) : "Ask driver";
+      const legsHtml = p.legs.map((l) =>
+        l.type === "walk"
+          ? `<div class="body-sm">🚶 Walk ${l.km.toFixed(1)} km · ${esc(l.fromName)} → ${esc(l.toName)}</div>`
+          : `<div class="row-between">
+               <div class="row">
+                 <span class="route-pill" style="background:${esc(l.color)}">${esc(l.routeCode)}</span>
+                 <span class="body-sm" style="color:var(--ink)">${esc(l.fromName)} → ${esc(l.toName)}</span>
+               </div>
+               <strong style="font-size:0.82rem;color:var(--primary)">${l.fare ? formatPeso(l.fare) : "Ask driver"}</strong>
+             </div>`
+      ).join("");
+
+      bottomCard = `
+        <div class="moryon-card pad-14 stack-10">
+          <div class="row-between">
+            <div class="grow">
+              <div class="title-sm">${esc(p.fromName)} → ${esc(p.toName)}</div>
+              <div class="body-sm">${Math.round(p.totalMinutes)} min · ${p.totalDistanceKm.toFixed(1)} km · ${p.transfers} transfer${p.transfers === 1 ? "" : "s"}</div>
             </div>
-            <div>
-              ${amt ? `<div class="fare-price">${formatPeso(amt)}</div>` : `<span class="ask-pill">Ask driver</span>`}
+            <div style="text-align:right">
+              <div style="font-weight:800;color:var(--primary)">${fareLabel}</div>
+              <div class="label-xs">${p.fareType === "discounted" ? "20% off" : "Jeepney"}</div>
             </div>
           </div>
-        `;
-      }).join("") + `</div>`;
+          <div class="h-divider"></div>
+          <div class="stack-8">${legsHtml}</div>
+          <div class="row">
+            <button class="outline-btn" id="swapPlanBtn" type="button" style="min-height:40px">⇅ Swap</button>
+            <button class="outline-btn" id="saveTripBtn" type="button" style="min-height:40px">★ Save trip</button>
+            <button class="outline-btn" id="clearPlanBtn" type="button" style="min-height:40px">✕ Clear</button>
+          </div>
+        </div>
+      `;
+    } else if (highlighted) {
+      const f = latestDriverFare(highlighted.id, "jeepney");
+      const amt = f ? applyFareType(f.fareRegular, state.prefs.fareType) : null;
+      bottomCard = `
+        <div class="moryon-card pad-14 stack-8">
+          <div class="row-between">
+            <div class="row">
+              <span class="route-pill" style="background:${esc(highlighted.color)}">${esc(highlighted.code)}</span>
+              <span class="mode-badge jeepney">Jeepney</span>
+            </div>
+            <button class="icon-close" id="clearHighlightBtn" type="button" style="border:none;background:transparent;color:var(--ink-soft);font-size:1.1rem;cursor:pointer">✕</button>
+          </div>
+          <div class="title-md">${esc(highlighted.name)}</div>
+          <div class="row-between">
+            <span class="body-sm">${highlighted.distanceKm.toFixed(1)} km · ${highlighted.stopIds.length} stops</span>
+            ${amt ? `<strong style="color:var(--primary)">${formatPeso(amt)}</strong>` : `<span class="ask-chip">Ask driver</span>`}
+          </div>
+        </div>
+      `;
+    } else if (state.selectedStop) {
+      const st = state.selectedStop;
+      const serving = state.routes.filter((r) => r.stopIds.includes(st.id));
+      bottomCard = `
+        <div class="moryon-card pad-14 stack-10">
+          <div class="row-between">
+            <div class="grow">
+              <div class="title-md">${esc(st.name)}</div>
+              <div class="body-sm">${esc(st.barangay || "Marinduque")} · ${serving.length} Jeepney route${serving.length === 1 ? "" : "s"}</div>
+            </div>
+            <button id="closeStopBtn" type="button" style="border:none;background:transparent;color:var(--ink-soft);font-size:1.1rem;cursor:pointer">✕</button>
+          </div>
+          ${serving.length ? `<div class="chip-wrap">${serving.map((r) => `<span class="route-pill" style="background:${esc(r.color)}">${esc(r.code)}</span>`).join("")}</div>` : ""}
+          <div class="row">
+            <button class="crimson-btn" id="directionsToStopBtn" type="button" style="min-height:42px">Directions here</button>
+            <button class="outline-btn" id="saveSelectedStopBtn" type="button" style="min-height:42px;width:auto;padding:0 14px">Save</button>
+          </div>
+        </div>
+      `;
+    } else {
+      bottomCard = `
+        <div class="moryon-card pad-14 row-between">
+          <div class="grow">
+            <div class="title-sm">${fil ? "Saan ang biyahe mo?" : "Where are you headed?"}</div>
+            <div class="body-sm">${fil ? "9 Jeepney routes · Zero fake fares" : "9 Jeepney corridors · Driver-published fares"}</div>
+          </div>
+          <button class="crimson-btn" id="openTripPlannerBtn" type="button" style="width:auto;min-height:42px;padding:0 16px">${fil ? "Magplano" : "Plan trip"}</button>
+        </div>
+      `;
     }
 
     return `
-      <div class="map-wrap">
-        <canvas id="mapCanvas"></canvas>
-        <div class="map-legend">Marinduque · ${state.routes.length} Jeepney Routes · Tap a stop</div>
-      </div>
+      <div class="map-container">
+        <canvas id="marinduqueCanvas"></canvas>
 
-      ${state.selectedStop ? `
-        <div class="card row-between">
-          <div>
-            <h3>${escapeHtml(state.selectedStop.name)}</h3>
-            <p class="subtle">${escapeHtml(state.selectedStop.barangay || "Marinduque")} · ${escapeHtml(state.selectedStop.kind || "stop")}</p>
+        <div class="map-top-chrome">
+          <div class="map-header-row">
+            <img class="brand-badge" src="/moryongo_badge.jpg" alt="MoryonGo" />
+            <div class="wordmark"><span>MORYON</span><span class="go">GO</span></div>
+            <div class="v-divider"></div>
+            <div class="greeting-col">
+              <div class="greeting-title">${esc(getGreeting())}</div>
+              <div class="greeting-sub">${esc(weatherStr)}</div>
+            </div>
+            <button class="circle-btn" id="mapLayerBtn" type="button" title="Switch map layer" aria-label="Switch map layer">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"/></svg>
+            </button>
+            <button class="circle-btn avatar" id="mapProfileBtn" type="button" title="Profile & More" aria-label="Profile">
+              ${state.driverProfile ? esc(state.driverProfile.driverName.slice(0, 1).toUpperCase()) : "M"}
+            </button>
           </div>
-          <div class="row">
-            <button class="btn btn-outline" id="setOriginSelected" type="button">Set Origin</button>
-            <button class="btn btn-primary" id="setDestSelected" type="button">Set Destination</button>
+
+          <div class="map-search-bar">
+            <span style="color:var(--ink-soft)">🔍</span>
+            <input id="mapSearchInput" type="search" placeholder="${fil ? "Maghanap ng lugar o bayan" : "Search places, landmarks, or towns"}" value="${esc(state.mapSearch)}" />
+            ${state.mapSearch ? `<button id="clearMapSearch" type="button" style="border:none;background:transparent;color:var(--ink-soft);cursor:pointer">✕</button>` : `<span class="layer-tag">${layerTag}</span>`}
+          </div>
+
+          ${hits.length ? `
+            <div class="search-dropdown">
+              ${hits.map((s) => `
+                <button class="search-hit" data-stop-hit="${esc(s.id)}" type="button">
+                  <span style="color:var(--primary)">📍</span>
+                  <div class="grow">
+                    <div class="title-sm">${esc(s.name)}</div>
+                    <div class="body-sm">${esc(s.barangay || "Marinduque")} · ${esc(s.kind || "Stop")}</div>
+                  </div>
+                </button>
+              `).join("")}
+            </div>
+          ` : ""}
+
+          <div class="quick-pills-row">
+            ${quickStops.map((s) => `
+              <button class="quick-pill ${state.selectedStop?.id === s.id ? "selected" : ""}" data-quick-stop="${esc(s.id)}" type="button">
+                <span class="grad-dot"></span>
+                <span>${esc(s.name.replace(" Town Center", ""))}</span>
+              </button>
+            `).join("")}
+            <button class="quick-pill nearby" id="openNearbyBtn" type="button">${fil ? "Malapit" : "Nearby"}</button>
           </div>
         </div>
-      ` : ""}
 
-      <div class="card">
-        <div class="row-between" style="margin-bottom:10px">
-          <div>
-            <h2>Jeepney Trip Planner</h2>
-            <p class="subtle">Strictly Jeepney &amp; Tricycle · Zero fake or estimated fares</p>
+        <div class="map-right-controls">
+          <div class="zoom-capsule">
+            <button class="zoom-btn" id="zoomInBtn" type="button" aria-label="Zoom in">+</button>
+            <div class="zoom-div"></div>
+            <button class="zoom-btn" id="zoomOutBtn" type="button" aria-label="Zoom out">−</button>
           </div>
-          ${state.highlightedRouteId ? `<button class="icon-btn" id="clearHighlightBtn" type="button">Show all routes</button>` : ""}
+          <button class="gps-fab" id="myLocationBtn" type="button" aria-label="My location">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg>
+          </button>
+          <button class="sani-fab" id="mapSaniFab" type="button" aria-label="Ask SANI assistant">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M20 9V7c0-1.1-.9-2-2-2h-3c0-1.66-1.34-3-3-3S9 3.34 9 5H6c-1.1 0-2 .9-2 2v2c-1.66 0-3 1.34-3 3s1.34 3 3 3v4c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-4c1.66 0 3-1.34 3-3s-1.34-3-3-3zM7.5 11.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5S9.83 13 9 13s-1.5-.67-1.5-1.5zM16 17H8v-2h8v2zm-1-4c-.83 0-1.5-.67-1.5-1.5S14.17 10 15 10s1.5.67 1.5 1.5S15.83 13 15 13z"/></svg>
+          </button>
         </div>
 
-        <div class="form-grid" style="margin-bottom:12px">
-          <div class="field">
-            <label for="originSelect">Origin Stop</label>
-            <select id="originSelect" class="select">${stopOptions}</select>
-          </div>
-          <div class="field">
-            <label for="destSelect">Destination Stop</label>
-            <select id="destSelect" class="select">${stopOptions}</select>
-          </div>
-        </div>
-
-        ${planHtml}
+        <div class="map-bottom-dock">${bottomCard}</div>
       </div>
     `;
   }
 
-  function renderRoutesTab() {
-    const items = state.routes.map((r) => {
-      const fare = findLatestDriverFare(r.id, "jeepney");
-      const amt = fare ? applyDiscount(fare.fareRegular, state.fareCategory) : null;
-      return `
-        <div class="card">
-          <div class="row-between">
-            <div>
-              <div class="row">
-                <span class="route-pill" style="background:${escapeHtml(r.color)}">${escapeHtml(r.code)}</span>
-                <span class="badge jeepney">Jeepney</span>
+  // 2. ROUTES TAB
+  function renderRoutesScreen() {
+    const q = state.routesSearch.trim().toLowerCase();
+    const list = state.routes.filter((r) => !q || r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q) || r.origin.toLowerCase().includes(q) || r.destination.toLowerCase().includes(q));
+    return `
+      <header class="tab-header stack-10">
+        <div>
+          <h1>Routes</h1>
+          <p class="body-sm">Marinduque Jeepney corridors · Tap to inspect stops</p>
+        </div>
+        <input id="routesSearchInput" class="field-input" type="search" placeholder="Search routes, towns, or codes…" value="${esc(state.routesSearch)}" />
+      </header>
+      <div class="scroll-body">
+        ${list.map((r) => {
+          const saved = state.savedRouteIds.includes(r.id);
+          const expanded = state.expandedRouteId === r.id;
+          const fare = latestDriverFare(r.id, "jeepney");
+          const amt = fare ? applyFareType(fare.fareRegular, state.prefs.fareType) : null;
+          const stopNames = (r.stopIds || []).map((id) => state.stops.find((s) => s.id === id)?.name || id);
+          return `
+            <div class="moryon-card pad-14 stack-10">
+              <div class="row-between">
+                <div class="row">
+                  <span class="route-pill" style="background:${esc(r.color)}">${esc(r.code)}</span>
+                  <span class="mode-badge jeepney">Jeepney</span>
+                </div>
+                <button class="outline-btn toggle-save-route" data-route-id="${esc(r.id)}" type="button" style="width:auto;min-height:36px;padding:0 12px;border-radius:10px">
+                  ${saved ? "★ Saved" : "☆ Save"}
+                </button>
               </div>
-              <h3 style="margin-top:6px">${escapeHtml(r.name)}</h3>
-              <p class="subtle">${escapeHtml(r.origin)} → ${escapeHtml(r.destination)}${r.distanceKm ? ` · ${r.distanceKm.toFixed(1)} km` : ""}</p>
-              <p class="subtle" style="margin-top:4px">${fare ? `Driver ${escapeHtml(fare.driverName)} (#${escapeHtml(fare.driverBodyNumber)})${fare.note ? ` · ${escapeHtml(fare.note)}` : ""}` : "No driver-published fare yet — ask the driver before boarding."}</p>
+              <div class="toggle-expand-route" data-route-id="${esc(r.id)}" style="cursor:pointer">
+                <div class="title-md">${esc(r.name)}</div>
+                <div class="body-sm">${r.distanceKm.toFixed(1)} km · ${stopNames.length} stops · ${fare ? `Driver ${esc(fare.authorName)} (#${esc(fare.driverBodyNumber)})` : "Confirm fare with driver"}</div>
+              </div>
+              <div class="row-between">
+                ${amt ? `<div><strong style="color:var(--primary)">${formatPeso(amt)}</strong> <span class="body-sm">${state.prefs.fareType === "discounted" ? "(20% off)" : "(Regular)"}</span></div>` : `<span class="ask-chip">Ask driver</span>`}
+                <button class="outline-btn view-route-map" data-route-id="${esc(r.id)}" type="button" style="width:auto;min-height:36px;padding:0 12px;border-radius:10px">View on map</button>
+              </div>
+              ${expanded ? `
+                <div class="h-divider"></div>
+                <div class="stack-8">
+                  <div class="label-xs">STOPS ALONG CORRIDOR</div>
+                  ${stopNames.map((n, i) => `<div class="body-sm" style="color:var(--ink)">${i + 1}. ${esc(n)}</div>`).join("")}
+                </div>
+              ` : ""}
             </div>
-            <div style="text-align:right">
-              ${amt ? `<div class="fare-price">${formatPeso(amt)}</div>` : `<span class="ask-pill">Ask driver</span>`}
-              <div style="margin-top:8px">
-                <button class="icon-btn view-route-btn" data-route-id="${escapeHtml(r.id)}" type="button">View on Map</button>
-              </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  // 3. COMMUNITY TAB (zero fake posts)
+  function renderCommunityScreen() {
+    const filtered = state.communityFilter === "all" ? state.posts : state.posts.filter((p) => p.kind === state.communityFilter);
+    return `
+      <header class="tab-header stack-10">
+        <div class="row-between">
+          <div>
+            <h1>Community</h1>
+            <p class="body-sm">Live Marinduque commuter updates · Zero fake posts</p>
+          </div>
+          <button class="crimson-btn" id="openNewPostBtn" type="button" style="width:auto;min-height:40px;padding:0 14px">+ Post</button>
+        </div>
+        <div class="chip-scroll">
+          ${[["all", "All"], ["route", "Routes"], ["terminal", "Terminals"], ["question", "Questions"]].map(([k, l]) =>
+            `<button class="filter-chip ${state.communityFilter === k ? "active" : ""}" data-comm-filter="${k}" type="button">${l}</button>`
+          ).join("")}
+        </div>
+      </header>
+      <div class="scroll-body">
+        ${filtered.length === 0 ? `
+          <div class="moryon-card pad-14 stack-8" style="text-align:center;padding:28px 18px">
+            <div style="font-size:1.8rem">💬</div>
+            <div class="title-md">No community posts yet</div>
+            <p class="body-sm">All placeholder posts have been removed. Share a real Jeepney or Tricycle terminal update across Marinduque.</p>
+          </div>
+        ` : filtered.map((p) => `
+          <div class="moryon-card pad-14 stack-8">
+            <div class="row-between">
+              <span class="mode-badge jeepney">${esc(p.kind.toUpperCase())}</span>
+              <span class="body-sm">${esc(p.authorName)}</span>
+            </div>
+            <div class="title-md">${esc(p.title)}</div>
+            <p class="body-sm" style="color:var(--ink)">${esc(p.body)}</p>
+            <div class="row-between">
+              <button class="outline-btn upvote-post" data-post-id="${esc(p.id)}" type="button" style="width:auto;min-height:34px;padding:0 12px;border-radius:10px">▲ ${p.score || 0}</button>
+              <span class="body-sm">${(p.comments || []).length} replies</span>
             </div>
           </div>
-        </div>
-      `;
-    }).join("");
+        `).join("")}
+      </div>
+    `;
+  }
+
+  // 4. SAVED TAB (Places / Routes / Trips)
+  function renderSavedScreen() {
+    const savedRoutes = state.routes.filter((r) => state.savedRouteIds.includes(r.id));
+    let body = "";
+    if (state.savedSubTab === 0) {
+      body = state.savedPlaces.length === 0
+        ? `<div class="moryon-card pad-14 stack-8" style="text-align:center;padding:28px 18px"><div class="title-md">No saved places yet</div><p class="body-sm">Save Home, Port, Work, or favorite towns for one-tap trip planning.</p></div>`
+        : state.savedPlaces.map((pl) => `
+          <div class="moryon-card pad-14 row-between">
+            <div class="grow open-saved-place" data-place-id="${esc(pl.id)}" style="cursor:pointer">
+              <div class="title-md">${esc(pl.label)}</div>
+              <div class="body-sm">${esc(pl.name)}</div>
+            </div>
+            <button class="outline-btn danger del-saved-place" data-place-id="${esc(pl.id)}" type="button" style="width:auto;min-height:36px;padding:0 12px">Remove</button>
+          </div>
+        `).join("");
+    } else if (state.savedSubTab === 1) {
+      body = savedRoutes.length === 0
+        ? `<div class="moryon-card pad-14 stack-8" style="text-align:center;padding:28px 18px"><div class="title-md">No saved routes yet</div><p class="body-sm">Bookmark frequently ridden Jeepney lines from the Routes tab.</p></div>`
+        : savedRoutes.map((r) => `
+          <div class="moryon-card pad-14 row-between">
+            <div class="row grow view-route-map" data-route-id="${esc(r.id)}" style="cursor:pointer">
+              <span class="route-pill" style="background:${esc(r.color)}">${esc(r.code)}</span>
+              <div class="grow">
+                <div class="title-sm">${esc(r.name)}</div>
+                <div class="body-sm">${r.distanceKm.toFixed(1)} km · Tap to view on map</div>
+              </div>
+            </div>
+            <button class="outline-btn toggle-save-route" data-route-id="${esc(r.id)}" type="button" style="width:auto;min-height:36px;padding:0 12px">★</button>
+          </div>
+        `).join("");
+    } else {
+      body = state.savedTrips.length === 0
+        ? `<div class="moryon-card pad-14 stack-8" style="text-align:center;padding:28px 18px"><div class="title-md">No saved trips yet</div><p class="body-sm">Plan a trip on the Map tab and tap Save trip to keep it here.</p></div>`
+        : state.savedTrips.map((t) => `
+          <div class="moryon-card pad-14 row-between">
+            <div class="grow open-saved-trip" data-trip-id="${esc(t.id)}" style="cursor:pointer">
+              <div class="title-sm">${esc(t.title)}</div>
+              <div class="body-sm">${Math.round(t.totalMinutes)} min · ${t.observedFare ? formatPeso(t.observedFare) : "Ask driver"}</div>
+            </div>
+            <button class="outline-btn danger del-saved-trip" data-trip-id="${esc(t.id)}" type="button" style="width:auto;min-height:36px;padding:0 12px">Remove</button>
+          </div>
+        `).join("");
+    }
 
     return `
-      <div class="card">
-        <h2>Marinduque Jeepney Routes (${state.routes.length})</h2>
-        <p class="subtle">Inter-municipal Jeepney corridors across Boac, Mogpog, Gasan, Buenavista, Santa Cruz, and Torrijos. Local barangay transfers are served by Tricycles.</p>
-      </div>
-      <div class="list">${items}</div>
+      <header class="tab-header" style="padding:0">
+        <div class="row-between" style="padding:14px 16px">
+          <div>
+            <h1>Saved</h1>
+            <p class="body-sm">Places, routes, and trips you've bookmarked</p>
+          </div>
+          ${state.savedSubTab === 0 ? `<button class="filter-chip active" id="openAddPlaceBtn" type="button">+ Add place</button>` : ""}
+        </div>
+        <div class="subtabs">
+          <button class="subtab ${state.savedSubTab === 0 ? "active" : ""}" data-saved-tab="0" type="button">Places (${state.savedPlaces.length})</button>
+          <button class="subtab ${state.savedSubTab === 1 ? "active" : ""}" data-saved-tab="1" type="button">Routes (${savedRoutes.length})</button>
+          <button class="subtab ${state.savedSubTab === 2 ? "active" : ""}" data-saved-tab="2" type="button">Trips (${state.savedTrips.length})</button>
+        </div>
+      </header>
+      <div class="scroll-body">${body}</div>
     `;
   }
 
-  function renderFareGuideTab() {
-    const totalBrgy = state.allBarangays.length;
-    const q = state.barangaySearch.trim().toLowerCase();
+  // 5. MORE TAB (exact match to MoreScreen.kt)
+  function renderMoreScreen() {
+    const d = state.driverProfile;
+    const p = state.prefs;
+    const pillGroup = (label, prefKey, opts) => `
+      <div class="stack-8">
+        <div class="label-xs">${label}</div>
+        <div class="pref-pill-group">
+          ${opts.map(([k, title]) => `<button class="pref-pill ${p[prefKey] === k ? "active" : ""}" data-pref-key="${prefKey}" data-pref-val="${k}" type="button">${title}</button>`).join("")}
+        </div>
+      </div>
+    `;
 
+    return `
+      <header class="tab-header stack-12">
+        <h1>More</h1>
+        <div style="border-radius:16px;background:var(--surface-2);border:1px solid var(--line);padding:14px">
+          <div class="row">
+            <div style="width:48px;height:48px;border-radius:50%;background:var(--primary);color:var(--on-primary);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.15rem;flex-shrink:0">
+              ${d ? esc(d.driverName.slice(0, 1).toUpperCase()) : "M"}
+            </div>
+            <div class="grow">
+              <div class="title-md">${d ? esc(d.driverName) : "Marinduque Commuter"}</div>
+              <div class="body-sm">${d ? `Registered ${d.vehicleType === "tricycle" ? "Tricycle" : "Jeepney"} Driver · #${esc(d.bodyNumber)}` : "Commuter read-only fare mode"}</div>
+              <div style="margin-top:4px"><span class="mode-badge tricycle">● MoryonGo Marinduque</span></div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div class="scroll-body">
+        <div class="moryon-card pad-14 stack-12">
+          <div class="title-md">Preferences</div>
+          ${pillGroup("THEME", "themeMode", [["system", "System"], ["light", "Light"], ["dark", "Dark"]])}
+          ${pillGroup("LANGUAGE", "language", [["en", "English"], ["fil", "Filipino"]])}
+          ${pillGroup("FARE TYPE", "fareType", [["regular", "Regular"], ["discounted", "Student / Senior / PWD"]])}
+          <div class="h-divider"></div>
+          <div class="label-xs">COMFORT &amp; READING</div>
+          ${pillGroup("TEXT SIZE", "textSize", [["normal", "Normal"], ["large", "Large"], ["xlarge", "Extra large"]])}
+          <div class="row-between">
+            <span style="font-size:0.9rem">High contrast</span>
+            <button id="highContrastSwitch" class="switch ${p.highContrast ? "on" : ""}" type="button" aria-label="High contrast"></button>
+          </div>
+        </div>
+
+        <div class="moryon-card clickable pad-14" id="moreDriverPortalCard" style="border:1.5px solid rgba(179,18,44,0.45)">
+          <div class="row">
+            <div style="width:44px;height:44px;border-radius:50%;background:${d ? "var(--leaf-soft)" : "rgba(179,18,44,0.12)"};color:${d ? "var(--leaf)" : "var(--primary)"};display:flex;align-items:center;justify-content:center;font-size:1.25rem;flex-shrink:0">🪪</div>
+            <div class="grow">
+              <div class="row">
+                <span class="title-md">Driver Portal</span>
+                ${d ? `<span class="mode-badge ${d.vehicleType}">${d.vehicleType === "tricycle" ? "Tricycle" : "Jeepney"}</span>` : ""}
+              </div>
+              <div class="body-sm">${d ? `Active #${esc(d.bodyNumber)} · ${esc(d.municipality)} · Publish & manage official fares` : "Jeepney & Tricycle drivers only — register to publish official fares"}</div>
+            </div>
+            <span style="color:var(--primary);font-size:1.2rem">›</span>
+          </div>
+        </div>
+
+        <div class="moryon-card" style="overflow:hidden">
+          <button class="more-row" data-open-sub="fare_guide" type="button">
+            <span class="more-row-icon">💳</span>
+            <div class="grow"><div class="title-sm">Fare guide</div><div class="body-sm">Jeepney &amp; Tricycle driver-published fares (read-only for commuters)</div></div>
+            <span style="color:var(--ink-soft)">›</span>
+          </button>
+          <div class="h-divider"></div>
+          <button class="more-row" data-open-sub="sani" type="button">
+            <span class="more-row-icon">🤖</span>
+            <div class="grow"><div class="title-sm">SANI assistant</div><div class="body-sm">Ask Jeepney &amp; Tricycle directions and fares in English or Filipino</div></div>
+            <span style="color:var(--ink-soft)">›</span>
+          </button>
+          <div class="h-divider"></div>
+          <button class="more-row" data-open-sub="report_ride" type="button">
+            <span class="more-row-icon">⚠️</span>
+            <div class="grow"><div class="title-sm">Report a ride</div><div class="body-sm">Overcharging, harassment, or reckless Jeepney/Tricycle driving</div></div>
+            <span style="color:var(--ink-soft)">›</span>
+          </button>
+          <div class="h-divider"></div>
+          <button class="more-row" data-open-sub="report_issue" type="button">
+            <span class="more-row-icon">🗺️</span>
+            <div class="grow"><div class="title-sm">Report a route issue</div><div class="body-sm">Missing Jeepney route, wrong stop, or app issue</div></div>
+            <span style="color:var(--ink-soft)">›</span>
+          </button>
+        </div>
+
+        <div class="moryon-card" style="overflow:hidden">
+          <button class="more-row" data-open-info="about" type="button"><span class="more-row-icon">ℹ️</span><div class="grow"><div class="title-sm">About MoryonGo</div></div><span style="color:var(--ink-soft)">›</span></button>
+          <div class="h-divider"></div>
+          <button class="more-row" data-open-info="guidelines" type="button"><span class="more-row-icon">💬</span><div class="grow"><div class="title-sm">Community guidelines</div></div><span style="color:var(--ink-soft)">›</span></button>
+          <div class="h-divider"></div>
+          <button class="more-row" data-open-info="privacy" type="button"><span class="more-row-icon">🛡️</span><div class="grow"><div class="title-sm">Privacy &amp; Terms</div></div><span style="color:var(--ink-soft)">›</span></button>
+          <div class="h-divider"></div>
+          <button class="more-row" data-open-info="support" type="button"><span class="more-row-icon">❓</span><div class="grow"><div class="title-sm">Support &amp; Contact</div></div><span style="color:var(--ink-soft)">›</span></button>
+        </div>
+
+        <p class="body-sm" style="text-align:center;padding:8px 0">MoryonGo Version 1.1.0 · Built for Marinduque commuters<br/>Barangay &amp; road data © OpenStreetMap contributors</p>
+      </div>
+    `;
+  }
+
+  // SUBSCREEN A: FARE GUIDE (STRICTLY READ-ONLY FOR COMMUTERS)
+  function renderFareGuideSub() {
+    const total = state.allBarangays.length;
+    const q = state.fareGuideSearch.trim().toLowerCase();
     const filteredMunis = state.municipalities
-      .filter((m) => state.selectedMunicipality === "All" || m.name === state.selectedMunicipality)
+      .filter((m) => state.fareGuideMuni === "All" || m.name === state.fareGuideMuni)
       .map((m) => ({
         ...m,
-        barangays: q
-          ? m.barangays.filter((b) => b.name.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
-          : m.barangays
+        barangays: q ? m.barangays.filter((b) => b.name.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)) : m.barangays
       }))
       .filter((m) => m.barangays.length > 0);
+    const publishedCount = state.allBarangays.filter((b) => !!latestDriverFare(b.id, state.fareGuideMode)).length;
 
-    const publishedBrgyCount = state.allBarangays.filter((b) => !!findLatestDriverFare(b.id, state.fareModeFilter)).length;
-
-    let bodyHtml = "";
-    if (state.fareSubTab === "barangays") {
-      const muniChips = [
-        `<button class="chip ${state.selectedMunicipality === "All" ? "active" : ""}" data-muni="All" type="button">All (${totalBrgy})</button>`,
-        ...state.municipalities.map(
-          (m) => `<button class="chip ${state.selectedMunicipality === m.name ? "active" : ""}" data-muni="${escapeHtml(m.name)}" type="button">${escapeHtml(m.name)} (${m.barangays.length})</button>`
-        )
-      ].join("");
-
-      const brgyListHtml = filteredMunis.length === 0
-        ? `<div class="empty-box"><strong>No matching barangay</strong><p class="subtle">Try clearing your search or selecting All municipalities.</p></div>`
-        : filteredMunis.map((m) => {
-            const rows = m.barangays.map((b) => {
-              const fare = findLatestDriverFare(b.id, state.fareModeFilter);
-              const amt = fare ? applyDiscount(fare.fareRegular, state.fareCategory) : null;
-              return `
-                <div class="list-item">
-                  <div>
-                    <div class="row">
-                      <strong>Brgy. ${escapeHtml(b.name)}</strong>
-                      ${fare ? `<span class="badge ${fare.vehicleType}">${fare.vehicleType === "tricycle" ? "Tricycle" : "Jeepney"}</span>` : ""}
-                    </div>
-                    <span class="subtle">${
-                      fare
-                        ? `${escapeHtml(b.municipality)} · Driver ${escapeHtml(fare.driverName)} (#${escapeHtml(fare.driverBodyNumber)})${fare.note ? ` · ${escapeHtml(fare.note)}` : ""}`
-                        : `${escapeHtml(b.municipality)} · Awaiting driver fare`
-                    }</span>
-                  </div>
-                  <div>
-                    ${
-                      amt
-                        ? `<div class="fare-price">${formatPeso(amt)}</div><div class="subtle" style="text-align:right;font-size:0.74rem">${state.fareCategory === "discounted" ? "20% off" : "Driver rate"}</div>`
-                        : `<span class="ask-pill">Ask driver</span>`
-                    }
-                  </div>
-                </div>
-              `;
-            }).join("");
-            return `
-              <div class="muni-header">
-                <span class="muni-title"><span class="dot" style="background:${escapeHtml(m.accentHex)}"></span>${escapeHtml(m.name)}</span>
-                <span class="badge muted">${m.barangays.length} barangays</span>
-              </div>
-              <div class="list">${rows}</div>
-            `;
-          }).join("");
-
-      bodyHtml = `
-        <div class="card">
-          <div class="field" style="margin-bottom:10px">
-            <input id="barangaySearchInput" class="input" type="search" placeholder="Search any of the ${totalBrgy} barangays or 6 municipalities…" value="${escapeHtml(state.barangaySearch)}" />
+    let listHtml = "";
+    if (state.fareGuideTab === "barangays") {
+      listHtml = `
+        <div class="moryon-card pad-14 stack-10">
+          <input id="fgSearchInput" class="field-input" type="search" placeholder="Search any barangay or municipality…" value="${esc(state.fareGuideSearch)}" />
+          <div class="chip-scroll">
+            <button class="filter-chip ${state.fareGuideMuni === "All" ? "active" : ""}" data-fg-muni="All" type="button">All (${total})</button>
+            ${state.municipalities.map((m) => `<button class="filter-chip ${state.fareGuideMuni === m.name ? "active" : ""}" data-fg-muni="${esc(m.name)}" type="button">${esc(m.name)} (${m.barangays.length})</button>`).join("")}
           </div>
-          <div class="chip-row" style="margin-bottom:10px">${muniChips}</div>
-          <p class="subtle">${publishedBrgyCount} of ${totalBrgy} barangays have a driver-published fare for this mode. Unlisted barangays show "Ask driver" — zero fake fares.</p>
+          <div style="border-radius:10px;background:var(--surface-2);padding:8px 10px" class="body-sm">
+            ${publishedCount === 0
+              ? `0 of ${total} barangays have a driver-published fare for this mode yet. No estimated or fake fares are shown — please ask your Jeepney or Tricycle driver before boarding.`
+              : `${publishedCount} of ${total} barangays have driver-published fares. Unlisted barangays show "Ask driver" — zero fake prices.`}
+          </div>
         </div>
-        ${brgyListHtml}
+        ${filteredMunis.length === 0
+          ? `<div class="moryon-card pad-14" style="text-align:center;padding:24px"><div class="title-md">No matching barangay</div><p class="body-sm">Try clearing your search or selecting All municipalities.</p></div>`
+          : filteredMunis.map((m) => `
+              <div class="muni-hdr">
+                <span class="muni-dot" style="background:${esc(m.accentHex)}"></span>
+                <span class="title-md grow">${esc(m.name)}</span>
+                <span class="mode-badge" style="background:${esc(m.accentHex)}22;color:${esc(m.accentHex)}">${m.barangays.length} barangays</span>
+              </div>
+              ${m.barangays.map((b) => {
+                const rep = latestDriverFare(b.id, state.fareGuideMode);
+                const amt = rep ? applyFareType(rep.fareRegular, state.prefs.fareType) : null;
+                return `
+                  <div class="brgy-row">
+                    <div class="grow">
+                      <div class="row">
+                        <span class="title-sm">Brgy. ${esc(b.name)}</span>
+                        ${rep ? `<span class="mode-badge ${rep.vehicleType}">${rep.vehicleType === "tricycle" ? "Tricycle" : "Jeepney"}</span>` : ""}
+                      </div>
+                      <div class="body-sm">${rep ? `${esc(b.municipality)} · Driver ${esc(rep.authorName)} (#${esc(rep.driverBodyNumber)})${rep.note ? ` · ${esc(rep.note)}` : ""}` : `${esc(b.municipality)} · Awaiting driver fare`}</div>
+                    </div>
+                    ${amt
+                      ? `<div style="text-align:right"><strong style="color:var(--primary)">${formatPeso(amt)}</strong><div class="label-xs" style="color:var(--leaf)">${state.prefs.fareType === "discounted" ? "20% off" : "Driver rate"}</div></div>`
+                      : `<span class="ask-chip">Ask driver</span>`}
+                  </div>
+                `;
+              }).join("")}
+            `).join("")}
       `;
     } else {
-      const rows = state.routes.map((r) => {
-        const fare = findLatestDriverFare(r.id, state.fareModeFilter);
-        const amt = fare ? applyDiscount(fare.fareRegular, state.fareCategory) : null;
+      listHtml = state.routes.map((r) => {
+        const rep = latestDriverFare(r.id, state.fareGuideMode);
+        const amt = rep ? applyFareType(rep.fareRegular, state.prefs.fareType) : null;
         return `
-          <div class="list-item">
-            <div>
+          <div class="moryon-card pad-14 row-between">
+            <div class="grow">
               <div class="row">
-                <span class="route-pill" style="background:${escapeHtml(r.color)}">${escapeHtml(r.code)}</span>
-                ${fare ? `<span class="badge ${fare.vehicleType}">${fare.vehicleType === "tricycle" ? "Tricycle" : "Jeepney"}</span>` : ""}
+                <span class="route-pill" style="background:${esc(r.color)}">${esc(r.code)}</span>
+                ${rep ? `<span class="mode-badge ${rep.vehicleType}">${rep.vehicleType === "tricycle" ? "Tricycle" : "Jeepney"}</span>` : ""}
               </div>
-              <strong style="display:block;margin-top:4px">${escapeHtml(r.name)}</strong>
-              <span class="subtle">${
-                fare
-                  ? `Driver ${escapeHtml(fare.driverName)} (#${escapeHtml(fare.driverBodyNumber)})${fare.note ? ` · ${escapeHtml(fare.note)}` : ""}`
-                  : "Confirm official fare directly with your Jeepney driver."
-              }</span>
+              <div class="title-sm" style="margin-top:4px">${esc(r.name)}</div>
+              <div class="body-sm">${rep ? `Driver ${esc(rep.authorName)} · #${esc(rep.driverBodyNumber)}${rep.note ? ` · ${esc(rep.note)}` : ""}` : "Confirm official fare directly with the driver."}</div>
             </div>
-            <div>
-              ${
-                amt
-                  ? `<div class="fare-price">${formatPeso(amt)}</div><div class="subtle" style="text-align:right;font-size:0.74rem">${state.fareCategory === "discounted" ? "20% off" : "Driver rate"}</div>`
-                  : `<span class="ask-pill">Ask driver</span>`
-              }
-            </div>
+            ${amt
+              ? `<div style="text-align:right"><strong style="color:var(--primary)">${formatPeso(amt)}</strong><div class="label-xs" style="color:var(--leaf)">${state.prefs.fareType === "discounted" ? "20% off" : "Driver rate"}</div></div>`
+              : `<span class="ask-chip">Ask driver</span>`}
           </div>
         `;
       }).join("");
-      bodyHtml = `<div class="list">${rows}</div>`;
     }
 
     return `
-      <div class="card">
-        <div class="row" style="margin-bottom:8px">
-          <span class="badge">DRIVER-PUBLISHED FARES ONLY · READ-ONLY FOR COMMUTERS</span>
+      ${renderSubHeader("Fare guide", `Jeepney & Tricycle · 6 municipalities · ${total} barangays`)}
+      <div class="scroll-body">
+        <div class="moryon-card pad-14 stack-10">
+          <div class="label-xs" style="color:var(--leaf)">✓ DRIVER-PUBLISHED FARES ONLY · READ-ONLY FOR COMMUTERS</div>
+          <div class="chip-wrap">
+            <button class="filter-chip ${state.prefs.fareType === "regular" ? "active" : ""}" data-fg-cat="regular" type="button">Regular</button>
+            <button class="filter-chip ${state.prefs.fareType === "discounted" ? "active" : ""}" data-fg-cat="discounted" type="button">Student / Senior / PWD (20%)</button>
+          </div>
+          <div class="chip-wrap">
+            <button class="filter-chip secondary ${state.fareGuideMode === "all" ? "active" : ""}" data-fg-mode="all" type="button">All Modes</button>
+            <button class="filter-chip secondary ${state.fareGuideMode === "jeepney" ? "active" : ""}" data-fg-mode="jeepney" type="button">Jeepney</button>
+            <button class="filter-chip secondary ${state.fareGuideMode === "tricycle" ? "active" : ""}" data-fg-mode="tricycle" type="button">Tricycle</button>
+          </div>
+          <div class="h-divider"></div>
+          <div class="chip-wrap">
+            <button class="filter-chip ${state.fareGuideTab === "barangays" ? "active" : ""}" data-fg-tab="barangays" type="button">Barangays (${total})</button>
+            <button class="filter-chip ${state.fareGuideTab === "routes" ? "active" : ""}" data-fg-tab="routes" type="button">Jeepney Routes (${state.routes.length})</button>
+          </div>
         </div>
-        <h2>Marinduque Fare Guide</h2>
-        <p class="subtle" style="margin-bottom:12px">Jeepney &amp; Tricycle fares across 6 municipalities and ${totalBrgy} barangays. Commuters cannot save or modify fares.</p>
 
-        <div class="chip-row" style="margin-bottom:8px">
-          <button class="chip ${state.fareCategory === "regular" ? "active" : ""}" data-fare-cat="regular" type="button">Regular</button>
-          <button class="chip ${state.fareCategory === "discounted" ? "active" : ""}" data-fare-cat="discounted" type="button">Student / Senior / PWD (20%)</button>
+        <div class="moryon-card clickable pad-14" id="fgOpenDriverBtn" style="border-color:rgba(179,18,44,0.38)">
+          <div class="row">
+            <div style="width:38px;height:38px;border-radius:50%;background:rgba(179,18,44,0.12);color:var(--primary);display:flex;align-items:center;justify-content:center;flex-shrink:0">🪪</div>
+            <div class="grow">
+              <div class="title-sm">${state.driverProfile ? "Manage your published fares in Driver Portal" : "Are you a Jeepney or Tricycle driver?"}</div>
+              <div class="body-sm">Commuters cannot edit or save fares. Only registered Marinduque Jeepney &amp; Tricycle drivers can publish official fares.</div>
+            </div>
+            <span style="color:var(--primary)">›</span>
+          </div>
         </div>
 
-        <div class="chip-row" style="margin-bottom:8px">
-          <button class="chip secondary ${state.fareModeFilter === "all" ? "active" : ""}" data-fare-mode="all" type="button">All Modes</button>
-          <button class="chip secondary ${state.fareModeFilter === "jeepney" ? "active" : ""}" data-fare-mode="jeepney" type="button">Jeepney</button>
-          <button class="chip secondary ${state.fareModeFilter === "tricycle" ? "active" : ""}" data-fare-mode="tricycle" type="button">Tricycle</button>
-        </div>
+        ${listHtml}
 
-        <div class="chip-row">
-          <button class="chip ${state.fareSubTab === "barangays" ? "active" : ""}" data-fare-sub="barangays" type="button">Barangays (${totalBrgy})</button>
-          <button class="chip ${state.fareSubTab === "routes" ? "active" : ""}" data-fare-sub="routes" type="button">Jeepney Routes (${state.routes.length})</button>
+        <div class="moryon-card pad-14 stack-10">
+          <div class="title-md">Passenger discount rights</div>
+          <p class="body-sm">Students, senior citizens, and persons with disabilities are entitled to a 20% statutory discount on Jeepney and Tricycle fares under Philippine law upon presenting a valid ID.</p>
+          <button class="outline-btn" data-open-sub="report_ride" type="button">Charged unfairly? Report a ride</button>
         </div>
       </div>
-
-      <div class="notice-banner" id="openDriverFromFare">
-        <div>
-          <strong>${state.driverProfile ? "Manage your published fares in Driver Portal" : "Are you a Jeepney or Tricycle driver?"}</strong>
-          <p class="subtle">Only registered Marinduque Jeepney &amp; Tricycle drivers can publish official fares.</p>
-        </div>
-        <span class="badge jeepney">Open Portal →</span>
-      </div>
-
-      ${bodyHtml}
     `;
   }
 
-  function renderDriverPortalTab() {
+  // SUBSCREEN B: DRIVER PORTAL (Jeepney & Tricycle Drivers Only)
+  function renderDriverPortalSub() {
     const d = state.driverProfile;
     if (!d || state.editingDriver) {
-      const selType = (d && d.vehicleType) || state._draftVehicle || "jeepney";
-      const selMuni = (d && d.municipality) || "Boac";
-      const muniOpts = ["Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos"]
-        .map((m) => `<option value="${m}" ${m === selMuni ? "selected" : ""}>${m}</option>`)
-        .join("");
-
+      const vt = state._draftVehicle || d?.vehicleType || "jeepney";
+      const muni = d?.municipality || "Boac";
       return `
-        <div class="card">
-          <h2>${d ? "Update Driver Vehicle Profile" : "Driver Portal Registration"}</h2>
-          <p class="subtle" style="margin-bottom:14px">Strictly for Marinduque <strong>Jeepney</strong> and <strong>Tricycle</strong> operators. Registered drivers unlock official fare publishing.</p>
-
-          <form id="driverRegForm" style="display:flex;flex-direction:column;gap:12px">
-            <div class="field">
-              <label>Vehicle Type (Jeepney or Tricycle Only)</label>
+        ${renderSubHeader("Driver Portal", "Jeepney & Tricycle official fare publishing")}
+        <div class="scroll-body">
+          <div class="moryon-card pad-14 stack-12">
+            <div>
+              <div class="title-md">${d ? "Update Driver Vehicle Profile" : "Register as a Marinduque Driver"}</div>
+              <p class="body-sm">Strictly for Jeepney &amp; Tricycle operators only. Registered drivers unlock official fare publishing.</p>
+            </div>
+            <form id="driverRegForm" class="stack-10">
+              <div class="label-xs">SELECT VEHICLE TYPE (JEEPNEY OR TRICYCLE ONLY)</div>
               <div class="vehicle-grid">
-                <button type="button" class="vehicle-tile ${selType === "jeepney" ? "selected" : ""}" data-vtype="jeepney">
-                  <strong>Jeepney</strong>
-                  <div class="subtle">Inter-municipal &amp; town routes</div>
+                <button class="vehicle-tile ${vt === "jeepney" ? "selected" : ""}" data-vtype="jeepney" type="button">
+                  <div class="title-sm">Jeepney</div>
+                  <div class="body-sm">Inter-municipal &amp; town routes</div>
                 </button>
-                <button type="button" class="vehicle-tile ${selType === "tricycle" ? "selected" : ""}" data-vtype="tricycle">
-                  <strong>Tricycle</strong>
-                  <div class="subtle">Barangay &amp; TODA service</div>
+                <button class="vehicle-tile ${vt === "tricycle" ? "selected" : ""}" data-vtype="tricycle" type="button">
+                  <div class="title-sm">Tricycle</div>
+                  <div class="body-sm">Barangay &amp; TODA service</div>
                 </button>
               </div>
-              <input type="hidden" id="driverVehicleType" value="${selType}" />
-            </div>
-
-            <div class="form-grid">
-              <div class="field">
-                <label for="driverName">Driver Name *</label>
-                <input id="driverName" class="input" required maxlength="80" placeholder="e.g. Kuya Juan" value="${escapeHtml(d?.driverName || "")}" />
+              <input type="hidden" id="drvVehicleType" value="${vt}" />
+              <input id="drvName" class="field-input" required placeholder="Driver name *" value="${esc(d?.driverName || "")}" />
+              <div class="row">
+                <input id="drvBody" class="field-input" required placeholder="${vt === "tricycle" ? "TODA / Body # *" : "Jeepney Body # *"}" value="${esc(d?.bodyNumber || "")}" />
+                <input id="drvPlate" class="field-input" placeholder="Plate # (optional)" value="${esc(d?.plateNumber || "")}" />
               </div>
-              <div class="field">
-                <label for="driverBody">Body / TODA Number *</label>
-                <input id="driverBody" class="input" required maxlength="40" placeholder="e.g. MRQ-J104 or TODA-12" value="${escapeHtml(d?.bodyNumber || "")}" />
-              </div>
-              <div class="field">
-                <label for="driverPlate">Plate Number (optional)</label>
-                <input id="driverPlate" class="input" maxlength="24" placeholder="e.g. NAA-4210" value="${escapeHtml(d?.plateNumber || "")}" />
-              </div>
-              <div class="field">
-                <label for="driverMuni">Operating Municipality</label>
-                <select id="driverMuni" class="select">${muniOpts}</select>
-              </div>
-            </div>
-
-            <div class="field">
-              <label for="driverRouteToda">Primary Jeepney Route or TODA Terminal *</label>
-              <input id="driverRouteToda" class="input" required maxlength="120" placeholder="e.g. Balanacan Port – Boac or Boac Market TODA" value="${escapeHtml(d?.routeOrToda || "")}" />
-            </div>
-
-            <div class="row">
-              <button class="btn btn-primary" type="submit">${d ? "Save Driver Profile" : "Register Driver Profile"}</button>
-              ${d ? `<button class="btn btn-outline" id="cancelDriverEdit" type="button">Cancel</button>` : ""}
-            </div>
-          </form>
+              <div class="label-xs">OPERATING MUNICIPALITY</div>
+              <select id="drvMuni" class="field-select">
+                ${["Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos"].map((m) => `<option value="${m}" ${m === muni ? "selected" : ""}>${m}</option>`).join("")}
+              </select>
+              <input id="drvRoute" class="field-input" required placeholder="${vt === "tricycle" ? "TODA Association / Terminal *" : "Primary Jeepney Route *"}" value="${esc(d?.routeOrToda || "")}" />
+              <button class="crimson-btn" type="submit">${d ? "Save driver profile" : (vt === "tricycle" ? "Register as Tricycle Driver" : "Register as Jeepney Driver")}</button>
+              ${d ? `<button class="outline-btn" id="cancelDrvEdit" type="button">Cancel</button>` : ""}
+            </form>
+          </div>
         </div>
       `;
     }
 
-    const muniObj = state.municipalities.find((m) => m.name === state.publishMunicipality) || state.municipalities[0];
-    const muniSelectOpts = state.municipalities
-      .map((m) => `<option value="${escapeHtml(m.name)}" ${m.name === (muniObj?.name || "Boac") ? "selected" : ""}>${escapeHtml(m.name)} (${m.barangays.length})</option>`)
-      .join("");
-    const brgySelectOpts = (muniObj?.barangays || [])
-      .map((b) => `<option value="${escapeHtml(b.id)}">Brgy. ${escapeHtml(b.name)}, ${escapeHtml(b.municipality)}</option>`)
-      .join("");
-    const routeSelectOpts = state.routes
-      .map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.code)} — ${escapeHtml(r.name)}</option>`)
-      .join("");
-
-    const publishedHtml = state.driverFares.length === 0
-      ? `<div class="empty-box"><strong>No official fares published yet</strong><p class="subtle">Publish a Jeepney or Tricycle fare above to make it visible in the read-only Fare Guide.</p></div>`
-      : `<div class="list">` + state.driverFares.map((f) => `
-          <div class="list-item">
-            <div>
-              <div class="row">
-                <span class="badge ${f.vehicleType}">${f.vehicleType === "tricycle" ? "Tricycle" : "Jeepney"}</span>
-                <span class="badge muted">${escapeHtml(f.targetCode)}</span>
-              </div>
-              <strong style="display:block;margin-top:4px">${escapeHtml(f.targetName)}</strong>
-              <span class="subtle">Regular ${formatPeso(f.fareRegular)} · 20% off ${formatPeso(applyDiscount(f.fareRegular, "discounted"))}${f.note ? ` · ${escapeHtml(f.note)}` : ""}</span>
-            </div>
-            <button class="btn btn-danger delete-fare-btn" data-fare-id="${escapeHtml(f.id)}" type="button">Delete</button>
-          </div>
-        `).join("") + `</div>`;
-
     return `
-      <div class="card">
-        <div class="row-between">
-          <div>
-            <div class="row" style="margin-bottom:6px">
-              <span class="badge">ACTIVE DRIVER</span>
-              <span class="badge ${d.vehicleType}">${d.vehicleType === "tricycle" ? "Tricycle" : "Jeepney"}</span>
+      ${renderSubHeader("Driver Portal", "Jeepney & Tricycle official fare publishing")}
+      <div class="scroll-body">
+        <div class="moryon-card pad-14 stack-10">
+          <div class="row">
+            <div style="width:46px;height:46px;border-radius:50%;background:var(--leaf-soft);color:var(--leaf);display:flex;align-items:center;justify-content:center;flex-shrink:0">${d.vehicleType === "tricycle" ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 11.18V9.72c0-.47-.16-.92-.46-1.28L16.6 3.72c-.38-.46-.94-.72-1.54-.72H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h.18C3.6 16.16 4.7 17 6 17s2.4-.84 2.82-2h6.36c.42 1.16 1.52 2 2.82 2s2.4-.84 2.82-2H21c1.1 0 2-.9 2-2v-1.82zM6 15.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm12 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM15 9H5V5h10v4z"/></svg>' : '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4v10zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1.5-6H6V6h12v5z"/></svg>'}</div>
+            <div class="grow">
+              <div class="row">
+                <span class="label-xs" style="color:var(--leaf)">✓ ACTIVE DRIVER</span>
+                <span class="mode-badge ${d.vehicleType}">${d.vehicleType === "tricycle" ? "Tricycle" : "Jeepney"}</span>
+              </div>
+              <div class="title-md">${esc(d.driverName)}</div>
+              <div class="body-sm">Body / TODA #${esc(d.bodyNumber)}${d.plateNumber ? ` · Plate ${esc(d.plateNumber)}` : ""}</div>
             </div>
-            <h2>${escapeHtml(d.driverName)}</h2>
-            <p class="subtle">Body / TODA #${escapeHtml(d.bodyNumber)}${d.plateNumber ? ` · Plate ${escapeHtml(d.plateNumber)}` : ""} · ${escapeHtml(d.municipality)}</p>
-            <p class="subtle">${escapeHtml(d.routeOrToda)}</p>
+          </div>
+          <div style="border-radius:12px;background:var(--surface-2);padding:9px 12px">
+            <div class="label-xs" style="color:var(--primary)">${esc(d.municipality)}, MARINDUQUE</div>
+            <div class="body-sm" style="color:var(--ink)">${esc(d.routeOrToda)}</div>
           </div>
           <div class="row">
-            <button class="btn btn-outline" id="editDriverBtn" type="button">Edit Vehicle</button>
-            <button class="btn btn-danger" id="leaveDriverBtn" type="button">Leave Driver Mode</button>
+            <button class="outline-btn" id="editDrvBtn" type="button">Edit vehicle</button>
+            <button class="outline-btn danger" id="leaveDrvBtn" type="button">Leave driver mode</button>
           </div>
         </div>
-      </div>
 
-      <div class="card">
-        <h2>Publish Official Fare</h2>
-        <p class="subtle" style="margin-bottom:12px">Only registered drivers can publish fares. 20% Student / Senior / PWD discounts are calculated automatically.</p>
-
-        <div class="chip-row" style="margin-bottom:12px">
-          <button class="chip ${state.publishTargetType === "barangay" ? "active" : ""}" data-pub-type="barangay" type="button">Barangay (218)</button>
-          <button class="chip ${state.publishTargetType === "route" ? "active" : ""}" data-pub-type="route" type="button">Jeepney Route (${state.routes.length})</button>
+        <div class="moryon-card pad-14 stack-10">
+          <div class="title-md">Publish official fare</div>
+          <p class="body-sm">Commuters can only read fares. Publish real regular fares for any of Marinduque's 218 barangays or 9 Jeepney corridors — 20% Student/Senior/PWD discounts are calculated automatically.</p>
+          <button class="crimson-btn" id="openPubBrgyModal" type="button">Publish Barangay Fare (218 Barangays)</button>
+          <button class="outline-btn" id="openPubRouteModal" type="button">Publish Jeepney Route Fare (${state.routes.length} Routes)</button>
         </div>
 
-        <form id="publishFareForm" style="display:flex;flex-direction:column;gap:10px">
-          <div class="form-grid">
-            <div class="field">
-              <label for="pubVehicleType">Vehicle Mode</label>
-              <select id="pubVehicleType" class="select">
-                <option value="jeepney" ${d.vehicleType === "jeepney" ? "selected" : ""}>Jeepney</option>
-                <option value="tricycle" ${d.vehicleType === "tricycle" ? "selected" : ""}>Tricycle</option>
+        <div class="row-between" style="padding:0 4px">
+          <div class="title-md">My published fares (${state.fareReports.length})</div>
+          <span class="label-xs" style="color:var(--leaf)">Live in Fare Guide</span>
+        </div>
+
+        ${state.fareReports.length === 0
+          ? `<div class="moryon-card pad-14" style="text-align:center;padding:22px"><div class="title-sm">No fares published yet</div><p class="body-sm">Use the buttons above to publish official Jeepney or Tricycle fares for your route or barangays.</p></div>`
+          : state.fareReports.map((rep) => {
+              const disc = applyFareType(rep.fareRegular, "discounted");
+              return `
+                <div class="moryon-card pad-14 row-between">
+                  <div class="grow">
+                    <div class="row">
+                      <span class="mode-badge ${rep.vehicleType}">${rep.vehicleType === "tricycle" ? "Tricycle" : "Jeepney"}</span>
+                      <span class="label-xs" style="color:var(--primary)">${esc(rep.routeCode)}</span>
+                    </div>
+                    <div class="title-sm" style="margin-top:3px">${esc(rep.routeName)}</div>
+                    ${rep.note ? `<div class="body-sm">${esc(rep.note)}</div>` : ""}
+                    <div class="body-sm" style="color:var(--leaf)">Regular ${formatPeso(rep.fareRegular)} · 20% off ${formatPeso(disc)}</div>
+                  </div>
+                  <button class="outline-btn danger del-fare-btn" data-fare-id="${esc(rep.id)}" type="button" style="width:auto;min-height:40px;padding:0 12px">🗑️</button>
+                </div>
+              `;
+            }).join("")}
+      </div>
+    `;
+  }
+
+  // SUBSCREEN C: SANI
+  function renderSaniSub() {
+    return `
+      <div class="sani-wrap">
+        ${renderSubHeader("SANI Assistant", "Marinduque commute helper · Jeepney & Tricycle")}
+        <div class="sani-messages" id="saniList">
+          ${state.saniMessages.map((m) => `
+            <div class="bubble ${m.fromUser ? "user" : "bot"}">
+              <div>${esc(m.text).replace(/\n/g, "<br/>")}</div>
+              ${m.plan ? `<button class="outline-btn sani-show-plan" data-msg-id="${esc(m.id)}" type="button" style="margin-top:8px;min-height:38px;border-color:var(--leaf);color:var(--leaf);background:var(--leaf-soft)">Show this route on Map (${m.plan.totalFare ? formatPeso(m.plan.totalFare) : "Ask driver"})</button>` : ""}
+            </div>
+            ${!m.fromUser && m.suggestions?.length ? `<div class="chip-scroll">${m.suggestions.map((s) => `<button class="filter-chip sani-chip" type="button">${esc(s)}</button>`).join("")}</div>` : ""}
+          `).join("")}
+        </div>
+        <form id="saniForm" class="sani-composer">
+          <input id="saniInput" class="field-input grow" placeholder="Ask SANI in English or Filipino…" />
+          <button class="crimson-btn" type="submit" style="width:48px;padding:0">➤</button>
+        </form>
+      </div>
+    `;
+  }
+
+  // SUBSCREEN D: REPORT RIDE & ROUTE ISSUE & INFO PAGES
+  function renderReportRideSub() {
+    return `
+      ${renderSubHeader("Report a ride", "Overcharging, harassment, or unsafe driving")}
+      <div class="scroll-body">
+        <div class="moryon-card pad-14" style="background:var(--primary-soft);border-color:rgba(179,18,44,0.3)">
+          <p class="body-sm" style="color:var(--primary-deep)">⚠️ MoryonGo stores this report for review. It is not an emergency hotline — for immediate danger call 911.</p>
+        </div>
+        <form id="rideReportForm" class="moryon-card pad-14 stack-10">
+          <div class="title-md">What happened?</div>
+          <select id="rrKind" class="field-select">
+            <option value="overcharging">Overcharging</option>
+            <option value="harassment">Harassment</option>
+            <option value="reckless">Reckless driving</option>
+          </select>
+          <input id="rrBody" class="field-input" placeholder="Jeepney or Tricycle body / plate number" />
+          <input id="rrRoute" class="field-input" placeholder="Route or signboard (e.g. Balanacan – Boac)" />
+          <input id="rrLoc" class="field-input" placeholder="Location" />
+          <textarea id="rrDesc" class="field-textarea" rows="3" required minlength="5" placeholder="Details (required)"></textarea>
+          <button class="crimson-btn" type="submit">Submit ride report</button>
+        </form>
+        ${state.rideReports.map((r) => `<div class="moryon-card pad-14"><div class="title-sm" style="color:var(--primary)">${esc(r.kind)} · ${esc(r.routeName || "General")}</div><p class="body-sm">${esc(r.description)}</p></div>`).join("")}
+      </div>
+    `;
+  }
+
+  function renderReportIssueSub() {
+    return `
+      ${renderSubHeader("Report a route issue", "Help keep Marinduque Jeepney & Tricycle route info accurate")}
+      <div class="scroll-body">
+        <form id="routeIssueForm" class="moryon-card pad-14 stack-10">
+          <select id="riRoute" class="field-select">
+            <option value="">General</option>
+            ${state.routes.map((r) => `<option value="${esc(r.id)}">${esc(r.code)} — ${esc(r.name)}</option>`).join("")}
+          </select>
+          <select id="riCat" class="field-select">
+            <option value="wrong_route">Wrong route</option>
+            <option value="missing_route">Missing route</option>
+            <option value="suggestion">Suggestion</option>
+            <option value="bug">App bug</option>
+            <option value="other">Other</option>
+          </select>
+          <textarea id="riMsg" class="field-textarea" rows="3" required minlength="5" placeholder="Describe the route change, stop correction, or issue…"></textarea>
+          <button class="crimson-btn" type="submit">Send report</button>
+        </form>
+        ${state.routeIssues.map((r) => `<div class="moryon-card pad-14"><div class="title-sm" style="color:var(--primary)">${esc(r.routeName)} · ${esc(r.category)}</div><p class="body-sm">${esc(r.message)}</p></div>`).join("")}
+      </div>
+    `;
+  }
+
+  function renderInfoSub() {
+    const pages = {
+      guidelines: ["Community guidelines", "Keeping Marinduque commuter updates helpful and trustworthy", [
+        ["Share first-hand updates", "Post real Jeepney & Tricycle route updates and terminal conditions across Boac, Mogpog, Gasan, Buenavista, Santa Cruz, and Torrijos."],
+        ["Official fares come from drivers", "Only registered Jeepney and Tricycle drivers can publish official fares through the Driver Portal."],
+        ["Protect privacy", "Do not post personal phone numbers, home addresses, or unverified accusations against individuals."]
+      ]],
+      privacy: ["Privacy & Terms", "How MoryonGo handles your data", [
+        ["Location permission", "Location access is optional and only used when you tap My Location to center the map and find nearby Jeepney stops."],
+        ["Driver-published fares only", "MoryonGo displays only official fares published by registered Jeepney and Tricycle drivers and never fabricates estimates."]
+      ]],
+      support: ["Support & Contact", "Need help navigating Marinduque?", [
+        ["Ask SANI first", "Use the built-in SANI assistant on the Map or More tab for Jeepney & Tricycle guidance in English or Filipino."],
+        ["Drivers publishing fares", "Registered Marinduque Jeepney and Tricycle drivers can manage official barangay and route fares in the Driver Portal under the More tab."],
+        ["Emergencies", "MoryonGo is an informational commuter guide, not an emergency hotline. For urgent assistance in the Philippines, dial 911."]
+      ]],
+      about: ["About MoryonGo", "Jeepney & Tricycle commuter navigation for Marinduque", [
+        ["Built for Marinduque", "MoryonGo connects commuters and registered Jeepney & Tricycle drivers across all 6 municipalities and 218 barangays of Marinduque."],
+        ["Open road geometry", "Place coordinates and road paths are built on OpenStreetMap and OSRM road geometry."],
+        ["Independence notice", "MoryonGo is an independent commuter navigation app and is not affiliated with the Provincial Government of Marinduque or the LTFRB."]
+      ]]
+    };
+    const [title, sub, sections] = pages[state.infoTopic] || pages.about;
+    return `
+      ${renderSubHeader(title, sub)}
+      <div class="scroll-body">
+        ${sections.map(([h, b]) => `<div class="moryon-card pad-14 stack-8"><div class="title-md">${esc(h)}</div><p class="body-sm">${esc(b)}</p></div>`).join("")}
+      </div>
+    `;
+  }
+
+  // Modals (Trip Planner, Nearby Stops, New Post, Add Saved Place, Driver Publish Fare)
+  function openModal(html, onBind) {
+    const root = document.getElementById("modalRoot");
+    root.innerHTML = `<div class="modal-backdrop" id="modalBackdrop"><div class="modal-sheet">${html}</div></div>`;
+    document.getElementById("modalBackdrop").addEventListener("click", (e) => {
+      if (e.target.id === "modalBackdrop") closeModal();
+    });
+    if (onBind) onBind();
+  }
+
+  function closeModal() {
+    document.getElementById("modalRoot").innerHTML = "";
+  }
+
+  function openTripPlannerModal() {
+    const opts = state.stops.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+    openModal(`
+      <div class="row-between"><div class="title-md">Plan a Jeepney trip</div><button class="back-btn" id="mClose" type="button">✕</button></div>
+      <div class="stack-10">
+        <div><div class="label-xs" style="margin-bottom:4px">ORIGIN</div><select id="tpOrigin" class="field-select">${opts}</select></div>
+        <div><div class="label-xs" style="margin-bottom:4px">DESTINATION</div><select id="tpDest" class="field-select">${opts}</select></div>
+        <button class="crimson-btn" id="tpGoBtn" type="button">Find Jeepney route</button>
+      </div>
+    `, () => {
+      document.getElementById("mClose").onclick = closeModal;
+      document.getElementById("tpOrigin").value = state.stops.find((s) => s.name === state.originPoint.name)?.id || "boac";
+      document.getElementById("tpDest").value = "balanacan";
+      document.getElementById("tpGoBtn").onclick = () => {
+        const s1 = state.stops.find((s) => s.id === document.getElementById("tpOrigin").value);
+        const s2 = state.stops.find((s) => s.id === document.getElementById("tpDest").value);
+        if (s1 && s2) {
+          const p = planTrip({ name: s1.name, lat: s1.lat, lng: s1.lng }, { name: s2.name, lat: s2.lat, lng: s2.lng });
+          closeModal();
+          if (!p) showToast("Select two different Marinduque stops");
+          render();
+        }
+      };
+    });
+  }
+
+  function openNearbyModal() {
+    const near = nearestStops(state.userLocation, 6);
+    openModal(`
+      <div class="row-between"><div class="title-md">Nearby stops</div><button class="back-btn" id="mClose" type="button">✕</button></div>
+      <div class="stack-8">
+        ${near.map(({ stop, km }) => `
+          <div class="brgy-row clickable near-pick" data-stop-id="${esc(stop.id)}" style="cursor:pointer">
+            <div class="grow"><div class="title-sm">${esc(stop.name)}</div><div class="body-sm">${esc(stop.barangay || "Marinduque")}</div></div>
+            <span class="ask-chip">${km.toFixed(1)} km</span>
+          </div>
+        `).join("")}
+      </div>
+    `, () => {
+      document.getElementById("mClose").onclick = closeModal;
+      document.querySelectorAll(".near-pick").forEach((el) => {
+        el.onclick = () => {
+          const st = state.stops.find((s) => s.id === el.dataset.stopId);
+          if (st) {
+            state.selectedStop = st;
+            state.camera.lat = st.lat;
+            state.camera.lng = st.lng;
+            state.camera.zoom = 12.0;
+          }
+          closeModal();
+          render();
+        };
+      });
+    });
+  }
+
+  function openPublishFareModal(mode) {
+    const d = state.driverProfile;
+    if (!d) return;
+    let selMuni = d.municipality || "Boac";
+    const renderBody = () => {
+      const mObj = state.municipalities.find((m) => m.name === selMuni) || state.municipalities[0];
+      openModal(`
+        <div class="row-between"><div class="title-md">${mode === "barangay" ? "Publish Official Barangay Fare" : "Publish Official Jeepney Route Fare"}</div><button class="back-btn" id="mClose" type="button">✕</button></div>
+        <form id="pubFareModalForm" class="stack-10">
+          <div>
+            <div class="label-xs" style="margin-bottom:4px">VEHICLE MODE (JEEPNEY OR TRICYCLE ONLY)</div>
+            <select id="pfMode" class="field-select">
+              <option value="jeepney" ${(mode === "route" || d.vehicleType === "jeepney") ? "selected" : ""}>Jeepney</option>
+              <option value="tricycle" ${(mode === "barangay" && d.vehicleType === "tricycle") ? "selected" : ""}>Tricycle</option>
+            </select>
+          </div>
+          ${mode === "barangay" ? `
+            <div>
+              <div class="label-xs" style="margin-bottom:4px">MUNICIPALITY</div>
+              <select id="pfMuni" class="field-select">
+                ${state.municipalities.map((m) => `<option value="${esc(m.name)}" ${m.name === selMuni ? "selected" : ""}>${esc(m.name)} (${m.barangays.length})</option>`).join("")}
               </select>
             </div>
-            ${
-              state.publishTargetType === "barangay"
-                ? `
-                  <div class="field">
-                    <label for="pubMuniSelect">Municipality</label>
-                    <select id="pubMuniSelect" class="select">${muniSelectOpts}</select>
-                  </div>
-                  <div class="field">
-                    <label for="pubTargetSelect">Barangay</label>
-                    <select id="pubTargetSelect" class="select">${brgySelectOpts}</select>
-                  </div>
-                `
-                : `
-                  <div class="field">
-                    <label for="pubTargetSelect">Jeepney Route</label>
-                    <select id="pubTargetSelect" class="select">${routeSelectOpts}</select>
-                  </div>
-                `
-            }
-            <div class="field">
-              <label for="pubFareAmount">Official Regular Fare (PHP) *</label>
-              <input id="pubFareAmount" class="input" type="number" min="1" max="5000" step="0.5" required placeholder="e.g. 25" />
+            <div>
+              <div class="label-xs" style="margin-bottom:4px">BARANGAY</div>
+              <select id="pfTarget" class="field-select">
+                ${(mObj?.barangays || []).map((b) => `<option value="${esc(b.id)}">Brgy. ${esc(b.name)}, ${esc(b.municipality)}</option>`).join("")}
+              </select>
             </div>
-          </div>
-
-          <div class="field">
-            <label for="pubFareNote">Terminal / Origin Note (optional)</label>
-            <input id="pubFareNote" class="input" maxlength="200" placeholder="e.g. From Boac Public Market TODA" />
-          </div>
-
-          <button class="btn btn-primary" type="submit">Publish Official Fare</button>
+          ` : `
+            <div>
+              <div class="label-xs" style="margin-bottom:4px">JEEPNEY ROUTE</div>
+              <select id="pfTarget" class="field-select">
+                ${state.routes.map((r) => `<option value="${esc(r.id)}">${esc(r.code)} — ${esc(r.name)}</option>`).join("")}
+              </select>
+            </div>
+          `}
+          <input id="pfAmount" class="field-input" type="number" step="0.5" min="1" max="5000" required placeholder="Official regular fare (PHP) *" />
+          <input id="pfNote" class="field-input" maxlength="200" placeholder="Terminal / origin note (optional)" />
+          <button class="crimson-btn" type="submit">Publish official fare</button>
         </form>
-      </div>
+      `, () => {
+        document.getElementById("mClose").onclick = closeModal;
+        const muniSel = document.getElementById("pfMuni");
+        if (muniSel) muniSel.onchange = () => { selMuni = muniSel.value; renderBody(); };
+        document.getElementById("pubFareModalForm").onsubmit = (e) => {
+          e.preventDefault();
+          const vehicleType = document.getElementById("pfMode").value;
+          const targetId = document.getElementById("pfTarget").value;
+          const fareRegular = parseFloat(document.getElementById("pfAmount").value);
+          const note = document.getElementById("pfNote").value.trim();
+          if (!isFinite(fareRegular) || fareRegular <= 0 || fareRegular > 5000) return;
 
-      <div class="card">
-        <div class="row-between" style="margin-bottom:10px">
-          <h2>My Published Fares (${state.driverFares.length})</h2>
-          <span class="badge">Live in Fare Guide</span>
-        </div>
-        ${publishedHtml}
-      </div>
-    `;
+          let routeCode = "", routeName = "";
+          if (mode === "barangay") {
+            const b = state.allBarangays.find((x) => x.id === targetId);
+            if (!b) return;
+            routeCode = b.municipalityCode;
+            routeName = `${b.name}, ${b.municipality}`;
+          } else {
+            const r = state.routes.find((x) => x.id === targetId);
+            if (!r) return;
+            routeCode = r.code;
+            routeName = r.name;
+          }
+          state.fareReports.unshift({
+            id: "fr_" + Date.now(),
+            routeId: targetId,
+            routeCode,
+            routeName,
+            vehicleType,
+            driverBodyNumber: d.bodyNumber,
+            fareRegular,
+            note,
+            authorName: d.driverName,
+            createdAt: new Date().toISOString()
+          });
+          writeJson(KEYS.fares, state.fareReports);
+          closeModal();
+          showToast(`Published official fare for ${routeName}`);
+          render();
+        };
+      });
+    };
+    renderBody();
   }
 
-  function answerSani(query) {
-    const q = query.toLowerCase();
-    const matchedStops = state.stops.filter((s) => q.includes(s.name.toLowerCase().split(" ")[0]));
-    if (matchedStops.length >= 2) {
-      const direct = findDirectRoutes(matchedStops[0].id, matchedStops[1].id);
-      if (direct.length > 0) {
-        const lines = direct.map((r) => {
-          const fare = findLatestDriverFare(r.id, "jeepney");
-          return `• ${r.code} (${r.name}) — ${fare ? `${formatPeso(fare.fareRegular)} regular (Driver #${fare.driverBodyNumber})` : "Ask driver for official fare"}`;
-        });
-        return `Direct Jeepney route(s) between ${matchedStops[0].name} and ${matchedStops[1].name}:\n${lines.join("\n")}`;
+  function handleSaniQuery(q) {
+    state.saniMessages.push({ id: "u_" + Date.now(), fromUser: true, text: q });
+    const low = q.toLowerCase();
+    const matched = state.stops.filter((s) => low.includes(s.name.toLowerCase().replace(" town center", "")) || low.includes(s.id));
+    let text = "";
+    let plan = null;
+    if (matched.length >= 2) {
+      plan = planTrip({ name: matched[0].name, lat: matched[0].lat, lng: matched[0].lng }, { name: matched[1].name, lat: matched[1].lat, lng: matched[1].lng });
+      if (plan) {
+        const legText = plan.legs.filter((l) => l.type === "ride").map((l) => `${l.routeCode} (${l.routeName})`).join(" → ");
+        text = `Take ${legText}. Estimated travel time: ${Math.round(plan.totalMinutes)} min. Fare: ${plan.totalFare ? formatPeso(plan.totalFare) : "Ask driver (no fake fares)"}.`;
+      } else {
+        text = `I couldn't find a direct Jeepney line between ${matched[0].name} and ${matched[1].name}. Transfer via Boac or take a local Tricycle.`;
       }
-      return `No direct Jeepney corridor links ${matchedStops[0].name} and ${matchedStops[1].name}. Ride a Jeepney to Boac or Santa Cruz town center, then transfer (or take a local Tricycle for barangay legs).`;
+    } else if (low.includes("malapit") || low.includes("nearest") || low.includes("near")) {
+      const near = nearestStops(state.userLocation, 3).map((x) => `• ${x.stop.name} (${x.km.toFixed(1)} km)`).join("\n");
+      text = `Nearest boarding points:\n${near}`;
+    } else if (low.includes("pamasahe") || low.includes("fare") || low.includes("magkano")) {
+      text = "MoryonGo displays only official Jeepney & Tricycle fares published by registered drivers in the Driver Portal — never fake estimates. Open More → Fare guide to browse all 6 municipalities and 218 barangays.";
+    } else {
+      text = "Ask me about any two Marinduque towns (e.g. \"How do I get from Boac to Balanacan Port?\"), nearby stops, or Jeepney & Tricycle fares.";
     }
-    if (q.includes("fare") || q.includes("pamasahe") || q.includes("magkano")) {
-      return `MoryonGo shows strictly driver-published Jeepney & Tricycle fares — never fake estimates. Open the Fare Guide tab to search all 6 municipalities and 218 barangays.`;
-    }
-    if (q.includes("driver") || q.includes("tricycle") || q.includes("toda")) {
-      return `Only registered Jeepney and Tricycle drivers can publish official fares through the Driver Portal tab. Commuters can view all published fares read-only in the Fare Guide.`;
-    }
-    return `Ask me about any two Marinduque towns (for example: "Boac to Balanacan Port" or "Gasan to Buenavista"), or open the Fare Guide to check driver-published Jeepney & Tricycle fares across all 218 barangays.`;
-  }
-
-  function renderSaniTab() {
-    const msgs = state.saniMessages
-      .map((m) => `<div class="msg ${m.from}">${escapeHtml(m.text).replace(/\n/g, "<br/>")}</div>`)
-      .join("");
-
-    return `
-      <div class="card">
-        <h2>SANI Commute Assistant</h2>
-        <p class="subtle" style="margin-bottom:12px">Ask about Marinduque Jeepney &amp; Tricycle routes and driver-published fares in English or Filipino.</p>
-        <div class="chat-box" id="saniChat">${msgs}</div>
-        <div class="chip-row" style="margin:10px 0">
-          <button class="chip sani-suggest" type="button">Boac to Balanacan Port</button>
-          <button class="chip sani-suggest" type="button">Boac to Gasan</button>
-          <button class="chip sani-suggest" type="button">How do drivers publish fares?</button>
-        </div>
-        <form id="saniForm" class="row" style="flex-wrap:nowrap">
-          <input id="saniInput" class="input" placeholder="Ask SANI about Marinduque routes…" />
-          <button class="btn btn-primary" type="submit">Send</button>
-        </form>
-      </div>
-    `;
+    state.saniMessages.push({
+      id: "b_" + (Date.now() + 1),
+      fromUser: false,
+      text,
+      plan,
+      suggestions: ["Boac to Balanacan Port", "Boac to Gasan", "Saan ang pinakamalapit na sakayan?"]
+    });
+    render();
+    const list = document.getElementById("saniList");
+    if (list) list.scrollTop = list.scrollHeight;
   }
 
   function render() {
-    const root = document.getElementById("appRoot");
-    if (!root) return;
+    applyThemeAndPrefs();
+    const root = document.getElementById("screenRoot");
+    const nav = document.getElementById("bottomNav");
+    const isSub = !!state.subScreen;
+    nav.classList.toggle("hidden", isSub);
 
-    document.querySelectorAll(".nav-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.tab === state.tab);
+    root.className = "screen-root " + (isSub ? "" : (state.tab === "map" ? "map-mode" : "with-nav"));
+
+    document.querySelectorAll(".nav-item").forEach((b) => {
+      b.classList.toggle("active", !isSub && b.dataset.tab === state.tab);
     });
 
-    if (state.tab === "map") root.innerHTML = renderMapTab();
-    else if (state.tab === "routes") root.innerHTML = renderRoutesTab();
-    else if (state.tab === "fare") root.innerHTML = renderFareGuideTab();
-    else if (state.tab === "driver") root.innerHTML = renderDriverPortalTab();
-    else if (state.tab === "sani") root.innerHTML = renderSaniTab();
+    if (state.subScreen === "fare_guide") root.innerHTML = renderFareGuideSub();
+    else if (state.subScreen === "driver_portal") root.innerHTML = renderDriverPortalSub();
+    else if (state.subScreen === "sani") root.innerHTML = renderSaniSub();
+    else if (state.subScreen === "report_ride") root.innerHTML = renderReportRideSub();
+    else if (state.subScreen === "report_issue") root.innerHTML = renderReportIssueSub();
+    else if (state.subScreen === "info") root.innerHTML = renderInfoSub();
+    else if (state.tab === "map") root.innerHTML = renderMapScreen();
+    else if (state.tab === "routes") root.innerHTML = renderRoutesScreen();
+    else if (state.tab === "community") root.innerHTML = renderCommunityScreen();
+    else if (state.tab === "saved") root.innerHTML = renderSavedScreen();
+    else if (state.tab === "more") root.innerHTML = renderMoreScreen();
 
-    bindEvents();
-    if (state.tab === "map") {
-      requestAnimationFrame(renderMapCanvas);
-    }
+    bindScreenEvents();
+    if (!isSub && state.tab === "map") requestAnimationFrame(drawMapCanvas);
   }
 
-  function bindEvents() {
-    const originSel = document.getElementById("originSelect");
-    const destSel = document.getElementById("destSelect");
-    if (originSel) {
-      originSel.value = state.originStopId;
-      originSel.onchange = () => { state.originStopId = originSel.value; render(); };
-    }
-    if (destSel) {
-      destSel.value = state.destStopId;
-      destSel.onchange = () => { state.destStopId = destSel.value; render(); };
-    }
+  function bindScreenEvents() {
+    const backBtn = document.getElementById("subBackBtn");
+    if (backBtn) backBtn.onclick = () => { state.subScreen = null; render(); };
 
-    const clearHi = document.getElementById("clearHighlightBtn");
-    if (clearHi) clearHi.onclick = () => { state.highlightedRouteId = null; render(); };
-
-    const setOrig = document.getElementById("setOriginSelected");
-    if (setOrig && state.selectedStop) setOrig.onclick = () => { state.originStopId = state.selectedStop.id; render(); };
-    const setDest = document.getElementById("setDestSelected");
-    if (setDest && state.selectedStop) setDest.onclick = () => { state.destStopId = state.selectedStop.id; render(); };
-
-    document.querySelectorAll(".view-route-btn").forEach((b) => {
-      b.onclick = () => {
-        state.highlightedRouteId = b.dataset.routeId;
-        navigateTab("map");
-      };
-    });
-
-    document.querySelectorAll("[data-fare-cat]").forEach((b) => {
-      b.onclick = () => { state.fareCategory = b.dataset.fareCat; render(); };
-    });
-    document.querySelectorAll("[data-fare-mode]").forEach((b) => {
-      b.onclick = () => { state.fareModeFilter = b.dataset.fareMode; render(); };
-    });
-    document.querySelectorAll("[data-fare-sub]").forEach((b) => {
-      b.onclick = () => { state.fareSubTab = b.dataset.fareSub; render(); };
-    });
-    document.querySelectorAll("[data-muni]").forEach((b) => {
-      b.onclick = () => { state.selectedMunicipality = b.dataset.muni; render(); };
-    });
-
-    const searchInput = document.getElementById("barangaySearchInput");
-    if (searchInput) {
-      searchInput.oninput = (e) => {
-        state.barangaySearch = e.target.value;
-        const pos = searchInput.selectionStart;
+    // Map events
+    const mapSearch = document.getElementById("mapSearchInput");
+    if (mapSearch) {
+      mapSearch.oninput = () => {
+        state.mapSearch = mapSearch.value;
+        const pos = mapSearch.selectionStart;
         render();
-        const refreshed = document.getElementById("barangaySearchInput");
-        if (refreshed) {
-          refreshed.focus();
-          refreshed.setSelectionRange(pos, pos);
+        const el = document.getElementById("mapSearchInput");
+        if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+      };
+    }
+    const clrSearch = document.getElementById("clearMapSearch");
+    if (clrSearch) clrSearch.onclick = () => { state.mapSearch = ""; render(); };
+    document.querySelectorAll("[data-stop-hit], [data-quick-stop]").forEach((el) => {
+      el.onclick = () => {
+        const id = el.dataset.stopHit || el.dataset.quickStop;
+        const st = state.stops.find((s) => s.id === id);
+        if (st) {
+          state.mapSearch = "";
+          state.selectedStop = st;
+          state.highlightedRouteId = null;
+          state.camera.lat = st.lat;
+          state.camera.lng = st.lng;
+          if (state.camera.zoom < 11.4) state.camera.zoom = 11.6;
+          render();
         }
       };
-    }
-
-    const openDriverBanner = document.getElementById("openDriverFromFare");
-    if (openDriverBanner) openDriverBanner.onclick = () => navigateTab("driver");
-
-    // Driver registration form
-    document.querySelectorAll("[data-vtype]").forEach((btn) => {
-      btn.onclick = () => {
-        state._draftVehicle = btn.dataset.vtype;
-        const hidden = document.getElementById("driverVehicleType");
-        if (hidden) hidden.value = btn.dataset.vtype;
-        document.querySelectorAll("[data-vtype]").forEach((t) =>
-          t.classList.toggle("selected", t.dataset.vtype === btn.dataset.vtype)
+    });
+    const layerBtn = document.getElementById("mapLayerBtn");
+    if (layerBtn) layerBtn.onclick = () => {
+      const next = state.prefs.mapStyle === "parchment" ? "osm" : (state.prefs.mapStyle === "osm" ? "night" : "parchment");
+      state.prefs.mapStyle = next;
+      writeJson(KEYS.prefs, state.prefs);
+      showToast(next === "osm" ? "OpenStreetMap tile layer" : (next === "night" ? "Night commute map" : "Island Parchment map"));
+      render();
+    };
+    const profBtn = document.getElementById("mapProfileBtn");
+    if (profBtn) profBtn.onclick = () => { state.tab = "more"; state.subScreen = null; render(); };
+    const zIn = document.getElementById("zoomInBtn");
+    if (zIn) zIn.onclick = () => { state.camera.zoom = Math.min(14.8, state.camera.zoom + 0.7); drawMapCanvas(); };
+    const zOut = document.getElementById("zoomOutBtn");
+    if (zOut) zOut.onclick = () => { state.camera.zoom = Math.max(9.5, state.camera.zoom - 0.7); drawMapCanvas(); };
+    const locBtn = document.getElementById("myLocationBtn");
+    if (locBtn) locBtn.onclick = () => {
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const { latitude, longitude } = pos.coords;
+            const inMrq = latitude >= 13.0 && latitude <= 13.7 && longitude >= 121.6 && longitude <= 122.3;
+            state.camera.lat = inMrq ? latitude : 13.44661;
+            state.camera.lng = inMrq ? longitude : 121.84173;
+            state.camera.zoom = 12.2;
+            showToast(inMrq ? "Centered on your Marinduque GPS" : "Centered on Boac Town Center");
+            drawMapCanvas();
+          },
+          () => {
+            state.camera.lat = 13.44661; state.camera.lng = 121.84173; state.camera.zoom = 12.0;
+            showToast("Centered on Boac Town Center");
+            drawMapCanvas();
+          }
         );
+      }
+    };
+    const saniFab = document.getElementById("mapSaniFab");
+    if (saniFab) saniFab.onclick = () => { state.subScreen = "sani"; render(); };
+    const openTp = document.getElementById("openTripPlannerBtn");
+    if (openTp) openTp.onclick = openTripPlannerModal;
+    const openNear = document.getElementById("openNearbyBtn");
+    if (openNear) openNear.onclick = openNearbyModal;
+    const closeStop = document.getElementById("closeStopBtn");
+    if (closeStop) closeStop.onclick = () => { state.selectedStop = null; render(); };
+    const clrHi = document.getElementById("clearHighlightBtn");
+    if (clrHi) clrHi.onclick = () => { state.highlightedRouteId = null; render(); };
+    const dirStop = document.getElementById("directionsToStopBtn");
+    if (dirStop && state.selectedStop) dirStop.onclick = () => {
+      const dest = { name: state.selectedStop.name, lat: state.selectedStop.lat, lng: state.selectedStop.lng };
+      const orig = state.originPoint.name === dest.name ? { name: "Boac Town Center", lat: 13.44661, lng: 121.84173 } : state.originPoint;
+      planTrip(orig, dest);
+      render();
+    };
+    const saveStop = document.getElementById("saveSelectedStopBtn");
+    if (saveStop && state.selectedStop) saveStop.onclick = () => {
+      const s = state.selectedStop;
+      state.savedPlaces.unshift({ id: "pl_" + Date.now(), label: s.name, name: s.barangay || s.name, lat: s.lat, lng: s.lng });
+      writeJson(KEYS.savedPlaces, state.savedPlaces);
+      showToast(`Saved ${s.name}`);
+    };
+    const swapPlan = document.getElementById("swapPlanBtn");
+    if (swapPlan && state.destinationPoint) swapPlan.onclick = () => { planTrip(state.destinationPoint, state.originPoint); render(); };
+    const clrPlan = document.getElementById("clearPlanBtn");
+    if (clrPlan) clrPlan.onclick = () => { state.activePlan = null; state.destinationPoint = null; render(); };
+    const saveTrip = document.getElementById("saveTripBtn");
+    if (saveTrip && state.activePlan) saveTrip.onclick = () => {
+      const p = state.activePlan;
+      state.savedTrips.unshift({
+        id: "tr_" + Date.now(),
+        title: `${p.fromName} → ${p.toName}`,
+        from: state.originPoint,
+        to: state.destinationPoint,
+        totalMinutes: p.totalMinutes,
+        observedFare: p.totalFare
+      });
+      writeJson(KEYS.savedTrips, state.savedTrips);
+      showToast("Saved trip");
+    };
+
+    // Routes events
+    const rSearch = document.getElementById("routesSearchInput");
+    if (rSearch) rSearch.oninput = () => {
+      state.routesSearch = rSearch.value;
+      const pos = rSearch.selectionStart;
+      render();
+      const el = document.getElementById("routesSearchInput");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+    document.querySelectorAll(".toggle-save-route").forEach((b) => {
+      b.onclick = () => {
+        const id = b.dataset.routeId;
+        if (state.savedRouteIds.includes(id)) state.savedRouteIds = state.savedRouteIds.filter((x) => x !== id);
+        else state.savedRouteIds.unshift(id);
+        writeJson(KEYS.savedRoutes, state.savedRouteIds);
+        render();
+      };
+    });
+    document.querySelectorAll(".toggle-expand-route").forEach((el) => {
+      el.onclick = () => {
+        const id = el.dataset.routeId;
+        state.expandedRouteId = state.expandedRouteId === id ? null : id;
+        render();
+      };
+    });
+    document.querySelectorAll(".view-route-map").forEach((el) => {
+      el.onclick = () => {
+        const r = state.routes.find((x) => x.id === el.dataset.routeId);
+        state.highlightedRouteId = el.dataset.routeId;
+        state.activePlan = null;
+        state.selectedStop = null;
+        state.tab = "map";
+        state.subScreen = null;
+        if (r?.coords?.length) {
+          const mid = r.coords[Math.floor(r.coords.length / 2)];
+          state.camera.lat = mid[1]; state.camera.lng = mid[0]; state.camera.zoom = 10.9;
+        }
+        render();
       };
     });
 
-    const regForm = document.getElementById("driverRegForm");
-    if (regForm) {
-      regForm.onsubmit = (e) => {
-        e.preventDefault();
-        const vehicleType = document.getElementById("driverVehicleType").value;
-        if (vehicleType !== "jeepney" && vehicleType !== "tricycle") {
-          showToast("Only Jeepney and Tricycle drivers are supported.");
-          return;
-        }
-        state.driverProfile = {
-          driverName: document.getElementById("driverName").value.trim(),
-          vehicleType,
-          bodyNumber: document.getElementById("driverBody").value.trim(),
-          plateNumber: document.getElementById("driverPlate").value.trim(),
-          municipality: document.getElementById("driverMuni").value,
-          routeOrToda: document.getElementById("driverRouteToda").value.trim()
+    // Community events
+    document.querySelectorAll("[data-comm-filter]").forEach((b) => {
+      b.onclick = () => { state.communityFilter = b.dataset.commFilter; render(); };
+    });
+    const newPostBtn = document.getElementById("openNewPostBtn");
+    if (newPostBtn) newPostBtn.onclick = () => {
+      openModal(`
+        <div class="row-between"><div class="title-md">New community post</div><button class="back-btn" id="mClose" type="button">✕</button></div>
+        <form id="newPostForm" class="stack-10">
+          <select id="npKind" class="field-select"><option value="route">Route update</option><option value="terminal">Terminal</option><option value="question">Question</option><option value="general">General</option></select>
+          <input id="npTitle" class="field-input" required minlength="4" placeholder="Headline" />
+          <textarea id="npBody" class="field-textarea" rows="3" required minlength="4" placeholder="Share a real Marinduque Jeepney or Tricycle update…"></textarea>
+          <button class="crimson-btn" type="submit">Publish post</button>
+        </form>
+      `, () => {
+        document.getElementById("mClose").onclick = closeModal;
+        document.getElementById("newPostForm").onsubmit = (e) => {
+          e.preventDefault();
+          state.posts.unshift({
+            id: "p_" + Date.now(),
+            kind: document.getElementById("npKind").value,
+            title: document.getElementById("npTitle").value.trim(),
+            body: document.getElementById("npBody").value.trim(),
+            authorName: state.driverProfile ? state.driverProfile.driverName : "Marinduque Commuter",
+            score: 0,
+            comments: []
+          });
+          writeJson(KEYS.posts, state.posts);
+          closeModal();
+          showToast("Posted to MoryonGo Community");
+          render();
         };
-        state.publishMunicipality = state.driverProfile.municipality;
-        state.editingDriver = false;
-        persistDriverState();
-        showToast("Driver profile saved");
-        render();
+      });
+    };
+    document.querySelectorAll(".upvote-post").forEach((b) => {
+      b.onclick = () => {
+        const p = state.posts.find((x) => x.id === b.dataset.postId);
+        if (p) { p.score = (p.score || 0) + 1; writeJson(KEYS.posts, state.posts); render(); }
       };
-    }
-
-    const cancelEdit = document.getElementById("cancelDriverEdit");
-    if (cancelEdit) cancelEdit.onclick = () => { state.editingDriver = false; render(); };
-
-    const editDriverBtn = document.getElementById("editDriverBtn");
-    if (editDriverBtn) editDriverBtn.onclick = () => { state.editingDriver = true; render(); };
-
-    const leaveDriverBtn = document.getElementById("leaveDriverBtn");
-    if (leaveDriverBtn) {
-      leaveDriverBtn.onclick = () => {
-        state.driverProfile = null;
-        state.editingDriver = false;
-        persistDriverState();
-        showToast("Returned to read-only Commuter mode");
-        render();
-      };
-    }
-
-    document.querySelectorAll("[data-pub-type]").forEach((btn) => {
-      btn.onclick = () => { state.publishTargetType = btn.dataset.pubType; render(); };
     });
 
-    const pubMuni = document.getElementById("pubMuniSelect");
-    if (pubMuni) {
-      pubMuni.onchange = () => { state.publishMunicipality = pubMuni.value; render(); };
-    }
-
-    const pubForm = document.getElementById("publishFareForm");
-    if (pubForm && state.driverProfile) {
-      pubForm.onsubmit = (e) => {
-        e.preventDefault();
-        const vehicleType = document.getElementById("pubVehicleType").value;
-        const targetId = document.getElementById("pubTargetSelect").value;
-        const fareRegular = parseFloat(document.getElementById("pubFareAmount").value);
-        const note = document.getElementById("pubFareNote").value.trim();
-
-        if (!isFinite(fareRegular) || fareRegular <= 0 || fareRegular > 5000) {
-          showToast("Enter a valid fare between ₱1 and ₱5,000.");
-          return;
+    // Saved events
+    document.querySelectorAll("[data-saved-tab]").forEach((b) => {
+      b.onclick = () => { state.savedSubTab = Number(b.dataset.savedTab); render(); };
+    });
+    const addPlaceBtn = document.getElementById("openAddPlaceBtn");
+    if (addPlaceBtn) addPlaceBtn.onclick = () => {
+      openModal(`
+        <div class="row-between"><div class="title-md">Add saved place</div><button class="back-btn" id="mClose" type="button">✕</button></div>
+        <form id="addPlaceForm" class="stack-10">
+          <input id="apLabel" class="field-input" required placeholder="Label (e.g. Home, Port, Work)" />
+          <select id="apStop" class="field-select">${state.stops.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("")}</select>
+          <button class="crimson-btn" type="submit">Save place</button>
+        </form>
+      `, () => {
+        document.getElementById("mClose").onclick = closeModal;
+        document.getElementById("addPlaceForm").onsubmit = (e) => {
+          e.preventDefault();
+          const st = state.stops.find((s) => s.id === document.getElementById("apStop").value);
+          if (!st) return;
+          state.savedPlaces.unshift({ id: "pl_" + Date.now(), label: document.getElementById("apLabel").value.trim(), name: st.name, lat: st.lat, lng: st.lng });
+          writeJson(KEYS.savedPlaces, state.savedPlaces);
+          closeModal();
+          showToast("Saved place");
+          render();
+        };
+      });
+    };
+    document.querySelectorAll(".del-saved-place").forEach((b) => {
+      b.onclick = () => { state.savedPlaces = state.savedPlaces.filter((x) => x.id !== b.dataset.placeId); writeJson(KEYS.savedPlaces, state.savedPlaces); render(); };
+    });
+    document.querySelectorAll(".open-saved-place").forEach((el) => {
+      el.onclick = () => {
+        const pl = state.savedPlaces.find((x) => x.id === el.dataset.placeId);
+        if (pl) {
+          state.selectedStop = state.stops.find((s) => s.name === pl.name) || { id: pl.id, name: pl.label, lat: pl.lat, lng: pl.lng, barangay: pl.name, kind: "saved" };
+          state.camera.lat = pl.lat; state.camera.lng = pl.lng; state.camera.zoom = 12.0;
+          state.tab = "map"; state.subScreen = null; render();
         }
-        let targetCode = "";
-        let targetName = "";
-        if (state.publishTargetType === "barangay") {
-          const brgy = state.allBarangays.find((b) => b.id === targetId);
-          if (!brgy) return;
-          targetCode = brgy.municipalityCode;
-          targetName = `Brgy. ${brgy.name}, ${brgy.municipality}`;
-        } else {
-          const route = state.routes.find((r) => r.id === targetId);
-          if (!route) return;
-          targetCode = route.code;
-          targetName = route.name;
-        }
+      };
+    });
+    document.querySelectorAll(".del-saved-trip").forEach((b) => {
+      b.onclick = () => { state.savedTrips = state.savedTrips.filter((x) => x.id !== b.dataset.tripId); writeJson(KEYS.savedTrips, state.savedTrips); render(); };
+    });
+    document.querySelectorAll(".open-saved-trip").forEach((el) => {
+      el.onclick = () => {
+        const tr = state.savedTrips.find((x) => x.id === el.dataset.tripId);
+        if (tr && tr.from && tr.to) { planTrip(tr.from, tr.to); state.tab = "map"; state.subScreen = null; render(); }
+      };
+    });
 
-        state.driverFares.unshift({
-          id: "fare_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-          targetId,
-          targetCode,
-          targetName,
-          vehicleType,
-          fareRegular,
-          note,
-          driverName: state.driverProfile.driverName,
-          driverBodyNumber: state.driverProfile.bodyNumber,
-          createdAt: new Date().toISOString()
-        });
-        persistDriverState();
-        showToast(`Published official fare for ${targetName}`);
+    // More & Subscreens events
+    document.querySelectorAll("[data-pref-key]").forEach((b) => {
+      b.onclick = () => {
+        state.prefs[b.dataset.prefKey] = b.dataset.prefVal;
+        writeJson(KEYS.prefs, state.prefs);
         render();
       };
-    }
+    });
+    const hcSwitch = document.getElementById("highContrastSwitch");
+    if (hcSwitch) hcSwitch.onclick = () => { state.prefs.highContrast = !state.prefs.highContrast; writeJson(KEYS.prefs, state.prefs); render(); };
 
-    document.querySelectorAll(".delete-fare-btn").forEach((btn) => {
-      btn.onclick = () => {
+    const moreDrv = document.getElementById("moreDriverPortalCard");
+    if (moreDrv) moreDrv.onclick = () => { state.subScreen = "driver_portal"; render(); };
+    document.querySelectorAll("[data-open-sub]").forEach((b) => {
+      b.onclick = () => { state.subScreen = b.dataset.openSub; render(); };
+    });
+    document.querySelectorAll("[data-open-info]").forEach((b) => {
+      b.onclick = () => { state.infoTopic = b.dataset.openInfo; state.subScreen = "info"; render(); };
+    });
+
+    // Fare Guide read-only events
+    document.querySelectorAll("[data-fg-cat]").forEach((b) => { b.onclick = () => { state.prefs.fareType = b.dataset.fgCat; writeJson(KEYS.prefs, state.prefs); render(); }; });
+    document.querySelectorAll("[data-fg-mode]").forEach((b) => { b.onclick = () => { state.fareGuideMode = b.dataset.fgMode; render(); }; });
+    document.querySelectorAll("[data-fg-tab]").forEach((b) => { b.onclick = () => { state.fareGuideTab = b.dataset.fgTab; render(); }; });
+    document.querySelectorAll("[data-fg-muni]").forEach((b) => { b.onclick = () => { state.fareGuideMuni = b.dataset.fgMuni; render(); }; });
+    const fgSearch = document.getElementById("fgSearchInput");
+    if (fgSearch) fgSearch.oninput = () => {
+      state.fareGuideSearch = fgSearch.value;
+      const pos = fgSearch.selectionStart;
+      render();
+      const el = document.getElementById("fgSearchInput");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+    const fgDrv = document.getElementById("fgOpenDriverBtn");
+    if (fgDrv) fgDrv.onclick = () => { state.subScreen = "driver_portal"; render(); };
+
+    // Driver Portal events
+    document.querySelectorAll("[data-vtype]").forEach((b) => {
+      b.onclick = () => { state._draftVehicle = b.dataset.vtype; render(); };
+    });
+    const drvForm = document.getElementById("driverRegForm");
+    if (drvForm) drvForm.onsubmit = (e) => {
+      e.preventDefault();
+      const vt = document.getElementById("drvVehicleType").value;
+      if (vt !== "jeepney" && vt !== "tricycle") return;
+      state.driverProfile = {
+        driverName: document.getElementById("drvName").value.trim(),
+        vehicleType: vt,
+        bodyNumber: document.getElementById("drvBody").value.trim(),
+        plateNumber: document.getElementById("drvPlate").value.trim(),
+        municipality: document.getElementById("drvMuni").value,
+        routeOrToda: document.getElementById("drvRoute").value.trim(),
+        status: "active"
+      };
+      state.editingDriver = false;
+      state._draftVehicle = null;
+      writeJson(KEYS.driver, state.driverProfile);
+      showToast(`${vt === "tricycle" ? "Tricycle" : "Jeepney"} driver profile saved`);
+      render();
+    };
+    const cDrv = document.getElementById("cancelDrvEdit");
+    if (cDrv) cDrv.onclick = () => { state.editingDriver = false; render(); };
+    const eDrv = document.getElementById("editDrvBtn");
+    if (eDrv) eDrv.onclick = () => { state.editingDriver = true; render(); };
+    const lDrv = document.getElementById("leaveDrvBtn");
+    if (lDrv) lDrv.onclick = () => { state.driverProfile = null; state.editingDriver = false; writeJson(KEYS.driver, null); showToast("Driver mode deactivated"); render(); };
+    const pbBrgy = document.getElementById("openPubBrgyModal");
+    if (pbBrgy) pbBrgy.onclick = () => openPublishFareModal("barangay");
+    const pbRoute = document.getElementById("openPubRouteModal");
+    if (pbRoute) pbRoute.onclick = () => openPublishFareModal("route");
+    document.querySelectorAll(".del-fare-btn").forEach((b) => {
+      b.onclick = () => {
         if (!state.driverProfile) return;
-        state.driverFares = state.driverFares.filter((f) => f.id !== btn.dataset.fareId);
-        persistDriverState();
+        state.fareReports = state.fareReports.filter((f) => f.id !== b.dataset.fareId);
+        writeJson(KEYS.fares, state.fareReports);
         showToast("Removed published fare");
         render();
       };
     });
 
+    // SANI events
     const saniForm = document.getElementById("saniForm");
-    if (saniForm) {
-      saniForm.onsubmit = (e) => {
-        e.preventDefault();
-        const inp = document.getElementById("saniInput");
-        const q = inp.value.trim();
-        if (!q) return;
-        state.saniMessages.push({ from: "user", text: q });
-        state.saniMessages.push({ from: "bot", text: answerSani(q) });
-        render();
-      };
-    }
-
-    document.querySelectorAll(".sani-suggest").forEach((btn) => {
-      btn.onclick = () => {
-        const q = btn.textContent.trim();
-        state.saniMessages.push({ from: "user", text: q });
-        state.saniMessages.push({ from: "bot", text: answerSani(q) });
-        render();
+    if (saniForm) saniForm.onsubmit = (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("saniInput");
+      if (inp && inp.value.trim()) { handleSaniQuery(inp.value.trim()); }
+    };
+    document.querySelectorAll(".sani-chip").forEach((b) => { b.onclick = () => handleSaniQuery(b.textContent.trim()); });
+    document.querySelectorAll(".sani-show-plan").forEach((b) => {
+      b.onclick = () => {
+        const m = state.saniMessages.find((x) => x.id === b.dataset.msgId);
+        if (m?.plan) { state.activePlan = m.plan; state.subScreen = null; state.tab = "map"; render(); }
       };
     });
+
+    // Report Ride & Issue forms
+    const rrForm = document.getElementById("rideReportForm");
+    if (rrForm) rrForm.onsubmit = (e) => {
+      e.preventDefault();
+      state.rideReports.unshift({
+        id: "rr_" + Date.now(),
+        kind: document.getElementById("rrKind").value,
+        bodyNumber: document.getElementById("rrBody").value.trim(),
+        routeName: document.getElementById("rrRoute").value.trim(),
+        location: document.getElementById("rrLoc").value.trim(),
+        description: document.getElementById("rrDesc").value.trim()
+      });
+      writeJson(KEYS.rideReports, state.rideReports);
+      showToast("Ride report saved");
+      render();
+    };
+    const riForm = document.getElementById("routeIssueForm");
+    if (riForm) riForm.onsubmit = (e) => {
+      e.preventDefault();
+      const rid = document.getElementById("riRoute").value;
+      const rObj = state.routes.find((r) => r.id === rid);
+      state.routeIssues.unshift({
+        id: "ri_" + Date.now(),
+        routeId: rid || null,
+        routeName: rObj ? rObj.name : "General",
+        category: document.getElementById("riCat").value,
+        message: document.getElementById("riMsg").value.trim()
+      });
+      writeJson(KEYS.routeIssues, state.routeIssues);
+      showToast("Route issue report submitted");
+      render();
+    };
   }
 
-  function initTheme() {
-    const btn = document.getElementById("themeToggle");
-    const apply = (mode) => {
-      document.documentElement.setAttribute("data-theme", mode);
-      if (btn) btn.textContent = mode === "dark" ? "Light" : "Dark";
-      if (state.tab === "map") requestAnimationFrame(renderMapCanvas);
-    };
-    const stored = localStorage.getItem(STORAGE_THEME_KEY) || "light";
-    apply(stored);
-    if (btn) {
-      btn.onclick = () => {
-        const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-        localStorage.setItem(STORAGE_THEME_KEY, next);
-        apply(next);
-      };
-    }
+  function syncUrlPath() {
+    const p = window.location.pathname.replace(/^\/+|\/+$/g, "").toLowerCase();
+    state.subScreen = null;
+    if (p === "routes") state.tab = "routes";
+    else if (p === "community") state.tab = "community";
+    else if (p === "saved") state.tab = "saved";
+    else if (p === "more") state.tab = "more";
+    else if (p === "fare") { state.tab = "more"; state.subScreen = "fare_guide"; }
+    else if (p === "driver" || p === "driver-portal") { state.tab = "more"; state.subScreen = "driver_portal"; }
+    else if (p === "more/sani" || p === "sani") { state.tab = "more"; state.subScreen = "sani"; }
+    else state.tab = "map";
+  }
+
+  async function fetchWeather() {
+    try {
+      const res = await fetch("https://api.open-meteo.com/v1/forecast?latitude=13.4466&longitude=121.8417&current=temperature_2m,weather_code");
+      const json = await res.json();
+      const temp = json?.current?.temperature_2m;
+      const code = json?.current?.weather_code;
+      const cond = code === 0 ? "Clear" : (code <= 3 ? "Partly cloudy" : (code >= 61 ? "Rain showers" : "Cloudy"));
+      if (typeof temp === "number") {
+        state.weather = { tempC: temp, condition: cond };
+        if (state.tab === "map" && !state.subScreen) render();
+      }
+    } catch (_) {}
   }
 
   async function boot() {
-    loadLocalDriverState();
-    initTheme();
-    syncRouteFromPath();
+    loadPersisted();
+    syncUrlPath();
+    applyThemeAndPrefs();
 
-    document.querySelectorAll(".nav-btn").forEach((btn) => {
-      btn.onclick = () => navigateTab(btn.dataset.tab);
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+      btn.onclick = () => {
+        state.tab = btn.dataset.tab;
+        state.subScreen = null;
+        const nextUrl = state.tab === "map" ? "/" : `/${state.tab}`;
+        if (window.location.pathname !== nextUrl) window.history.pushState({}, "", nextUrl);
+        render();
+      };
     });
-    window.addEventListener("popstate", () => {
-      syncRouteFromPath();
-      render();
-    });
-    window.addEventListener("resize", () => {
-      if (state.tab === "map") renderMapCanvas();
-    });
+    window.addEventListener("popstate", () => { syncUrlPath(); render(); });
+    window.addEventListener("resize", () => { if (!state.subScreen && state.tab === "map") drawMapCanvas(); });
 
     try {
-      const [transitRes, brgyRes] = await Promise.all([
-        fetch("/data/moryongo_data.json"),
-        fetch("/data/barangays.json")
-      ]);
-      const transit = await transitRes.json();
-      const brgy = await brgyRes.json();
+      const [tRes, bRes] = await Promise.all([fetch("/data/moryongo_data.json"), fetch("/data/barangays.json")]);
+      const transit = await tRes.json();
+      const brgy = await bRes.json();
       state.stops = transit.stops || [];
       state.routes = (transit.routes || []).map((r) => ({ ...r, mode: "jeepney", fareRegular: null }));
       state.municipalities = brgy.municipalities || [];
       state.allBarangays = state.municipalities.flatMap((m) => m.barangays || []);
-    } catch (err) {
-      showToast("Failed to load Marinduque map data");
+    } catch (_) {
+      showToast("Could not load Marinduque data");
     }
     render();
+    fetchWeather();
   }
 
   boot();
