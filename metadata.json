@@ -1,0 +1,8 @@
+{
+  "name": "MoryonGo",
+  "description": "Commuter navigation for Marinduque — plan jeepney trips, view observed fares, explore routes on an interactive island map, and ask SANI for directions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

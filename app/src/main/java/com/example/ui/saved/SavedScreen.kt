@@ -1,0 +1,420 @@
+package com.example.ui.saved
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.SavedPlace
+import com.example.data.SavedTrip
+import com.example.data.Stop
+import com.example.domain.GeoMath
+import com.example.ui.MoryonUiState
+import com.example.ui.components.CrimsonGradientButton
+import com.example.ui.components.MoryonCard
+import com.example.ui.components.RouteCodePill
+import com.example.ui.theme.LocalMoryonColors
+
+@Composable
+fun SavedScreen(
+    uiState: MoryonUiState,
+    onAddSavedPlace: (String, Stop) -> Unit,
+    onDeletePlace: (String) -> Unit,
+    onOpenPlaceOnMap: (SavedPlace) -> Unit,
+    onViewRouteOnMap: (String) -> Unit,
+    onRemoveSavedRoute: (String) -> Unit,
+    onOpenTripOnMap: (SavedTrip) -> Unit,
+    onDeleteTrip: (String) -> Unit
+) {
+    val extra = LocalMoryonColors.current
+    var activeTab by remember { mutableIntStateOf(0) }
+    var showAddPlaceDialog by remember { mutableStateOf(false) }
+
+    val savedPlaces = uiState.userState.savedPlaces
+    val savedRoutes = remember(uiState.routes, uiState.userState.savedRouteIds) {
+        val ids = uiState.userState.savedRouteIds.toSet()
+        uiState.routes.filter { it.id in ids }
+    }
+    val savedTrips = uiState.userState.savedTrips
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, extra.line),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("Saved", style = MaterialTheme.typography.headlineMedium)
+                        Text(
+                            "Places, routes, and trips you've bookmarked",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (activeTab == 0) {
+                        Surface(
+                            onClick = { showAddPlaceDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.testTag("add_saved_place_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Add,
+                                    contentDescription = "Add place",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    "Add place",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                TabRow(
+                    selectedTabIndex = activeTab,
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    Tab(
+                        selected = activeTab == 0,
+                        onClick = { activeTab = 0 },
+                        text = { Text("Places (${savedPlaces.size})") },
+                        modifier = Modifier.testTag("saved_tab_places")
+                    )
+                    Tab(
+                        selected = activeTab == 1,
+                        onClick = { activeTab = 1 },
+                        text = { Text("Routes (${savedRoutes.size})") },
+                        modifier = Modifier.testTag("saved_tab_routes")
+                    )
+                    Tab(
+                        selected = activeTab == 2,
+                        onClick = { activeTab = 2 },
+                        text = { Text("Trips (${savedTrips.size})") },
+                        modifier = Modifier.testTag("saved_tab_trips")
+                    )
+                }
+            }
+        }
+
+        when (activeTab) {
+            0 -> {
+                if (savedPlaces.isEmpty()) {
+                    EmptySavedBox(
+                        icon = Icons.Default.Place,
+                        title = "No saved places yet",
+                        subtitle = "Save Home, Port, Work, or favorite towns for one-tap trip planning."
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(savedPlaces, key = { it.id }) { place ->
+                            MoryonCard(
+                                onClick = { onOpenPlaceOnMap(place) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(42.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Default.Place,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(place.label, style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            place.name.ifBlank { "%.4f, %.4f".format(place.lat, place.lng) },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeletePlace(place.id) }) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "Remove place",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                if (savedRoutes.isEmpty()) {
+                    EmptySavedBox(
+                        icon = Icons.Default.Route,
+                        title = "No saved routes yet",
+                        subtitle = "Bookmark frequently ridden jeepney lines from the Routes tab."
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(savedRoutes, key = { it.id }) { route ->
+                            MoryonCard(
+                                onClick = { onViewRouteOnMap(route.id) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RouteCodePill(code = route.code, hexColor = route.color)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(route.name, style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            "%.1f km · Tap to view on map".format(route.distanceKm),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { onRemoveSavedRoute(route.id) }) {
+                                        Icon(
+                                            Icons.Default.Bookmark,
+                                            contentDescription = "Unsave route",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                if (savedTrips.isEmpty()) {
+                    EmptySavedBox(
+                        icon = Icons.Default.DirectionsBus,
+                        title = "No saved trips yet",
+                        subtitle = "Plan a trip on the Map tab and tap the bookmark icon to keep it handy."
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(savedTrips, key = { it.id }) { trip ->
+                            MoryonCard(
+                                onClick = { onOpenTripOnMap(trip) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(trip.title, style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            "${GeoMath.formatMinutes(trip.plan.totalMinutes)} · ${GeoMath.formatPeso(trip.plan.totalFare)} · ${if (trip.plan.transfers == 0) "Direct" else "${trip.plan.transfers} transfer"}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = extra.leaf
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteTrip(trip.id) }) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "Delete saved trip",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddPlaceDialog) {
+        AddPlaceDialog(
+            stops = uiState.stops,
+            onDismiss = { showAddPlaceDialog = false },
+            onSave = { label, stop ->
+                showAddPlaceDialog = false
+                onAddSavedPlace(label, stop)
+            }
+        )
+    }
+}
+
+@Composable
+private fun EmptySavedBox(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(44.dp)
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddPlaceDialog(
+    stops: List<Stop>,
+    onDismiss: () -> Unit,
+    onSave: (String, Stop) -> Unit
+) {
+    var label by remember { mutableStateOf("") }
+    var selectedStop by remember { mutableStateOf(stops.firstOrNull()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save a Marinduque place", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    label = { Text("Label (e.g. Home, School, Port)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Select town or landmark", style = MaterialTheme.typography.labelMedium)
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 220.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(stops, key = { it.id }) { stop ->
+                        val active = selectedStop?.id == stop.id
+                        Surface(
+                            onClick = { selectedStop = stop },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "${stop.name} (${stop.barangay})",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.fillMaxWidth().padding(10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            CrimsonGradientButton(
+                text = "Save",
+                enabled = selectedStop != null,
+                onClick = {
+                    val stop = selectedStop ?: return@CrimsonGradientButton
+                    onSave(label.ifBlank { stop.name }, stop)
+                },
+                modifier = Modifier.width(100.dp)
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}

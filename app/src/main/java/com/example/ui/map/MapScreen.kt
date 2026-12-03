@@ -1,0 +1,1228 @@
+package com.example.ui.map
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.data.GeoPoint
+import com.example.data.Stop
+import com.example.data.TransitRoute
+import com.example.data.TripPlan
+import com.example.domain.GeoMath
+import com.example.domain.TripPlannerEngine
+import com.example.ui.MoryonUiState
+import com.example.ui.components.CrimsonGradientButton
+import com.example.ui.components.MoryonCard
+import com.example.ui.components.MoryonLogoBadge
+import com.example.ui.components.MoryonWordmark
+import com.example.ui.components.RouteCodePill
+import com.example.ui.components.parseHexColor
+import com.example.ui.theme.LocalMoryonColors
+import com.example.ui.theme.MorionCrimson
+import com.example.ui.theme.MorionCrimsonBright
+import java.util.Calendar
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MapScreen(
+    uiState: MoryonUiState,
+    onSelectStop: (Stop?) -> Unit,
+    onPlanTrip: (GeoPoint, GeoPoint) -> Unit,
+    onPlanTripToStop: (Stop) -> Unit,
+    onSwapOriginDest: () -> Unit,
+    onClearPlan: () -> Unit,
+    onSaveActiveTrip: () -> Unit,
+    onSavePlace: (String, Stop) -> Unit,
+    onUpdateLocation: (Double, Double, String) -> Unit,
+    onCycleMapStyle: () -> Unit,
+    onOpenSani: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onShowToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val extra = LocalMoryonColors.current
+    val isFil = uiState.userState.preferences.language == "fil"
+
+    // Camera defaults to heart of Marinduque
+    var centerLat by remember { mutableStateOf(13.395) }
+    var centerLng by remember { mutableStateOf(121.955) }
+    var zoomLevel by remember { mutableFloatStateOf(10.6f) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var showTripSheet by remember { mutableStateOf(false) }
+    var showNearbySheet by remember { mutableStateOf(false) }
+
+    // Center camera gently when user selects a stop
+    LaunchedEffect(uiState.selectedStop) {
+        uiState.selectedStop?.let { stop ->
+            centerLat = stop.lat
+            centerLng = stop.lng
+            if (zoomLevel < 11.4f) zoomLevel = 11.6f
+        }
+    }
+
+    // Center camera when a route is highlighted
+    LaunchedEffect(uiState.highlightedRouteId) {
+        val route = uiState.routes.firstOrNull { it.id == uiState.highlightedRouteId }
+        if (route != null && route.coords.isNotEmpty()) {
+            val mid = route.coords[route.coords.size / 2]
+            centerLat = mid[1]
+            centerLng = mid[0]
+            zoomLevel = 10.9f
+        }
+    }
+
+    // Center camera when a trip plan becomes active
+    LaunchedEffect(uiState.activePlan) {
+        val plan = uiState.activePlan
+        if (plan != null && plan.geometry.isNotEmpty()) {
+            val mid = plan.geometry[plan.geometry.size / 2]
+            centerLat = mid[1]
+            centerLng = mid[0]
+            zoomLevel = 10.9f
+        }
+    }
+
+    val locationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            fetchDeviceLocation(context, onUpdateLocation) { lat, lng ->
+                centerLat = lat
+                centerLng = lng
+                zoomLevel = 12.2f
+            }
+        } else {
+            centerLat = 13.44661
+            centerLng = 121.84173
+            zoomLevel = 12.0f
+            onShowToast("Centered on Boac Town Center")
+        }
+    }
+
+    val greeting = remember(isFil) {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        when {
+            hour < 12 -> if (isFil) "Magandang umaga" else "Good morning"
+            hour < 18 -> if (isFil) "Magandang hapon" else "Good afternoon"
+            else -> if (isFil) "Magandang gabi" else "Good evening"
+        }
+    }
+
+    val quickPills = remember(uiState.stops) {
+        listOf("balanacan", "boac", "gasan", "santacruz", "torrijos")
+            .mapNotNull { id -> uiState.stops.firstOrNull { it.id == id } }
+    }
+
+    val searchResults = remember(searchQuery, uiState.stops) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) emptyList()
+        else uiState.stops.filter {
+            it.name.lowercase().contains(q) || it.barangay.lowercase().contains(q)
+        }.take(6)
+    }
+
+    val highlightedRoute = remember(uiState.highlightedRouteId, uiState.routes) {
+        uiState.routes.firstOrNull { it.id == uiState.highlightedRouteId }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 1. Full-bleed interactive Marinduque map canvas
+        MarinduqueMapCanvas(
+            stops = uiState.stops,
+            routes = uiState.routes,
+            userLocation = uiState.userLocation,
+            selectedStop = uiState.selectedStop,
+            highlightedRouteId = uiState.highlightedRouteId,
+            activePlan = uiState.activePlan,
+            mapStyle = uiState.userState.preferences.mapStyle,
+            centerLat = centerLat,
+            centerLng = centerLng,
+            zoomLevel = zoomLevel,
+            onCameraMove = { lat, lng, z ->
+                centerLat = lat
+                centerLng = lng
+                zoomLevel = z
+            },
+            onStopTap = onSelectStop,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // 2. Top floating chrome (brand header + weather + search + quick destination pills)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MoryonLogoBadge(size = 32.dp)
+                Spacer(Modifier.width(8.dp))
+                MoryonWordmark(fontSizeSp = 15.5f)
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(24.dp)
+                        .background(extra.line)
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = greeting,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val weatherLabel = if (uiState.weather.temperatureC != null) {
+                        "${uiState.weather.temperatureC.roundToInt()}°C · ${uiState.weather.condition ?: "Marinduque"}"
+                    } else {
+                        "Marinduque Island"
+                    }
+                    Text(
+                        text = weatherLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Map layer switcher button
+                Surface(
+                    onClick = onCycleMapStyle,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, extra.line),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("map_layers_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Layers,
+                            contentDescription = "Switch map layer",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                // Profile shortcut avatar
+                Surface(
+                    onClick = onOpenProfile,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, extra.line),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("map_profile_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        val initials = if (uiState.userState.profile.signedIn) {
+                            uiState.userState.profile.name.take(1).uppercase()
+                        } else "?"
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Search input pill
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, extra.line),
+                shadowElevation = 3.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = if (isFil) "Maghanap ng lugar o bayan" else "Search places, landmarks, or towns",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("map_search_input")
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clickable { searchQuery = "" }
+                        )
+                    } else {
+                        val layerTag = when (uiState.userState.preferences.mapStyle) {
+                            "osm" -> "OSM"
+                            "night" -> "NIGHT"
+                            else -> "MAP"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, extra.line)
+                        ) {
+                            Text(
+                                text = layerTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Live search results dropdown
+            AnimatedVisibility(visible = searchResults.isNotEmpty()) {
+                MoryonCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                ) {
+                    Column {
+                        searchResults.forEachIndexed { idx, stop ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        searchQuery = ""
+                                        onSelectStop(stop)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Place,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stop.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${stop.barangay} · ${stop.kind.replaceFirstChar { it.uppercase() }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (idx < searchResults.lastIndex) {
+                                HorizontalDivider(color = extra.line)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // Quick destination chips + Nearby chip
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = 8.dp)
+            ) {
+                items(quickPills, key = { it.id }) { stop ->
+                    Surface(
+                        onClick = { onSelectStop(stop) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (uiState.selectedStop?.id == stop.id) MaterialTheme.colorScheme.primary else extra.line
+                        ),
+                        modifier = Modifier.testTag("quick_pill_${stop.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(listOf(MorionCrimsonBright, extra.accent))
+                                    )
+                            )
+                            Text(
+                                text = stop.name.replace(" Town Center", ""),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                item(key = "nearby_pill") {
+                    Surface(
+                        onClick = { showNearbySheet = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("nearby_stops_button")
+                    ) {
+                        Text(
+                            text = if (isFil) "Malapit" else "Nearby",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Right floating map controls (Zoom, My Location, SANI quick-launch)
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, extra.line),
+                shadowElevation = 4.dp
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = { zoomLevel = (zoomLevel + 0.7f).coerceAtMost(14.8f) },
+                        modifier = Modifier.size(44.dp).testTag("map_zoom_in")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Zoom in", modifier = Modifier.size(20.dp))
+                    }
+                    HorizontalDivider(modifier = Modifier.width(24.dp), color = extra.line)
+                    IconButton(
+                        onClick = { zoomLevel = (zoomLevel - 0.7f).coerceAtLeast(9.5f) },
+                        modifier = Modifier.size(44.dp).testTag("map_zoom_out")
+                    ) {
+                        Icon(Icons.Default.Remove, contentDescription = "Zoom out", modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+
+            Surface(
+                onClick = {
+                    val hasFine = ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val hasCoarse = ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.ACCESS_COARSE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasFine || hasCoarse) {
+                        fetchDeviceLocation(context, onUpdateLocation) { lat, lng ->
+                            centerLat = lat
+                            centerLng = lng
+                            zoomLevel = 12.2f
+                        }
+                    } else {
+                        locationLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    }
+                },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, extra.line),
+                shadowElevation = 4.dp,
+                modifier = Modifier.size(48.dp).testTag("my_location_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.MyLocation,
+                        contentDescription = "My location",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onOpenSani,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 6.dp,
+                modifier = Modifier.size(52.dp).testTag("sani_fab")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.SmartToy,
+                        contentDescription = "Ask SANI assistant",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
+
+        // 4. Bottom contextual panel (Active Plan / Highlighted Route / Selected Stop / Search Destination CTA)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            when {
+                uiState.activePlan != null -> {
+                    ActiveTripPlanCard(
+                        plan = uiState.activePlan,
+                        onSwap = onSwapOriginDest,
+                        onSave = onSaveActiveTrip,
+                        onClear = onClearPlan
+                    )
+                }
+                uiState.planMessage != null -> {
+                    MoryonCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Trip planner",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = onClearPlan, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Dismiss")
+                                }
+                            }
+                            Text(
+                                text = uiState.planMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                highlightedRoute != null -> {
+                    HighlightedRouteCard(
+                        route = highlightedRoute,
+                        stops = uiState.stops,
+                        fareType = uiState.userState.preferences.fareType,
+                        onPlanRoute = {
+                            val first = uiState.stops.firstOrNull { it.id == highlightedRoute.stopIds.firstOrNull() }
+                            val last = uiState.stops.firstOrNull { it.id == highlightedRoute.stopIds.lastOrNull() }
+                            if (first != null && last != null) {
+                                onPlanTrip(
+                                    GeoPoint(first.name, first.lat, first.lng),
+                                    GeoPoint(last.name, last.lat, last.lng)
+                                )
+                            }
+                        },
+                        onClear = onClearPlan
+                    )
+                }
+                uiState.selectedStop != null -> {
+                    SelectedStopCard(
+                        stop = uiState.selectedStop,
+                        routes = uiState.routes.filter { uiState.selectedStop.id in it.stopIds },
+                        userLocation = uiState.userLocation,
+                        onDirections = { onPlanTripToStop(uiState.selectedStop) },
+                        onSavePlace = { onSavePlace(uiState.selectedStop.name, uiState.selectedStop) },
+                        onDismiss = { onSelectStop(null) }
+                    )
+                }
+                else -> {
+                    MoryonCard(
+                        onClick = { showTripSheet = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("search_destination_cta")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Brush.linearGradient(listOf(MorionCrimsonBright, MorionCrimson))
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Place,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isFil) "Magplano ng biyahe" else "Search destination",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${if (isFil) "Galing" else "Starting point"}: ${uiState.originPoint.name}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = if (isFil) "Hanapin" else "Plan",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Trip Planner Modal Sheet
+    if (showTripSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showTripSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            TripPlannerSheetContent(
+                stops = uiState.stops,
+                initialOrigin = uiState.originPoint,
+                onPlan = { from, to ->
+                    showTripSheet = false
+                    onPlanTrip(from, to)
+                }
+            )
+        }
+    }
+
+    // Nearby Stops Modal Sheet
+    if (showNearbySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val nearby = remember(uiState.userLocation, uiState.stops) {
+            TripPlannerEngine.nearestStops(uiState.userLocation, uiState.stops, 8)
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showNearbySheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = if (isFil) "Malapit na sakayan" else "Nearby stops & terminals",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Text(
+                    text = "Distance from ${uiState.userLocation.name}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(nearby, key = { it.first.id }) { (stop, km) ->
+                        MoryonCard(
+                            onClick = {
+                                showNearbySheet = false
+                                onSelectStop(stop)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(stop.name, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "${stop.barangay} · ${stop.kind.replaceFirstChar { it.uppercase() }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = if (km < 1.0) "${(km * 1000).roundToInt()} m" else "%.1f km".format(km),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectedStopCard(
+    stop: Stop,
+    routes: List<TransitRoute>,
+    userLocation: GeoPoint,
+    onDirections: () -> Unit,
+    onSavePlace: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val km = GeoMath.roadApproxKm(userLocation.lat, userLocation.lng, stop.lat, stop.lng)
+    MoryonCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stop.kind.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = stop.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${stop.barangay} · %.1f km away".format(km),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Close stop card")
+                }
+            }
+
+            if (routes.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(routes, key = { it.id }) { route ->
+                        RouteCodePill(code = route.code, hexColor = route.color)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CrimsonGradientButton(
+                    text = "Plan jeepney trip",
+                    onClick = onDirections,
+                    modifier = Modifier.weight(1f).testTag("stop_plan_trip_button")
+                )
+                OutlinedButton(
+                    onClick = onSavePlace,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(48.dp).testTag("stop_save_place_button")
+                ) {
+                    Icon(Icons.Default.BookmarkBorder, contentDescription = "Save place", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HighlightedRouteCard(
+    route: TransitRoute,
+    stops: List<Stop>,
+    fareType: String,
+    onPlanRoute: () -> Unit,
+    onClear: () -> Unit
+) {
+    val extra = LocalMoryonColors.current
+    val routeStops = route.stopIds.mapNotNull { id -> stops.firstOrNull { it.id == id } }
+    MoryonCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RouteCodePill(code = route.code, hexColor = route.color)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = route.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear route")
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            val fareText = if (route.fareRegular != null) {
+                val amt = if (fareType == "discounted") route.fareRegular * 0.8 else route.fareRegular
+                "Observed: ${GeoMath.formatPeso(amt)}"
+            } else {
+                route.fareNote.ifBlank { "Distance-based estimate" }
+            }
+            Text(
+                text = "%.1f km · %s".format(route.distanceKm, fareText),
+                style = MaterialTheme.typography.bodySmall,
+                color = extra.leaf,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (routeStops.isNotEmpty()) {
+                Text(
+                    text = routeStops.joinToString(" → ") { it.name },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            CrimsonGradientButton(
+                text = "Show trip breakdown",
+                onClick = onPlanRoute,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActiveTripPlanCard(
+    plan: TripPlan,
+    onSwap: () -> Unit,
+    onSave: () -> Unit,
+    onClear: () -> Unit
+) {
+    val extra = LocalMoryonColors.current
+    MoryonCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${plan.fromName} → ${plan.toName}",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = GeoMath.formatMinutes(plan.totalMinutes),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = GeoMath.formatPeso(plan.totalFare),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = extra.leaf
+                        )
+                        Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = if (plan.transfers == 0) "Direct" else "${plan.transfers} transfer",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(onClick = onSwap, modifier = Modifier.size(36.dp).testTag("swap_trip_button")) {
+                    Icon(Icons.Default.SwapVert, contentDescription = "Swap origin and destination")
+                }
+                IconButton(onClick = onSave, modifier = Modifier.size(36.dp).testTag("save_trip_button")) {
+                    Icon(Icons.Default.BookmarkBorder, contentDescription = "Save trip")
+                }
+                IconButton(onClick = onClear, modifier = Modifier.size(36.dp).testTag("clear_trip_button")) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear trip")
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = extra.line)
+            Spacer(Modifier.height(8.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                plan.legs.forEach { leg ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (leg.type == "walk") {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
+                                    contentDescription = "Walk",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Walk to ${leg.toName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${(leg.distanceKm * 1000).roundToInt()} m · ${GeoMath.formatMinutes(leg.minutes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(parseHexColor(leg.color ?: "#b3122c")),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DirectionsBus,
+                                    contentDescription = "Jeepney",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = Color.White
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    RouteCodePill(
+                                        code = leg.routeCode ?: "PUJ",
+                                        hexColor = leg.color ?: "#b3122c"
+                                    )
+                                    Text(
+                                        text = leg.routeName ?: "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "${leg.fromName} → ${leg.toName} · %.1f km".format(leg.distanceKm),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = GeoMath.formatPeso(leg.fare),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = leg.fareSource,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TripPlannerSheetContent(
+    stops: List<Stop>,
+    initialOrigin: GeoPoint,
+    onPlan: (GeoPoint, GeoPoint) -> Unit
+) {
+    val extra = LocalMoryonColors.current
+    var selectedOrigin by remember {
+        mutableStateOf(stops.firstOrNull { it.name == initialOrigin.name } ?: stops.firstOrNull { it.id == "boac" } ?: stops.firstOrNull())
+    }
+    var selectedDest by remember {
+        mutableStateOf(stops.firstOrNull { it.id == "balanacan" && it.id != selectedOrigin?.id } ?: stops.lastOrNull())
+    }
+    var pickingOrigin by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 28.dp)
+    ) {
+        Text("Plan a Marinduque trip", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "Choose your origin and destination stop or landmark",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                onClick = { pickingOrigin = true },
+                modifier = Modifier.weight(1f).testTag("picker_origin_tab"),
+                shape = RoundedCornerShape(14.dp),
+                color = if (pickingOrigin) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, if (pickingOrigin) MaterialTheme.colorScheme.primary else extra.line)
+            ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                    Text("FROM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = selectedOrigin?.name ?: "Select origin",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Surface(
+                onClick = { pickingOrigin = false },
+                modifier = Modifier.weight(1f).testTag("picker_dest_tab"),
+                shape = RoundedCornerShape(14.dp),
+                color = if (!pickingOrigin) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, if (!pickingOrigin) MaterialTheme.colorScheme.primary else extra.line)
+            ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                    Text("TO", style = MaterialTheme.typography.labelSmall, color = extra.leaf)
+                    Text(
+                        text = selectedDest?.name ?: "Select destination",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = if (pickingOrigin) "Select starting point" else "Select destination",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(6.dp))
+
+        LazyColumn(
+            modifier = Modifier.heightIn(max = 260.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(stops, key = { it.id }) { stop ->
+                val active = if (pickingOrigin) selectedOrigin?.id == stop.id else selectedDest?.id == stop.id
+                Surface(
+                    onClick = {
+                        if (pickingOrigin) {
+                            selectedOrigin = stop
+                            pickingOrigin = false
+                        } else {
+                            selectedDest = stop
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else extra.line)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(stop.name, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "${stop.barangay} · ${stop.kind}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (active) {
+                            Text(
+                                text = "Selected",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        CrimsonGradientButton(
+            text = "Find jeepney route",
+            enabled = selectedOrigin != null && selectedDest != null && selectedOrigin?.id != selectedDest?.id,
+            onClick = {
+                val o = selectedOrigin ?: return@CrimsonGradientButton
+                val d = selectedDest ?: return@CrimsonGradientButton
+                onPlan(GeoPoint(o.name, o.lat, o.lng), GeoPoint(d.name, d.lat, d.lng))
+            },
+            modifier = Modifier.fillMaxWidth().testTag("confirm_plan_trip_button")
+        )
+    }
+}
+
+@SuppressLint("MissingPermission")
+private fun fetchDeviceLocation(
+    context: Context,
+    onUpdateLocation: (Double, Double, String) -> Unit,
+    onMoveCamera: (Double, Double) -> Unit
+) {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    val loc = runCatching {
+        lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            ?: lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+    }.getOrNull()
+
+    // Check if device GPS is inside Marinduque bounding box; otherwise center cleanly on Boac Town Center
+    if (loc != null && loc.latitude in 13.15..13.65 && loc.longitude in 121.70..122.25) {
+        onUpdateLocation(loc.latitude, loc.longitude, "My GPS location")
+        onMoveCamera(loc.latitude, loc.longitude)
+    } else {
+        onUpdateLocation(13.44661, 121.84173, "Boac Town Center")
+        onMoveCamera(13.44661, 121.84173)
+    }
+}

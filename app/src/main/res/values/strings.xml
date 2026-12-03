@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">MoryonGo</string>
+    <string name="app_tagline">Marinduque Commuter Navigation</string>
+    <string name="nav_map">Map</string>
+    <string name="nav_routes">Routes</string>
+    <string name="nav_community">Community</string>
+    <string name="nav_saved">Saved</string>
+    <string name="nav_more">More</string>
+    <string name="search_placeholder">Search places, landmarks, or towns</string>
+    <string name="search_destination">Search destination</string>
+    <string name="starting_point_current">Starting point: Current location</string>
+    <string name="sani_title">SANI Assistant</string>
+    <string name="sani_subtitle">Your Marinduque commute assistant</string>
+    <string name="fare_guide_title">Fare guide</string>
+    <string name="fare_guide_subtitle">Observed jeepney fares &amp; distance estimates</string>
+    <string name="report_ride_title">Report a ride</string>
+    <string name="report_issue_title">Report a route issue</string>
+    <string name="about_title">About MoryonGo</string>
+    <string name="map_credit">OpenStreetMap · Marinduque Transit Network</string>
+</resources>
