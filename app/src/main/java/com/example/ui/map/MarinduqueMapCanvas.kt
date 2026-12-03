@@ -184,6 +184,8 @@ fun MarinduqueMapCanvas(
     buildings: List<OsmBuilding> = emptyList(),
     selectedBuilding: OsmBuilding? = null,
     is3DMode: Boolean = false,
+    showAllStops: Boolean = true,
+    showJeepneyRoutes: Boolean = true,
     onCameraMove: (lat: Double, lng: Double, zoom: Float) -> Unit,
     onStopTap: (Stop) -> Unit,
     onBuildingTap: (OsmBuilding) -> Unit = {},
@@ -445,9 +447,10 @@ fun MarinduqueMapCanvas(
                 }
             }
 
-            // 3. Draw all 9 Marinduque real-road transit routes
+            // 3. Draw all 9 Marinduque real-road transit routes (when routes overlay enabled or route highlighted)
             val hasFocus = highlightedRouteId != null || activePlan != null
             for (route in routes) {
+                if (!showJeepneyRoutes && route.id != highlightedRouteId) continue
                 if (route.coords.size < 2) continue
                 val isHighlighted = route.id == highlightedRouteId
                 val routeColor = parseHexColor(route.color)
@@ -550,12 +553,12 @@ fun MarinduqueMapCanvas(
                 center = userPos
             )
 
-            // 6. Draw all 15 Marinduque stop & landmark pins + crisp native text labels
-
+            // 6. Draw Marinduque stop & landmark pins (all stops or major terminals only when toggled)
             for (stop in stops) {
+                val isSelected = selectedStop?.id == stop.id
+                if (!showAllStops && !isSelected && stop.kind != "terminal") continue
                 val pos = toScreen(stop.lat, stop.lng)
                 if (pos.x < -80 || pos.x > size.width + 80 || pos.y < -80 || pos.y > size.height + 80) continue
-                val isSelected = selectedStop?.id == stop.id
                 val pinColor = when {
                     isSelected -> Color(0xFFB3122C)
                     stop.kind == "terminal" -> Color(0xFFB3122C)

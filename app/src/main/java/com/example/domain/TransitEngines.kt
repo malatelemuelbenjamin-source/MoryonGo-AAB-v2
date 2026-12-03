@@ -75,6 +75,12 @@ data class PlanResult(
     val message: String? = null
 )
 
+data class TripPlanOption(
+    val tag: String,
+    val filTag: String,
+    val plan: TripPlan
+)
+
 object TripPlannerEngine {
     private const val WALK_SPEED_KMH = 4.6
     private const val JEEP_SPEED_KMH = 17.0
@@ -129,12 +135,85 @@ object TripPlannerEngine {
             .take(limit)
     }
 
-    fun planTrip(
+    fun planTripOptions(
         from: GeoPoint,
         to: GeoPoint,
         routes: List<TransitRoute>,
         stops: List<Stop>,
         fareType: String = "regular"
+    ): Pair<List<TripPlanOption>, String?> {
+        val fastest = planTrip(from, to, routes, stops, fareType)
+        val primary = fastest.plan ?: return emptyList<TripPlanOption>() to fastest.message
+
+        val results = mutableListOf<TripPlanOption>()
+        val seenKeys = mutableSetOf<String>()
+
+        fun sig(p: TripPlan): String =
+            p.legs.joinToString("|") { "${it.type}:${it.routeId ?: ""}:${it.fromName}->${it.toName}" }
+
+        results += TripPlanOption("Fastest", "Pinakamabilis", primary)
+        seenKeys += sig(primary)
+
+        // Option 2: Fewer transfers (heavier transfer penalty)
+        val fewerTransferRes = planTrip(from, to, routes, stops, fareType, transferWaitMin = 35.0)
+        fewerTransferRes.plan?.let { alt ->
+            if (seenKeys.add(sig(alt))) {
+                results += TripPlanOption("Fewer transfers", "Mas kaunting lipat", alt)
+            }
+        }
+
+        // Option 3: Least walking (heavier walk penalty)
+        val leastWalkRes = planTrip(from, to, routes, stops, fareType, walkMultiplier = 3.2)
+        leastWalkRes.plan?.let { alt ->
+            if (seenKeys.add(sig(alt))) {
+                results += TripPlanOption("Least walking", "Kaunting lakad", alt)
+            }
+        }
+
+        // Option 4: Alternate jeepney corridor (excluding primary's first route)
+        val primaryRouteId = primary.legs.firstOrNull { it.type == "ride" }?.routeId
+        if (primaryRouteId != null && results.size < 3) {
+            val altRoutes = routes.filter { it.id != primaryRouteId }
+            val altRes = planTrip(from, to, altRoutes, stops, fareType)
+            altRes.plan?.let { alt ->
+                if (alt.totalMinutes <= primary.totalMinutes * 1.9 && seenKeys.add(sig(alt))) {
+                    results += TripPlanOption("Alternate route", "Ibang ruta", alt)
+                }
+            }
+        }
+
+        return results to null
+    }
+
+    fun formatShareableTripSteps(plan: TripPlan, isFil: Boolean = false): String {
+        val header = if (isFil) {
+            "MoryonGo · Paano pumunta sa ${plan.toName} mula ${plan.fromName}"
+        } else {
+            "MoryonGo · Jeepney directions from ${plan.fromName} to ${plan.toName}"
+        }
+        val summary = "${GeoMath.formatMinutes(plan.totalMinutes)} · %.1f km · %s".format(
+            plan.totalDistanceKm,
+            GeoMath.formatPlanFare(plan)
+        )
+        val steps = plan.legs.mapIndexed { idx, leg ->
+            if (leg.type == "walk") {
+                "${idx + 1}. Walk ${(leg.distanceKm * 1000).roundToInt()}m to ${leg.toName}"
+            } else {
+                val farePart = leg.fare?.let { " (${GeoMath.formatPeso(it)})" } ?: " (Ask driver)"
+                "${idx + 1}. Ride ${leg.routeCode ?: "Jeepney"} ${leg.routeName ?: ""}: ${leg.fromName} → ${leg.toName}$farePart"
+            }
+        }.joinToString("\n")
+        return "$header\n$summary\n\n$steps"
+    }
+
+    fun planTrip(
+        from: GeoPoint,
+        to: GeoPoint,
+        routes: List<TransitRoute>,
+        stops: List<Stop>,
+        fareType: String = "regular",
+        transferWaitMin: Double = TRANSFER_WAIT_MIN,
+        walkMultiplier: Double = 1.0
     ): PlanResult {
         val stopMap = stops.associateBy { it.id }
         val directedRoutes = mutableListOf<DirectedRoute>()
@@ -259,7 +338,7 @@ object TripPlannerEngine {
 
             for (rId in stopRoutes[stopId].orEmpty()) {
                 if (rId == curRoute) continue
-                val penalty = if (curRoute == "start" || curRoute == "walk") BOARD_WAIT_MIN else TRANSFER_WAIT_MIN
+                val penalty = if (curRoute == "start" || curRoute == "walk") BOARD_WAIT_MIN else transferWaitMin
                 val nextKey = "$stopId|$rId"
                 val nextCost = cur.cost + penalty
                 if (nextCost < (dist[nextKey] ?: Double.POSITIVE_INFINITY)) {
@@ -275,7 +354,7 @@ object TripPlannerEngine {
 
             for (w in walkAdj[stopId].orEmpty()) {
                 val nextKey = "${w.toStopId}|walk"
-                val nextCost = cur.cost + w.minutes
+                val nextCost = cur.cost + w.minutes * walkMultiplier
                 if (nextCost < (dist[nextKey] ?: Double.POSITIVE_INFINITY)) {
                     dist[nextKey] = nextCost
                     prev[nextKey] = PrevStep(

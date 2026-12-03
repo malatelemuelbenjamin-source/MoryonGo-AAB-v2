@@ -72,6 +72,9 @@
     // 3D Buildings, Fullscreen, Pin Picker & Live Journey state (mirrors Android MapScreen.kt)
     isMapFullscreen: false,
     isPickingOnMap: false,
+    pinPickTarget: null, // null | "destination" | "Home" | "Work"
+    showAllStops: true,
+    showJeepneyRoutes: true,
     isNavigatingTrip: false,
     navStepIndex: 0,
     is3DMode: false,
@@ -83,10 +86,14 @@
     originPoint: { name: "Boac Town Center", lat: 13.44661, lng: 121.84173 },
     destinationPoint: null,
     activePlan: null,
+    tripOptions: [],
+    selectedOptionIndex: 0,
+    recentSearches: [],
     routesSearch: "",
     routesFilter: "all", // all | near_you | observed | saved
     routesSort: "nearest", // nearest | name
     expandedRouteId: null,
+    routeDirBack: {}, // routeId -> boolean (Going=false, Back=true)
     communityFilter: "all",
     expandedPostId: null,
     savedSubTab: 0, // 0 Places | 1 Routes | 2 Trips
@@ -223,24 +230,53 @@
       .slice(0, limit);
   }
 
-  // Real graph-based Jeepney trip planner (zero fake fares)
+  function shareTextOrCopy(text, title = "MoryonGo") {
+    if (navigator.share) {
+      navigator.share({ title, text }).catch(() => {});
+      return;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast("Copied to clipboard")).catch(() => showToast("Ready to share"));
+    } else {
+      showToast("Ready to share");
+    }
+  }
+
+  function formatShareableTripSteps(p) {
+    const fil = state.prefs.language === "fil";
+    const hdr = fil
+      ? `MoryonGo · Paano pumunta sa ${p.toName} mula ${p.fromName}`
+      : `MoryonGo · Jeepney directions from ${p.fromName} to ${p.toName}`;
+    const summary = `${Math.round(p.totalMinutes)} min · ${p.totalDistanceKm.toFixed(1)} km · ${p.totalFare ? formatPeso(p.totalFare) : "Ask driver"}`;
+    const steps = (p.legs || []).map((l, i) => l.type === "walk"
+      ? `${i + 1}. Walk ${Math.round(l.km * 1000)}m to ${l.toName}`
+      : `${i + 1}. Ride ${l.routeCode} ${l.routeName || ""}: ${l.fromName} → ${l.toName} (${l.fare ? formatPeso(l.fare) : "Ask driver"})`
+    ).join("\n");
+    return `${hdr}\n${summary}\n\n${steps}`;
+  }
+
+  // Real graph-based Jeepney trip planner with Multi-Option Comparison (zero fake fares)
   function planTrip(fromPt, toPt) {
     const fromNear = nearestStops(fromPt, 4);
     const toNear = nearestStops(toPt, 4);
     if (!fromNear.length || !toNear.length) return null;
 
-    let best = null;
+    const candidates = [];
+    const seen = new Set();
+    const sigOf = (c) => c.legs.map((l) => `${l.type}:${l.routeId || ""}:${l.fromName}->${l.toName}`).join("|");
+
     for (const fn of fromNear) {
       for (const tn of toNear) {
         if (fn.stop.id === tn.stop.id) continue;
-        // Direct jeepney route
+        // Direct jeepney routes
         for (const r of state.routes) {
           const i1 = r.stopIds.indexOf(fn.stop.id);
           const i2 = r.stopIds.indexOf(tn.stop.id);
           if (i1 !== -1 && i2 !== -1) {
             const rideKm = Math.max(0.8, haversineKm(fn.stop.lat, fn.stop.lng, tn.stop.lat, tn.stop.lng) * 1.28);
             const rideMin = (rideKm / 17.0) * 60 + 3;
-            const walkMin = ((fn.km + tn.km) / 4.6) * 60;
+            const walkKm = fn.km + tn.km;
+            const walkMin = (walkKm / 4.6) * 60;
             const totalMin = rideMin + walkMin;
             const fareRec = latestDriverFare(r.id, "jeepney");
             const fareAmt = fareRec ? applyFareType(fareRec.fareRegular, state.prefs.fareType) : null;
@@ -248,7 +284,8 @@
               fromName: fromPt.name,
               toName: toPt.name,
               totalMinutes: totalMin,
-              totalDistanceKm: fn.km + rideKm + tn.km,
+              totalDistanceKm: walkKm + rideKm,
+              walkKm,
               totalFare: fareAmt,
               hasUnverifiedFare: fareAmt === null,
               transfers: 0,
@@ -272,51 +309,72 @@
               ],
               geometry: r.coords || []
             };
-            if (!best || cand.totalMinutes < best.totalMinutes) best = cand;
+            const s = sigOf(cand);
+            if (!seen.has(s)) { seen.add(s); candidates.push(cand); }
           }
         }
       }
     }
 
-    // 1-transfer fallback via Boac or Santa Cruz
-    if (!best) {
-      const hubs = ["boac", "santacruz", "mogpog", "gasan"];
-      for (const hubId of hubs) {
-        const hub = state.stops.find((s) => s.id === hubId);
-        if (!hub) continue;
-        const r1 = state.routes.find((r) => r.stopIds.includes(fromNear[0].stop.id) && r.stopIds.includes(hubId));
-        const r2 = state.routes.find((r) => r.stopIds.includes(hubId) && r.stopIds.includes(toNear[0].stop.id));
-        if (r1 && r2 && r1.id !== r2.id) {
-          const k1 = Math.max(1, haversineKm(fromNear[0].stop.lat, fromNear[0].stop.lng, hub.lat, hub.lng) * 1.28);
-          const k2 = Math.max(1, haversineKm(hub.lat, hub.lng, toNear[0].stop.lat, toNear[0].stop.lng) * 1.28);
-          const f1 = latestDriverFare(r1.id, "jeepney");
-          const f2 = latestDriverFare(r2.id, "jeepney");
-          const a1 = f1 ? applyFareType(f1.fareRegular, state.prefs.fareType) : null;
-          const a2 = f2 ? applyFareType(f2.fareRegular, state.prefs.fareType) : null;
-          const bothHaveFare = a1 !== null && a2 !== null;
-          best = {
-            fromName: fromPt.name,
-            toName: toPt.name,
-            totalMinutes: ((k1 + k2) / 17.0) * 60 + 14,
-            totalDistanceKm: k1 + k2,
-            totalFare: bothHaveFare ? a1 + a2 : null,
-            hasUnverifiedFare: !bothHaveFare,
-            transfers: 1,
-            fareType: state.prefs.fareType,
-            legs: [
-              { type: "ride", routeId: r1.id, routeCode: r1.code, routeName: r1.name, color: r1.color, fromName: fromNear[0].stop.name, toName: hub.name, km: k1, min: (k1 / 17.0) * 60 + 3, fare: a1 },
-              { type: "ride", routeId: r2.id, routeCode: r2.code, routeName: r2.name, color: r2.color, fromName: hub.name, toName: toNear[0].stop.name, km: k2, min: (k2 / 17.0) * 60 + 3, fare: a2 }
-            ],
-            geometry: [...(r1.coords || []), ...(r2.coords || [])]
-          };
-          break;
-        }
+    // 1-transfer fallback/alternate via hubs
+    const hubs = ["boac", "santacruz", "mogpog", "gasan"];
+    for (const hubId of hubs) {
+      const hub = state.stops.find((s) => s.id === hubId);
+      if (!hub) continue;
+      const r1 = state.routes.find((r) => r.stopIds.includes(fromNear[0].stop.id) && r.stopIds.includes(hubId));
+      const r2 = state.routes.find((r) => r.stopIds.includes(hubId) && r.stopIds.includes(toNear[0].stop.id));
+      if (r1 && r2 && r1.id !== r2.id) {
+        const k1 = Math.max(1, haversineKm(fromNear[0].stop.lat, fromNear[0].stop.lng, hub.lat, hub.lng) * 1.28);
+        const k2 = Math.max(1, haversineKm(hub.lat, hub.lng, toNear[0].stop.lat, toNear[0].stop.lng) * 1.28);
+        const f1 = latestDriverFare(r1.id, "jeepney");
+        const f2 = latestDriverFare(r2.id, "jeepney");
+        const a1 = f1 ? applyFareType(f1.fareRegular, state.prefs.fareType) : null;
+        const a2 = f2 ? applyFareType(f2.fareRegular, state.prefs.fareType) : null;
+        const bothHaveFare = a1 !== null && a2 !== null;
+        const cand = {
+          fromName: fromPt.name,
+          toName: toPt.name,
+          totalMinutes: ((k1 + k2) / 17.0) * 60 + 14,
+          totalDistanceKm: k1 + k2,
+          walkKm: fromNear[0].km + toNear[0].km,
+          totalFare: bothHaveFare ? a1 + a2 : null,
+          hasUnverifiedFare: !bothHaveFare,
+          transfers: 1,
+          fareType: state.prefs.fareType,
+          legs: [
+            { type: "ride", routeId: r1.id, routeCode: r1.code, routeName: r1.name, color: r1.color, fromName: fromNear[0].stop.name, toName: hub.name, km: k1, min: (k1 / 17.0) * 60 + 3, fare: a1 },
+            { type: "ride", routeId: r2.id, routeCode: r2.code, routeName: r2.name, color: r2.color, fromName: hub.name, toName: toNear[0].stop.name, km: k2, min: (k2 / 17.0) * 60 + 3, fare: a2 }
+          ],
+          geometry: [...(r1.coords || []), ...(r2.coords || [])]
+        };
+        const s = sigOf(cand);
+        if (!seen.has(s)) { seen.add(s); candidates.push(cand); }
       }
+    }
+
+    candidates.sort((a, b) => a.totalMinutes - b.totalMinutes);
+    const best = candidates[0] || null;
+    const options = [];
+    if (best) {
+      const used = new Set([sigOf(best)]);
+      options.push({ tag: "Fastest", filTag: "Pinakamabilis", plan: best });
+      const fewer = candidates.find((c) => c.transfers < best.transfers && !used.has(sigOf(c)));
+      if (fewer) { used.add(sigOf(fewer)); options.push({ tag: "Fewer transfers", filTag: "Mas kaunting lipat", plan: fewer }); }
+      const lessWalk = [...candidates].sort((a, b) => (a.walkKm || 0) - (b.walkKm || 0)).find((c) => !used.has(sigOf(c)) && (c.walkKm || 0) + 0.1 < (best.walkKm || 0));
+      if (lessWalk) { used.add(sigOf(lessWalk)); options.push({ tag: "Least walking", filTag: "Kaunting lakad", plan: lessWalk }); }
+      const alt = candidates.find((c) => !used.has(sigOf(c)) && c.totalMinutes <= best.totalMinutes * 1.9);
+      if (alt && options.length < 3) { used.add(sigOf(alt)); options.push({ tag: "Alternate route", filTag: "Ibang ruta", plan: alt }); }
+    }
+
+    if (toPt && toPt.name) {
+      state.recentSearches = [toPt, ...(state.recentSearches || []).filter((x) => x.name.toLowerCase() !== toPt.name.toLowerCase())].slice(0, 6);
     }
 
     state.originPoint = fromPt;
     state.destinationPoint = toPt;
     state.activePlan = best;
+    state.tripOptions = options;
+    state.selectedOptionIndex = 0;
     state.selectedStop = null;
     state.highlightedRouteId = null;
     if (best && best.geometry.length) {
@@ -798,6 +856,7 @@
     // Draw all 9 Jeepney routes (OSRM geometry)
     const activeIds = state.activePlan ? new Set(state.activePlan.legs.filter((l) => l.routeId).map((l) => l.routeId)) : null;
     for (const r of state.routes) {
+      if (!state.showJeepneyRoutes && r.id !== state.highlightedRouteId && !(activeIds && activeIds.has(r.id))) continue;
       if (!r.coords || r.coords.length < 2) continue;
       const focused =
         (state.highlightedRouteId && state.highlightedRouteId === r.id) ||
@@ -923,10 +982,11 @@
     const stopHits = [];
     const lightStopLabels = style === "satellite" || (isNight && style !== "osm");
     for (const s of state.stops) {
-      const [x, y] = toScreen(s.lng, s.lat);
-      if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
       const isSelected = state.selectedStop && state.selectedStop.id === s.id;
       const isMajor = s.kind === "terminal" || s.kind === "port" || s.id === "boac" || s.id === "gasan" || s.id === "santacruz" || s.id === "torrijos" || s.id === "buenavista" || s.id === "mogpog";
+      if (!state.showAllStops && !isSelected && !isMajor) continue;
+      const [x, y] = toScreen(s.lng, s.lat);
+      if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
       const rad = isSelected ? 7.5 : (isMajor ? 5.2 : 3.6);
       ctx.beginPath();
       ctx.arc(x, y, rad, 0, Math.PI * 2);
@@ -1076,15 +1136,22 @@
     const highlighted = state.routes.find((r) => r.id === state.highlightedRouteId);
     let bottomCard = "";
     if (state.isPickingOnMap) {
+      const isShortcutPin = state.pinPickTarget && state.pinPickTarget !== "destination";
+      const pinTitle = isShortcutPin
+        ? (fil ? `I-pin ang ${state.pinPickTarget} sa mapa` : `Set ${state.pinPickTarget} on map`)
+        : (fil ? "Pumili ng lokasyon sa mapa" : "Choose destination on map");
+      const pinConfirm = isShortcutPin
+        ? (fil ? `I-save ang ${state.pinPickTarget}` : `Save ${state.pinPickTarget}`)
+        : (fil ? "Kumpirmahin" : "Confirm Destination");
       bottomCard = `
         <div class="moryon-card pad-14 stack-10">
           <div>
-            <div class="title-md">${fil ? "Pumili ng lokasyon sa mapa" : "Choose destination on map"}</div>
+            <div class="title-md">${esc(pinTitle)}</div>
             <div class="body-sm">${state.camera.lat.toFixed(5)}° N, ${state.camera.lng.toFixed(5)}° E · Marinduque</div>
           </div>
           <div class="row">
             <button class="outline-btn" id="cancelPinPickBtn" type="button" style="width:auto;min-height:46px;padding:0 16px">${fil ? "Kansela" : "Cancel"}</button>
-            <button class="crimson-btn" id="confirmPinPickBtn" type="button" style="min-height:46px">${fil ? "Kumpirmahin" : "Confirm Destination"}</button>
+            <button class="crimson-btn" id="confirmPinPickBtn" type="button" style="min-height:46px">${esc(pinConfirm)}</button>
           </div>
         </div>
       `;
@@ -1143,6 +1210,16 @@
              </div>`
       ).join("");
 
+      const optPillsHtml = (state.tripOptions || []).length > 1 ? `
+        <div class="chip-scroll">
+          ${state.tripOptions.map((opt, idx) => `
+            <button class="filter-chip ${idx === state.selectedOptionIndex ? "active" : ""}" data-trip-opt="${idx}" type="button">
+              ${esc(fil ? opt.filTag : opt.tag)} · ${Math.round(opt.plan.totalMinutes)} min
+            </button>
+          `).join("")}
+        </div>
+      ` : "";
+
       bottomCard = `
         <div class="moryon-card pad-14 stack-10">
           <div class="row-between">
@@ -1155,12 +1232,14 @@
               <div class="label-xs">${p.fareType === "discounted" ? "20% off" : "Jeepney"}</div>
             </div>
           </div>
+          ${optPillsHtml}
           <div class="h-divider"></div>
           <div class="stack-8">${legsHtml}</div>
           <div class="row">
+            <button class="outline-btn" id="sharePlanBtn" type="button" style="min-height:40px">↗ Share</button>
             <button class="outline-btn" id="swapPlanBtn" type="button" style="min-height:40px">⇅ Swap</button>
             <button class="outline-btn" id="saveTripBtn" type="button" style="min-height:40px">★ Save</button>
-            <button class="outline-btn" id="clearPlanBtn" type="button" style="min-height:40px">✕ Clear</button>
+            <button class="outline-btn" id="clearPlanBtn" type="button" style="min-height:40px">✕</button>
           </div>
           <button class="crimson-btn" id="startTripBtn" type="button" style="min-height:44px">${fil ? "Simulan ang Biyahe" : "Start Trip"}</button>
         </div>
@@ -1221,7 +1300,8 @@
           ${serving.length ? `<div class="chip-wrap">${serving.map((r) => `<span class="route-pill" style="background:${esc(r.color)}">${esc(r.code)}</span>`).join("")}</div>` : ""}
           <div class="row">
             <button class="crimson-btn" id="directionsToStopBtn" type="button" style="min-height:42px">Directions here</button>
-            <button class="outline-btn" id="saveSelectedStopBtn" type="button" style="min-height:42px;width:auto;padding:0 14px">Save</button>
+            <button class="outline-btn" id="shareSelectedStopBtn" type="button" style="min-height:42px;width:auto;padding:0 12px">↗ Share</button>
+            <button class="outline-btn" id="saveSelectedStopBtn" type="button" style="min-height:42px;width:auto;padding:0 12px">Save</button>
           </div>
         </div>
       `;
@@ -1296,10 +1376,12 @@
           <div class="quick-pills-row">
             ${savedShortcuts.map((pl) => `
               <button class="quick-pill" data-shortcut-id="${esc(pl.id)}" type="button" style="background:var(--leaf-soft);border-color:rgba(47,111,78,0.45);color:var(--leaf)">
-                <span>📍</span>
+                <span>${pl.label.toLowerCase() === "home" ? "🏠" : (pl.label.toLowerCase() === "work" ? "💼" : "📍")}</span>
                 <span>${esc(pl.label || pl.name)}</span>
               </button>
             `).join("")}
+            ${!state.savedPlaces.some((p) => (p.label || "").toLowerCase() === "home") ? `<button class="quick-pill" data-pin-shortcut="Home" type="button" style="border-color:rgba(47,111,78,0.45);color:var(--leaf)">🏠 ${fil ? "+ Bahay" : "+ Set Home"}</button>` : ""}
+            ${!state.savedPlaces.some((p) => (p.label || "").toLowerCase() === "work") ? `<button class="quick-pill" data-pin-shortcut="Work" type="button">💼 ${fil ? "+ Trabaho" : "+ Set Work"}</button>` : ""}
             ${quickStops.map((s) => `
               <button class="quick-pill ${state.selectedStop?.id === s.id ? "selected" : ""}" data-quick-stop="${esc(s.id)}" type="button">
                 <span class="grad-dot"></span>
@@ -1428,13 +1510,28 @@
                 ${amt ? `<div><strong style="color:var(--primary)">${formatPeso(amt)}</strong> <span class="body-sm">${state.prefs.fareType === "discounted" ? "(20% off)" : "(Regular)"}</span></div>` : `<span class="ask-chip">Ask driver</span>`}
                 <button class="outline-btn view-route-map" data-route-id="${esc(r.id)}" type="button" style="width:auto;min-height:36px;padding:0 12px;border-radius:10px">View on map</button>
               </div>
-              ${expanded ? `
-                <div class="h-divider"></div>
-                <div class="stack-8">
-                  <div class="label-xs">STOPS ALONG CORRIDOR</div>
-                  ${stopNames.map((n, i) => `<div class="body-sm" style="color:var(--ink)">${i + 1}. ${esc(n)}</div>`).join("")}
-                </div>
-              ` : ""}
+              ${expanded ? (() => {
+                const isBack = !!state.routeDirBack[r.id];
+                const orderedStopObjs = (r.stopIds || []).map((id) => state.stops.find((s) => s.id === id) || { id, name: id });
+                const displayStops = isBack ? [...orderedStopObjs].reverse() : orderedStopObjs;
+                return `
+                  <div class="h-divider"></div>
+                  <div class="stack-8">
+                    <div class="row-between">
+                      <div class="label-xs">STOPS ALONG CORRIDOR</div>
+                      <div class="row" style="gap:6px">
+                        <button class="filter-chip ${!isBack ? "active" : ""}" data-route-dir="${esc(r.id)}:going" type="button" style="min-height:28px;padding:0 10px;font-size:0.74rem">Going</button>
+                        <button class="filter-chip ${isBack ? "active" : ""}" data-route-dir="${esc(r.id)}:back" type="button" style="min-height:28px;padding:0 10px;font-size:0.74rem">Back</button>
+                      </div>
+                    </div>
+                    ${displayStops.map((st, i) => {
+                      const isNear = prox && prox.stop && prox.stop.id === st.id;
+                      return `<div class="body-sm" style="color:${isNear ? "var(--leaf)" : "var(--ink)"};font-weight:${isNear || i === 0 || i === displayStops.length - 1 ? "700" : "400"}">${i + 1}. ${esc(st.name)} ${isNear ? `<span class="mode-badge tricycle" style="margin-left:4px">Near you</span>` : ""}</div>`;
+                    }).join("")}
+                    <button class="outline-btn share-route-btn" data-route-id="${esc(r.id)}" type="button" style="min-height:38px">↗ Share route & stops</button>
+                  </div>
+                `;
+              })() : ""}
             </div>
           `;
         }).join("")}
@@ -1490,8 +1587,25 @@
     const savedRoutes = state.routes.filter((r) => state.savedRouteIds.includes(r.id));
     let body = "";
     if (state.savedSubTab === 0) {
-      body = state.savedPlaces.length === 0
-        ? `<div class="moryon-card pad-14 stack-8" style="text-align:center;padding:28px 18px"><div class="title-md">No saved places yet</div><p class="body-sm">Save Home, Port, Work, or favorite towns for one-tap trip planning.</p></div>`
+      const homePl = state.savedPlaces.find((p) => (p.label || "").toLowerCase() === "home");
+      const workPl = state.savedPlaces.find((p) => (p.label || "").toLowerCase() === "work");
+      const shortcutsHtml = `
+        <div class="stack-8">
+          <div class="label-xs">PINNED SHORTCUTS</div>
+          <div class="row">
+            <button class="moryon-card pad-14 grow" id="savedHomeShortcut" type="button" style="text-align:left;cursor:pointer">
+              <div class="title-sm">🏠 Home</div>
+              <div class="body-sm" style="color:${homePl ? "var(--leaf)" : "var(--primary)"}">${homePl ? esc(homePl.name) : "Pin on map"}</div>
+            </button>
+            <button class="moryon-card pad-14 grow" id="savedWorkShortcut" type="button" style="text-align:left;cursor:pointer">
+              <div class="title-sm">💼 Work</div>
+              <div class="body-sm" style="color:${workPl ? "var(--leaf)" : "var(--primary)"}">${workPl ? esc(workPl.name) : "Pin on map"}</div>
+            </button>
+          </div>
+        </div>
+      `;
+      body = shortcutsHtml + (state.savedPlaces.length === 0
+        ? `<div class="moryon-card pad-14 stack-8" style="text-align:center;padding:24px 18px"><div class="title-md">No saved places yet</div><p class="body-sm">Pin Home or Work on the map above, or tap + Add for one-tap trip planning.</p></div>`
         : state.savedPlaces.map((pl) => `
           <div class="moryon-card pad-14 row-between">
             <div class="grow open-saved-place" data-place-id="${esc(pl.id)}" style="cursor:pointer">
@@ -1500,7 +1614,7 @@
             </div>
             <button class="outline-btn danger del-saved-place" data-place-id="${esc(pl.id)}" type="button" style="width:auto;min-height:36px;padding:0 12px">Remove</button>
           </div>
-        `).join("");
+        `).join(""));
     } else if (state.savedSubTab === 1) {
       body = savedRoutes.length === 0
         ? `<div class="moryon-card pad-14 stack-8" style="text-align:center;padding:28px 18px"><div class="title-md">No saved routes yet</div><p class="body-sm">Bookmark frequently ridden Jeepney lines from the Routes tab.</p></div>`
@@ -2304,6 +2418,18 @@
           </button>
         `).join("")}
       </div>
+      <div class="h-divider"></div>
+      <div class="stack-8">
+        <div class="label-xs">${fil ? "MGA OVERLAY SA MAPA" : "MAP OVERLAYS"}</div>
+        <label class="row-between" style="cursor:pointer;padding:4px 0">
+          <div><div class="title-sm">${fil ? "Ipakita lahat ng sakayan" : "Show all stops"}</div><div class="body-sm">Terminals, ports & barangay stops</div></div>
+          <input id="toggleStopsOverlay" type="checkbox" ${state.showAllStops ? "checked" : ""} style="width:20px;height:20px;accent-color:var(--primary)" />
+        </label>
+        <label class="row-between" style="cursor:pointer;padding:4px 0">
+          <div><div class="title-sm">${fil ? "Ipakita ang mga ruta ng jeepney" : "Show jeepney routes"}</div><div class="body-sm">Color-coded island highway routes</div></div>
+          <input id="toggleRoutesOverlay" type="checkbox" ${state.showJeepneyRoutes ? "checked" : ""} style="width:20px;height:20px;accent-color:var(--primary)" />
+        </label>
+      </div>
     `, () => {
       document.getElementById("mClose").onclick = closeModal;
       document.querySelectorAll("[data-pick-layer]").forEach((btn) => {
@@ -2314,6 +2440,10 @@
           render();
         };
       });
+      const stChk = document.getElementById("toggleStopsOverlay");
+      if (stChk) stChk.onchange = () => { state.showAllStops = stChk.checked; drawMapCanvas(); };
+      const rtChk = document.getElementById("toggleRoutesOverlay");
+      if (rtChk) rtChk.onchange = () => { state.showJeepneyRoutes = rtChk.checked; drawMapCanvas(); };
     });
   }
 
@@ -2372,9 +2502,23 @@
 
   function openTripPlannerModal() {
     const opts = state.stops.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+    const recents = state.recentSearches || [];
     openModal(`
       <div class="row-between"><div class="title-md">Plan a Jeepney trip</div><button class="back-btn" id="mClose" type="button">✕</button></div>
       <div class="stack-10">
+        ${recents.length ? `
+          <div class="stack-8">
+            <div class="label-xs">RECENT SEARCHES</div>
+            <div class="chip-scroll">
+              ${recents.map((r, i) => `
+                <span class="filter-chip" style="display:inline-flex;align-items:center;gap:6px">
+                  <span data-pick-recent="${i}" style="cursor:pointer">${esc(r.name)}</span>
+                  <span data-del-recent="${i}" style="cursor:pointer;opacity:0.75">✕</span>
+                </span>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
         <div><div class="label-xs" style="margin-bottom:4px">ORIGIN</div><select id="tpOrigin" class="field-select">${opts}</select></div>
         <div><div class="label-xs" style="margin-bottom:4px">DESTINATION</div><select id="tpDest" class="field-select">${opts}</select></div>
         <div class="row">
@@ -2386,9 +2530,29 @@
       document.getElementById("mClose").onclick = closeModal;
       document.getElementById("tpOrigin").value = state.stops.find((s) => s.name === state.originPoint.name)?.id || "boac";
       document.getElementById("tpDest").value = "balanacan";
+      document.querySelectorAll("[data-pick-recent]").forEach((el) => {
+        el.onclick = () => {
+          const rec = state.recentSearches[Number(el.dataset.pickRecent)];
+          if (rec) {
+            planTrip(state.originPoint, rec);
+            state.isNavigatingTrip = false;
+            state.navStepIndex = 0;
+            closeModal();
+            render();
+          }
+        };
+      });
+      document.querySelectorAll("[data-del-recent]").forEach((el) => {
+        el.onclick = () => {
+          const idx = Number(el.dataset.delRecent);
+          state.recentSearches.splice(idx, 1);
+          openTripPlannerModal();
+        };
+      });
       document.getElementById("tpPickMapBtn").onclick = () => {
         closeModal();
         state.isPickingOnMap = true;
+        state.pinPickTarget = "destination";
         render();
       };
       document.getElementById("tpGoBtn").onclick = () => {
@@ -2650,20 +2814,36 @@
         }
       };
     });
+    document.querySelectorAll("[data-pin-shortcut]").forEach((btn) => {
+      btn.onclick = () => {
+        state.isPickingOnMap = true;
+        state.pinPickTarget = btn.dataset.pinShortcut;
+        render();
+      };
+    });
     const pickMapBtn = document.getElementById("pickOnMapBtn");
-    if (pickMapBtn) pickMapBtn.onclick = () => { state.isPickingOnMap = true; render(); };
+    if (pickMapBtn) pickMapBtn.onclick = () => { state.isPickingOnMap = true; state.pinPickTarget = "destination"; render(); };
     const cancelPinBtn = document.getElementById("cancelPinPickBtn");
-    if (cancelPinBtn) cancelPinBtn.onclick = () => { state.isPickingOnMap = false; render(); };
+    if (cancelPinBtn) cancelPinBtn.onclick = () => { state.isPickingOnMap = false; state.pinPickTarget = null; render(); };
     const confirmPinBtn = document.getElementById("confirmPinPickBtn");
     if (confirmPinBtn) confirmPinBtn.onclick = () => {
       const lat = state.camera.lat;
       const lng = state.camera.lng;
+      const target = state.pinPickTarget;
       state.isPickingOnMap = false;
+      state.pinPickTarget = null;
       const near = nearestStops({ lat, lng }, 1)[0];
-      const label = near ? `Near ${near.stop.name}` : "Pinned location";
-      planTrip(state.originPoint, { name: label, lat, lng });
-      state.isNavigatingTrip = false;
-      state.navStepIndex = 0;
+      const nearLabel = near ? `Near ${near.stop.name}` : "Pinned location";
+      if (target && target !== "destination") {
+        state.savedPlaces = state.savedPlaces.filter((p) => (p.label || "").toLowerCase() !== target.toLowerCase());
+        state.savedPlaces.unshift({ id: "pl_" + Date.now(), label: target, name: nearLabel, lat, lng });
+        writeJson(KEYS.savedPlaces, state.savedPlaces);
+        showToast(`Saved ${target} on map`);
+      } else {
+        planTrip(state.originPoint, { name: nearLabel, lat, lng });
+        state.isNavigatingTrip = false;
+        state.navStepIndex = 0;
+      }
       render();
     };
 
@@ -2779,6 +2959,12 @@
       planTrip(orig, dest);
       render();
     };
+    const shareStop = document.getElementById("shareSelectedStopBtn");
+    if (shareStop && state.selectedStop) shareStop.onclick = () => {
+      const s = state.selectedStop;
+      const routes = state.routes.filter((r) => r.stopIds.includes(s.id)).map((r) => r.code).join(", ");
+      shareTextOrCopy(`MoryonGo · ${s.name} (${s.barangay || "Marinduque"})${routes ? `\nJeepney routes: ${routes}` : ""}\nLocation: ${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}`, s.name);
+    };
     const saveStop = document.getElementById("saveSelectedStopBtn");
     if (saveStop && state.selectedStop) saveStop.onclick = () => {
       const s = state.selectedStop;
@@ -2786,10 +2972,25 @@
       writeJson(KEYS.savedPlaces, state.savedPlaces);
       showToast(`Saved ${s.name}`);
     };
+    document.querySelectorAll("[data-trip-opt]").forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.tripOpt);
+        const opt = state.tripOptions[idx];
+        if (opt) {
+          state.selectedOptionIndex = idx;
+          state.activePlan = opt.plan;
+          render();
+        }
+      };
+    });
+    const sharePlan = document.getElementById("sharePlanBtn");
+    if (sharePlan && state.activePlan) sharePlan.onclick = () => {
+      shareTextOrCopy(formatShareableTripSteps(state.activePlan), "MoryonGo Jeepney Route");
+    };
     const swapPlan = document.getElementById("swapPlanBtn");
     if (swapPlan && state.destinationPoint) swapPlan.onclick = () => { planTrip(state.destinationPoint, state.originPoint); state.isNavigatingTrip = false; state.navStepIndex = 0; render(); };
     const clrPlan = document.getElementById("clearPlanBtn");
-    if (clrPlan) clrPlan.onclick = () => { state.activePlan = null; state.destinationPoint = null; state.isNavigatingTrip = false; state.navStepIndex = 0; render(); };
+    if (clrPlan) clrPlan.onclick = () => { state.activePlan = null; state.tripOptions = []; state.selectedOptionIndex = 0; state.destinationPoint = null; state.isNavigatingTrip = false; state.navStepIndex = 0; render(); };
     const startTripBtn = document.getElementById("startTripBtn");
     if (startTripBtn) startTripBtn.onclick = () => {
       state.isNavigatingTrip = true;
@@ -2854,6 +3055,23 @@
         render();
       };
     });
+    document.querySelectorAll("[data-route-dir]").forEach((btn) => {
+      btn.onclick = () => {
+        const [rid, dir] = btn.dataset.routeDir.split(":");
+        state.routeDirBack[rid] = dir === "back";
+        render();
+      };
+    });
+    document.querySelectorAll(".share-route-btn").forEach((btn) => {
+      btn.onclick = () => {
+        const r = state.routes.find((x) => x.id === btn.dataset.routeId);
+        if (!r) return;
+        const isBack = !!state.routeDirBack[r.id];
+        const stops = (r.stopIds || []).map((id) => state.stops.find((s) => s.id === id)?.name || id);
+        const seq = (isBack ? [...stops].reverse() : stops).join(" → ");
+        shareTextOrCopy(`MoryonGo · ${r.code} ${r.name} (${isBack ? "Back" : "Going"})\nDistance: ${r.distanceKm.toFixed(1)} km\nStops: ${seq}`, `${r.code} ${r.name}`);
+      };
+    });
     document.querySelectorAll(".view-route-map").forEach((el) => {
       el.onclick = () => {
         const r = state.routes.find((x) => x.id === el.dataset.routeId);
@@ -2912,6 +3130,26 @@
     });
 
     // Saved events
+    const savedHomeBtn = document.getElementById("savedHomeShortcut");
+    if (savedHomeBtn) savedHomeBtn.onclick = () => {
+      const pl = state.savedPlaces.find((p) => (p.label || "").toLowerCase() === "home");
+      if (pl) {
+        planTrip(state.originPoint, { name: pl.label, lat: pl.lat, lng: pl.lng });
+        state.tab = "map"; state.subScreen = null; render();
+      } else {
+        state.tab = "map"; state.subScreen = null; state.isPickingOnMap = true; state.pinPickTarget = "Home"; render();
+      }
+    };
+    const savedWorkBtn = document.getElementById("savedWorkShortcut");
+    if (savedWorkBtn) savedWorkBtn.onclick = () => {
+      const pl = state.savedPlaces.find((p) => (p.label || "").toLowerCase() === "work");
+      if (pl) {
+        planTrip(state.originPoint, { name: pl.label, lat: pl.lat, lng: pl.lng });
+        state.tab = "map"; state.subScreen = null; render();
+      } else {
+        state.tab = "map"; state.subScreen = null; state.isPickingOnMap = true; state.pinPickTarget = "Work"; render();
+      }
+    };
     document.querySelectorAll("[data-saved-tab]").forEach((b) => {
       b.onclick = () => { state.savedSubTab = Number(b.dataset.savedTab); render(); };
     });

@@ -40,6 +40,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -78,6 +79,10 @@ private data class MapLayerOption(
 fun MapLayerPickerSheetContent(
     currentStyle: String,
     isFil: Boolean,
+    showAllStops: Boolean = true,
+    showJeepneyRoutes: Boolean = true,
+    onToggleStops: (Boolean) -> Unit = {},
+    onToggleRoutes: (Boolean) -> Unit = {},
     onSelectStyle: (String) -> Unit
 ) {
     val extra = LocalMoryonColors.current
@@ -188,6 +193,61 @@ fun MapLayerPickerSheetContent(
                     }
                 }
             }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        HorizontalDivider(color = extra.line)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = if (isFil) "Mga Overlay sa Mapa" else "Map overlays",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isFil) "Ipakita lahat ng sakayan" else "Show all stops",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (isFil) "Lahat ng terminal, port, at landmark" else "Terminals, ports & barangay stops",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = showAllStops,
+                onCheckedChange = onToggleStops,
+                modifier = Modifier.testTag("layer_toggle_stops")
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isFil) "Ipakita ang mga ruta ng jeepney" else "Show jeepney routes",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (isFil) "Mga kulay na linya ng highway sa isla" else "Color-coded island highway routes",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = showJeepneyRoutes,
+                onCheckedChange = onToggleRoutes,
+                modifier = Modifier.testTag("layer_toggle_routes")
+            )
         }
     }
 }
@@ -576,11 +636,24 @@ fun MapPinPickerOverlay(
     centerLat: Double,
     centerLng: Double,
     isFil: Boolean,
+    pinTargetLabel: String? = null,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val extra = LocalMoryonColors.current
+    val isShortcutPin = pinTargetLabel != null && pinTargetLabel != "destination"
+    val titleText = when {
+        isShortcutPin && isFil -> "I-pin ang $pinTargetLabel sa mapa"
+        isShortcutPin -> "Set $pinTargetLabel on map"
+        isFil -> "Pumili ng lokasyon sa mapa"
+        else -> "Choose destination on map"
+    }
+    val confirmText = when {
+        isShortcutPin && isFil -> "I-save ang $pinTargetLabel"
+        isShortcutPin -> "Save $pinTargetLabel"
+        isFil -> "Kumpirmahin"
+        else -> "Confirm Destination"
+    }
     Box(modifier = modifier) {
         // Centered drop pin over map center
         Column(
@@ -625,7 +698,7 @@ fun MapPinPickerOverlay(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column {
                     Text(
-                        text = if (isFil) "Pumili ng lokasyon sa mapa" else "Choose destination on map",
+                        text = titleText,
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
@@ -643,7 +716,7 @@ fun MapPinPickerOverlay(
                         Text(if (isFil) "Kansela" else "Cancel")
                     }
                     CrimsonGradientButton(
-                        text = if (isFil) "Kumpirmahin" else "Confirm Destination",
+                        text = confirmText,
                         onClick = onConfirm,
                         modifier = Modifier
                             .weight(1f)

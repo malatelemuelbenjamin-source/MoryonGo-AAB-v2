@@ -24,6 +24,7 @@ import com.example.data.TripPlan
 import com.example.data.UserPreferences
 import com.example.data.WeatherInfo
 import com.example.domain.SaniAssistantEngine
+import com.example.domain.TripPlanOption
 import com.example.domain.TripPlannerEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -55,7 +56,12 @@ data class MoryonUiState(
     val originPoint: GeoPoint = GeoPoint("Boac Town Center", 13.44661, 121.84173),
     val destinationPoint: GeoPoint? = null,
     val activePlan: TripPlan? = null,
+    val tripOptions: List<TripPlanOption> = emptyList(),
+    val selectedOptionIndex: Int = 0,
     val planMessage: String? = null,
+    val recentSearches: List<GeoPoint> = emptyList(),
+    val showAllStops: Boolean = true,
+    val showJeepneyRoutes: Boolean = true,
     // SANI assistant state
     val saniMessages: List<SaniMessage> = emptyList(),
     // Snackbar feedback
@@ -381,22 +387,81 @@ class MoryonViewModel(
 
     fun planTrip(from: GeoPoint, to: GeoPoint) {
         val current = _uiState.value
-        val result = TripPlannerEngine.planTrip(
+        val (options, message) = TripPlannerEngine.planTripOptions(
             from = from,
             to = to,
             routes = current.routes,
             stops = current.stops,
             fareType = current.userState.preferences.fareType
         )
+        val updatedRecents = if (to.name.isNotBlank()) {
+            (listOf(to) + current.recentSearches.filterNot { it.name.equals(to.name, ignoreCase = true) }).take(6)
+        } else current.recentSearches
         _uiState.update {
             it.copy(
                 originPoint = from,
                 destinationPoint = to,
-                activePlan = result.plan,
-                planMessage = result.message,
+                activePlan = options.firstOrNull()?.plan,
+                tripOptions = options,
+                selectedOptionIndex = 0,
+                planMessage = message,
+                recentSearches = updatedRecents,
                 selectedStop = null,
                 highlightedRouteId = null
             )
+        }
+    }
+
+    fun selectTripOption(index: Int) {
+        val cur = _uiState.value
+        val opt = cur.tripOptions.getOrNull(index) ?: return
+        _uiState.update {
+            it.copy(
+                selectedOptionIndex = index,
+                activePlan = opt.plan
+            )
+        }
+    }
+
+    fun recordRecentSearch(point: GeoPoint) {
+        if (point.name.isBlank()) return
+        _uiState.update { cur ->
+            val next = (listOf(point) + cur.recentSearches.filterNot { it.name.equals(point.name, ignoreCase = true) }).take(6)
+            cur.copy(recentSearches = next)
+        }
+    }
+
+    fun removeRecentSearch(name: String) {
+        _uiState.update { cur ->
+            cur.copy(recentSearches = cur.recentSearches.filterNot { it.name.equals(name, ignoreCase = true) })
+        }
+    }
+
+    fun toggleShowAllStops(show: Boolean) {
+        _uiState.update { it.copy(showAllStops = show) }
+    }
+
+    fun toggleShowJeepneyRoutes(show: Boolean) {
+        _uiState.update { it.copy(showJeepneyRoutes = show) }
+    }
+
+    fun saveCustomPlace(label: String, name: String, lat: Double, lng: Double) {
+        val cleanLabel = label.trim().ifBlank { name.ifBlank { "Saved place" } }
+        viewModelScope.launch {
+            val existing = _uiState.value.userState.savedPlaces.firstOrNull {
+                it.label.equals(cleanLabel, ignoreCase = true) && cleanLabel.lowercase() in setOf("home", "work")
+            }
+            if (existing != null) {
+                getCloudRepository().deleteSavedPlace(currentUserId, existing.id)
+            }
+            val res = getCloudRepository().addSavedPlace(
+                userId = currentUserId,
+                label = cleanLabel,
+                name = name.ifBlank { cleanLabel },
+                lat = lat,
+                lng = lng
+            )
+            showToast(if (res.isSuccess) "Saved $cleanLabel on map" else "Failed to save $cleanLabel")
         }
     }
 
@@ -417,6 +482,8 @@ class MoryonViewModel(
                 originPoint = if (firstLeg != null) GeoPoint(plan.fromName, firstLeg.fromLat, firstLeg.fromLng) else it.originPoint,
                 destinationPoint = if (lastLeg != null) GeoPoint(plan.toName, lastLeg.toLat, lastLeg.toLng) else it.destinationPoint,
                 activePlan = plan,
+                tripOptions = listOf(TripPlanOption("Selected", "Napili", plan)),
+                selectedOptionIndex = 0,
                 planMessage = null,
                 selectedStop = null,
                 highlightedRouteId = null
@@ -428,6 +495,8 @@ class MoryonViewModel(
         _uiState.update {
             it.copy(
                 activePlan = null,
+                tripOptions = emptyList(),
+                selectedOptionIndex = 0,
                 destinationPoint = null,
                 planMessage = null,
                 highlightedRouteId = null,

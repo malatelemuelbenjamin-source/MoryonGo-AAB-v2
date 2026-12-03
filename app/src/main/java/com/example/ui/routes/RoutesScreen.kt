@@ -1,5 +1,6 @@
 package com.example.ui.routes
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -30,12 +31,14 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -271,6 +275,7 @@ fun RoutesScreen(
                         nearestStop = prox?.first,
                         nearestKm = prox?.second,
                         fareType = fareType,
+                        isFil = isFil,
                         isSaved = route.id in savedIds,
                         isExpanded = expandedRouteId == route.id,
                         onToggleExpand = {
@@ -292,14 +297,20 @@ private fun RouteListCard(
     nearestStop: Stop?,
     nearestKm: Double?,
     fareType: String,
+    isFil: Boolean = false,
     isSaved: Boolean,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onToggleSave: () -> Unit,
     onViewOnMap: () -> Unit
 ) {
+    val context = LocalContext.current
     val extra = LocalMoryonColors.current
     val accentColor = parseHexColor(route.color)
+    var isReturnDirection by remember(route.id) { mutableStateOf(false) }
+    val orderedStops = remember(stops, isReturnDirection) {
+        if (isReturnDirection) stops.reversed() else stops
+    }
 
     val observedAmount = GeoMath.applyObservedFare(route.fareRegular, fareType)
     val displayFare = if (observedAmount != null) {
@@ -415,13 +426,49 @@ private fun RouteListCard(
                             Spacer(Modifier.height(10.dp))
                         }
 
-                        Text(
-                            text = "SERVED TERMINALS & STOPS",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isFil) "MGA SAKAYAN AT TERMINAL" else "SERVED TERMINALS & STOPS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            // DavaoGo-style Going / Back direction toggle
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    onClick = { isReturnDirection = false },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (!isReturnDirection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.testTag("route_dir_going_${route.code}")
+                                ) {
+                                    Text(
+                                        text = if (isFil) "Papunta" else "Going",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (!isReturnDirection) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    onClick = { isReturnDirection = true },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isReturnDirection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.testTag("route_dir_back_${route.code}")
+                                ) {
+                                    Text(
+                                        text = if (isFil) "Pabalik" else "Back",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isReturnDirection) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(6.dp))
-                        stops.forEachIndexed { idx, stop ->
+                        orderedStops.forEachIndexed { idx, stop ->
+                            val isNearest = nearestStop?.id == stop.id
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(vertical = 3.dp)
@@ -430,15 +477,29 @@ private fun RouteListCard(
                                     modifier = Modifier
                                         .size(10.dp)
                                         .clip(CircleShape)
-                                        .background(accentColor)
+                                        .background(if (isNearest) extra.leaf else accentColor)
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = stop.name,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (idx == 0 || idx == stops.lastIndex) FontWeight.Bold else FontWeight.Normal
+                                    fontWeight = if (idx == 0 || idx == orderedStops.lastIndex || isNearest) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isNearest) extra.leaf else MaterialTheme.colorScheme.onSurface
                                 )
-                                if (stop.barangay.isNotBlank()) {
+                                if (isNearest) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = extra.leafSoft
+                                    ) {
+                                        Text(
+                                            text = if (isFil) "Malapit" else "Near you",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extra.leaf,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                } else if (stop.barangay.isNotBlank()) {
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = "(${stop.barangay})",
@@ -450,11 +511,35 @@ private fun RouteListCard(
                         }
 
                         Spacer(Modifier.height(12.dp))
-                        CrimsonGradientButton(
-                            text = "View road path on Map",
-                            onClick = onViewOnMap,
-                            modifier = Modifier.fillMaxWidth().testTag("view_route_map_${route.code}")
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CrimsonGradientButton(
+                                text = if (isFil) "Tingnan sa Mapa" else "View road path on Map",
+                                onClick = onViewOnMap,
+                                modifier = Modifier.weight(1f).testTag("view_route_map_${route.code}")
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val dirLabel = if (isReturnDirection) "Back" else "Going"
+                                    val stopSeq = orderedStops.joinToString(" → ") { it.name }
+                                    val shareText = "MoryonGo · ${route.code} ${route.name} ($dirLabel)\n" +
+                                        "Distance: %.1f km · Fare: %s\nStops: %s".format(
+                                            route.distanceKm,
+                                            displayFare.first,
+                                            stopSeq
+                                        )
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "${route.code} ${route.name}")
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                    }
+                                    runCatching { context.startActivity(Intent.createChooser(intent, "Share route")) }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.height(48.dp).testTag("share_route_${route.code}")
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = "Share route", modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }

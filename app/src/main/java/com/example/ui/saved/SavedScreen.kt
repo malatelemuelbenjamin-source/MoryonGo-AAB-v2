@@ -24,8 +24,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +62,7 @@ import com.example.ui.theme.LocalMoryonColors
 fun SavedScreen(
     uiState: MoryonUiState,
     onAddSavedPlace: (String, Stop) -> Unit,
+    onPinShortcutOnMap: (String) -> Unit = {},
     onDeletePlace: (String) -> Unit,
     onOpenPlaceOnMap: (SavedPlace) -> Unit,
     onViewRouteOnMap: (String) -> Unit,
@@ -68,6 +71,7 @@ fun SavedScreen(
     onDeleteTrip: (String) -> Unit
 ) {
     val extra = LocalMoryonColors.current
+    val isFil = uiState.userState.preferences.language == "fil"
     var activeTab by remember { mutableIntStateOf(0) }
     var showAddPlaceDialog by remember { mutableStateOf(false) }
 
@@ -164,17 +168,83 @@ fun SavedScreen(
 
         when (activeTab) {
             0 -> {
-                if (savedPlaces.isEmpty()) {
-                    EmptySavedBox(
-                        icon = Icons.Default.Place,
-                        title = "No saved places yet",
-                        subtitle = "Save Home, Port, Work, or favorite towns for one-tap trip planning."
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                val homePlace = savedPlaces.firstOrNull { it.label.equals("Home", ignoreCase = true) }
+                val workPlace = savedPlaces.firstOrNull { it.label.equals("Work", ignoreCase = true) }
+                LazyColumn(
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "home_work_shortcuts") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = if (isFil) "MGA SHORTCUT SA MAPA" else "PINNED SHORTCUTS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                MoryonCard(
+                                    onClick = {
+                                        if (homePlace != null) onOpenPlaceOnMap(homePlace)
+                                        else onPinShortcutOnMap("Home")
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("saved_shortcut_home")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Default.Home, contentDescription = null, tint = extra.leaf, modifier = Modifier.size(20.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(if (isFil) "Bahay" else "Home", style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                text = homePlace?.name ?: (if (isFil) "I-pin sa mapa" else "Pin on map"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (homePlace != null) extra.leaf else MaterialTheme.colorScheme.primary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                                MoryonCard(
+                                    onClick = {
+                                        if (workPlace != null) onOpenPlaceOnMap(workPlace)
+                                        else onPinShortcutOnMap("Work")
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("saved_shortcut_work")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Default.Work, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(if (isFil) "Trabaho" else "Work", style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                text = workPlace?.name ?: (if (isFil) "I-pin sa mapa" else "Pin on map"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (workPlace != null) extra.leaf else MaterialTheme.colorScheme.primary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (savedPlaces.isEmpty()) {
+                        item(key = "empty_places_tip") {
+                            EmptySavedBox(
+                                icon = Icons.Default.Place,
+                                title = "No saved places yet",
+                                subtitle = "Pin Home or Work on the map above, or tap Add place for one-tap trip planning."
+                            )
+                        }
+                    } else {
                         items(savedPlaces, key = { it.id }) { place ->
                             MoryonCard(
                                 onClick = { onOpenPlaceOnMap(place) },

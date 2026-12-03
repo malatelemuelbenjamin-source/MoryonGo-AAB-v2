@@ -3,6 +3,7 @@ package com.example.ui.map
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import androidx.activity.compose.BackHandler
@@ -40,14 +41,17 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -86,6 +90,7 @@ import com.example.data.Stop
 import com.example.data.TransitRoute
 import com.example.data.TripPlan
 import com.example.domain.GeoMath
+import com.example.domain.TripPlanOption
 import com.example.domain.TripPlannerEngine
 import com.example.ui.MoryonUiState
 import com.example.ui.components.CrimsonGradientButton
@@ -112,6 +117,13 @@ fun MapScreen(
     onClearPlan: () -> Unit,
     onSaveActiveTrip: () -> Unit,
     onSavePlace: (String, Stop) -> Unit,
+    onSaveCustomPlace: (String, String, Double, Double) -> Unit = { _, _, _, _ -> },
+    onSelectTripOption: (Int) -> Unit = {},
+    onRemoveRecentSearch: (String) -> Unit = {},
+    onToggleShowAllStops: (Boolean) -> Unit = {},
+    onToggleShowJeepneyRoutes: (Boolean) -> Unit = {},
+    pendingPinTarget: String? = null,
+    onConsumePendingPinTarget: () -> Unit = {},
     onUpdateLocation: (Double, Double, String) -> Unit,
     onCycleMapStyle: () -> Unit,
     onSetMapStyle: (String) -> Unit = {},
@@ -137,14 +149,22 @@ fun MapScreen(
     var showNearbySheet by remember { mutableStateOf(false) }
     var showLayerSheet by remember { mutableStateOf(false) }
     var showWeatherSheet by remember { mutableStateOf(false) }
-    var isPickingOnMap by remember { mutableStateOf(false) }
+    var pinPickTarget by remember { mutableStateOf<String?>(null) } // null | "destination" | "Home" | "Work"
+    val isPickingOnMap = pinPickTarget != null
     var isNavigatingTrip by remember { mutableStateOf(false) }
     var navStepIndex by remember { mutableStateOf(0) }
     var showArrivalDialog by remember { mutableStateOf(false) }
 
+    LaunchedEffect(pendingPinTarget) {
+        if (pendingPinTarget != null) {
+            pinPickTarget = pendingPinTarget
+            onConsumePendingPinTarget()
+        }
+    }
+
     BackHandler(enabled = isPickingOnMap || isNavigatingTrip || isFullscreen) {
         when {
-            isPickingOnMap -> isPickingOnMap = false
+            isPickingOnMap -> pinPickTarget = null
             isNavigatingTrip -> isNavigatingTrip = false
             isFullscreen -> onToggleFullscreen()
         }
@@ -306,6 +326,8 @@ fun MapScreen(
             buildings = filteredBuildings,
             selectedBuilding = selectedBuilding,
             is3DMode = is3DMode,
+            showAllStops = uiState.showAllStops,
+            showJeepneyRoutes = uiState.showJeepneyRoutes,
             onCameraMove = { lat, lng, z ->
                 centerLat = lat
                 centerLng = lng
@@ -611,9 +633,15 @@ fun MapScreen(
 
             Spacer(Modifier.height(6.dp))
 
-            // Quick destination chips: Saved Shortcuts (Home/Work/School) + Town Hubs + Pick on Map + Nearby
+            // Quick destination chips: Saved Shortcuts (Home/Work/School) + Set Home/Work + Town Hubs + Pick on Map + Nearby
             val savedShortcuts = remember(uiState.userState.savedPlaces) {
                 uiState.userState.savedPlaces.take(3)
+            }
+            val hasHomeShortcut = remember(uiState.userState.savedPlaces) {
+                uiState.userState.savedPlaces.any { it.label.equals("Home", ignoreCase = true) }
+            }
+            val hasWorkShortcut = remember(uiState.userState.savedPlaces) {
+                uiState.userState.savedPlaces.any { it.label.equals("Work", ignoreCase = true) }
             }
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -638,7 +666,11 @@ fun MapScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Place,
+                                imageVector = when (place.label.lowercase()) {
+                                    "home" -> Icons.Default.Home
+                                    "work" -> Icons.Default.Work
+                                    else -> Icons.Default.Place
+                                },
                                 contentDescription = null,
                                 tint = extra.leaf,
                                 modifier = Modifier.size(13.dp)
@@ -648,6 +680,54 @@ fun MapScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = extra.leaf
                             )
+                        }
+                    }
+                }
+                if (!hasHomeShortcut) {
+                    item(key = "set_home_pill") {
+                        Surface(
+                            onClick = { pinPickTarget = "Home" },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                            border = BorderStroke(1.dp, extra.leaf.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("set_home_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Home, contentDescription = null, tint = extra.leaf, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = if (isFil) "+ Bahay" else "+ Set Home",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = extra.leaf
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!hasWorkShortcut) {
+                    item(key = "set_work_pill") {
+                        Surface(
+                            onClick = { pinPickTarget = "Work" },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                            border = BorderStroke(1.dp, extra.line),
+                            modifier = Modifier.testTag("set_work_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Work, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = if (isFil) "+ Trabaho" else "+ Set Work",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
@@ -685,7 +765,7 @@ fun MapScreen(
                 }
                 item(key = "pick_on_map_pill") {
                     Surface(
-                        onClick = { isPickingOnMap = true },
+                        onClick = { pinPickTarget = "destination" },
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
                         border = BorderStroke(1.dp, extra.line),
@@ -1008,22 +1088,29 @@ fun MapScreen(
 
         // 4. Move-Map Pin Picker OR Bottom contextual panel + subtle attribution
         if (isPickingOnMap) {
+            val activeTarget = pinPickTarget
             MapPinPickerOverlay(
                 centerLat = centerLat,
                 centerLng = centerLng,
                 isFil = isFil,
-                onCancel = { isPickingOnMap = false },
+                pinTargetLabel = activeTarget,
+                onCancel = { pinPickTarget = null },
                 onConfirm = {
                     val pinnedLat = centerLat
                     val pinnedLng = centerLng
-                    isPickingOnMap = false
+                    val target = pinPickTarget
+                    pinPickTarget = null
                     val nearest = TripPlannerEngine.nearestStops(
                         GeoPoint("", pinnedLat, pinnedLng),
                         uiState.stops,
                         1
                     ).firstOrNull()
-                    val label = nearest?.let { "Near ${it.first.name}" } ?: "Pinned location"
-                    onPlanTrip(uiState.originPoint, GeoPoint(label, pinnedLat, pinnedLng))
+                    val nearLabel = nearest?.let { "Near ${it.first.name}" } ?: "Pinned Marinduque location"
+                    if (target != null && target != "destination") {
+                        onSaveCustomPlace(target, nearLabel, pinnedLat, pinnedLng)
+                    } else {
+                        onPlanTrip(uiState.originPoint, GeoPoint(nearLabel, pinnedLat, pinnedLng))
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -1069,10 +1156,17 @@ fun MapScreen(
                 uiState.activePlan != null -> {
                     ActiveTripPlanCard(
                         plan = uiState.activePlan,
+                        options = uiState.tripOptions,
+                        selectedOptionIndex = uiState.selectedOptionIndex,
                         isFil = isFil,
+                        onSelectOption = onSelectTripOption,
                         onStartTrip = {
                             navStepIndex = 0
                             isNavigatingTrip = true
+                        },
+                        onShare = {
+                            val text = TripPlannerEngine.formatShareableTripSteps(uiState.activePlan, isFil)
+                            sharePlainText(context, text, "MoryonGo Jeepney Route")
                         },
                         onSwap = onSwapOriginDest,
                         onSave = onSaveActiveTrip,
@@ -1137,6 +1231,14 @@ fun MapScreen(
                         routes = uiState.routes.filter { uiState.selectedStop.id in it.stopIds },
                         userLocation = uiState.userLocation,
                         onDirections = { onPlanTripToStop(uiState.selectedStop) },
+                        onShareStop = {
+                            val s = uiState.selectedStop
+                            val routeList = uiState.routes.filter { s.id in it.stopIds }.joinToString(", ") { it.code }
+                            val msg = "MoryonGo · ${s.name} (${s.barangay}, Marinduque)" +
+                                (if (routeList.isNotBlank()) "\nJeepney routes: $routeList" else "") +
+                                "\nLocation: %.5f, %.5f".format(s.lat, s.lng)
+                            sharePlainText(context, msg, s.name)
+                        },
                         onSavePlace = { onSavePlace(uiState.selectedStop.name, uiState.selectedStop) },
                         onDismiss = { onSelectStop(null) }
                     )
@@ -1211,9 +1313,16 @@ fun MapScreen(
             TripPlannerSheetContent(
                 stops = uiState.stops,
                 initialOrigin = uiState.originPoint,
+                recentSearches = uiState.recentSearches,
+                isFil = isFil,
+                onSelectRecent = { recent ->
+                    showTripSheet = false
+                    onPlanTrip(uiState.originPoint, recent)
+                },
+                onRemoveRecent = onRemoveRecentSearch,
                 onPickOnMap = {
                     showTripSheet = false
-                    isPickingOnMap = true
+                    pinPickTarget = "destination"
                 },
                 onPlan = { from, to ->
                     showTripSheet = false
@@ -1223,7 +1332,7 @@ fun MapScreen(
         }
     }
 
-    // Map Layer Picker Modal Sheet (Street, Satellite, Night, Island Parchment)
+    // Map Layer Picker Modal Sheet (Street, Satellite, Night, Island Parchment + Overlays)
     if (showLayerSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -1234,6 +1343,10 @@ fun MapScreen(
             MapLayerPickerSheetContent(
                 currentStyle = uiState.userState.preferences.mapStyle,
                 isFil = isFil,
+                showAllStops = uiState.showAllStops,
+                showJeepneyRoutes = uiState.showJeepneyRoutes,
+                onToggleStops = onToggleShowAllStops,
+                onToggleRoutes = onToggleShowJeepneyRoutes,
                 onSelectStyle = { style ->
                     showLayerSheet = false
                     onSetMapStyle(style)
@@ -1437,6 +1550,7 @@ private fun SelectedStopCard(
     routes: List<TransitRoute>,
     userLocation: GeoPoint,
     onDirections: () -> Unit,
+    onShareStop: () -> Unit = {},
     onSavePlace: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1482,6 +1596,13 @@ private fun SelectedStopCard(
                     onClick = onDirections,
                     modifier = Modifier.weight(1f).testTag("stop_plan_trip_button")
                 )
+                OutlinedButton(
+                    onClick = onShareStop,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(48.dp).testTag("stop_share_button")
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = "Share stop", modifier = Modifier.size(18.dp))
+                }
                 OutlinedButton(
                     onClick = onSavePlace,
                     shape = RoundedCornerShape(14.dp),
@@ -1554,8 +1675,12 @@ private fun HighlightedRouteCard(
 @Composable
 private fun ActiveTripPlanCard(
     plan: TripPlan,
+    options: List<TripPlanOption> = emptyList(),
+    selectedOptionIndex: Int = 0,
     isFil: Boolean = false,
+    onSelectOption: (Int) -> Unit = {},
     onStartTrip: () -> Unit = {},
+    onShare: () -> Unit = {},
     onSwap: () -> Unit,
     onSave: () -> Unit,
     onClear: () -> Unit
@@ -1598,14 +1723,43 @@ private fun ActiveTripPlanCard(
                         )
                     }
                 }
-                IconButton(onClick = onSwap, modifier = Modifier.size(36.dp).testTag("swap_trip_button")) {
-                    Icon(Icons.Default.SwapVert, contentDescription = "Swap origin and destination")
+                IconButton(onClick = onShare, modifier = Modifier.size(34.dp).testTag("share_trip_button")) {
+                    Icon(Icons.Default.Share, contentDescription = "Share route steps", modifier = Modifier.size(19.dp))
                 }
-                IconButton(onClick = onSave, modifier = Modifier.size(36.dp).testTag("save_trip_button")) {
-                    Icon(Icons.Default.BookmarkBorder, contentDescription = "Save trip")
+                IconButton(onClick = onSwap, modifier = Modifier.size(34.dp).testTag("swap_trip_button")) {
+                    Icon(Icons.Default.SwapVert, contentDescription = "Swap origin and destination", modifier = Modifier.size(19.dp))
                 }
-                IconButton(onClick = onClear, modifier = Modifier.size(36.dp).testTag("clear_trip_button")) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear trip")
+                IconButton(onClick = onSave, modifier = Modifier.size(34.dp).testTag("save_trip_button")) {
+                    Icon(Icons.Default.BookmarkBorder, contentDescription = "Save trip", modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = onClear, modifier = Modifier.size(34.dp).testTag("clear_trip_button")) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear trip", modifier = Modifier.size(19.dp))
+                }
+            }
+
+            // DavaoGo-style Route Option Comparison Pills (Fastest / Fewer transfers / Least walking / Alternate)
+            if (options.size > 1) {
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(options.indices.toList(), key = { "opt_$it" }) { idx ->
+                        val opt = options[idx]
+                        val selected = idx == selectedOptionIndex
+                        Surface(
+                            onClick = { onSelectOption(idx) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else extra.line),
+                            modifier = Modifier.testTag("route_option_pill_$idx")
+                        ) {
+                            Text(
+                                text = "${if (isFil) opt.filTag else opt.tag} · ${GeoMath.formatMinutes(opt.plan.totalMinutes)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1725,6 +1879,10 @@ private fun ActiveTripPlanCard(
 private fun TripPlannerSheetContent(
     stops: List<Stop>,
     initialOrigin: GeoPoint,
+    recentSearches: List<GeoPoint> = emptyList(),
+    isFil: Boolean = false,
+    onSelectRecent: (GeoPoint) -> Unit = {},
+    onRemoveRecent: (String) -> Unit = {},
     onPickOnMap: () -> Unit = {},
     onPlan: (GeoPoint, GeoPoint) -> Unit
 ) {
@@ -1743,12 +1901,56 @@ private fun TripPlannerSheetContent(
             .padding(horizontal = 16.dp)
             .padding(bottom = 28.dp)
     ) {
-        Text("Plan a Marinduque trip", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Choose your origin and destination stop or landmark",
+            text = if (isFil) "Magplano ng biyahe sa Marinduque" else "Plan a Marinduque trip",
+            style = MaterialTheme.typography.headlineSmall
+        )
+        Text(
+            text = if (isFil) "Pumili ng sakayan at destinasyon" else "Choose your origin and destination stop or landmark",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        if (recentSearches.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = if (isFil) "Kamakailang hinanap" else "Recent Searches",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(recentSearches, key = { "rec_${it.name}" }) { recent ->
+                    Surface(
+                        onClick = { onSelectRecent(recent) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, extra.line),
+                        modifier = Modifier.testTag("recent_search_${recent.name}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = recent.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove ${recent.name}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clickable { onRemoveRecent(recent.name) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(12.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1887,5 +2089,16 @@ private fun fetchDeviceLocation(
     } else {
         onUpdateLocation(13.44661, 121.84173, "Boac Town Center")
         onMoveCamera(13.44661, 121.84173)
+    }
+}
+
+private fun sharePlainText(context: Context, text: String, subject: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, subject))
     }
 }

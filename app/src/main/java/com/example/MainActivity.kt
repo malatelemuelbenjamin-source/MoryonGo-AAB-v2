@@ -232,6 +232,7 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                 runCatching { cm?.unregisterNetworkCallback(callback) }
             }
         }
+        var pendingPinTarget by remember { mutableStateOf<String?>(null) }
         val isOnMapTab = currentDestination == null || currentDestination.hasRoute<MapDest>()
         LaunchedEffect(isOnMapTab) {
             if (!isOnMapTab && isMapFullscreen) {
@@ -351,6 +352,13 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                 onClearPlan = viewModel::clearActivePlan,
                                 onSaveActiveTrip = viewModel::saveActiveTrip,
                                 onSavePlace = viewModel::savePlace,
+                                onSaveCustomPlace = viewModel::saveCustomPlace,
+                                onSelectTripOption = viewModel::selectTripOption,
+                                onRemoveRecentSearch = viewModel::removeRecentSearch,
+                                onToggleShowAllStops = viewModel::toggleShowAllStops,
+                                onToggleShowJeepneyRoutes = viewModel::toggleShowJeepneyRoutes,
+                                pendingPinTarget = pendingPinTarget,
+                                onConsumePendingPinTarget = { pendingPinTarget = null },
                                 onUpdateLocation = viewModel::updateUserLocation,
                                 onCycleMapStyle = {
                                     val next = when (prefs.mapStyle) {
@@ -409,6 +417,10 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                         SavedScreen(
                             uiState = uiState,
                             onAddSavedPlace = viewModel::savePlace,
+                            onPinShortcutOnMap = { label ->
+                                pendingPinTarget = label
+                                navigateTopTab(MapDest)
+                            },
                             onDeletePlace = viewModel::deleteSavedPlace,
                             onOpenPlaceOnMap = { place ->
                                 val match = uiState.stops.firstOrNull {
