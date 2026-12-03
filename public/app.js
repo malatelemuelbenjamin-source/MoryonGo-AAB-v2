@@ -69,6 +69,7 @@
     selectedStop: null,
     highlightedRouteId: null,
     // 3D Buildings & 3D Model Viewer state (mirrors Android MapScreen.kt)
+    isMapFullscreen: false,
     is3DMode: false,
     buildings: [],
     isLoadingBuildings: false,
@@ -1149,26 +1150,34 @@
           </div>
         </div>
       `;
-    } else {
+    } else if (!state.isMapFullscreen) {
       bottomCard = `
-        <div class="moryon-card pad-14 row-between">
-          <div class="grow">
-            <div class="title-sm">${fil ? "Saan ang biyahe mo?" : "Where are you headed?"}</div>
-            <div class="body-sm">${fil ? "9 Jeepney routes · Zero fake fares" : "9 Jeepney corridors · Driver-published fares"}</div>
-          </div>
-          <button class="crimson-btn" id="openTripPlannerBtn" type="button" style="width:auto;min-height:42px;padding:0 16px">${fil ? "Magplano" : "Plan trip"}</button>
+        <div class="moryon-card row-between" id="openTripPlannerBtn" style="padding:8px 10px;cursor:pointer;gap:10px">
+          <div style="width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--primary-bright),var(--primary));color:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:0.95rem">📍</div>
+          <div class="grow title-sm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${fil ? "Magplano ng biyahe" : "Where are you headed?"}</div>
+          <span style="background:var(--primary-soft);color:var(--primary);border-radius:10px;padding:6px 11px;font-size:0.78rem;font-weight:800;white-space:nowrap">${fil ? "Hanapin" : "Plan"}</span>
         </div>
       `;
     }
 
+    const filtered3DCount = getFilteredBuildings().length;
     return `
       <div class="map-container">
         <canvas id="marinduqueCanvas"></canvas>
 
+        ${state.isMapFullscreen ? `
+          <div class="map-fullscreen-bar">
+            <button class="exit-fs-pill" id="exitFullscreenPill" type="button" aria-label="Exit full screen map">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>
+              <span>${fil ? "Ibalik" : "Exit Fullscreen"}</span>
+            </button>
+            ${state.is3DMode ? `<span class="fs-3d-badge">${state.camera.zoom < 14.8 ? "3D · Zoom in" : (state.isLoadingBuildings ? "3D · Loading..." : `3D · ${filtered3DCount}`)}</span>` : ""}
+          </div>
+        ` : `
         <div class="map-top-chrome">
           <div class="map-header-row">
-            <img class="brand-badge" src="/moryongo_badge.jpg" alt="MoryonGo" />
-            <div class="wordmark"><span>MORYON</span><span class="go">GO</span></div>
+            <img class="brand-badge" src="/moryongo_badge.jpg" alt="MoryonGo" style="width:28px;height:28px" />
+            <div class="wordmark" style="font-size:0.92rem"><span>MORYON</span><span class="go">GO</span></div>
             <div class="v-divider"></div>
             <div class="greeting-col">
               <div class="greeting-title">${esc(getGreeting())}</div>
@@ -1226,8 +1235,14 @@
             </div>
           ` : ""}
         </div>
+        `}
 
         <div class="map-right-controls">
+          <button class="gps-fab ${state.isMapFullscreen ? "active" : ""}" id="toggleFullscreenBtn" type="button" title="${state.isMapFullscreen ? "Exit full screen" : "Expand full screen map"}" aria-label="${state.isMapFullscreen ? "Exit full screen map" : "Expand full screen map"}" style="${state.isMapFullscreen ? "background:var(--primary);color:var(--on-primary);border-color:var(--primary)" : ""}">
+            ${state.isMapFullscreen
+              ? `<svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>`
+              : `<svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>`}
+          </button>
           <button class="toggle-3d-fab ${state.is3DMode ? "active" : ""}" id="toggle3dBtn" type="button" aria-label="Toggle 3D buildings">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2L3 7v10l9 5 9-5V7l-9-5zm0 2.18L18.6 7.8 12 11.42 5.4 7.8 12 4.18zM5 9.65l6 3.3v6.87l-6-3.33V9.65zm8 10.17v-6.87l6-3.3v6.84l-6 3.33z"/></svg>
             <span>3D</span>
@@ -2326,12 +2341,16 @@
 
   function render() {
     applyThemeAndPrefs();
+    const shell = document.querySelector(".app-shell");
     const root = document.getElementById("screenRoot");
     const nav = document.getElementById("bottomNav");
     const isSub = !!state.subScreen;
-    nav.classList.toggle("hidden", isSub);
+    const isMap = !isSub && state.tab === "map";
+    if (!isMap && state.isMapFullscreen) state.isMapFullscreen = false;
+    if (shell) shell.classList.toggle("map-wide", isMap);
+    nav.classList.toggle("hidden", isSub || state.isMapFullscreen);
 
-    root.className = "screen-root " + (isSub ? "" : (state.tab === "map" ? "map-mode" : "with-nav"));
+    root.className = "screen-root " + (isSub ? "" : (state.tab === "map" ? ("map-mode" + (state.isMapFullscreen ? " fullscreen-map" : "")) : "with-nav"));
 
     document.querySelectorAll(".nav-item").forEach((b) => {
       b.classList.toggle("active", !isSub && b.dataset.tab === state.tab);
@@ -2401,6 +2420,18 @@
     };
     const profBtn = document.getElementById("mapProfileBtn");
     if (profBtn) profBtn.onclick = () => { state.tab = "more"; state.subScreen = null; render(); };
+
+    // Fullscreen Map Toggle
+    const fsBtn = document.getElementById("toggleFullscreenBtn");
+    if (fsBtn) fsBtn.onclick = () => {
+      state.isMapFullscreen = !state.isMapFullscreen;
+      render();
+    };
+    const exitFsPill = document.getElementById("exitFullscreenPill");
+    if (exitFsPill) exitFsPill.onclick = () => {
+      state.isMapFullscreen = false;
+      render();
+    };
 
     // 3D Toggle & Filters
     const t3dBtn = document.getElementById("toggle3dBtn");
@@ -2832,6 +2863,12 @@
     });
     window.addEventListener("popstate", () => { syncUrlPath(); render(); });
     window.addEventListener("resize", () => { if (!state.subScreen && state.tab === "map") drawMapCanvas(); });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.isMapFullscreen) {
+        state.isMapFullscreen = false;
+        render();
+      }
+    });
 
     try {
       const [tRes, bRes] = await Promise.all([fetch("/data/moryongo_data.json"), fetch("/data/barangays.json")]);

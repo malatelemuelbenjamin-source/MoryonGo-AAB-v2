@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -37,6 +38,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Place
@@ -112,10 +115,15 @@ fun MapScreen(
     onUpdateLocation: (Double, Double, String) -> Unit,
     onCycleMapStyle: () -> Unit,
     onEnsureOsmLayer: () -> Unit = {},
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
     onOpenSani: () -> Unit,
     onOpenProfile: () -> Unit,
     onShowToast: (String) -> Unit
 ) {
+    BackHandler(enabled = isFullscreen) {
+        onToggleFullscreen()
+    }
     val context = LocalContext.current
     val extra = LocalMoryonColors.current
     val isFil = uiState.userState.preferences.language == "fil"
@@ -287,7 +295,64 @@ fun MapScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Top floating chrome (brand header + weather + search + quick destination pills)
+        // 2. Top floating chrome (minimal exit pill in fullscreen, streamlined compact bar normally)
+        if (isFullscreen) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = onToggleFullscreen,
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, extra.line),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.testTag("map_exit_fullscreen_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FullscreenExit,
+                            contentDescription = "Exit full screen",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (isFil) "Ibalik" else "Exit Fullscreen",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                if (is3DMode) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                        shadowElevation = 3.dp
+                    ) {
+                        Text(
+                            text = when {
+                                zoomLevel < 14.8f -> "3D · Zoom in"
+                                isLoadingBuildings -> "3D · Loading..."
+                                else -> "3D · ${filteredBuildings.size}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+        } else {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -295,23 +360,23 @@ fun MapScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.56f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.22f),
                             Color.Transparent
                         )
                     )
                 )
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MoryonLogoBadge(size = 32.dp)
-                Spacer(Modifier.width(8.dp))
-                MoryonWordmark(fontSizeSp = 15.5f)
-                Spacer(Modifier.width(8.dp))
+                MoryonLogoBadge(size = 28.dp)
+                Spacer(Modifier.width(6.dp))
+                MoryonWordmark(fontSizeSp = 14.5f)
+                Spacer(Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
                         .width(1.dp)
@@ -384,20 +449,20 @@ fun MapScreen(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
 
             // Search input pill
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                 border = BorderStroke(1.dp, extra.line),
-                shadowElevation = 3.dp,
+                shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -508,11 +573,11 @@ fun MapScreen(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
             // Quick destination chips + Nearby chip
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(end = 8.dp)
             ) {
                 items(quickPills, key = { it.id }) { stop ->
@@ -527,9 +592,9 @@ fun MapScreen(
                         modifier = Modifier.testTag("quick_pill_${stop.id}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -690,15 +755,36 @@ fun MapScreen(
                 }
             }
         }
+        }
 
-        // 3. Right floating map controls (3D Toggle, Zoom, My Location, SANI quick-launch)
+        // 3. Right floating map controls (Fullscreen Expand, 3D Toggle, Zoom, My Location, SANI quick-launch)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Fullscreen / Expand Map toggle button
+            Surface(
+                onClick = onToggleFullscreen,
+                shape = CircleShape,
+                color = if (isFullscreen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, if (isFullscreen) MaterialTheme.colorScheme.primary else extra.line),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("map_fullscreen_toggle_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                        contentDescription = if (isFullscreen) "Exit full screen map" else "Expand full screen map",
+                        tint = if (isFullscreen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
             // 3D Buildings & Model Viewer toggle button
             Surface(
                 onClick = {
@@ -927,59 +1013,55 @@ fun MapScreen(
                     )
                 }
                 else -> {
-                    MoryonCard(
-                        onClick = { showTripSheet = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("search_destination_cta")
-                    ) {
-                        Row(
+                    if (!isFullscreen) {
+                        MoryonCard(
+                            onClick = { showTripSheet = true },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                .testTag("search_destination_cta")
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        Brush.linearGradient(listOf(MorionCrimsonBright, MorionCrimson))
-                                    ),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Place,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            Brush.linearGradient(listOf(MorionCrimsonBright, MorionCrimson))
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Place,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 Text(
-                                    text = if (isFil) "Magplano ng biyahe" else "Search destination",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "${if (isFil) "Galing" else "Starting point"}: ${uiState.originPoint.name}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = if (isFil) "Magplano ng biyahe" else "Where are you headed?",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = if (isFil) "Hanapin" else "Plan",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = if (isFil) "Hanapin" else "Plan",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }

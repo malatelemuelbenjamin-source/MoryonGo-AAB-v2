@@ -33,7 +33,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -200,12 +202,20 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
             )
         }
 
-        val showBottomBar = currentDestination == null ||
+        var isMapFullscreen by remember { mutableStateOf(false) }
+        val isOnMapTab = currentDestination == null || currentDestination.hasRoute<MapDest>()
+        LaunchedEffect(isOnMapTab) {
+            if (!isOnMapTab && isMapFullscreen) {
+                isMapFullscreen = false
+            }
+        }
+
+        val showBottomBar = !isMapFullscreen && (currentDestination == null ||
             currentDestination.hasRoute<MapDest>() ||
             currentDestination.hasRoute<RoutesDest>() ||
             currentDestination.hasRoute<CommunityDest>() ||
             currentDestination.hasRoute<SavedDest>() ||
-            currentDestination.hasRoute<MoreDest>()
+            currentDestination.hasRoute<MoreDest>())
 
         fun navigateTopTab(route: Any) {
             navController.navigate(route) {
@@ -304,6 +314,8 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                             onEnsureOsmLayer = {
                                 viewModel.updatePreferences { it.copy(mapStyle = "osm") }
                             },
+                            isFullscreen = isMapFullscreen,
+                            onToggleFullscreen = { isMapFullscreen = !isMapFullscreen },
                             onOpenSani = { navController.navigate(SaniDest) },
                             onOpenProfile = { navigateTopTab(MoreDest) },
                             onShowToast = viewModel::showToast
