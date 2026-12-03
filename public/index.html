@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MoryonGo — Marinduque Jeepney &amp; Tricycle Commuter Guide</title>
+  <meta name="description" content="Explore Marinduque Jeepney and Tricycle routes, read official driver-published fares across all 6 municipalities and 218 barangays, and ask SANI for directions." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/favicon.svg" alt="MoryonGo" />
+        <div>
+          <h1>MoryonGo</h1>
+          <span>Marinduque Jeepney &amp; Tricycle Transit</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="badge">6 Towns · 218 Barangays</span>
+        <button id="themeToggle" class="icon-btn" type="button" aria-label="Toggle theme">Dark</button>
+      </div>
+    </header>
+
+    <main id="appRoot" class="main" aria-live="polite">
+      <div class="card">
+        <h2>Loading Marinduque transit network…</h2>
+        <p class="subtle">Loading verified Jeepney routes and 218 barangays.</p>
+      </div>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Primary navigation">
+      <div class="bottom-nav-inner">
+        <button class="nav-btn active" data-tab="map" type="button"><span>Map</span></button>
+        <button class="nav-btn" data-tab="routes" type="button"><span>Routes</span></button>
+        <button class="nav-btn" data-tab="fare" type="button"><span>Fare Guide</span></button>
+        <button class="nav-btn" data-tab="driver" type="button"><span>Driver Portal</span></button>
+        <button class="nav-btn" data-tab="sani" type="button"><span>SANI</span></button>
+      </div>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
