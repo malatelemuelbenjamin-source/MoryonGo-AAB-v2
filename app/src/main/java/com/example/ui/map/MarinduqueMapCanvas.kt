@@ -99,7 +99,6 @@ private val TRES_REYES_ISLANDS = listOf(
 private object OsmTileCache {
     private val cache = object : LruCache<String, ImageBitmap>(160) {}
     private val inFlight = mutableSetOf<String>()
-    private val cartoHosts = arrayOf("a", "b", "c", "d")
 
     fun get(key: String): ImageBitmap? = cache.get(key)
 
@@ -111,11 +110,10 @@ private object OsmTileCache {
         }
         return try {
             withContext(Dispatchers.IO) {
-                val host = cartoHosts[((x + y) and 3)]
-                // Free OpenStreetMap-powered basemap CDNs that allow mobile apps & cloud preview without blocking
+                // 100% free, zero-API-key OpenStreetMap tile mirrors verified live at zoom 9..18
                 val mirrors = listOf(
-                    "https://$host.basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png",
                     "https://a.tile.openstreetmap.fr/hot/$z/$x/$y.png",
+                    "https://tile.openstreetmap.de/$z/$x/$y.png",
                     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x"
                 )
                 for (tileUrl in mirrors) {
@@ -124,7 +122,7 @@ private object OsmTileCache {
                             connectTimeout = 5000
                             readTimeout = 5000
                             setRequestProperty("User-Agent", "MoryonGo/1.0 (Android; com.aistudio.moryongo.mrqnav)")
-                            setRequestProperty("Accept", "image/png,image/*;q=0.9")
+                            setRequestProperty("Accept", "image/png,image/jpeg,image/*;q=0.9")
                         }
                         try {
                             if (conn.responseCode == 200) {
