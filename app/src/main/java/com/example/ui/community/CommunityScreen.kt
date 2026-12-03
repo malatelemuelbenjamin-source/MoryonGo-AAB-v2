@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.AlertDialog
@@ -46,11 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.CommunityPost
+import com.example.data.TransitRoute
 import com.example.ui.MoryonUiState
 import com.example.ui.components.CrimsonGradientButton
 import com.example.ui.components.MoryonCard
+import com.example.ui.components.RouteCodePill
 import com.example.ui.theme.LocalMoryonColors
 
 @Composable
@@ -58,7 +62,8 @@ fun CommunityScreen(
     uiState: MoryonUiState,
     onCreatePost: (title: String, body: String, kind: String, routeId: String?) -> Unit,
     onToggleVote: (postId: String, value: Int) -> Unit,
-    onAddComment: (postId: String, body: String) -> Unit
+    onAddComment: (postId: String, body: String) -> Unit,
+    onExpandComments: (postId: String) -> Unit = {}
 ) {
     val extra = LocalMoryonColors.current
     var selectedKind by remember { mutableStateOf("all") }
@@ -185,22 +190,89 @@ fun CommunityScreen(
                 }
             }
 
-            items(visiblePosts, key = { it.id }) { post ->
-                CommunityPostCard(
-                    post = post,
-                    onToggleVote = { onToggleVote(post.id, 1) },
-                    onAddComment = { text -> onAddComment(post.id, text) }
-                )
+            if (visiblePosts.isEmpty()) {
+                item(key = "community_empty") {
+                    MoryonCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(52.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Forum,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = if (uiState.posts.isEmpty()) {
+                                    "No community posts yet"
+                                } else {
+                                    "No posts in this category yet"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = if (uiState.posts.isEmpty()) {
+                                    "Only real commuter posts appear here — no sample or pre-filled posts. Share a live route tip, terminal update, or fare observation."
+                                } else {
+                                    "Be the first commuter to share a real update under this filter."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            CrimsonGradientButton(
+                                text = "Create post",
+                                onClick = { showCreateDialog = true },
+                                modifier = Modifier
+                                    .fillMaxWidth(0.7f)
+                                    .testTag("community_empty_create_button")
+                            )
+                            if (selectedKind != "all" && uiState.posts.isNotEmpty()) {
+                                TextButton(onClick = { selectedKind = "all" }) {
+                                    Text("Show all posts")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(visiblePosts, key = { it.id }) { post ->
+                    val taggedRoute = uiState.routes.firstOrNull { it.id == post.routeId }
+                    CommunityPostCard(
+                        post = post,
+                        taggedRoute = taggedRoute,
+                        onToggleVote = { onToggleVote(post.id, 1) },
+                        onAddComment = { text -> onAddComment(post.id, text) },
+                        onExpandComments = { onExpandComments(post.id) }
+                    )
+                }
             }
         }
     }
 
     if (showCreateDialog) {
         CreatePostDialog(
+            routes = uiState.routes,
             onDismiss = { showCreateDialog = false },
-            onSubmit = { title, body, kind ->
+            onSubmit = { title, body, kind, routeId ->
                 showCreateDialog = false
-                onCreatePost(title, body, kind, null)
+                onCreatePost(title, body, kind, routeId)
             }
         )
     }
@@ -209,8 +281,10 @@ fun CommunityScreen(
 @Composable
 private fun CommunityPostCard(
     post: CommunityPost,
+    taggedRoute: TransitRoute?,
     onToggleVote: () -> Unit,
-    onAddComment: (String) -> Unit
+    onAddComment: (String) -> Unit,
+    onExpandComments: () -> Unit
 ) {
     val extra = LocalMoryonColors.current
     var showComments by remember { mutableStateOf(false) }
@@ -232,6 +306,9 @@ private fun CommunityPostCard(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
+                }
+                if (taggedRoute != null) {
+                    RouteCodePill(code = taggedRoute.code, hexColor = taggedRoute.color)
                 }
                 if (post.status == "pending") {
                     Surface(
@@ -300,7 +377,10 @@ private fun CommunityPostCard(
                 }
 
                 Surface(
-                    onClick = { showComments = !showComments },
+                    onClick = {
+                        showComments = !showComments
+                        if (showComments) onExpandComments()
+                    },
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.testTag("comments_toggle_${post.id}")
@@ -388,25 +468,56 @@ private fun CommunityPostCard(
 
 @Composable
 private fun CreatePostDialog(
+    routes: List<TransitRoute>,
     onDismiss: () -> Unit,
-    onSubmit: (title: String, body: String, kind: String) -> Unit
+    onSubmit: (title: String, body: String, kind: String, routeId: String?) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("route") }
+    var selectedRouteId by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Share commuter update", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("route" to "Route", "terminal" to "Terminal", "question" to "Question").forEach { (k, label) ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val kinds = listOf(
+                        "route" to "Route",
+                        "terminal" to "Terminal",
+                        "question" to "Question",
+                        "general" to "General"
+                    )
+                    items(kinds, key = { it.first }) { (k, label) ->
                         FilterChip(
                             selected = kind == k,
                             onClick = { kind = k },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                         )
+                    }
+                }
+                if (routes.isNotEmpty()) {
+                    Text(
+                        text = "Tag route (optional)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item(key = "route_none") {
+                            FilterChip(
+                                selected = selectedRouteId == null,
+                                onClick = { selectedRouteId = null },
+                                label = { Text("None", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        items(routes, key = { it.id }) { r ->
+                            FilterChip(
+                                selected = selectedRouteId == r.id,
+                                onClick = { selectedRouteId = r.id },
+                                label = { Text(r.code, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -431,7 +542,7 @@ private fun CreatePostDialog(
             CrimsonGradientButton(
                 text = "Post",
                 enabled = title.trim().length >= 4 && body.trim().length >= 4,
-                onClick = { onSubmit(title, body, kind) },
+                onClick = { onSubmit(title, body, kind, selectedRouteId) },
                 modifier = Modifier.width(100.dp).testTag("submit_post_button")
             )
         },

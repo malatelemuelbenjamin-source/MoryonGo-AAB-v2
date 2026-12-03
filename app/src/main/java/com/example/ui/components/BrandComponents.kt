@@ -47,7 +47,7 @@ fun MoryonLogoBadge(
     modifier: Modifier = Modifier
 ) {
     Image(
-        painter = painterResource(id = R.drawable.ic_moryongo_launcher_1796289755350),
+        painter = painterResource(id = R.drawable.ic_moryongo_badge),
         contentDescription = "MoryonGo emblem",
         contentScale = ContentScale.Crop,
         modifier = modifier

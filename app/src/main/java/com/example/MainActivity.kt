@@ -32,13 +32,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -46,10 +54,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.data.MoryonCloudRepository
+import com.example.data.MoryonRepository
 import com.example.data.Stop
 import com.example.ui.MoryonViewModel
+import com.example.ui.auth.MoryonAuthScreen
+import com.example.ui.auth.signOutFromGoogle
 import com.example.ui.community.CommunityScreen
 import com.example.ui.map.MapScreen
+import com.example.ui.more.DriverPortalScreen
 import com.example.ui.more.FareGuideScreen
 import com.example.ui.more.InfoPageScreen
 import com.example.ui.more.MoreScreen
@@ -59,6 +72,14 @@ import com.example.ui.more.SaniScreen
 import com.example.ui.routes.RoutesScreen
 import com.example.ui.saved.SavedScreen
 import com.example.ui.theme.MoryonGoTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.serialization.Serializable
 
 @Serializable data object MapDest
@@ -66,6 +87,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object CommunityDest
 @Serializable data object SavedDest
 @Serializable data object MoreDest
+@Serializable data object DriverPortalDest
 @Serializable data object FareGuideDest
 @Serializable data object SaniDest
 @Serializable data object ReportRideDest
@@ -80,20 +102,75 @@ private data class TopTab(
     val tag: String
 )
 
+private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        trySend(firebaseAuth.currentUser)
+    }
+    addAuthStateListener(listener)
+    awaitClose { removeAuthStateListener(listener) }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MoryonGoApp()
+            MoryonGoRoot()
         }
     }
 }
 
 @Composable
-fun MoryonGoApp(viewModel: MoryonViewModel = viewModel()) {
+fun MoryonGoRoot(auth: FirebaseAuth = Firebase.auth) {
+    val authFlow = remember(auth) { auth.authStateFlow() }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+
+    if (user == null) {
+        MoryonGoTheme {
+            MoryonAuthScreen(onAuthSuccess = {})
+        }
+    } else {
+        val uid = user.uid
+        val displayName = user.displayName.orEmpty().ifBlank {
+            user.email?.substringBefore("@").orEmpty().ifBlank { "Marinduque Commuter" }
+        }
+        val email = user.email.orEmpty()
+
+        // Key composition and ViewModel by uid so sign-out / account switch disposes listeners cleanly
+        key(uid) {
+            val viewModel: MoryonViewModel = viewModel(
+                key = uid,
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY]) {
+                            "APPLICATION_KEY missing from CreationExtras"
+                        }
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        MoryonViewModel(
+                            localRepository = MoryonRepository(app),
+                            cloudRepositoryFactory = {
+                                MoryonCloudRepository(FirebaseFirestore.getInstance(databaseId))
+                            },
+                            currentUserId = uid,
+                            initialDisplayName = displayName,
+                            initialEmail = email
+                        )
+                    }
+                }
+            )
+            MoryonGoApp(viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+fun MoryonGoApp(viewModel: MoryonViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs = uiState.userState.preferences
+    val context = LocalContext.current
+    val lifecycleScope = LocalLifecycleOwner.current.lifecycleScope
+    val credentialManager = remember(context) { lazy { CredentialManager.create(context) } }
 
     MoryonGoTheme(
         themeMode = prefs.themeMode,
@@ -246,7 +323,8 @@ fun MoryonGoApp(viewModel: MoryonViewModel = viewModel()) {
                             uiState = uiState,
                             onCreatePost = viewModel::createCommunityPost,
                             onToggleVote = viewModel::togglePostVote,
-                            onAddComment = viewModel::addPostComment
+                            onAddComment = viewModel::addPostComment,
+                            onExpandComments = viewModel::loadPostComments
                         )
                     }
 
@@ -275,7 +353,7 @@ fun MoryonGoApp(viewModel: MoryonViewModel = viewModel()) {
                             },
                             onRemoveSavedRoute = viewModel::toggleSaveRoute,
                             onOpenTripOnMap = { savedTrip ->
-                                viewModel.showPlanOnMap(savedTrip.plan)
+                                viewModel.openSavedTripOnMap(savedTrip)
                                 navigateTopTab(MapDest)
                             },
                             onDeleteTrip = viewModel::deleteSavedTrip
@@ -286,8 +364,13 @@ fun MoryonGoApp(viewModel: MoryonViewModel = viewModel()) {
                         MoreScreen(
                             uiState = uiState,
                             onUpdatePreferences = viewModel::updatePreferences,
-                            onSignIn = viewModel::signInLocal,
-                            onSignOut = viewModel::signOutLocal,
+                            onSignOut = {
+                                signOutFromGoogle(
+                                    credentialManager = credentialManager.value,
+                                    scope = lifecycleScope
+                                )
+                            },
+                            onOpenDriverPortal = { navController.navigate(DriverPortalDest) },
                             onOpenFareGuide = { navController.navigate(FareGuideDest) },
                             onOpenReportRide = { navController.navigate(ReportRideDest) },
                             onOpenReportIssue = { navController.navigate(ReportIssueDest) },
@@ -296,10 +379,27 @@ fun MoryonGoApp(viewModel: MoryonViewModel = viewModel()) {
                         )
                     }
 
+                    composable<DriverPortalDest> {
+                        DriverPortalScreen(
+                            uiState = uiState,
+                            onBack = { navController.popBackStack() },
+                            onSaveDriverProfile = viewModel::registerOrUpdateDriverProfile,
+                            onDeactivateDriver = viewModel::deactivateDriverProfile,
+                            onPublishRouteFare = { routeId, fare, note, vehicleType ->
+                                viewModel.submitFareReport(routeId, fare, note, vehicleType)
+                            },
+                            onPublishBarangayFare = { barangayId, fare, note, vehicleType ->
+                                viewModel.submitBarangayFareReport(barangayId, fare, note, vehicleType)
+                            },
+                            onDeletePublishedFare = viewModel::deleteFareReport
+                        )
+                    }
+
                     composable<FareGuideDest> {
                         FareGuideScreen(
                             uiState = uiState,
                             onBack = { navController.popBackStack() },
+                            onOpenDriverPortal = { navController.navigate(DriverPortalDest) },
                             onOpenReportRide = { navController.navigate(ReportRideDest) }
                         )
                     }

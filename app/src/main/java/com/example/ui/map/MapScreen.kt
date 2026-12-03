@@ -890,11 +890,11 @@ private fun HighlightedRouteCard(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            val fareText = if (route.fareRegular != null) {
-                val amt = if (fareType == "discounted") route.fareRegular * 0.8 else route.fareRegular
-                "Observed: ${GeoMath.formatPeso(amt)}"
+            val observedFare = GeoMath.applyObservedFare(route.fareRegular, fareType)
+            val fareText = if (observedFare != null) {
+                "Observed: ${GeoMath.formatPeso(observedFare)}"
             } else {
-                route.fareNote.ifBlank { "Distance-based estimate" }
+                route.fareNote.ifBlank { "Confirm fare with driver" }
             }
             Text(
                 text = "%.1f km · %s".format(route.distanceKm, fareText),
@@ -953,9 +953,9 @@ private fun ActiveTripPlanCard(
                         )
                         Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            text = GeoMath.formatPeso(plan.totalFare),
+                            text = GeoMath.formatPlanFare(plan),
                             style = MaterialTheme.typography.labelLarge,
-                            color = extra.leaf
+                            color = if (!plan.hasUnverifiedFare && plan.totalFare != null) extra.leaf else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
@@ -1051,17 +1051,24 @@ private fun ActiveTripPlanCard(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (leg.fare == null && !leg.fareNote.isNullOrBlank()) {
+                                    Text(
+                                        text = leg.fareNote,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = GeoMath.formatPeso(leg.fare),
+                                    text = leg.fare?.let { GeoMath.formatPeso(it) } ?: "Ask driver",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = if (leg.fare != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = leg.fareSource,
+                                    text = if (leg.fare != null) "Observed" else "Unfixed",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (leg.fare != null) extra.leaf else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

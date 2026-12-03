@@ -211,6 +211,25 @@ fun MarinduqueMapCanvas(
     }
     val labelTextColor = if (isNight) android.graphics.Color.parseColor("#F7ECDB") else android.graphics.Color.parseColor("#2A1E15")
     val labelHaloColor = if (isNight) android.graphics.Color.parseColor("#DD120D0A") else android.graphics.Color.parseColor("#EEFFFCF4")
+    val haloPaint = remember(labelHaloColor) {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            textSize = 28f
+            color = labelHaloColor
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 8f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+    }
+    val textPaint = remember(labelTextColor) {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            textSize = 28f
+            color = labelTextColor
+            style = android.graphics.Paint.Style.FILL
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+    }
 
     Box(
         modifier = modifier
@@ -323,7 +342,7 @@ fun MarinduqueMapCanvas(
                     else -> 0.78f
                 }
                 val path = Path()
-                val step = if (route.coords.size > 350 && !isHighlighted) 3 else 1
+                val step = if (route.coords.size > 250 && !isHighlighted) 4 else 1
                 var started = false
                 for (i in route.coords.indices step step) {
                     val pt = route.coords[i]
@@ -403,21 +422,6 @@ fun MarinduqueMapCanvas(
             )
 
             // 6. Draw all 15 Marinduque stop & landmark pins + crisp native text labels
-            val haloPaint = android.graphics.Paint().apply {
-                isAntiAlias = true
-                textSize = 28f
-                color = labelHaloColor
-                style = android.graphics.Paint.Style.STROKE
-                strokeWidth = 8f
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-            }
-            val textPaint = android.graphics.Paint().apply {
-                isAntiAlias = true
-                textSize = 28f
-                color = labelTextColor
-                style = android.graphics.Paint.Style.FILL
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-            }
 
             for (stop in stops) {
                 val pos = toScreen(stop.lat, stop.lng)

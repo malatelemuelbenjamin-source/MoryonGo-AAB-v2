@@ -1,0 +1,192 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated commuter profile, accessibility/display preferences, and bookmarked route IDs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Commuter display name from Google Sign-In." },
+        "email": { "type": "string", "description": "Private Google email address (owner-only)." },
+        "themeMode": { "type": "string", "enum": ["system", "light", "dark"] },
+        "language": { "type": "string", "enum": ["en", "fil"] },
+        "fareType": { "type": "string", "enum": ["regular", "discounted"] },
+        "textSize": { "type": "string", "enum": ["normal", "large", "xlarge"] },
+        "highContrast": { "type": "boolean" },
+        "mapStyle": { "type": "string", "enum": ["parchment", "osm", "night"] },
+        "savedRouteIds": { "type": "array", "description": "Bookmarked Marinduque route IDs (max 50)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "email", "themeMode", "language", "fareType", "textSize", "highContrast", "mapStyle", "savedRouteIds", "createdAt", "updatedAt"]
+    },
+    "SavedPlace": {
+      "title": "SavedPlace",
+      "description": "Commuter shortcut or bookmarked stop in Marinduque.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "name": { "type": "string" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["label", "name", "lat", "lng", "createdAt"]
+    },
+    "SavedTrip": {
+      "title": "SavedTrip",
+      "description": "Bookmarked origin-to-destination Marinduque trip summary.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromLat": { "type": "number" },
+        "fromLng": { "type": "number" },
+        "toName": { "type": "string" },
+        "toLat": { "type": "number" },
+        "toLng": { "type": "number" },
+        "totalMinutes": { "type": "number" },
+        "observedFare": { "type": "number", "description": "Optional total observed fare when all legs have documented fares." },
+        "hasUnverifiedFare": { "type": "boolean" },
+        "transfers": { "type": "integer" },
+        "fareType": { "type": "string", "enum": ["regular", "discounted"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "fromName", "fromLat", "fromLng", "toName", "toLat", "toLng", "totalMinutes", "hasUnverifiedFare", "transfers", "fareType", "createdAt"]
+    },
+    "RideReport": {
+      "title": "RideReport",
+      "description": "Private commuter ride incident report (overcharging, harassment, reckless driving).",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["overcharging", "harassment", "reckless"] },
+        "bodyNumber": { "type": "string" },
+        "routeName": { "type": "string" },
+        "location": { "type": "string" },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["kind", "bodyNumber", "routeName", "location", "description", "createdAt"]
+    },
+    "RouteIssue": {
+      "title": "RouteIssue",
+      "description": "Private commuter route or observed-fare correction report.",
+      "type": "object",
+      "properties": {
+        "routeId": { "type": "string" },
+        "routeName": { "type": "string" },
+        "category": { "type": "string", "enum": ["wrong_route", "missing_route", "fare_update", "suggestion", "bug", "other"] },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["submitted"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["routeName", "category", "message", "status", "createdAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Public commuter update on Marinduque jeepney routes, terminals, and observed fares.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "routeId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["general", "route", "terminal", "question"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "status": { "type": "string", "enum": ["published"] },
+        "score": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["authorId", "authorName", "kind", "title", "body", "status", "score", "createdAt", "updatedAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Commuter reply on a published community post.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "body": { "type": "string" },
+        "status": { "type": "string", "enum": ["published"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["authorId", "authorName", "body", "status", "createdAt"]
+    },
+    "DriverProfile": {
+      "title": "DriverProfile",
+      "description": "Registered Marinduque Jeepney or Tricycle driver profile authorized to publish official fares.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the driver." },
+        "driverName": { "type": "string" },
+        "vehicleType": { "type": "string", "enum": ["jeepney", "tricycle"] },
+        "bodyNumber": { "type": "string", "description": "Jeepney body number or Tricycle TODA body number." },
+        "plateNumber": { "type": "string" },
+        "municipality": { "type": "string", "enum": ["Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos"] },
+        "routeOrToda": { "type": "string", "description": "Primary jeepney route or tricycle TODA terminal." },
+        "status": { "type": "string", "enum": ["active"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "driverName", "vehicleType", "bodyNumber", "plateNumber", "municipality", "routeOrToda", "status", "createdAt", "updatedAt"]
+    },
+    "FareReport": {
+      "title": "FareReport",
+      "description": "Driver-published official Jeepney or Tricycle fare for a Marinduque barangay or route.",
+      "type": "object",
+      "properties": {
+        "routeId": { "type": "string" },
+        "routeCode": { "type": "string" },
+        "routeName": { "type": "string" },
+        "vehicleType": { "type": "string", "enum": ["jeepney", "tricycle"] },
+        "driverBodyNumber": { "type": "string" },
+        "fareRegular": { "type": "number", "description": "Official regular fare in PHP." },
+        "note": { "type": "string", "description": "Optional driver terminal or route note." },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "status": { "type": "string", "enum": ["published"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["routeId", "routeCode", "routeName", "vehicleType", "driverBodyNumber", "fareRegular", "note", "authorId", "authorName", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile, preferences, and saved route IDs."
+    },
+    "/driver_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/DriverProfile" },
+      "description": "Owner-only registered Marinduque Jeepney or Tricycle driver profile."
+    },
+    "/users/{userId}/saved_places/{placeId}": {
+      "schema": { "$ref": "#/entities/SavedPlace" },
+      "description": "Owner-only saved Marinduque places and shortcuts."
+    },
+    "/users/{userId}/saved_trips/{tripId}": {
+      "schema": { "$ref": "#/entities/SavedTrip" },
+      "description": "Owner-only bookmarked Marinduque trips."
+    },
+    "/users/{userId}/ride_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/RideReport" },
+      "description": "Owner-only submitted ride incident reports."
+    },
+    "/users/{userId}/route_issues/{issueId}": {
+      "schema": { "$ref": "#/entities/RouteIssue" },
+      "description": "Owner-only submitted route issue reports."
+    },
+    "/community_posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Shared Marinduque commuter community board posts."
+    },
+    "/community_posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Replies under a community post."
+    },
+    "/fare_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/FareReport" },
+      "description": "Driver-published Jeepney and Tricycle fares for Marinduque barangays and routes (commuters read-only)."
+    }
+  }
+}

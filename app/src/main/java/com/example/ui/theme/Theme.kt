@@ -8,6 +8,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -136,32 +137,35 @@ fun MoryonGoTheme(
         else -> LightColorScheme
     }
 
-    val extra = if (useDark) {
-        MoryonExtraColors(
-            leaf = DarkLeaf,
-            leafSoft = DarkLeafSoft,
-            accent = DarkGold,
-            accentSoft = DarkGoldSoft,
-            surfaceElevated = DarkSurface2,
-            line = if (highContrast) Color(0xFF8C735B) else DarkLine,
-            isDark = true
-        )
-    } else {
-        MoryonExtraColors(
-            leaf = IslandLeaf,
-            leafSoft = IslandLeafSoft,
-            accent = BrassGold,
-            accentSoft = BrassGoldSoft,
-            surfaceElevated = WarmSurface2,
-            line = if (highContrast) Color(0xFF6D5B49) else ParchmentLine,
-            isDark = false
-        )
+    val extra = remember(useDark, highContrast) {
+        if (useDark) {
+            MoryonExtraColors(
+                leaf = DarkLeaf,
+                leafSoft = DarkLeafSoft,
+                accent = DarkGold,
+                accentSoft = DarkGoldSoft,
+                surfaceElevated = DarkSurface2,
+                line = if (highContrast) Color(0xFF8C735B) else DarkLine,
+                isDark = true
+            )
+        } else {
+            MoryonExtraColors(
+                leaf = IslandLeaf,
+                leafSoft = IslandLeafSoft,
+                accent = BrassGold,
+                accentSoft = BrassGoldSoft,
+                surfaceElevated = WarmSurface2,
+                line = if (highContrast) Color(0xFF6D5B49) else ParchmentLine,
+                isDark = false
+            )
+        }
     }
+    val typography = remember(textScale) { buildMoryonTypography(textScale) }
 
     CompositionLocalProvider(LocalMoryonColors provides extra) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = buildMoryonTypography(textScale),
+            typography = typography,
             shapes = MoryonShapes,
             content = content
         )

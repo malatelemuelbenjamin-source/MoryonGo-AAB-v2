@@ -52,7 +52,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.Stop
 import com.example.data.TransitRoute
-import com.example.domain.FareEngine
 import com.example.domain.GeoMath
 import com.example.ui.MoryonUiState
 import com.example.ui.components.CrimsonGradientButton
@@ -230,7 +229,6 @@ fun RoutesScreen(
                         route = route,
                         stops = route.stopIds.mapNotNull { id -> uiState.stops.firstOrNull { it.id == id } },
                         fareType = fareType,
-                        fareRules = uiState.fareRules,
                         isSaved = route.id in savedIds,
                         isExpanded = expandedRouteId == route.id,
                         onToggleExpand = {
@@ -250,7 +248,6 @@ private fun RouteListCard(
     route: TransitRoute,
     stops: List<Stop>,
     fareType: String,
-    fareRules: List<com.example.data.FareRule>,
     isSaved: Boolean,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
@@ -260,12 +257,11 @@ private fun RouteListCard(
     val extra = LocalMoryonColors.current
     val accentColor = parseHexColor(route.color)
 
-    val displayFare = if (route.fareRegular != null) {
-        val v = if (fareType == "discounted") route.fareRegular * 0.8 else route.fareRegular
-        GeoMath.formatPeso(v) to "Observed"
+    val observedAmount = GeoMath.applyObservedFare(route.fareRegular, fareType)
+    val displayFare = if (observedAmount != null) {
+        GeoMath.formatPeso(observedAmount) to "Observed"
     } else {
-        val est = FareEngine.computeFare(route.distanceKm, fareType, route.fareClass, fareRules)
-        GeoMath.formatPeso(est) to "Est."
+        "Ask driver" to "Unfixed"
     }
 
     MoryonCard(
@@ -303,12 +299,12 @@ private fun RouteListCard(
                         Text(
                             text = displayFare.first,
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            color = if (observedAmount != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = displayFare.second,
                             style = MaterialTheme.typography.labelSmall,
-                            color = extra.leaf
+                            color = if (observedAmount != null) extra.leaf else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     IconButton(

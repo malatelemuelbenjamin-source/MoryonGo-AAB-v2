@@ -1,12 +1,15 @@
 package com.example.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import android.util.Log
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CommunityPost
+import com.example.data.CommuterFareReport
 import com.example.data.CommuterProfile
-import com.example.data.FareRule
+import com.example.data.DriverProfile
 import com.example.data.GeoPoint
+import com.example.data.MarinduqueDirectory
+import com.example.data.MoryonCloudRepository
 import com.example.data.MoryonRepository
 import com.example.data.PersistedUserState
 import com.example.data.PostComment
@@ -22,20 +25,26 @@ import com.example.data.UserPreferences
 import com.example.data.WeatherInfo
 import com.example.domain.SaniAssistantEngine
 import com.example.domain.TripPlannerEngine
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.Instant
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 data class MoryonUiState(
     val isLoading: Boolean = true,
+    val isCloudSynced: Boolean = false,
     val stops: List<Stop> = emptyList(),
     val routes: List<TransitRoute> = emptyList(),
-    val fareRules: List<FareRule> = emptyList(),
     val posts: List<CommunityPost> = emptyList(),
+    val fareReports: List<CommuterFareReport> = emptyList(),
+    val driverProfile: DriverProfile? = null,
     val userState: PersistedUserState = PersistedUserState(),
     val weather: WeatherInfo = WeatherInfo(isLoading = true),
     // Map & trip planner state
@@ -51,31 +60,61 @@ data class MoryonUiState(
     val saniMessages: List<SaniMessage> = emptyList(),
     // Snackbar feedback
     val snackbarMessage: String? = null
-)
+) {
+    val isRegisteredDriver: Boolean
+        get() = driverProfile?.status == "active" && driverProfile.vehicleType in setOf("jeepney", "tricycle")
+}
 
-class MoryonViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = MoryonRepository(application)
-    private val _uiState = MutableStateFlow(MoryonUiState())
+class MoryonViewModel(
+    private val localRepository: MoryonRepository,
+    private val cloudRepositoryFactory: () -> MoryonCloudRepository,
+    private val currentUserId: String,
+    initialDisplayName: String,
+    initialEmail: String
+) : ViewModel() {
+
+    private var _cloudRepository: MoryonCloudRepository? = null
+    private suspend fun getCloudRepository(): MoryonCloudRepository {
+        _cloudRepository?.let { return it }
+        return withContext(Dispatchers.IO) {
+            cloudRepositoryFactory().also { _cloudRepository = it }
+        }
+    }
+
+    private val _uiState = MutableStateFlow(
+        MoryonUiState(
+            userState = PersistedUserState(
+                profile = CommuterProfile(
+                    signedIn = true,
+                    uid = currentUserId,
+                    name = initialDisplayName.ifBlank { "Marinduque Commuter" },
+                    email = initialEmail,
+                    role = "commuter"
+                )
+            )
+        )
+    )
     val uiState: StateFlow<MoryonUiState> = _uiState.asStateFlow()
 
-    private var seedPosts: List<CommunityPost> = emptyList()
+    private var baseRoutes: List<TransitRoute> = emptyList()
+    private var cloudPosts: List<CommunityPost> = emptyList()
+    private var cloudFareReports: List<CommuterFareReport> = emptyList()
+    private val cloudCommentsByPost = mutableMapOf<String, List<PostComment>>()
+    private val localVoteState = mutableMapOf<String, Int>()
 
     init {
         viewModelScope.launch {
-            val seed = repository.loadSeedBundle()
-            seedPosts = seed.posts
-            val persisted = repository.loadUserState(seed.defaultShortcuts)
-            val combinedPosts = mergePosts(seedPosts, persisted)
-            val greeting = SaniAssistantEngine.greeting(persisted.preferences.language)
+            val seed = localRepository.loadSeedBundle()
+            // Guarantee zero hardcoded/fake fares in bundled routes
+            baseRoutes = seed.routes.map { it.copy(fareRegular = null) }
+            val greeting = SaniAssistantEngine.greeting(_uiState.value.userState.preferences.language)
 
             _uiState.update {
                 it.copy(
                     isLoading = false,
                     stops = seed.stops,
-                    routes = seed.routes,
-                    fareRules = seed.fareRules,
-                    posts = combinedPosts,
-                    userState = persisted,
+                    routes = buildEnrichedRoutes(),
+                    posts = buildCloudPosts(),
                     saniMessages = listOf(
                         SaniMessage(
                             id = "welcome",
@@ -91,33 +130,198 @@ class MoryonViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
 
-            val weather = repository.fetchMarinduqueWeather()
+            // Initialize Firestore & user profile off the main thread
+            val cloudRepo = getCloudRepository()
+            cloudRepo.ensureUserProfile(
+                userId = currentUserId,
+                displayName = initialDisplayName,
+                email = initialEmail,
+                defaultShortcuts = seed.defaultShortcuts
+            )
+
+            startCloudListeners(cloudRepo)
+
+            val weather = localRepository.fetchMarinduqueWeather()
             _uiState.update { it.copy(weather = weather) }
         }
     }
 
-    private fun mergePosts(seed: List<CommunityPost>, state: PersistedUserState): List<CommunityPost> {
-        val all = (state.userPosts + seed).map { p ->
-            val myVote = state.voteOverrides[p.id] ?: p.myVote
-            val extraComments = state.commentOverrides[p.id].orEmpty()
-            p.copy(
-                score = p.score + myVote,
-                myVote = myVote,
-                comments = p.comments + extraComments
-            )
+    private fun startCloudListeners(cloudRepository: MoryonCloudRepository) {
+        viewModelScope.launch {
+            cloudRepository.observeUserProfile(currentUserId)
+                .catch { error -> handleStreamError("profile", error) }
+                .collect { doc ->
+                    if (doc != null) {
+                        val nextPrefs = UserPreferences(
+                            themeMode = doc.themeMode,
+                            language = doc.language,
+                            fareType = doc.fareType,
+                            textSize = doc.textSize,
+                            highContrast = doc.highContrast,
+                            mapStyle = doc.mapStyle
+                        )
+                        val oldFareType = _uiState.value.userState.preferences.fareType
+                        _uiState.update { cur ->
+                            cur.copy(
+                                isCloudSynced = true,
+                                userState = cur.userState.copy(
+                                    profile = cur.userState.profile.copy(
+                                        signedIn = true,
+                                        uid = currentUserId,
+                                        name = doc.displayName.ifBlank { cur.userState.profile.name },
+                                        email = doc.email.ifBlank { cur.userState.profile.email }
+                                    ),
+                                    preferences = nextPrefs,
+                                    savedRouteIds = doc.savedRouteIds
+                                )
+                            )
+                        }
+                        if (oldFareType != nextPrefs.fareType) {
+                            val cur = _uiState.value
+                            val dest = cur.destinationPoint
+                            if (cur.activePlan != null && dest != null) {
+                                planTrip(cur.originPoint, dest)
+                            }
+                        }
+                    }
+                }
         }
-        return all.sortedByDescending { it.createdAt }
+
+        viewModelScope.launch {
+            cloudRepository.observeSavedPlaces(currentUserId)
+                .catch { error -> handleStreamError("saved_places", error) }
+                .collect { places ->
+                    _uiState.update { cur ->
+                        cur.copy(
+                            isCloudSynced = true,
+                            userState = cur.userState.copy(savedPlaces = places)
+                        )
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeSavedTrips(currentUserId)
+                .catch { error -> handleStreamError("saved_trips", error) }
+                .collect { trips ->
+                    _uiState.update { cur ->
+                        cur.copy(userState = cur.userState.copy(savedTrips = trips))
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeRideReports(currentUserId)
+                .catch { error -> handleStreamError("ride_reports", error) }
+                .collect { reports ->
+                    _uiState.update { cur ->
+                        cur.copy(userState = cur.userState.copy(rideReports = reports))
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeRouteIssues(currentUserId)
+                .catch { error -> handleStreamError("route_issues", error) }
+                .collect { issues ->
+                    _uiState.update { cur ->
+                        cur.copy(userState = cur.userState.copy(routeIssueReports = issues))
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeCommunityPosts()
+                .catch { error -> handleStreamError("community_posts", error) }
+                .collect { posts ->
+                    cloudPosts = posts
+                    _uiState.update { cur ->
+                        cur.copy(
+                            isCloudSynced = true,
+                            posts = buildCloudPosts()
+                        )
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeDriverProfile(currentUserId)
+                .catch { error -> handleStreamError("driver_profile", error) }
+                .collect { driverDoc ->
+                    _uiState.update { cur ->
+                        cur.copy(
+                            isCloudSynced = true,
+                            driverProfile = driverDoc,
+                            userState = cur.userState.copy(
+                                profile = cur.userState.profile.copy(
+                                    role = if (driverDoc?.status == "active") "driver" else "commuter"
+                                )
+                            )
+                        )
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeFareReports()
+                .catch { error -> handleStreamError("fare_reports", error) }
+                .collect { reports ->
+                    cloudFareReports = reports
+                    _uiState.update { cur ->
+                        cur.copy(
+                            isCloudSynced = true,
+                            fareReports = reports,
+                            routes = buildEnrichedRoutes()
+                        )
+                    }
+                    val cur = _uiState.value
+                    val dest = cur.destinationPoint
+                    if (cur.activePlan != null && dest != null) {
+                        planTrip(cur.originPoint, dest)
+                    }
+                }
+        }
     }
 
-    private fun updatePersisted(transform: (PersistedUserState) -> PersistedUserState) {
-        _uiState.update { current ->
-            val updated = transform(current.userState)
-            viewModelScope.launch { repository.saveUserState(updated) }
-            current.copy(
-                userState = updated,
-                posts = mergePosts(seedPosts, updated)
-            )
+    private fun buildEnrichedRoutes(): List<TransitRoute> {
+        val latestByRoute = cloudFareReports
+            .filter { it.vehicleType == "jeepney" }
+            .groupBy { it.routeId }
+            .mapValues { (_, list) -> list.first() }
+        return baseRoutes.map { route ->
+            val latest = latestByRoute[route.id]
+            if (latest != null) {
+                val note = buildString {
+                    append("Driver ${latest.authorName}")
+                    if (latest.driverBodyNumber.isNotBlank()) append(" (${latest.driverBodyNumber})")
+                    if (latest.note.isNotBlank()) append(" · ${latest.note}")
+                }
+                route.copy(fareRegular = latest.fareRegular, fareNote = note)
+            } else {
+                route.copy(fareRegular = null)
+            }
         }
+    }
+
+    private fun handleStreamError(streamName: String, error: Throwable) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(TAG, "Error observing $streamName", rootError)
+    }
+
+    private fun buildCloudPosts(): List<CommunityPost> {
+        return cloudPosts
+            .map { p ->
+                val myVote = localVoteState[p.id] ?: 0
+                p.copy(
+                    myVote = myVote,
+                    comments = cloudCommentsByPost[p.id].orEmpty()
+                )
+            }
+            .sortedByDescending { it.createdAt }
     }
 
     fun clearSnackbar() {
@@ -159,18 +363,9 @@ class MoryonViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setOrigin(point: GeoPoint) {
-        _uiState.update { it.copy(originPoint = point) }
-        val dest = _uiState.value.destinationPoint
-        if (dest != null) {
-            planTrip(point, dest)
-        }
-    }
-
     fun planTripToStop(stop: Stop) {
         val origin = _uiState.value.originPoint
         val dest = GeoPoint(stop.name, stop.lat, stop.lng)
-        // If user is already at the exact same stop, auto-pick a contrasting origin so planning succeeds cleanly
         val effectiveOrigin = if (
             kotlin.math.abs(origin.lat - dest.lat) < 0.001 &&
             kotlin.math.abs(origin.lng - dest.lng) < 0.001
@@ -191,8 +386,7 @@ class MoryonViewModel(application: Application) : AndroidViewModel(application) 
             to = to,
             routes = current.routes,
             stops = current.stops,
-            fareType = current.userState.preferences.fareType,
-            fareRules = current.fareRules
+            fareType = current.userState.preferences.fareType
         )
         _uiState.update {
             it.copy(
@@ -203,6 +397,15 @@ class MoryonViewModel(application: Application) : AndroidViewModel(application) 
                 selectedStop = null,
                 highlightedRouteId = null
             )
+        }
+    }
+
+    fun openSavedTripOnMap(savedTrip: SavedTrip) {
+        val cachedPlan = savedTrip.plan
+        if (cachedPlan != null) {
+            showPlanOnMap(cachedPlan)
+        } else {
+            planTrip(savedTrip.from, savedTrip.to)
         }
     }
 
@@ -240,97 +443,115 @@ class MoryonViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleSaveRoute(routeId: String) {
-        val already = routeId in _uiState.value.userState.savedRouteIds
-        updatePersisted { state ->
-            val next = if (already) {
-                state.savedRouteIds - routeId
+        val currentIds = _uiState.value.userState.savedRouteIds
+        val already = routeId in currentIds
+        val nextIds = if (already) currentIds - routeId else listOf(routeId) + currentIds
+        _uiState.update { it.copy(userState = it.userState.copy(savedRouteIds = nextIds)) }
+        viewModelScope.launch {
+            val res = getCloudRepository().updateSavedRoutes(currentUserId, nextIds)
+            if (res.isFailure) {
+                showToast("Could not sync saved routes right now")
             } else {
-                listOf(routeId) + state.savedRouteIds
+                showToast(if (already) "Removed from Saved routes" else "Saved route to cloud")
             }
-            state.copy(savedRouteIds = next)
         }
-        showToast(if (already) "Removed from Saved routes" else "Saved route")
     }
 
     fun savePlace(label: String, stop: Stop) {
-        val place = SavedPlace(
-            id = "sp_${UUID.randomUUID().toString().take(8)}",
-            label = label.trim().ifBlank { stop.name },
-            name = stop.name,
-            lat = stop.lat,
-            lng = stop.lng
-        )
-        updatePersisted { it.copy(savedPlaces = listOf(place) + it.savedPlaces) }
-        showToast("Saved ${place.label}")
+        viewModelScope.launch {
+            val res = getCloudRepository().addSavedPlace(
+                userId = currentUserId,
+                label = label.trim().ifBlank { stop.name },
+                name = stop.name,
+                lat = stop.lat,
+                lng = stop.lng
+            )
+            showToast(if (res.isSuccess) "Saved ${label.trim().ifBlank { stop.name }}" else "Failed to save place")
+        }
     }
 
     fun deleteSavedPlace(id: String) {
-        updatePersisted { it.copy(savedPlaces = it.savedPlaces.filterNot { p -> p.id == id }) }
-        showToast("Removed saved place")
+        viewModelScope.launch {
+            val res = getCloudRepository().deleteSavedPlace(currentUserId, id)
+            showToast(if (res.isSuccess) "Removed saved place" else "Failed to remove place")
+        }
     }
 
     fun saveActiveTrip() {
         val cur = _uiState.value
         val plan = cur.activePlan ?: return
         val dest = cur.destinationPoint ?: return
-        val savedTrip = SavedTrip(
-            id = "st_${UUID.randomUUID().toString().take(8)}",
-            title = "${plan.fromName} → ${plan.toName}",
-            from = cur.originPoint,
-            to = dest,
-            plan = plan,
-            createdAt = Instant.now().toString()
-        )
-        updatePersisted { it.copy(savedTrips = listOf(savedTrip) + it.savedTrips) }
-        showToast("Trip saved to Saved tab")
+        viewModelScope.launch {
+            val res = getCloudRepository().addSavedTrip(currentUserId, cur.originPoint, dest, plan)
+            showToast(if (res.isSuccess) "Trip synced to Saved tab" else "Failed to save trip")
+        }
     }
 
     fun deleteSavedTrip(id: String) {
-        updatePersisted { it.copy(savedTrips = it.savedTrips.filterNot { t -> t.id == id }) }
-        showToast("Removed saved trip")
+        viewModelScope.launch {
+            val res = getCloudRepository().deleteSavedTrip(currentUserId, id)
+            showToast(if (res.isSuccess) "Removed saved trip" else "Failed to remove saved trip")
+        }
     }
 
     fun createCommunityPost(title: String, body: String, kind: String, routeId: String?) {
         val profile = _uiState.value.userState.profile
-        val post = CommunityPost(
-            id = "post_${UUID.randomUUID().toString().take(8)}",
-            authorName = if (profile.signedIn) profile.name else "Marinduque Commuter",
-            authorRole = profile.role,
-            routeId = routeId,
-            kind = kind,
-            title = title.trim(),
-            body = body.trim(),
-            status = "published",
-            createdAt = Instant.now().toString()
-        )
-        updatePersisted { it.copy(userPosts = listOf(post) + it.userPosts) }
-        showToast("Posted to MoryonGo Community")
+        viewModelScope.launch {
+            val res = getCloudRepository().createCommunityPost(
+                authorName = profile.name,
+                routeId = routeId,
+                kind = kind,
+                title = title,
+                body = body
+            )
+            showToast(if (res.isSuccess) "Posted to MoryonGo Community" else "Could not publish post")
+        }
+    }
+
+    fun loadPostComments(postId: String) {
+        if (cloudPosts.none { it.id == postId }) return
+        viewModelScope.launch {
+            getCloudRepository().fetchPostComments(postId).onSuccess { comments ->
+                cloudCommentsByPost[postId] = comments
+                _uiState.update { it.copy(posts = buildCloudPosts()) }
+            }
+        }
     }
 
     fun togglePostVote(postId: String, value: Int) {
-        updatePersisted { state ->
-            val currentVote = state.voteOverrides[postId] ?: 0
-            val nextVote = if (currentVote == value) 0 else value
-            state.copy(voteOverrides = state.voteOverrides + (postId to nextVote))
+        if (cloudPosts.none { it.id == postId }) return
+        val currentVote = localVoteState[postId] ?: 0
+        val nextVote = if (currentVote == value) 0 else value
+        val delta = nextVote - currentVote
+        if (delta != 1 && delta != -1) return
+
+        localVoteState[postId] = nextVote
+        _uiState.update { it.copy(posts = buildCloudPosts()) }
+
+        viewModelScope.launch {
+            val res = getCloudRepository().adjustCommunityPostScore(postId, delta)
+            if (res.isFailure) {
+                localVoteState[postId] = currentVote
+                _uiState.update { it.copy(posts = buildCloudPosts()) }
+                showToast("Could not update vote right now")
+            }
         }
     }
 
     fun addPostComment(postId: String, body: String) {
         val clean = body.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty() || cloudPosts.none { it.id == postId }) return
         val profile = _uiState.value.userState.profile
-        val comment = PostComment(
-            id = "cmt_${UUID.randomUUID().toString().take(8)}",
-            authorName = if (profile.signedIn) profile.name else "Marinduque Commuter",
-            authorRole = profile.role,
-            body = clean,
-            createdAt = Instant.now().toString()
-        )
-        updatePersisted { state ->
-            val existing = state.commentOverrides[postId].orEmpty()
-            state.copy(commentOverrides = state.commentOverrides + (postId to (existing + comment)))
+
+        viewModelScope.launch {
+            val res = getCloudRepository().addPostComment(postId, profile.name, clean)
+            if (res.isSuccess) {
+                loadPostComments(postId)
+                showToast("Reply posted")
+            } else {
+                showToast("Could not post reply")
+            }
         }
-        showToast("Comment added")
     }
 
     fun sendSaniMessage(query: String) {
@@ -349,7 +570,6 @@ class MoryonViewModel(application: Application) : AndroidViewModel(application) 
             currentOrigin = cur.userLocation,
             routes = cur.routes,
             stops = cur.stops,
-            fareRules = cur.fareRules,
             savedPlaces = cur.userState.savedPlaces
         )
         val botMsg = SaniMessage(
@@ -363,61 +583,146 @@ class MoryonViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun submitRideReport(kind: String, bodyNumber: String, routeName: String, location: String, description: String) {
-        val report = RideReport(
-            id = "ride_${UUID.randomUUID().toString().take(8)}",
-            kind = kind,
-            bodyNumber = bodyNumber.trim(),
-            routeName = routeName.trim(),
-            location = location.trim(),
-            description = description.trim(),
-            createdAt = Instant.now().toString()
-        )
-        updatePersisted { it.copy(rideReports = listOf(report) + it.rideReports) }
-        showToast("Ride report saved for moderator review")
+        viewModelScope.launch {
+            val res = getCloudRepository().addRideReport(
+                userId = currentUserId,
+                kind = kind,
+                bodyNumber = bodyNumber,
+                routeName = routeName,
+                location = location,
+                description = description
+            )
+            showToast(if (res.isSuccess) "Ride report saved to cloud" else "Could not submit ride report")
+        }
+    }
+
+    fun registerOrUpdateDriverProfile(
+        driverName: String,
+        vehicleType: String,
+        bodyNumber: String,
+        plateNumber: String,
+        municipality: String,
+        routeOrToda: String
+    ) {
+        if (vehicleType !in setOf("jeepney", "tricycle")) {
+            showToast("Only Jeepney and Tricycle drivers are supported.")
+            return
+        }
+        viewModelScope.launch {
+            val res = getCloudRepository().saveDriverProfile(
+                userId = currentUserId,
+                driverName = driverName.ifBlank { _uiState.value.userState.profile.name },
+                vehicleType = vehicleType,
+                bodyNumber = bodyNumber,
+                plateNumber = plateNumber,
+                municipality = municipality,
+                routeOrToda = routeOrToda
+            )
+            val modeLabel = if (vehicleType == "tricycle") "Tricycle" else "Jeepney"
+            showToast(
+                if (res.isSuccess) "$modeLabel driver profile saved"
+                else "Could not save driver profile"
+            )
+        }
+    }
+
+    fun deactivateDriverProfile() {
+        viewModelScope.launch {
+            val res = getCloudRepository().deactivateDriverProfile(currentUserId)
+            showToast(
+                if (res.isSuccess) "Driver mode deactivated"
+                else "Could not deactivate driver mode"
+            )
+        }
+    }
+
+    fun submitFareReport(routeId: String, fareRegular: Double, note: String, vehicleTypeOverride: String? = null) {
+        val driver = _uiState.value.driverProfile
+        if (driver == null || driver.status != "active") {
+            showToast("Only registered Jeepney or Tricycle drivers can publish fares")
+            return
+        }
+        val route = baseRoutes.firstOrNull { it.id == routeId } ?: return
+        val effectiveMode = vehicleTypeOverride?.takeIf { it in setOf("jeepney", "tricycle") } ?: driver.vehicleType
+        viewModelScope.launch {
+            val res = getCloudRepository().submitFareReport(
+                route = route,
+                vehicleType = effectiveMode,
+                driverBodyNumber = driver.bodyNumber,
+                fareRegular = fareRegular,
+                note = note,
+                authorName = driver.driverName.ifBlank { _uiState.value.userState.profile.name }
+            )
+            showToast(
+                if (res.isSuccess) "Published official fare for ${route.code}"
+                else "Could not publish fare"
+            )
+        }
+    }
+
+    fun submitBarangayFareReport(barangayId: String, fareRegular: Double, note: String, vehicleTypeOverride: String? = null) {
+        val driver = _uiState.value.driverProfile
+        if (driver == null || driver.status != "active") {
+            showToast("Only registered Jeepney or Tricycle drivers can publish fares")
+            return
+        }
+        val barangay = MarinduqueDirectory.findBarangayById(barangayId) ?: return
+        val effectiveMode = vehicleTypeOverride?.takeIf { it in setOf("jeepney", "tricycle") } ?: driver.vehicleType
+        viewModelScope.launch {
+            val res = getCloudRepository().submitBarangayFareReport(
+                barangay = barangay,
+                vehicleType = effectiveMode,
+                driverBodyNumber = driver.bodyNumber,
+                fareRegular = fareRegular,
+                note = note,
+                authorName = driver.driverName.ifBlank { _uiState.value.userState.profile.name }
+            )
+            showToast(
+                if (res.isSuccess) "Published official fare for Brgy. ${barangay.name}, ${barangay.municipality}"
+                else "Could not publish barangay fare"
+            )
+        }
+    }
+
+    fun deleteFareReport(reportId: String) {
+        val driver = _uiState.value.driverProfile
+        if (driver == null || driver.status != "active") {
+            showToast("Only registered drivers can manage published fares")
+            return
+        }
+        viewModelScope.launch {
+            val res = getCloudRepository().deleteFareReport(reportId)
+            showToast(if (res.isSuccess) "Removed published fare" else "Could not remove fare")
+        }
     }
 
     fun submitRouteIssue(routeId: String?, routeName: String, category: String, message: String) {
-        val report = RouteIssueReport(
-            id = "rr_${UUID.randomUUID().toString().take(8)}",
-            routeId = routeId,
-            routeName = routeName,
-            category = category,
-            message = message.trim(),
-            createdAt = Instant.now().toString()
-        )
-        updatePersisted { it.copy(routeIssueReports = listOf(report) + it.routeIssueReports) }
-        showToast("Route issue submitted")
+        viewModelScope.launch {
+            val res = getCloudRepository().addRouteIssue(
+                userId = currentUserId,
+                routeId = routeId,
+                routeName = routeName,
+                category = category,
+                message = message
+            )
+            showToast(if (res.isSuccess) "Route & fare report submitted" else "Could not submit report")
+        }
     }
 
     fun updatePreferences(transform: (UserPreferences) -> UserPreferences) {
-        updatePersisted { it.copy(preferences = transform(it.preferences)) }
-        // Re-compute active trip fare if fareType changed
+        val nextPrefs = transform(_uiState.value.userState.preferences)
+        _uiState.update { it.copy(userState = it.userState.copy(preferences = nextPrefs)) }
         val cur = _uiState.value
         val dest = cur.destinationPoint
         if (cur.activePlan != null && dest != null) {
             planTrip(cur.originPoint, dest)
         }
+        viewModelScope.launch {
+            getCloudRepository().updatePreferences(currentUserId, nextPrefs)
+        }
     }
 
-    fun signInLocal(name: String, email: String, role: String = "commuter") {
-        val cleanName = name.trim().ifBlank { email.substringBefore("@").ifBlank { "Commuter" } }
-        updatePersisted {
-            it.copy(
-                profile = CommuterProfile(
-                    signedIn = true,
-                    name = cleanName,
-                    email = email.trim(),
-                    role = role
-                )
-            )
-        }
-        showToast("Signed in as $cleanName")
-    }
-
-    fun signOutLocal() {
-        updatePersisted {
-            it.copy(profile = CommuterProfile())
-        }
-        showToast("Signed out")
+    private companion object {
+        const val TAG = "MoryonVM"
     }
 }

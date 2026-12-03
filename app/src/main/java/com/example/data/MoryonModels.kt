@@ -1,5 +1,10 @@
 package com.example.data
 
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -7,8 +12,6 @@ data class SeedDataBundle(
     val generatedAt: String = "",
     val stops: List<Stop> = emptyList(),
     val routes: List<TransitRoute> = emptyList(),
-    val fareRules: List<FareRule> = emptyList(),
-    val posts: List<CommunityPost> = emptyList(),
     val defaultShortcuts: List<SavedPlace> = emptyList()
 )
 
@@ -45,16 +48,6 @@ data class TransitRoute(
 )
 
 @Serializable
-data class FareRule(
-    val code: String,
-    val label: String,
-    val baseFare: Double,
-    val baseKm: Double,
-    val perKm: Double,
-    val rounding: Double = 0.25
-)
-
-@Serializable
 data class GeoPoint(
     val name: String = "",
     val lat: Double,
@@ -77,8 +70,9 @@ data class TripLeg(
     val routeName: String? = null,
     val mode: String? = null,
     val color: String? = null,
-    val fare: Double = 0.0,
-    val fareSource: String = "estimate",
+    val fare: Double? = null, // Only populated when an actual documented observed fare applies
+    val fareSource: String = "unverified", // "observed" or "unverified"
+    val fareNote: String? = null,
     val routeNote: String? = null,
     val stopNames: List<String> = emptyList()
 )
@@ -90,16 +84,19 @@ data class TripPlan(
     val legs: List<TripLeg>,
     val totalMinutes: Double,
     val totalDistanceKm: Double,
-    val totalFare: Double,
+    val totalFare: Double? = null, // Non-null only when every ride leg has an observed fare
+    val observedFareSubtotal: Double = 0.0,
+    val hasUnverifiedFare: Boolean = false,
     val transfers: Int,
     val fareType: String = "regular",
-    val fareSource: String = "estimate",
+    val fareSource: String = "unverified", // "observed", "partial", or "unverified"
     val geometry: List<List<Double>> = emptyList()
 )
 
 @Serializable
 data class PostComment(
     val id: String,
+    val authorId: String = "",
     val authorName: String,
     val authorRole: String = "commuter",
     val body: String,
@@ -109,6 +106,7 @@ data class PostComment(
 @Serializable
 data class CommunityPost(
     val id: String,
+    val authorId: String = "",
     val authorName: String,
     val authorRole: String = "commuter",
     val routeId: String? = null,
@@ -119,6 +117,7 @@ data class CommunityPost(
     val createdAt: String,
     val score: Int = 0,
     val myVote: Int = 0,
+    val isCloudBacked: Boolean = true,
     val comments: List<PostComment> = emptyList()
 )
 
@@ -137,8 +136,13 @@ data class SavedTrip(
     val title: String,
     val from: GeoPoint,
     val to: GeoPoint,
-    val plan: TripPlan,
-    val createdAt: String
+    val totalMinutes: Double = 0.0,
+    val observedFare: Double? = null,
+    val hasUnverifiedFare: Boolean = false,
+    val transfers: Int = 0,
+    val fareType: String = "regular",
+    val plan: TripPlan? = null,
+    val createdAt: String = ""
 )
 
 @Serializable
@@ -157,7 +161,7 @@ data class RouteIssueReport(
     val id: String,
     val routeId: String?,
     val routeName: String,
-    val category: String, // "suggestion", "bug", "wrong_route", "missing_route", "other"
+    val category: String, // "wrong_route", "missing_route", "fare_update", "suggestion", "bug", "other"
     val message: String,
     val status: String = "submitted",
     val createdAt: String
@@ -166,6 +170,7 @@ data class RouteIssueReport(
 @Serializable
 data class CommuterProfile(
     val signedIn: Boolean = false,
+    val uid: String = "",
     val name: String = "Commuter",
     val email: String = "",
     val role: String = "commuter"
@@ -216,4 +221,165 @@ data class SaniMessage(
     val text: String,
     val plan: TripPlan? = null,
     val suggestions: List<String> = emptyList()
+)
+
+// --- Canonical Firestore Models (@Keep + @IgnoreExtraProperties + @DocumentId + defaults) ---
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreUserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "Commuter",
+    val email: String = "",
+    val themeMode: String = "system",
+    val language: String = "en",
+    val fareType: String = "regular",
+    val textSize: String = "normal",
+    val highContrast: Boolean = false,
+    val mapStyle: String = "parchment",
+    val savedRouteIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreSavedPlace(
+    @DocumentId val id: String = "",
+    val label: String = "",
+    val name: String = "",
+    val lat: Double = 0.0,
+    val lng: Double = 0.0,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreSavedTrip(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val fromName: String = "",
+    val fromLat: Double = 0.0,
+    val fromLng: Double = 0.0,
+    val toName: String = "",
+    val toLat: Double = 0.0,
+    val toLng: Double = 0.0,
+    val totalMinutes: Double = 0.0,
+    val observedFare: Double? = null,
+    val hasUnverifiedFare: Boolean = false,
+    val transfers: Long = 0L,
+    val fareType: String = "regular",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreRideReport(
+    @DocumentId val id: String = "",
+    val kind: String = "overcharging",
+    val bodyNumber: String = "",
+    val routeName: String = "",
+    val location: String = "",
+    val description: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreRouteIssue(
+    @DocumentId val id: String = "",
+    val routeId: String? = null,
+    val routeName: String = "",
+    val category: String = "wrong_route",
+    val message: String = "",
+    val status: String = "submitted",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreCommunityPost(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val routeId: String? = null,
+    val kind: String = "route",
+    val title: String = "",
+    val body: String = "",
+    val status: String = "published",
+    val score: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestorePostComment(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val body: String = "",
+    val status: String = "published",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Serializable
+data class DriverProfile(
+    val userId: String = "",
+    val driverName: String = "",
+    val vehicleType: String = "jeepney", // strictly "jeepney" or "tricycle"
+    val bodyNumber: String = "",
+    val plateNumber: String = "",
+    val municipality: String = "Boac",
+    val routeOrToda: String = "",
+    val status: String = "active"
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreDriverProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val driverName: String = "",
+    val vehicleType: String = "jeepney",
+    val bodyNumber: String = "",
+    val plateNumber: String = "",
+    val municipality: String = "Boac",
+    val routeOrToda: String = "",
+    val status: String = "active",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Serializable
+data class CommuterFareReport(
+    val id: String,
+    val routeId: String,
+    val routeCode: String,
+    val routeName: String,
+    val vehicleType: String = "jeepney", // strictly "jeepney" or "tricycle"
+    val driverBodyNumber: String = "",
+    val fareRegular: Double,
+    val note: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val createdAt: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreFareReport(
+    @DocumentId val id: String = "",
+    val routeId: String = "",
+    val routeCode: String = "",
+    val routeName: String = "",
+    val vehicleType: String = "jeepney",
+    val driverBodyNumber: String = "",
+    val fareRegular: Double = 0.0,
+    val note: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val status: String = "published",
+    @ServerTimestamp val createdAt: Timestamp? = null
 )

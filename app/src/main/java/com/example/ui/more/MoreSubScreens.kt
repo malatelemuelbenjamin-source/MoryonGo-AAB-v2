@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Map
@@ -45,200 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.TripPlan
-import com.example.domain.FareEngine
 import com.example.domain.GeoMath
 import com.example.ui.MoryonUiState
 import com.example.ui.components.CrimsonGradientButton
 import com.example.ui.components.MoryonCard
 import com.example.ui.components.MoryonSubHeader
 import com.example.ui.theme.LocalMoryonColors
-
-@Composable
-fun FareGuideScreen(
-    uiState: MoryonUiState,
-    onBack: () -> Unit,
-    onOpenReportRide: () -> Unit
-) {
-    val extra = LocalMoryonColors.current
-    var distanceText by remember { mutableStateOf("10") }
-    var vehicleClass by remember { mutableStateOf("puj") }
-    var fareType by remember { mutableStateOf(uiState.userState.preferences.fareType) }
-
-    val kmValue = distanceText.toDoubleOrNull()
-    val computedFare = if (kmValue != null && kmValue > 0.0) {
-        FareEngine.computeFare(kmValue, fareType, vehicleClass, uiState.fareRules)
-    } else null
-
-    val observedFares = remember {
-        listOf(
-            Triple("Balanacan Port – Boac", "Jeepney from the port; passes Mogpog", "₱50"),
-            Triple("Boac – Mogpog", "Short municipal hop", "₱25"),
-            Triple("Boac – Gasan", "Jeepney from Boac terminal", "₱25"),
-            Triple("Boac – Buenavista", "About one hour coastal ride", "₱40"),
-            Triple("Boac – Santa Cruz", "About 45–60 minutes", "₱47–₱50")
-        )
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-    ) {
-        MoryonSubHeader(
-            title = "Fare guide",
-            subtitle = "Observed jeepney fares and distance estimates",
-            onBack = onBack
-        )
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item(key = "observed_card") {
-                MoryonCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text("Observed route fares", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Reported fare values for documented Marinduque services. Confirm with the driver before boarding.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        observedFares.forEachIndexed { idx, (route, note, price) ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(route, style = MaterialTheme.typography.titleSmall)
-                                    Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Text(
-                                    text = price,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            if (idx < observedFares.lastIndex) {
-                                HorizontalDivider(color = extra.line)
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "calc_card") {
-                MoryonCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Calculate a fare", style = MaterialTheme.typography.titleLarge)
-
-                        OutlinedTextField(
-                            value = distanceText,
-                            onValueChange = { distanceText = it.filter { c -> c.isDigit() || c == '.' } },
-                            label = { Text("Distance (km)") },
-                            placeholder = { Text("e.g. 7.5") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("fare_distance_input")
-                        )
-
-                        Text("VEHICLE TYPE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("puj" to "Jeepney", "bus" to "Bus / Van", "multicab" to "Multicab").forEach { (key, label) ->
-                                FilterChip(
-                                    selected = vehicleClass == key,
-                                    onClick = { vehicleClass = key },
-                                    label = { Text(label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                )
-                            }
-                        }
-
-                        Text("PASSENGER CATEGORY", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("regular" to "Regular", "discounted" to "Student / Senior / PWD").forEach { (key, label) ->
-                                FilterChip(
-                                    selected = fareType == key,
-                                    onClick = { fareType = key },
-                                    label = { Text(label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondary
-                                    )
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = "ESTIMATED FARE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = computedFare?.let { GeoMath.formatPeso(it) } ?: "—",
-                                    style = MaterialTheme.typography.displayLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.testTag("fare_calculated_value")
-                                )
-                                Text(
-                                    text = if (computedFare != null) {
-                                        "Computed using LTFRB base + per-km rate table (${if (fareType == "discounted") "20% discounted" else "regular"})."
-                                    } else {
-                                        "Enter a distance in kilometers to compute the estimated fare."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        CrimsonGradientButton(
-                            text = "Charged more than this? Report a ride",
-                            onClick = onOpenReportRide,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-            }
-
-            item(key = "how_it_works") {
-                MoryonCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text("How estimates work", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "When a route has an observed fare, the trip planner uses it (prorated if you ride only part of the route). Otherwise it applies the LTFRB PUJ fare matrix structure to real road distance. Students, senior citizens, and persons with disabilities are entitled to a 20% discount under Philippine law.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun SaniScreen(
@@ -316,7 +129,7 @@ fun SaniScreen(
                                     ) {
                                         Icon(Icons.Default.Map, contentDescription = null, tint = extra.leaf, modifier = Modifier.size(18.dp))
                                         Text(
-                                            text = "Show this route on Map (${GeoMath.formatPeso(msg.plan.totalFare)})",
+                                            text = "Show this route on Map (${GeoMath.formatPlanFare(msg.plan)})",
                                             style = MaterialTheme.typography.labelLarge,
                                             color = extra.leaf
                                         )
@@ -472,7 +285,7 @@ fun ReportRideScreen(
                         OutlinedTextField(
                             value = bodyNumber,
                             onValueChange = { bodyNumber = it },
-                            label = { Text("Jeep body / plate number") },
+                            label = { Text("Jeepney or Tricycle body / plate number") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -554,7 +367,7 @@ fun ReportIssueScreen(
     ) {
         MoryonSubHeader(
             title = "Report a route issue",
-            subtitle = "Help keep Marinduque route and fare data accurate",
+            subtitle = "Help keep Marinduque Jeepney & Tricycle route info accurate",
             onBack = onBack
         )
 
@@ -609,7 +422,7 @@ fun ReportIssueScreen(
                             value = message,
                             onValueChange = { message = it },
                             label = { Text("Message (required)") },
-                            placeholder = { Text("Describe the route change, fare update, or issue...") },
+                            placeholder = { Text("Describe the route change, stop correction, or issue...") },
                             minLines = 3,
                             modifier = Modifier.fillMaxWidth().testTag("route_issue_message")
                         )
@@ -659,35 +472,35 @@ fun InfoPageScreen(
             "Community guidelines",
             "Keeping Marinduque commuter updates helpful and trustworthy",
             listOf(
-                "Share first-hand observations" to "Post route updates, terminal schedules, and observed fares you actually experienced across Boac, Mogpog, Gasan, Buenavista, Santa Cruz, and Torrijos.",
-                "Be respectful" to "Keep discussions focused on commuter safety, accuracy, and helping travelers navigate the island.",
+                "Share first-hand updates" to "Post real Jeepney & Tricycle route updates and terminal conditions across Boac, Mogpog, Gasan, Buenavista, Santa Cruz, and Torrijos.",
+                "Official fares come from drivers" to "Only registered Jeepney and Tricycle drivers can publish official fares through the Driver Portal.",
                 "Protect privacy" to "Do not post personal phone numbers, home addresses, or unverified accusations against individuals."
             )
         )
         "privacy" -> Triple(
             "Privacy & Terms",
-            "How MoryonGo handles your local commuter data",
+            "How MoryonGo handles your Google-synced data",
             listOf(
-                "Offline-first & device-local" to "Your saved places, bookmarked routes, saved trips, preferences, and reports are stored locally on your device.",
-                "Location permission" to "Location access is optional and only used when you tap 'My Location' to center the map and estimate walking distance to the nearest jeepney stop.",
-                "Fare & route disclaimers" to "Observed fares and LTFRB distance estimates are guides only. Always confirm route signboards and fares with your jeepney driver."
+                "Private cloud sync" to "Your Google email, saved places, bookmarked routes, saved trips, driver vehicle profile, and incident reports are stored privately under your authenticated account in Cloud Firestore.",
+                "Location permission" to "Location access is optional and only used when you tap 'My Location' to center the map and check walking distance to the nearest Jeepney stop.",
+                "Driver-published fares only" to "MoryonGo displays only official fares published by registered Jeepney and Tricycle drivers and never fabricates distance-based estimates."
             )
         )
         "support" -> Triple(
             "Support & Contact",
             "Need help navigating Marinduque?",
             listOf(
-                "Ask SANI first" to "Use the built-in SANI assistant on the Map or More tab for instant routes, fares, and nearest stops in English or Filipino.",
-                "Report inaccurate routes" to "Use 'Report a route issue' in the More tab whenever a terminal moves or an observed fare changes.",
+                "Ask SANI first" to "Use the built-in SANI assistant on the Map or More tab for instant Jeepney & Tricycle guidance and nearest stops in English or Filipino.",
+                "Drivers publishing fares" to "Registered Marinduque Jeepney and Tricycle drivers can manage official barangay and route fares in the Driver Portal under the More tab.",
                 "Emergencies" to "MoryonGo is an informational commuter guide, not an emergency hotline. For urgent assistance in the Philippines, dial 911."
             )
         )
         else -> Triple(
             "About MoryonGo",
-            "A free commuter navigation project for Marinduque",
+            "Jeepney & Tricycle commuter navigation for Marinduque",
             listOf(
-                "Built for Marinduque commuters" to "MoryonGo helps commuters discover inter-municipal jeepney routes, plan trips, check observed and estimated fares, and find nearby boarding points across Marinduque.",
-                "Open road geometry" to "Place coordinates and road paths are built on OpenStreetMap and OSRM road geometry, paired with an on-device graph-based trip planner and fare calculator.",
+                "Built for Marinduque" to "MoryonGo connects commuters and registered Jeepney & Tricycle drivers across all 6 municipalities and 218 barangays of Marinduque.",
+                "Open road geometry" to "Place coordinates and road paths are built on OpenStreetMap and OSRM road geometry, paired with an on-device graph-based trip planner.",
                 "Independence notice" to "MoryonGo is an independent commuter navigation app and is not affiliated with, authorized by, or an official application of the Provincial Government of Marinduque or the LTFRB."
             )
         )

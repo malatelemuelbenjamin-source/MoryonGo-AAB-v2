@@ -1,6 +1,5 @@
 package com.example.domain
 
-import com.example.data.FareRule
 import com.example.data.GeoPoint
 import com.example.data.SavedPlace
 import com.example.data.Stop
@@ -44,40 +43,30 @@ object GeoMath {
     }
 
     fun formatPeso(amount: Double): String = "₱%.2f".format(amount)
-}
 
-object FareEngine {
-    val defaultRules: Map<String, FareRule> = mapOf(
-        "puj_regular" to FareRule("puj_regular", "Jeepney regular", 13.0, 4.0, 1.8, 0.25),
-        "puj_discounted" to FareRule("puj_discounted", "Jeepney student / senior / PWD", 10.0, 4.0, 1.44, 0.25),
-        "bus_regular" to FareRule("bus_regular", "Bus / van regular", 15.0, 5.0, 2.65, 0.25),
-        "bus_discounted" to FareRule("bus_discounted", "Bus / van student / senior / PWD", 12.0, 5.0, 2.12, 0.25),
-        "multicab_regular" to FareRule("multicab_regular", "Multicab regular", 13.0, 4.0, 1.8, 0.25),
-        "multicab_discounted" to FareRule("multicab_discounted", "Multicab student / senior / PWD", 10.0, 4.0, 1.44, 0.25)
-    )
-
-    fun computeFare(
-        distanceKm: Double,
-        fareType: String = "regular",
-        fareClass: String = "puj",
-        rules: List<FareRule> = emptyList()
-    ): Double {
-        val normalizedClass = when (fareClass.lowercase()) {
-            "bus", "van" -> "bus"
-            "multicab" -> "multicab"
-            else -> "puj"
-        }
-        val key = "${normalizedClass}_${if (fareType == "discounted") "discounted" else "regular"}"
-        val rule = rules.firstOrNull { it.code == key } ?: defaultRules[key] ?: defaultRules["puj_regular"]!!
-        val safeKm = max(0.0, distanceKm)
-        val extraKm = max(0.0, safeKm - rule.baseKm)
-        val raw = rule.baseFare + extraKm * rule.perKm
-        val rounded = if (rule.rounding > 0.0) {
-            round(raw / rule.rounding) * rule.rounding
+    /**
+     * Applies only the statutory 20% Philippine Student/Senior/PWD discount
+     * to a real documented observed fare. Returns null when no observed fare exists.
+     */
+    fun applyObservedFare(fareRegular: Double?, fareType: String): Double? {
+        if (fareRegular == null) return null
+        return if (fareType == "discounted") {
+            round(fareRegular * 0.8 * 4.0) / 4.0
         } else {
-            raw
+            fareRegular
         }
-        return max(rule.baseFare, rounded)
+    }
+
+    fun formatPlanFare(plan: TripPlan): String = when {
+        !plan.hasUnverifiedFare && plan.totalFare != null -> formatPeso(plan.totalFare)
+        plan.hasUnverifiedFare && plan.observedFareSubtotal > 0.0 ->
+            "${formatPeso(plan.observedFareSubtotal)} + ask driver"
+        else -> "Ask driver"
+    }
+
+    fun formatSavedTripFare(observedFare: Double?, hasUnverifiedFare: Boolean): String = when {
+        !hasUnverifiedFare && observedFare != null -> formatPeso(observedFare)
+        else -> "Ask driver"
     }
 }
 
@@ -89,8 +78,7 @@ data class PlanResult(
 object TripPlannerEngine {
     private const val WALK_SPEED_KMH = 4.6
     private const val JEEP_SPEED_KMH = 17.0
-    private const val BUS_SPEED_KMH = 21.0
-    private const val MULTICAB_SPEED_KMH = 18.0
+    private const val TRICYCLE_SPEED_KMH = 14.0
     private const val BOARD_WAIT_MIN = 3.0
     private const val TRANSFER_WAIT_MIN = 9.0
     private const val MAX_WALK_KM = 2.8
@@ -130,8 +118,7 @@ object TripPlannerEngine {
     }
 
     private fun speedForMode(mode: String): Double = when (mode.lowercase()) {
-        "bus" -> BUS_SPEED_KMH
-        "multicab" -> MULTICAB_SPEED_KMH
+        "tricycle" -> TRICYCLE_SPEED_KMH
         else -> JEEP_SPEED_KMH
     }
 
@@ -147,8 +134,7 @@ object TripPlannerEngine {
         to: GeoPoint,
         routes: List<TransitRoute>,
         stops: List<Stop>,
-        fareType: String = "regular",
-        fareRules: List<FareRule> = emptyList()
+        fareType: String = "regular"
     ): PlanResult {
         val stopMap = stops.associateBy { it.id }
         val directedRoutes = mutableListOf<DirectedRoute>()
@@ -195,7 +181,6 @@ object TripPlannerEngine {
             }
         }
 
-        // Only consider stops that actually belong to at least one route
         val networkStops = stops.filter { stopRoutes.containsKey(it.id) }
         val startCandidates = nearestStops(from, networkStops, 8).filter { it.second <= MAX_WALK_KM }
         val endCandidates = nearestStops(to, networkStops, 8).filter { it.second <= MAX_WALK_KM }
@@ -255,7 +240,6 @@ object TripPlannerEngine {
                 }
             }
 
-            // Continue along current route
             for (edge in rideAdj[stopId].orEmpty()) {
                 if (curRoute != "start" && curRoute != "walk" && edge.directedRouteId != curRoute) continue
                 val nextKey = "${edge.toStopId}|${edge.directedRouteId}"
@@ -273,7 +257,6 @@ object TripPlannerEngine {
                 }
             }
 
-            // Board or transfer to another route at this stop
             for (rId in stopRoutes[stopId].orEmpty()) {
                 if (rId == curRoute) continue
                 val penalty = if (curRoute == "start" || curRoute == "walk") BOARD_WAIT_MIN else TRANSFER_WAIT_MIN
@@ -290,7 +273,6 @@ object TripPlannerEngine {
                 }
             }
 
-            // Walk to nearby stop
             for (w in walkAdj[stopId].orEmpty()) {
                 val nextKey = "${w.toStopId}|walk"
                 val nextCost = cur.cost + w.minutes
@@ -314,7 +296,6 @@ object TripPlannerEngine {
             )
         }
 
-        // Reconstruct path
         val steps = mutableListOf<PrevStep>()
         var cursor: String? = bestEndKey
         var startKey: String? = null
@@ -372,26 +353,27 @@ object TripPlannerEngine {
                 dr.stops.firstOrNull()?.id == r.boardStop.id &&
                 dr.stops.lastOrNull()?.id == r.alightStop.id
 
-            val baseObserved = r.baseRoute.fareRegular
-            val computedFare: Double
+            // Zero fake or estimated fares: emit a numeric fare ONLY when a real observed
+            // full-route fare is documented on this service.
+            val observedFullFare = GeoMath.applyObservedFare(r.baseRoute.fareRegular, fareType)
+            val verifiedFare: Double?
             val fareSource: String
-            if (baseObserved != null) {
-                val baseVal = if (fullRide) {
-                    baseObserved
-                } else if (r.baseRoute.distanceKm > 0.0) {
-                    min(baseObserved, max(13.0, round(baseObserved * (r.km / r.baseRoute.distanceKm))))
-                } else {
-                    baseObserved
-                }
-                computedFare = if (fareType == "discounted") round(baseVal * 0.8 * 4.0) / 4.0 else baseVal
+            val fareNote: String?
+
+            if (observedFullFare != null && fullRide) {
+                verifiedFare = observedFullFare
                 fareSource = "observed"
+                fareNote = r.baseRoute.fareNote.ifBlank { null }
+            } else if (observedFullFare != null) {
+                verifiedFare = null
+                fareSource = "unverified"
+                fareNote = "Partial segment — full-route observed fare is ${GeoMath.formatPeso(observedFullFare)}; ask driver for partial fare."
             } else {
-                val distForFare = if (fullRide && r.baseRoute.distanceKm > 0.0) r.baseRoute.distanceKm else r.km
-                computedFare = FareEngine.computeFare(distForFare, fareType, r.baseRoute.fareClass, fareRules)
-                fareSource = "estimate"
+                verifiedFare = null
+                fareSource = "unverified"
+                fareNote = r.baseRoute.fareNote.ifBlank { "No fixed fare on file — confirm with driver." }
             }
 
-            // Slice exact real road geometry from the route if indices are present
             val coords = r.baseRoute.coords
             val bIdx = r.baseRoute.stopIdx[r.boardStop.id]
             val aIdx = r.baseRoute.stopIdx[r.alightStop.id]
@@ -425,8 +407,9 @@ object TripPlannerEngine {
                 routeName = r.baseRoute.name,
                 mode = r.baseRoute.mode,
                 color = r.baseRoute.color,
-                fare = computedFare,
+                fare = verifiedFare,
                 fareSource = fareSource,
+                fareNote = fareNote,
                 routeNote = r.baseRoute.notes.ifBlank { null },
                 stopNames = r.visitedStops.map { it.name }
             )
@@ -508,8 +491,14 @@ object TripPlannerEngine {
         val rideLegs = legs.filter { it.type == "ride" }
         val totalMinutes = legs.sumOf { it.minutes }
         val totalKm = legs.sumOf { it.distanceKm }
-        val totalFare = rideLegs.sumOf { it.fare }
-        val overallSource = if (rideLegs.any { it.fareSource == "observed" }) "observed" else "estimate"
+        val hasUnverified = rideLegs.any { it.fare == null }
+        val observedSubtotal = rideLegs.mapNotNull { it.fare }.sum()
+        val totalFare = if (!hasUnverified && rideLegs.isNotEmpty()) observedSubtotal else null
+        val overallSource = when {
+            !hasUnverified && rideLegs.isNotEmpty() -> "observed"
+            observedSubtotal > 0.0 -> "partial"
+            else -> "unverified"
+        }
 
         return PlanResult(
             plan = TripPlan(
@@ -519,6 +508,8 @@ object TripPlannerEngine {
                 totalMinutes = totalMinutes,
                 totalDistanceKm = totalKm,
                 totalFare = totalFare,
+                observedFareSubtotal = observedSubtotal,
+                hasUnverifiedFare = hasUnverified,
                 transfers = max(0, rideLegs.size - 1),
                 fareType = fareType,
                 fareSource = overallSource,
@@ -540,15 +531,15 @@ object SaniAssistantEngine {
         "padulong", "papuntang", "papunta", "mula", "galing", "unsay", "sakyan", "sakay",
         "asa", "unsa", "angay", "pila", "pamasahe", "fare", "man", "ba", "ko", "akong",
         "my", "i", "go", "going", "how", "much", "is", "do", "does", "can", "you", "tell",
-        "me", "route", "jeep", "jeepney", "bus", "near", "nearest", "which", "what",
+        "me", "route", "jeep", "jeepney", "tricycle", "trike", "near", "nearest", "which", "what",
         "where", "duol", "malapit", "para", "for", "and", "or", "via", "anong", "sasakyan",
         "magkano", "paano", "pumunta", "get"
     )
 
     fun greeting(lang: String): String = if (lang == "fil") {
-        "Kumusta! Ako si SANI, ang iyong commute assistant sa Marinduque. Magtanong tungkol sa ruta ng jeep, pamasahe, malapit na sakayan, o direksyon — halimbawa \"Paano pumunta ng Balanacan Port galing Boac?\""
+        "Kumusta! Ako si SANI, ang iyong commute assistant sa Marinduque. Magtanong tungkol sa ruta ng jeepney at tricycle, opisyal na pamasaheng galing sa driver, malapit na sakayan, o direksyon — halimbawa \"Paano pumunta ng Balanacan Port galing Boac?\""
     } else {
-        "Hi! I'm SANI, your Marinduque commute assistant. Ask me about jeepney routes, observed fares, nearby stops, or directions — for example \"How do I get to Balanacan Port from Boac?\""
+        "Hi! I'm SANI, your Marinduque commute assistant. Ask me about jeepney & tricycle routes, driver-published fares, nearby stops, or directions — for example \"How do I get to Balanacan Port from Boac?\""
     }
 
     private fun normalize(text: String): String =
@@ -602,7 +593,6 @@ object SaniAssistantEngine {
         currentOrigin: GeoPoint?,
         routes: List<TransitRoute>,
         stops: List<Stop>,
-        fareRules: List<FareRule>,
         savedPlaces: List<SavedPlace>
     ): SaniReply {
         val norm = normalize(message)
@@ -655,9 +645,9 @@ object SaniAssistantEngine {
         if (intent == "fare" && destPlace == null) {
             return SaniReply(
                 text = if (isFil) {
-                    "Aling biyahe ang ipe-price ko? Sabihin ang destinasyon, o buksan ang Fare guide para kalkulahin ayon sa distansya."
+                    "Aling biyahe ang nais mong tingnan? Sabihin ang bayan o port (hal. \"Pamasahe mula Boac papuntang Gasan\"), o buksan ang Observed fare guide para sa lahat ng dokumentadong pamasahe."
                 } else {
-                    "Which trip should I price? Name a town or port (e.g. \"Fare from Boac to Gasan\"), or open the Fare guide to calculate by distance."
+                    "Which trip would you like to check? Name a town or port (e.g. \"Fare from Boac to Gasan\"), or open the Observed fare guide to see all documented fares."
                 },
                 suggestions = listOf(
                     "Magkano ang pamasahe mula Boac papuntang Balanacan Port?",
@@ -669,9 +659,9 @@ object SaniAssistantEngine {
         if (destPlace == null) {
             return SaniReply(
                 text = if (isFil) {
-                    "Makakatulong ako sa ruta ng jeep, pamasahe, at malapit na sakayan sa Marinduque. Subukan: \"Anong sasakyan papuntang Balanacan Port?\" o \"Magkano pamasahe papuntang Gasan?\""
+                    "Makakatulong ako sa ruta ng jeep, aktwal na naobserbahang pamasahe, at malapit na sakayan sa Marinduque. Subukan: \"Anong sasakyan papuntang Balanacan Port?\" o \"Magkano pamasahe papuntang Gasan?\""
                 } else {
-                    "I can help with Marinduque jeepney routes, observed fares, and nearby stops. Try asking \"How do I get from Boac to Balanacan Port?\" or \"What's near me?\""
+                    "I can help with Marinduque jeepney routes, documented observed fares, and nearby stops. Try asking \"How do I get from Boac to Balanacan Port?\" or \"What's near me?\""
                 },
                 suggestions = listOf(
                     "How do I get from Boac to Balanacan Port?",
@@ -696,20 +686,21 @@ object SaniAssistantEngine {
             )
         }
 
-        val result = TripPlannerEngine.planTrip(resolvedOrigin, destPlace, routes, stops, fareType, fareRules)
+        val result = TripPlannerEngine.planTrip(resolvedOrigin, destPlace, routes, stops, fareType)
         val plan = result.plan
         if (plan != null) {
             val sb = StringBuilder()
             val transferLabel = when {
                 plan.transfers == 0 -> if (isFil) "direkta" else "direct"
-                plan.transfers == 1 -> if (isFil) "1 transfer" else "1 transfer"
+                plan.transfers == 1 -> "1 transfer"
                 else -> "${plan.transfers} transfers"
             }
+            val fareSummary = GeoMath.formatPlanFare(plan)
             sb.append(
                 if (isFil) {
-                    "Ito ang pinakamabilis na ruta (${GeoMath.formatMinutes(plan.totalMinutes)} · ${GeoMath.formatPeso(plan.totalFare)} · $transferLabel):\n"
+                    "Ito ang pinakamabilis na ruta (${GeoMath.formatMinutes(plan.totalMinutes)} · $fareSummary · $transferLabel):\n"
                 } else {
-                    "Here's the fastest way I found (${GeoMath.formatMinutes(plan.totalMinutes)} · ${GeoMath.formatPeso(plan.totalFare)} · $transferLabel):\n"
+                    "Here's the fastest way I found (${GeoMath.formatMinutes(plan.totalMinutes)} · $fareSummary · $transferLabel):\n"
                 }
             )
             var stepNo = 1
@@ -723,14 +714,19 @@ object SaniAssistantEngine {
                     val boardWord = if (isFil) "Sumakay sa" else "Board at"
                     val alightWord = if (isFil) "bumaba sa" else "alight at"
                     val rideWord = if (isFil) "Sakay" else "Ride"
-                    sb.append("${stepNo++}. $rideWord ${leg.routeCode} (${leg.routeName}): $boardWord ${leg.fromName}, $alightWord ${leg.toName} (${GeoMath.formatPeso(leg.fare)}).\n")
+                    val legFareLabel = if (leg.fare != null) {
+                        "${GeoMath.formatPeso(leg.fare)} observed"
+                    } else {
+                        leg.fareNote ?: if (isFil) "itanong ang pamasahe sa driver" else "confirm fare with driver"
+                    }
+                    sb.append("${stepNo++}. $rideWord ${leg.routeCode} (${leg.routeName}): $boardWord ${leg.fromName}, $alightWord ${leg.toName} ($legFareLabel).\n")
                 }
             }
             sb.append(
                 if (isFil) {
-                    "Tantya lamang — kumpirmahin sa driver bago sumakay."
+                    "Aktwal na naobserbahang pamasahe lang ang ipinapakita — kumpirmahin palagi sa driver bago sumakay."
                 } else {
-                    "Confirm signboard and fare with the driver before boarding."
+                    "Only documented observed fares are shown — always confirm the signboard and fare with the driver before boarding."
                 }
             )
             return SaniReply(
@@ -743,13 +739,17 @@ object SaniAssistantEngine {
             )
         }
 
-        // Fallback distance fare estimate if destination is off the main highway (e.g. Maniwaya / Mt. Malindig)
+        // Honest off-highway answer — NEVER fabricate a fake distance-formula fare
         val approxKm = GeoMath.roadApproxKm(resolvedOrigin.lat, resolvedOrigin.lng, destPlace.lat, destPlace.lng)
-        val reg = FareEngine.computeFare(approxKm, "regular", "puj", fareRules)
-        val disc = FareEngine.computeFare(approxKm, "discounted", "puj", fareRules)
+        val noFareText = if (isFil) {
+            "Ang ${destPlace.name} ay humigit-kumulang %.1f km mula sa ${resolvedOrigin.name}. Walang nakatalang fixed jeepney fare para sa segment na ito — kumpirmahin ang pamasahe sa driver o tricycle operator. %s"
+                .format(approxKm, result.message.orEmpty())
+        } else {
+            "${destPlace.name} is about %.1f km from ${resolvedOrigin.name}. No documented observed jeepney fare is on file for this segment — confirm the fare directly with the driver or tricycle operator. %s"
+                .format(approxKm, result.message.orEmpty())
+        }
         return SaniReply(
-            text = "${destPlace.name} is about %.1f km from ${resolvedOrigin.name} (est. jeepney fare %s regular / %s discounted). %s"
-                .format(approxKm, GeoMath.formatPeso(reg), GeoMath.formatPeso(disc), result.message.orEmpty()),
+            text = noFareText.trim(),
             suggestions = listOf("How do I get from Boac to Gasan?", "Saan ang pinakamalapit na sakayan?")
         )
     }

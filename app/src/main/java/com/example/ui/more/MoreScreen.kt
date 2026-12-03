@@ -21,39 +21,36 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Calculate
-import androidx.compose.material.icons.filled.DirectionsBus
-import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.UserPreferences
 import com.example.ui.MoryonUiState
-import com.example.ui.components.CrimsonGradientButton
+import com.example.ui.auth.GoogleGEmblem
 import com.example.ui.components.MoryonCard
 import com.example.ui.theme.LocalMoryonColors
 
@@ -61,8 +58,8 @@ import com.example.ui.theme.LocalMoryonColors
 fun MoreScreen(
     uiState: MoryonUiState,
     onUpdatePreferences: ((UserPreferences) -> UserPreferences) -> Unit,
-    onSignIn: (name: String, email: String, role: String) -> Unit,
     onSignOut: () -> Unit,
+    onOpenDriverPortal: () -> Unit,
     onOpenFareGuide: () -> Unit,
     onOpenReportRide: () -> Unit,
     onOpenReportIssue: () -> Unit,
@@ -72,7 +69,6 @@ fun MoreScreen(
     val extra = LocalMoryonColors.current
     val prefs = uiState.userState.preferences
     val profile = uiState.userState.profile
-    var showAccountDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -92,50 +88,109 @@ fun MoreScreen(
             ) {
                 Text("More", style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+
+                // Upgraded Google Account & Cloud Sync Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, extra.line),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(48.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = if (profile.signedIn) profile.name.take(1).uppercase() else "?",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.BottomEnd) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(50.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = profile.name.take(1).uppercase(),
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, extra.line),
+                                    modifier = Modifier.size(20.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        GoogleGEmblem(size = 12.dp)
+                                    }
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = profile.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = profile.email.ifBlank { "Google commuter account" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = extra.leafSoft,
+                                    border = BorderStroke(1.dp, extra.leaf.copy(alpha = 0.35f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CloudDone,
+                                            contentDescription = null,
+                                            tint = extra.leaf,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = if (uiState.isCloudSynced) "Google Cloud Synced" else "Syncing with Google...",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extra.leaf
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (profile.signedIn) profile.name else "Commuter",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = if (profile.signedIn) profile.email.ifBlank { "Local commuter profile" } else "Sign in to personalize your profile",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (profile.signedIn) {
+
                         OutlinedButton(
                             onClick = onSignOut,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("sign_out_button")
+                            border = BorderStroke(1.dp, extra.line),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("sign_out_button")
                         ) {
-                            Text("Sign out", style = MaterialTheme.typography.labelMedium)
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = { showAccountDialog = true },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("sign_in_button")
-                        ) {
-                            Text("Sign in", style = MaterialTheme.typography.labelMedium)
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sign out of Google account", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -147,7 +202,6 @@ fun MoreScreen(
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Preferences card
             item(key = "prefs_card") {
                 MoryonCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -208,14 +262,78 @@ fun MoreScreen(
                 }
             }
 
-            // Tools section
+            item(key = "driver_portal_card") {
+                val driver = uiState.driverProfile
+                Surface(
+                    onClick = onOpenDriverPortal,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("more_driver_portal")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (driver != null) extra.leafSoft else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Badge,
+                                    contentDescription = null,
+                                    tint = if (driver != null) extra.leaf else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Driver Portal",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (driver != null) {
+                                    VehicleModeBadge(vehicleType = driver.vehicleType)
+                                }
+                            }
+                            Text(
+                                text = if (driver != null) {
+                                    "Active #${driver.bodyNumber} · ${driver.municipality} · Publish & manage official fares"
+                                } else {
+                                    "Jeepney & Tricycle drivers only — register to publish official fares"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open Driver Portal",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
             item(key = "tools_card") {
                 MoryonCard(modifier = Modifier.fillMaxWidth()) {
                     Column {
                         MoreRowLink(
-                            icon = Icons.Default.Calculate,
-                            title = "Fare guide & calculator",
-                            subtitle = "Observed jeepney fares and LTFRB estimate tool",
+                            icon = Icons.Default.Payments,
+                            title = "Fare guide",
+                            subtitle = "Jeepney & Tricycle driver-published fares (read-only for commuters)",
                             onClick = onOpenFareGuide,
                             testTag = "more_fare_guide"
                         )
@@ -223,7 +341,7 @@ fun MoreScreen(
                         MoreRowLink(
                             icon = Icons.Default.SmartToy,
                             title = "SANI assistant",
-                            subtitle = "Ask directions and fares in English or Filipino",
+                            subtitle = "Ask Jeepney & Tricycle directions and fares in English or Filipino",
                             onClick = onOpenSani,
                             testTag = "more_sani"
                         )
@@ -231,7 +349,7 @@ fun MoreScreen(
                         MoreRowLink(
                             icon = Icons.Default.ReportProblem,
                             title = "Report a ride",
-                            subtitle = "Overcharging, harassment, or reckless driving",
+                            subtitle = "Overcharging, harassment, or reckless Jeepney/Tricycle driving",
                             onClick = onOpenReportRide,
                             testTag = "more_report_ride"
                         )
@@ -239,7 +357,7 @@ fun MoreScreen(
                         MoreRowLink(
                             icon = Icons.Default.Map,
                             title = "Report a route issue",
-                            subtitle = "Missing route, wrong stop, or app feedback",
+                            subtitle = "Missing Jeepney route, wrong stop, or app issue",
                             onClick = onOpenReportIssue,
                             testTag = "more_report_issue"
                         )
@@ -247,7 +365,6 @@ fun MoreScreen(
                 }
             }
 
-            // Info & legal section
             item(key = "info_card") {
                 MoryonCard(modifier = Modifier.fillMaxWidth()) {
                     Column {
@@ -259,7 +376,7 @@ fun MoreScreen(
                         )
                         HorizontalDivider(color = extra.line)
                         MoreRowLink(
-                            icon = Icons.Default.DirectionsBus,
+                            icon = Icons.Default.Forum,
                             title = "Community guidelines",
                             onClick = { onOpenInfo("guidelines") },
                             testTag = "more_guidelines"
@@ -284,7 +401,7 @@ fun MoreScreen(
 
             item(key = "version_footer") {
                 Text(
-                    text = "MoryonGo Version 1.0.0 · Built for Marinduque commuters\nBarangay & road data © OpenStreetMap contributors",
+                    text = "MoryonGo Version 1.1.0 · Built for Marinduque commuters\nBarangay & road data © OpenStreetMap contributors",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -294,16 +411,6 @@ fun MoreScreen(
                 )
             }
         }
-    }
-
-    if (showAccountDialog) {
-        SignInLocalDialog(
-            onDismiss = { showAccountDialog = false },
-            onSignIn = { name, email, role ->
-                showAccountDialog = false
-                onSignIn(name, email, role)
-            }
-        )
     }
 }
 
@@ -392,68 +499,4 @@ private fun MoreRowLink(
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-}
-
-@Composable
-private fun SignInLocalDialog(
-    onDismiss: () -> Unit,
-    onSignIn: (name: String, email: String, role: String) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Commuter profile", style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "Set your commuter name for community posts, or pick a quick Marinduque commuter profile.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Display name") },
-                    placeholder = { Text("Juan Commuter") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    label = { Text("Email (optional)") },
-                    placeholder = { Text("commuter@moryongo.local") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { onSignIn("Juan Commuter", "demo@moryongo.local", "commuter") },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Juan", style = MaterialTheme.typography.labelMedium)
-                    }
-                    OutlinedButton(
-                        onClick = { onSignIn("Maria Santos", "maria@moryongo.local", "commuter") },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Maria", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            CrimsonGradientButton(
-                text = "Continue",
-                enabled = name.trim().length >= 2,
-                onClick = { onSignIn(name, email, "commuter") },
-                modifier = Modifier.width(120.dp)
-            )
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
 }

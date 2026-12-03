@@ -295,9 +295,9 @@ fun SavedScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(trip.title, style = MaterialTheme.typography.titleMedium)
                                         Text(
-                                            "${GeoMath.formatMinutes(trip.plan.totalMinutes)} · ${GeoMath.formatPeso(trip.plan.totalFare)} · ${if (trip.plan.transfers == 0) "Direct" else "${trip.plan.transfers} transfer"}",
+                                            "${GeoMath.formatMinutes(trip.totalMinutes)} · ${GeoMath.formatSavedTripFare(trip.observedFare, trip.hasUnverifiedFare)} · ${if (trip.transfers == 0) "Direct" else "${trip.transfers} transfer"}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = extra.leaf
+                                            color = if (!trip.hasUnverifiedFare && trip.observedFare != null) extra.leaf else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     IconButton(onClick = { onDeleteTrip(trip.id) }) {
