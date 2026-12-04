@@ -1,0 +1,83 @@
+import React from "react";
+import { BottomNav } from "./components/BottomNav";
+import { ModalHost } from "./components/modals/ModalHost";
+import { MoryonProvider, useMoryon } from "./context/MoryonContext";
+import { CommunityScreen } from "./screens/CommunityScreen";
+import { MapScreen } from "./screens/MapScreen";
+import { MoreScreen } from "./screens/MoreScreen";
+import { RoutesScreen } from "./screens/RoutesScreen";
+import { SavedScreen } from "./screens/SavedScreen";
+import { DriverPortalScreen } from "./screens/sub/DriverPortalScreen";
+import { FareGuideScreen } from "./screens/sub/FareGuideScreen";
+import { LiveDashboardScreen } from "./screens/sub/LiveDashboardScreen";
+import { OfflineMapsScreen } from "./screens/sub/OfflineMapsScreen";
+import {
+  InfoPageScreen,
+  ReportIssueScreen,
+  ReportRideScreen,
+  SaniScreen
+} from "./screens/sub/SecondarySubScreens";
+
+const AppShellContent: React.FC = () => {
+  const { tab, subScreen, isMapFullscreen, isOffline, prefs, toastMessage } = useMoryon();
+
+  const isSub = !!subScreen;
+  const isMap = !isSub && tab === "map";
+  const isDash = subScreen === "live_dashboard";
+  const hideNav = isSub || (isMap && isMapFullscreen);
+
+  const shellClass = `app-shell${isMap ? " map-wide" : ""}${isDash ? " dashboard-wide" : ""}`;
+  const mainClass = `screen-root ${
+    isSub
+      ? ""
+      : tab === "map"
+      ? `map-mode${isMapFullscreen ? " fullscreen-map" : ""}`
+      : "with-nav"
+  }`;
+
+  const renderMainContent = () => {
+    if (subScreen === "fare_guide") return <FareGuideScreen />;
+    if (subScreen === "driver_portal") return <DriverPortalScreen />;
+    if (subScreen === "live_dashboard") return <LiveDashboardScreen />;
+    if (subScreen === "offline_maps") return <OfflineMapsScreen />;
+    if (subScreen === "sani") return <SaniScreen />;
+    if (subScreen === "report_ride") return <ReportRideScreen />;
+    if (subScreen === "report_issue") return <ReportIssueScreen />;
+    if (subScreen === "info") return <InfoPageScreen />;
+
+    if (tab === "map") return <MapScreen />;
+    if (tab === "routes") return <RoutesScreen />;
+    if (tab === "community") return <CommunityScreen />;
+    if (tab === "saved") return <SavedScreen />;
+    return <MoreScreen />;
+  };
+
+  return (
+    <div className={shellClass}>
+      <main className={mainClass} aria-live="polite">
+        {isOffline ? (
+          <div className="offline-ribbon">
+            {prefs.language === "fil"
+              ? "Offline mode · Available pa rin ang mga ruta at 218 barangay"
+              : "Offline mode · Marinduque routes & 218 barangays remain available"}
+          </div>
+        ) : null}
+        {renderMainContent()}
+      </main>
+
+      <BottomNav hidden={hideNav} />
+      <ModalHost />
+      <div className={`snackbar${toastMessage ? " show" : ""}`}>{toastMessage || ""}</div>
+    </div>
+  );
+};
+
+export const App: React.FC = () => {
+  return (
+    <MoryonProvider>
+      <AppShellContent />
+    </MoryonProvider>
+  );
+};
+
+export default App;

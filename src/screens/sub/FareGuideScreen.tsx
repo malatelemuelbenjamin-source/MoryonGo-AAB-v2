@@ -1,0 +1,309 @@
+import React, { useMemo, useState } from "react";
+import { SubHeader } from "../../components/SubHeader";
+import { modeLabel } from "../../constants/marinduque";
+import { useMoryon } from "../../context/MoryonContext";
+import type { AllowedOrAllMode } from "../../types/moryon";
+import { applyFareType, formatPeso } from "../../utils/geoMath";
+
+export const FareGuideScreen: React.FC = () => {
+  const {
+    municipalities,
+    allBarangays,
+    mergedRoutes,
+    fareReports,
+    driverProfile,
+    prefs,
+    updatePrefs,
+    openSubScreen,
+    goBackFromSub
+  } = useMoryon();
+
+  const [tab, setTab] = useState<"barangays" | "routes">("barangays");
+  const [muniFilter, setMuniFilter] = useState<string>("All");
+  const [modeFilter, setModeFilter] = useState<AllowedOrAllMode>("all");
+  const [search, setSearch] = useState<string>("");
+
+  const latestDriverFare = (targetId: string, mFilter: AllowedOrAllMode) =>
+    fareReports.find(
+      (r) => r.routeId === targetId && (mFilter === "all" || r.vehicleType === mFilter)
+    ) || null;
+
+  const total = allBarangays.length;
+
+  const filteredMunis = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return municipalities
+      .filter((m) => muniFilter === "All" || m.name === muniFilter)
+      .map((m) => ({
+        ...m,
+        barangays: q
+          ? m.barangays.filter(
+              (b) => b.name.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)
+            )
+          : m.barangays
+      }))
+      .filter((m) => m.barangays.length > 0);
+  }, [municipalities, muniFilter, search]);
+
+  const publishedCount = useMemo(
+    () => allBarangays.filter((b) => !!latestDriverFare(b.id, modeFilter)).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allBarangays, fareReports, modeFilter]
+  );
+
+  return (
+    <>
+      <SubHeader
+        title="Fare guide"
+        subtitle={`Jeepney, Tricycle & Ferry · 6 municipalities · ${total} barangays`}
+        onBack={goBackFromSub}
+      />
+
+      <div className="scroll-body">
+        <div className="moryon-card pad-14 stack-10">
+          <div className="label-xs" style={{ color: "var(--leaf)" }}>
+            ✓ DRIVER-PUBLISHED FARES ONLY · READ-ONLY FOR COMMUTERS
+          </div>
+          <div className="chip-wrap">
+            <button
+              className={`filter-chip${prefs.fareType === "regular" ? " active" : ""}`}
+              type="button"
+              onClick={() => updatePrefs({ fareType: "regular" })}
+            >
+              Regular
+            </button>
+            <button
+              className={`filter-chip${prefs.fareType === "discounted" ? " active" : ""}`}
+              type="button"
+              onClick={() => updatePrefs({ fareType: "discounted" })}
+            >
+              Student / Senior / PWD (20%)
+            </button>
+          </div>
+          <div className="chip-wrap">
+            {(
+              [
+                ["all", "All Modes"],
+                ["jeepney", "Jeepney"],
+                ["tricycle", "Tricycle"],
+                ["ferry", "Ferry"]
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                className={`filter-chip secondary${modeFilter === k ? " active" : ""}`}
+                type="button"
+                onClick={() => setModeFilter(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+          <div className="h-divider" />
+          <div className="chip-wrap">
+            <button
+              className={`filter-chip${tab === "barangays" ? " active" : ""}`}
+              type="button"
+              onClick={() => setTab("barangays")}
+            >
+              Barangays ({total})
+            </button>
+            <button
+              className={`filter-chip${tab === "routes" ? " active" : ""}`}
+              type="button"
+              onClick={() => setTab("routes")}
+            >
+              Routes ({mergedRoutes.length})
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="moryon-card clickable pad-14"
+          style={{ borderColor: "rgba(179,18,44,0.38)" }}
+          onClick={() => openSubScreen("driver_portal")}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: "50%",
+                background: "rgba(179,18,44,0.12)",
+                color: "var(--primary)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0
+              }}
+            >
+              🪪
+            </div>
+            <div className="grow">
+              <div className="title-sm">
+                {driverProfile
+                  ? "Manage your published fares in Driver Portal"
+                  : "Are you a Jeepney, Tricycle, or Ferry operator?"}
+              </div>
+              <div className="body-sm">
+                Commuters cannot edit or save fares. Only registered Marinduque Jeepney, Tricycle &amp; Ferry operators can publish official fares.
+              </div>
+            </div>
+            <span style={{ color: "var(--primary)" }}>›</span>
+          </div>
+        </div>
+
+        {tab === "barangays" ? (
+          <>
+            <div className="moryon-card pad-14 stack-10">
+              <input
+                className="field-input"
+                type="search"
+                placeholder="Search any barangay or municipality…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <div className="chip-scroll">
+                <button
+                  className={`filter-chip${muniFilter === "All" ? " active" : ""}`}
+                  type="button"
+                  onClick={() => setMuniFilter("All")}
+                >
+                  All ({total})
+                </button>
+                {municipalities.map((m) => (
+                  <button
+                    key={m.name}
+                    className={`filter-chip${muniFilter === m.name ? " active" : ""}`}
+                    type="button"
+                    onClick={() => setMuniFilter(m.name)}
+                  >
+                    {m.name} ({m.barangays.length})
+                  </button>
+                ))}
+              </div>
+              <div
+                style={{ borderRadius: 10, background: "var(--surface-2)", padding: "8px 10px" }}
+                className="body-sm"
+              >
+                {publishedCount === 0
+                  ? `0 of ${total} barangays have a driver-published fare for this mode yet. No estimated or fake fares are shown — please ask your Jeepney or Tricycle driver before boarding.`
+                  : `${publishedCount} of ${total} barangays have driver-published fares. Unlisted barangays show "Ask driver" — zero fake prices.`}
+              </div>
+            </div>
+
+            {filteredMunis.length === 0 ? (
+              <div className="moryon-card pad-14" style={{ textAlign: "center", padding: 24 }}>
+                <div className="title-md">No matching barangay</div>
+                <p className="body-sm">Try clearing your search or selecting All municipalities.</p>
+              </div>
+            ) : (
+              filteredMunis.map((m) => (
+                <React.Fragment key={m.name}>
+                  <div className="muni-hdr">
+                    <span className="muni-dot" style={{ background: m.accentHex }} />
+                    <span className="title-md grow">{m.name}</span>
+                    <span
+                      className="mode-badge"
+                      style={{ background: `${m.accentHex}22`, color: m.accentHex }}
+                    >
+                      {m.barangays.length} barangays
+                    </span>
+                  </div>
+                  {m.barangays.map((b) => {
+                    const rep = latestDriverFare(b.id, modeFilter);
+                    const amt = rep ? applyFareType(rep.fareRegular, prefs.fareType) : null;
+                    return (
+                      <div key={b.id} className="brgy-row">
+                        <div className="grow">
+                          <div className="row">
+                            <span className="title-sm">Brgy. {b.name}</span>
+                            {rep ? (
+                              <span className={`mode-badge ${rep.vehicleType}`}>
+                                {modeLabel(rep.vehicleType)}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="body-sm">
+                            {rep
+                              ? `${b.municipality} · Operator ${rep.authorName} (#${rep.driverBodyNumber})${
+                                  rep.note ? ` · ${rep.note}` : ""
+                                }`
+                              : `${b.municipality} · Awaiting driver fare`}
+                          </div>
+                        </div>
+                        {amt ? (
+                          <div style={{ textAlign: "right" }}>
+                            <strong style={{ color: "var(--primary)" }}>{formatPeso(amt)}</strong>
+                            <div className="label-xs" style={{ color: "var(--leaf)" }}>
+                              {prefs.fareType === "discounted" ? "20% off" : "Driver rate"}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="ask-chip">Ask driver</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </React.Fragment>
+              ))
+            )}
+          </>
+        ) : (
+          mergedRoutes.map((r) => {
+            const rep = latestDriverFare(r.id, modeFilter);
+            const amt = rep ? applyFareType(rep.fareRegular, prefs.fareType) : null;
+            return (
+              <div key={r.id} className="moryon-card pad-14 row-between">
+                <div className="grow">
+                  <div className="row">
+                    <span className="route-pill" style={{ background: r.color || "#B3122C" }}>
+                      {r.code || "MRQ"}
+                    </span>
+                    <span className={`mode-badge ${rep ? rep.vehicleType : r.mode}`}>
+                      {modeLabel(rep ? rep.vehicleType : r.mode)}
+                    </span>
+                  </div>
+                  <div className="title-sm" style={{ marginTop: 4 }}>
+                    {r.name}
+                  </div>
+                  <div className="body-sm">
+                    {rep
+                      ? `Operator ${rep.authorName} · #${rep.driverBodyNumber}${
+                          rep.note ? ` · ${rep.note}` : ""
+                        }`
+                      : "Confirm official fare directly with the operator."}
+                  </div>
+                </div>
+                {amt ? (
+                  <div style={{ textAlign: "right" }}>
+                    <strong style={{ color: "var(--primary)" }}>{formatPeso(amt)}</strong>
+                    <div className="label-xs" style={{ color: "var(--leaf)" }}>
+                      {prefs.fareType === "discounted" ? "20% off" : "Driver rate"}
+                    </div>
+                  </div>
+                ) : (
+                  <span className="ask-chip">Ask driver</span>
+                )}
+              </div>
+            );
+          })
+        )}
+
+        <div className="moryon-card pad-14 stack-10">
+          <div className="title-md">Passenger discount rights</div>
+          <p className="body-sm">
+            Students, senior citizens, and persons with disabilities are entitled to a 20% statutory discount on Jeepney and Tricycle fares under Philippine law upon presenting a valid ID.
+          </p>
+          <button
+            className="outline-btn"
+            type="button"
+            onClick={() => openSubScreen("report_ride")}
+          >
+            Charged unfairly? Report a ride
+          </button>
+        </div>
+      </div>
+    </>
+  );
+};

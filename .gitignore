@@ -1,11 +1,7 @@
-*.iml
-.gradle
-/local.properties
-/.idea/
+node_modules
+dist
 .DS_Store
-/build
-/app/build
-/captures
-.externalNativeBuild
-.cxx
-*-debug.log
+*.local
+.env
+.env.*
+!.env.example
