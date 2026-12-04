@@ -1334,15 +1334,34 @@
   function drawMapCanvas() {
     const canvas = document.getElementById("marinduqueCanvas");
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
+    const parent = canvas.parentElement;
+    if (parent && !canvas._roBound && typeof ResizeObserver !== "undefined") {
+      canvas._roBound = true;
+      const ro = new ResizeObserver(() => {
+        if (!canvas.isConnected) {
+          ro.disconnect();
+          return;
+        }
+        if (state.tab === "map" && !state.subScreen) {
+          requestAnimationFrame(drawMapCanvas);
+        }
+      });
+      ro.observe(parent);
+    }
+    const parentRect = parent ? parent.getBoundingClientRect() : null;
+    const canvasRect = canvas.getBoundingClientRect();
+    const vpW = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 360;
+    const vpH = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 640;
+    const fallbackH = Math.max(240, vpH - (state.isMapFullscreen ? 0 : 72));
+    const w = Math.max(1, Math.round((parentRect && parentRect.width > 10) ? parentRect.width : (canvasRect.width > 10 ? canvasRect.width : vpW)));
+    const h = Math.max(1, Math.round((parentRect && parentRect.height > 10) ? parentRect.height : (canvasRect.height > 10 ? canvasRect.height : fallbackH)));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.max(300, Math.floor(rect.width * dpr));
-    canvas.height = Math.max(300, Math.floor(rect.height * dpr));
+    const targetW = Math.max(1, Math.round(w * dpr));
+    const targetH = Math.max(1, Math.round(h * dpr));
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
     const ctx = canvas.getContext("2d");
-    ctx.scale(dpr, dpr);
-
-    const w = rect.width;
-    const h = rect.height;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const { lat, lng, zoom } = state.camera;
     const style = state.prefs.mapStyle || "osm";
     const isNight = style === "night" || (style === "parchment" && document.documentElement.getAttribute("data-theme") === "dark");
@@ -5055,7 +5074,14 @@
       };
     });
     window.addEventListener("popstate", () => { syncUrlPath(); render(); });
-    window.addEventListener("resize", () => { if (!state.subScreen && state.tab === "map") drawMapCanvas(); });
+    const onViewportResize = () => {
+      if (!state.subScreen && state.tab === "map") requestAnimationFrame(drawMapCanvas);
+    };
+    window.addEventListener("resize", onViewportResize);
+    window.addEventListener("orientationchange", () => setTimeout(onViewportResize, 120));
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", onViewportResize);
+    }
     window.addEventListener("online", () => { state.isOffline = false; state.connectionState = "online"; savePublicOfflineDirectorySnapshot(); render(); });
     window.addEventListener("offline", () => { state.isOffline = true; state.connectionState = "offline"; render(); });
     window.addEventListener("keydown", (e) => {

@@ -106,6 +106,11 @@ button, input, select, textarea { font-family: inherit; }
 
 .app-shell.map-wide {
   max-width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow: hidden;
   box-shadow: none;
 }
 
@@ -121,13 +126,20 @@ button, input, select, textarea { font-family: inherit; }
 }
 
 .screen-root.map-mode {
-  height: 100dvh;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom));
+  height: auto;
+  min-height: 0;
   overflow: hidden;
-  padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom));
+  padding-bottom: 0;
+  z-index: 1;
 }
 
 .screen-root.map-mode.fullscreen-map {
-  padding-bottom: 0;
+  bottom: 0;
 }
 
 /* Bottom Navigation Bar — Material 3 exact replica */
@@ -394,16 +406,22 @@ button, input, select, textarea { font-family: inherit; }
 /* Full-Bleed Map Screen matching MapScreen.kt */
 .map-container {
   position: relative;
-  flex: 1;
+  flex: 1 1 0%;
   width: 100%;
-  height: 100%;
+  min-height: 0;
   overflow: hidden;
   user-select: none;
 }
 
 #marinduqueCanvas {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100% !important;
+  height: 100% !important;
   display: block;
   touch-action: none;
   cursor: grab;
