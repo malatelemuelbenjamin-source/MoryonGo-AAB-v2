@@ -17,8 +17,44 @@
     recentDestinations: "moryongo.recentDests.v2",
     offlineDirectory: "moryongo.offlineDir.v1",
     offlineRegions: "moryongo.offlineRegions.v1",
-    mapLayers: "moryongo.mapLayers.v1"
+    mapLayers: "moryongo.mapLayers.v1",
+    adminPlaces: "moryongo.adminPlaces.v1",
+    placeCorrections: "moryongo.placeCorrections.v1",
+    liveSessionCheckpoint: "moryongo.liveSessionCheckpoint.v1",
+    trackingHistory: "moryongo.trackingHistory.v1",
+    trackingPrefs: "moryongo.trackingPrefs.v1",
+    monitorRole: "moryongo.monitorRole.v1"
   };
+
+  const PLACE_CATEGORIES = [
+    { key: "restaurants_food", titleEn: "Restaurants & Food", titleFil: "Kainan at Pagkain", icon: "🍽️", badge: "F", color: "#D97706", keywords: ["restaurant", "food", "cafe", "bakery", "eatery", "carinderia", "fast food", "kainan", "coffee", "pizza", "bar"] },
+    { key: "shopping_markets", titleEn: "Shopping & Markets", titleFil: "Palengke at Tindahan", icon: "🛍️", badge: "S", color: "#B45309", keywords: ["market", "palengke", "shop", "store", "mall", "grocery", "supermarket", "hardware", "pharmacy", "drugstore", "tindahan"] },
+    { key: "government_offices", titleEn: "Government Offices", titleFil: "Tanggapan ng Gobyerno", icon: "🏛️", badge: "G", color: "#1D4ED8", keywords: ["government", "municipal", "hall", "capitol", "barangay hall", "police", "pnp", "fire", "post office", "munisipyo", "kapitolyo"] },
+    { key: "hospitals_health", titleEn: "Hospitals & Health", titleFil: "Ospital at Kalusugan", icon: "🏥", badge: "H", color: "#DC2626", keywords: ["hospital", "clinic", "health", "doctor", "dental", "rural health", "rhu", "ospital", "medical", "pharmacy"] },
+    { key: "schools_education", titleEn: "Schools & Education", titleFil: "Paaralan at Edukasyon", icon: "🏫", badge: "E", color: "#7C3AED", keywords: ["school", "college", "university", "academy", "elementary", "high school", "msc", "marsu", "paaralan", "campus"] },
+    { key: "transportation_terminals", titleEn: "Transportation & Terminals", titleFil: "Terminal at Pantalan", icon: "🚌", badge: "T", color: "#2F6F4E", keywords: ["terminal", "port", "pier", "seaport", "airport", "jeepney", "tricycle", "toda", "ferry", "pantalan", "sakayan"] },
+    { key: "tourism_attractions", titleEn: "Tourism & Attractions", titleFil: "Turismo at Pasyalan", icon: "🌴", badge: "A", color: "#0D9488", keywords: ["tourism", "attraction", "beach", "falls", "cave", "church", "cathedral", "museum", "park", "viewpoint", "hot spring", "island", "pasyalan"] },
+    { key: "hotels_resorts", titleEn: "Hotels & Resorts", titleFil: "Hotel at Resort", icon: "🏨", badge: "R", color: "#0369A1", keywords: ["hotel", "resort", "inn", "lodge", "pension", "homestay", "guest house", "accommodation", "tuluyan"] },
+    { key: "banks_atms", titleEn: "Banks & ATMs", titleFil: "Bangko at ATM", icon: "🏦", badge: "$", color: "#15803D", keywords: ["bank", "atm", "landbank", "bdo", "bpi", "metrobank", "pnb", "pawnshop", "remittance", "bangko"] },
+    { key: "other_public_services", titleEn: "Other Public Services", titleFil: "Iba Pang Serbisyo", icon: "🏛️", badge: "P", color: "#475569", keywords: ["church", "chapel", "plaza", "gym", "covered court", "library", "water", "electric", "fuel", "gas", "service"] }
+  ];
+
+  const PLACE_STATUS_LABELS = {
+    verified: "Verified",
+    imported_unverified: "Imported — Not Yet Verified",
+    community_submitted: "Community Submitted",
+    needs_review: "Needs Review",
+    inactive: "Inactive",
+    unavailable: "Unavailable"
+  };
+
+  function getPlaceCategoryDef(key) {
+    return PLACE_CATEGORIES.find((c) => c.key === key) || PLACE_CATEGORIES[PLACE_CATEGORIES.length - 1];
+  }
+
+  function placeStatusLabel(status) {
+    return PLACE_STATUS_LABELS[status] || "Imported — Not Yet Verified";
+  }
 
   const MAP_BASE_STYLES = [
     {
@@ -76,14 +112,34 @@
   ];
 
   const MAP_LAYER_DEFS = [
-    { id: "municipality_boundaries", zOrder: 10, defaultOn: false, optional: true, icon: "🧭", titleEn: "Municipality Boundaries", titleFil: "Hangganan ng Bayan", subEn: "6 Marinduque towns (OSM boundary + centers)", subFil: "6 bayan ng Marinduque" },
-    { id: "jeepney_routes", zOrder: 20, defaultOn: true, optional: false, icon: "🚌", titleEn: "Jeepney Routes", titleFil: "Mga Ruta ng Jeepney", subEn: "Color-coded OSRM highway routes (tap to inspect)", subFil: "Mga ruta ng jeepney sa isla" },
-    { id: "barangay_info", zOrder: 30, defaultOn: false, optional: true, icon: "🏘️", titleEn: "Barangay Information", titleFil: "Impormasyon ng Barangay", subEn: "218 PSGC barangay labels & quick search", subFil: "218 PSGC barangay at paghahanap" },
-    { id: "all_stops", zOrder: 40, defaultOn: true, optional: false, icon: "📍", titleEn: "All Stops", titleFil: "Lahat ng Sakayan", subEn: "Clustered stops, terminals & barangay points", subFil: "Mga sakayan at terminal" },
-    { id: "ports_terminals", zOrder: 50, defaultOn: false, optional: true, icon: "⚓", titleEn: "Ports & Terminals", titleFil: "Pantalan at Terminal", subEn: "Verified seaports (P), jeepney (J) & tricycle (T) hubs", subFil: "Mga pantalan at TODA terminal" },
-    { id: "active_journey", zOrder: 60, defaultOn: true, optional: false, icon: "🧭", titleEn: "Active Journey", titleFil: "Kasalukuyang Biyahe", subEn: "Planned route A→B & live GPS travel trail", subFil: "Plano ng biyahe at live GPS trail" },
-    { id: "saved_places", zOrder: 70, defaultOn: false, optional: true, icon: "★", titleEn: "Saved Places", titleFil: "Mga Naka-save na Lugar", subEn: "Home (H), Work (W) & bookmarked destinations", subFil: "Bahay, Trabaho at naka-save" },
-    { id: "live_shared_locations", zOrder: 80, defaultOn: false, optional: true, icon: "📡", titleEn: "Live Shared Locations", titleFil: "Live na Lokasyon", subEn: "Authorized consenting GPS beacons only", subFil: "Mga pinahintulutang GPS beacon lang" }
+    // Natural & Geographic base layers (zOrder 4–18)
+    { id: "parks_natural", group: "geography", envType: "parks_natural", zOrder: 4, defaultOn: false, optional: true, icon: "🌿", titleEn: "Parks & Natural Features", titleFil: "Parke, Kagubatan at Bundok", subEn: "OSM parks, forests, nature reserves & peaks", subFil: "Mga parke, gubat at bundok mula sa OSM" },
+    { id: "coastlines_beaches", group: "geography", envType: "coastlines_beaches", zOrder: 5, defaultOn: false, optional: true, icon: "🏖️", titleEn: "Coastlines & Beaches", titleFil: "Baybayin at Dalampasigan", subEn: "Island coastline, beaches & coastal spots", subFil: "Baybayin, dalampasigan at isla" },
+    { id: "rivers_waterways", group: "geography", envType: "rivers_waterways", zOrder: 6, defaultOn: false, optional: true, icon: "🌊", titleEn: "Rivers & Waterways", titleFil: "Mga Ilog at Sapa", subEn: "OSM rivers, streams & waterways across Marinduque", subFil: "Mga ilog at sapa sa Marinduque" },
+    { id: "municipality_boundaries", group: "commuter", zOrder: 10, defaultOn: false, optional: true, icon: "🧭", titleEn: "Municipality Boundaries", titleFil: "Hangganan ng Bayan", subEn: "6 Marinduque towns (OSM boundary + centers)", subFil: "6 bayan ng Marinduque" },
+    { id: "barangay_boundaries", group: "geography", envType: "barangay_boundaries", zOrder: 12, defaultOn: false, optional: true, icon: "🗺️", titleEn: "Barangay Boundaries", titleFil: "Hangganan ng Barangay", subEn: "Available OSM barangay borders (never fabricated)", subFil: "Mga available na hangganan ng barangay sa OSM" },
+    { id: "roads_streets", group: "geography", envType: "roads_streets", zOrder: 15, defaultOn: false, optional: true, icon: "🛣️", titleEn: "Roads & Streets", titleFil: "Mga Kalsada at Kalye", subEn: "Highways & local road network overlay", subFil: "Pangunahing highway at lokal na kalsada" },
+    { id: "residential_buildings", group: "geography", zOrder: 17, defaultOn: false, optional: true, icon: "🏠", titleEn: "Residential Buildings", titleFil: "Mga Bahay (Walang Personal Info)", subEn: "Anonymous residential footprints only (strict privacy)", subFil: "Hugis ng bahay lang — walang pangalan ng may-ari" },
+    { id: "commercial_buildings", group: "geography", zOrder: 18, defaultOn: false, optional: true, icon: "🏢", titleEn: "Commercial Buildings", titleFil: "Mga Gusaling Komersyal at Publiko", subEn: "Public & commercial footprints (z ≥ 14.5)", subFil: "Mga tindahan, paaralan at pampublikong gusali" },
+    // Existing Commuter Layers (zOrder 20–80)
+    { id: "jeepney_routes", group: "commuter", zOrder: 20, defaultOn: true, optional: false, icon: "🚌", titleEn: "Jeepney Routes", titleFil: "Mga Ruta ng Jeepney", subEn: "Color-coded OSRM highway routes (tap to inspect)", subFil: "Mga ruta ng jeepney sa isla" },
+    { id: "barangay_info", group: "commuter", zOrder: 30, defaultOn: false, optional: true, icon: "🏘️", titleEn: "Barangay Information", titleFil: "Impormasyon ng Barangay", subEn: "218 PSGC barangay labels & quick search", subFil: "218 PSGC barangay at paghahanap" },
+    { id: "all_stops", group: "commuter", zOrder: 40, defaultOn: true, optional: false, icon: "📍", titleEn: "All Stops", titleFil: "Lahat ng Sakayan", subEn: "Clustered stops, terminals & barangay points", subFil: "Mga sakayan at terminal" },
+    // Marinduque Places & Establishments Category Layers (zOrder 42–51)
+    { id: "places_restaurants", group: "places", categoryKey: "restaurants_food", zOrder: 42, defaultOn: false, optional: true, icon: "🍽️", titleEn: "Restaurants & Food", titleFil: "Kainan at Pagkain", subEn: "Restaurants, cafes, eateries & bakeries", subFil: "Mga kainan, cafe at panaderya" },
+    { id: "places_shopping", group: "places", categoryKey: "shopping_markets", zOrder: 43, defaultOn: false, optional: true, icon: "🛍️", titleEn: "Shopping & Markets", titleFil: "Palengke at Tindahan", subEn: "Public markets, groceries & stores", subFil: "Mga palengke at tindahan" },
+    { id: "places_government", group: "places", categoryKey: "government_offices", zOrder: 44, defaultOn: false, optional: true, icon: "🏛️", titleEn: "Government Offices", titleFil: "Tanggapan ng Gobyerno", subEn: "Municipal halls, Capitol, police & fire", subFil: "Munisipyo, Kapitolyo, pulis at bumbero" },
+    { id: "places_hospitals", group: "places", categoryKey: "hospitals_health", zOrder: 45, defaultOn: false, optional: true, icon: "🏥", titleEn: "Hospitals & Health", titleFil: "Ospital at Kalusugan", subEn: "Hospitals, RHUs, clinics & pharmacies", subFil: "Mga ospital, RHU, klinika at botika" },
+    { id: "places_schools", group: "places", categoryKey: "schools_education", zOrder: 46, defaultOn: false, optional: true, icon: "🏫", titleEn: "Schools & Education", titleFil: "Paaralan at Edukasyon", subEn: "Schools, colleges & universities", subFil: "Mga paaralan, kolehiyo at unibersidad" },
+    { id: "places_tourism", group: "places", categoryKey: "tourism_attractions", zOrder: 47, defaultOn: false, optional: true, icon: "🌴", titleEn: "Tourism & Attractions", titleFil: "Turismo at Pasyalan", subEn: "Beaches, viewpoints, heritage churches & parks", subFil: "Mga pasyalan, simbahan at dalampasigan" },
+    { id: "places_hotels", group: "places", categoryKey: "hotels_resorts", zOrder: 48, defaultOn: false, optional: true, icon: "🏨", titleEn: "Hotels & Resorts", titleFil: "Hotel at Resort", subEn: "Hotels, resorts, inns & lodges", subFil: "Mga hotel, resort at tuluyan" },
+    { id: "places_banks", group: "places", categoryKey: "banks_atms", zOrder: 49, defaultOn: false, optional: true, icon: "🏦", titleEn: "Banks & ATMs", titleFil: "Bangko at ATM", subEn: "Banks, ATMs & financial services", subFil: "Mga bangko at ATM" },
+    { id: "ports_terminals", group: "commuter", zOrder: 50, defaultOn: false, optional: true, icon: "⚓", titleEn: "Ports & Terminals", titleFil: "Pantalan at Terminal", subEn: "Verified seaports (P), jeepney (J) & tricycle (T) hubs", subFil: "Mga pantalan at TODA terminal" },
+    { id: "places_transport", group: "places", categoryKey: "transportation_terminals", zOrder: 51, defaultOn: false, optional: true, icon: "🚌", titleEn: "Transportation & Terminals", titleFil: "Terminal at Pantalan (Places)", subEn: "Mapped terminals, piers & ferry ports", subFil: "Mga terminal, pier at pantalan" },
+    { id: "places_public_services", group: "places", categoryKey: "other_public_services", zOrder: 52, defaultOn: false, optional: true, icon: "🏛️", titleEn: "Other Public Services", titleFil: "Iba Pang Serbisyo", subEn: "Churches, plazas, fuel & civic services", subFil: "Simbahan, plaza, gasolinahan at iba pa" },
+    { id: "active_journey", group: "commuter", zOrder: 60, defaultOn: true, optional: false, icon: "🧭", titleEn: "My Active Journey", titleFil: "Kasalukuyang Biyahe", subEn: "Planned route A→B & live GPS travel trail", subFil: "Plano ng biyahe at live GPS trail" },
+    { id: "saved_places", group: "commuter", zOrder: 70, defaultOn: false, optional: true, icon: "★", titleEn: "Saved Places", titleFil: "Mga Naka-save na Lugar", subEn: "Home (H), Work (W) & bookmarked destinations", subFil: "Bahay, Trabaho at naka-save" },
+    { id: "live_shared_locations", group: "commuter", zOrder: 80, defaultOn: false, optional: true, icon: "📡", titleEn: "Live GPS Locations", titleFil: "Live na GPS Lokasyon", subEn: "Authorized consenting live GPS trackers only", subFil: "Mga pinahintulutang live GPS tracker lang" }
   ];
 
   function defaultMapLayersState() {
@@ -217,6 +273,19 @@
     buildingError: null,
     buildingFilter: "all", // all | business | house | civic
     selectedBuilding: null,
+    // Complete Marinduque Places, Geography & Privacy-Safe Directory state
+    osmPlaces: [],
+    adminPlaces: [],
+    placeCorrections: [],
+    selectedPlace: null,
+    isLoadingPlaces: false,
+    placesError: null,
+    placesLoadedOnce: false,
+    envFeatures: {}, // envType -> array of { id, name, featureType, coords, isPolygon, source }
+    envLoading: {},
+    placesDirTown: "All",
+    placesDirCat: "all",
+    placesDirQuery: "",
     originPoint: { name: "Boac Town Center", lat: 13.44661, lng: 121.84173 },
     destinationPoint: null,
     activePlan: null,
@@ -251,9 +320,11 @@
     fareGuideMode: "all", // all | jeepney | tricycle | ferry
     fareGuideMuni: "All",
     fareGuideSearch: "",
-    // Phase 2: Live GPS Distance & Digital Fare Meter
+    // Phase 2 + Live GPS Tracking & Real-Time Journey Monitoring
     liveMeter: {
-      status: "idle", // idle | acquiring | tracking | paused | stale | error
+      sessionId: "",
+      tripCode: "",
+      status: "idle", // idle | acquiring | tracking | paused | stale | disconnected | error
       mode: "jeepney",
       originLabel: "Current GPS",
       destinationLabel: "",
@@ -263,25 +334,39 @@
       fareType: "regular",
       distanceMeters: 0,
       farePhp: 13,
-      speedKmh: 0,
+      speedKmh: null,
+      heading: null,
       accuracyM: null,
       elapsedSec: 0,
       points: [],
       shareBeacon: false,
+      allowedAudience: "private_only", // private_only | authorized_monitors | community_live
+      recordJourneyPath: true,
+      retentionDays: 30,
       lastFixMs: 0,
       startedAtMs: 0,
+      lastCloudSyncMs: 0,
+      syncWritesCount: 0,
+      queuedOfflineUpdates: 0,
       error: null
     },
+    followUserLocation: true,
+    pendingSessionCheckpoint: null,
+    trackingPrefs: { allowedAudience: "private_only", recordJourneyPath: true, retentionDays: 30 },
+    trackingHistory: [],
     recordedGpsTrips: [],
     replayedTripId: null,
-    // Phase 3 & 4: Live Transport Dashboard & Transport Database
+    // Phase 3 & 4 + Desktop Live Monitoring Dashboard
     routesViewMode: "routes", // routes | terminals
     routesModeFilter: "all", // all | jeepney | tricycle | ferry
     terminalsMuniFilter: "All",
-    dashTab: "vehicles", // vehicles | trips | admin | audit
+    dashTab: "sessions", // sessions | vehicles | trips | admin | places_qa | audit
     dashMuniFilter: "All",
     dashModeFilter: "all", // all | jeepney | tricycle | ferry
     dashStatusFilter: "all",
+    dashLiveStatusFilter: "all", // all | active | paused | ended | stale | disconnected
+    dashSelectedSessionId: null,
+    monitorRole: "commuter", // commuter | authorized_monitor
     dashSearch: "",
     adminRoutes: [],
     adminTerminals: [],
@@ -334,8 +419,23 @@
     state.rideReports = readJson(KEYS.rideReports, []);
     state.routeIssues = readJson(KEYS.routeIssues, []);
     state.recordedGpsTrips = (readJson(KEYS.gpsTrips, []) || []).filter((t) => t && isAllowedMode(t.mode || "jeepney"));
+    const nowMs = Date.now();
+    state.trackingHistory = (readJson(KEYS.trackingHistory, []) || [])
+      .filter((h) => h && isAllowedMode(h.mode || "jeepney") && (!h.expiresAtMs || h.expiresAtMs > nowMs));
+    state.trackingPrefs = { ...state.trackingPrefs, ...(readJson(KEYS.trackingPrefs, {}) || {}) };
+    const savedRole = readJson(KEYS.monitorRole, "commuter");
+    state.monitorRole = savedRole === "authorized_monitor" ? "authorized_monitor" : "commuter";
+    const ckpt = readJson(KEYS.liveSessionCheckpoint, null);
+    if (ckpt && ckpt.sessionId && (nowMs - (ckpt.savedAtMs || 0)) < 6 * 3600 * 1000) {
+      state.pendingSessionCheckpoint = ckpt;
+    } else {
+      state.pendingSessionCheckpoint = null;
+      if (ckpt) writeJson(KEYS.liveSessionCheckpoint, null);
+    }
     state.adminRoutes = (readJson(KEYS.adminRoutes, []) || []).filter((r) => r && isAllowedMode(r.mode || r.transportType || "jeepney"));
     state.adminTerminals = (readJson(KEYS.adminTerminals, []) || []).filter((t) => t && isAllowedMode(t.mode || "jeepney"));
+    state.adminPlaces = readJson(KEYS.adminPlaces, []) || [];
+    state.placeCorrections = readJson(KEYS.placeCorrections, []) || [];
     state.auditLogs = readJson(KEYS.auditLogs, []) || [];
     if (!["all", "jeepney", "tricycle", "ferry"].includes(state.prefs.preferredMode)) state.prefs.preferredMode = "all";
     if (!Array.isArray(state.prefs.favoriteMunicipalities)) state.prefs.favoriteMunicipalities = [];
@@ -364,9 +464,492 @@
   function setMapLayerEnabled(layerId, enabled) {
     state.mapLayers[layerId] = !!enabled;
     persistMapLayerPrefs();
-    if (layerId === "municipality_boundaries" && enabled && !state.municipalityBoundariesAttempted && !state.isLoadingMunicipalityBoundaries) {
+    if (!enabled) return;
+    if (layerId === "municipality_boundaries" && !state.municipalityBoundariesAttempted && !state.isLoadingMunicipalityBoundaries) {
       loadMunicipalityBoundaries();
     }
+    const def = MAP_LAYER_DEFS.find((d) => d.id === layerId);
+    if (def && def.categoryKey && !state.placesLoadedOnce && !state.isLoadingPlaces) {
+      fetchOsmPlacesForWeb(state.camera.lat, state.camera.lng, true);
+    }
+    if (def && def.envType && !state.envFeatures[def.envType] && !state.envLoading[def.envType]) {
+      fetchOsmEnvLayerForWeb(def.envType);
+    }
+    if ((layerId === "residential_buildings" || layerId === "commercial_buildings") && state.camera.zoom >= 14.5) {
+      scheduleFetch3DBuildings(true);
+    }
+  }
+
+  // Strict Residential Privacy Guard (strips homeowner names/PII from private houses)
+  function sanitizeBuildingPrivacy(b) {
+    if (!b) return b;
+    if (b.category === "house") {
+      return {
+        ...b,
+        name: "Residential Building",
+        hasOfficialName: false,
+        owner: null,
+        phone: null,
+        email: null
+      };
+    }
+    return b;
+  }
+
+  function nearestMunicipalityName(lat, lng) {
+    let best = "Boac";
+    let bestD = Infinity;
+    for (const [mName, mLat, mLng] of MUNI_CENTERS) {
+      const d = haversineKm(lat, lng, mLat, mLng);
+      if (d < bestD) { bestD = d; best = mName; }
+    }
+    return best;
+  }
+
+  function classifyOsmPlaceCategory(tags) {
+    if (!tags) return null;
+    const am = (tags.amenity || "").toLowerCase();
+    const sh = (tags.shop || "").toLowerCase();
+    const to = (tags.tourism || "").toLowerCase();
+    const of = (tags.office || "").toLowerCase();
+    const hc = (tags.healthcare || "").toLowerCase();
+    const le = (tags.leisure || "").toLowerCase();
+    const hi = (tags.historic || "").toLowerCase();
+    const tr = (tags.public_transport || "").toLowerCase();
+    const ha = (tags.harbour || tags.aeroway || "").toLowerCase();
+
+    if (["hospital", "clinic", "doctors", "dentist", "pharmacy", "health_post"].includes(am) || hc) return "hospitals_health";
+    if (["school", "college", "university", "kindergarten", "library"].includes(am)) return "schools_education";
+    if (["townhall", "police", "fire_station", "courthouse", "post_office", "public_building"].includes(am) || of === "government") return "government_offices";
+    if (["bank", "atm", "bureau_de_change"].includes(am)) return "banks_atms";
+    if (["restaurant", "cafe", "fast_food", "bakery", "bar", "pub", "food_court", "ice_cream"].includes(am) || sh === "bakery") return "restaurants_food";
+    if (["marketplace"].includes(am) || sh) return "shopping_markets";
+    if (["hotel", "motel", "guest_house", "hostel", "resort", "chalet"].includes(to)) return "hotels_resorts";
+    if (["attraction", "museum", "viewpoint", "artwork", "theme_park", "picnic_site", "information"].includes(to) || hi || ["park", "nature_reserve", "beach_resort"].includes(le)) return "tourism_attractions";
+    if (["ferry_terminal", "bus_station", "taxi", "parking"].includes(am) || tr || ha) return "transportation_terminals";
+    if (["place_of_worship", "community_centre", "fuel", "social_facility"].includes(am) || of) return "other_public_services";
+    return null;
+  }
+
+  function getMergedPlaces() {
+    const raw = [];
+    // 1. Admin verified/curated places (highest priority)
+    for (const p of (state.adminPlaces || [])) {
+      if (p && p.name && typeof p.lat === "number" && typeof p.lng === "number") raw.push(p);
+    }
+    // 2. Verified stops / terminals / seaports from MoryonGo transit dataset
+    for (const s of (state.stops || [])) {
+      if (!s || !s.name || typeof s.lat !== "number" || typeof s.lng !== "number") continue;
+      raw.push({
+        id: "stop_place_" + s.id,
+        name: s.name,
+        category: "transportation_terminals",
+        subCategory: s.kind === "port" ? "Seaport / Ferry Terminal" : (s.kind === "terminal" ? "Transport Terminal" : "Commuter Stop"),
+        municipality: nearestMunicipalityName(s.lat, s.lng),
+        barangay: s.barangay || "",
+        address: s.barangay ? `Brgy. ${s.barangay}, ${nearestMunicipalityName(s.lat, s.lng)}, Marinduque` : `${nearestMunicipalityName(s.lat, s.lng)}, Marinduque`,
+        lat: s.lat,
+        lng: s.lng,
+        verificationStatus: "verified",
+        source: "MoryonGo Verified Transit Dataset",
+        lastVerifiedDate: "Verified Transit Stop",
+        stopId: s.id
+      });
+    }
+    // 3. Imported OSM places
+    for (const p of (state.osmPlaces || [])) {
+      if (p && p.name && typeof p.lat === "number" && typeof p.lng === "number") raw.push(p);
+    }
+    // Deduplicate by normalized name + proximity (~85m), keeping higher-trust verification status
+    const rank = { verified: 5, community_submitted: 4, imported_unverified: 3, needs_review: 2, inactive: 1, unavailable: 0 };
+    const out = [];
+    for (const cand of raw) {
+      const nKey = cand.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (!nKey) continue;
+      const existingIdx = out.findIndex((o) => {
+        const oKey = o.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+        return (oKey === nKey || (o.id && o.id === cand.id)) && haversineKm(o.lat, o.lng, cand.lat, cand.lng) < 0.12;
+      });
+      if (existingIdx >= 0) {
+        const prev = out[existingIdx];
+        if ((rank[cand.verificationStatus] || 0) > (rank[prev.verificationStatus] || 0)) {
+          out[existingIdx] = cand;
+        }
+      } else {
+        out.push(cand);
+      }
+    }
+    return out;
+  }
+
+  async function fetchOsmPlacesForWeb(centerLat, centerLng, fullIsland = false) {
+    if (state.isLoadingPlaces) return;
+    state.isLoadingPlaces = true;
+    state.placesError = null;
+    const bbox = fullIsland
+      ? "13.18,121.79,13.56,122.16"
+      : `${Math.max(13.17, centerLat - 0.045).toFixed(4)},${Math.max(121.78, centerLng - 0.045).toFixed(4)},${Math.min(13.58, centerLat + 0.045).toFixed(4)},${Math.min(122.17, centerLng + 0.045).toFixed(4)}`;
+    const query = `[out:json][timeout:18];(node["name"]["amenity"](${bbox});way["name"]["amenity"](${bbox});node["name"]["shop"](${bbox});way["name"]["shop"](${bbox});node["name"]["tourism"](${bbox});way["name"]["tourism"](${bbox});node["name"]["healthcare"](${bbox});node["name"]["office"](${bbox});node["name"]["leisure"](${bbox});node["name"]["historic"](${bbox}););out center 400;`;
+    let loaded = false;
+    for (const ep of OVERPASS_ENDPOINTS) {
+      try {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 14000);
+        const res = await fetch(ep, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: "data=" + encodeURIComponent(query),
+          signal: ctrl.signal
+        });
+        clearTimeout(tid);
+        if (!res.ok) continue;
+        const json = await res.json();
+        const parsed = [];
+        for (const el of (json.elements || [])) {
+          const tags = el.tags || {};
+          const name = (tags.name || "").trim();
+          if (!name) continue;
+          // Strict privacy: never index private residential houses in public places directory
+          const bld = (tags.building || "").toLowerCase();
+          if (["house", "residential", "detached", "semidetached_house", "bungalow", "cabin"].includes(bld) && !tags.shop && !tags.amenity && !tags.tourism && !tags.office && !tags.healthcare) {
+            continue;
+          }
+          const cat = classifyOsmPlaceCategory(tags);
+          if (!cat) continue;
+          const lat = typeof el.lat === "number" ? el.lat : el.center?.lat;
+          const lng = typeof el.lon === "number" ? el.lon : el.center?.lon;
+          if (typeof lat !== "number" || typeof lng !== "number") continue;
+          const muni = tags["addr:city"] || tags["addr:municipality"] || nearestMunicipalityName(lat, lng);
+          const brgy = tags["addr:suburb"] || tags["addr:village"] || tags["addr:barangay"] || "";
+          const addrParts = [tags["addr:street"], brgy ? `Brgy. ${brgy}` : "", muni, "Marinduque"].filter(Boolean);
+          parsed.push({
+            id: `osm_${el.type}_${el.id}`,
+            name,
+            category: cat,
+            subCategory: tags.amenity || tags.shop || tags.tourism || tags.healthcare || tags.office || tags.leisure || tags.historic || "Public Place",
+            municipality: muni,
+            barangay: brgy,
+            address: addrParts.join(", "),
+            lat,
+            lng,
+            openingHours: tags.opening_hours || "",
+            contactPhone: tags.phone || tags["contact:phone"] || "",
+            website: tags.website || tags["contact:website"] || "",
+            verificationStatus: "imported_unverified",
+            source: "OpenStreetMap (Overpass)",
+            lastVerifiedDate: "Not Yet Verified"
+          });
+        }
+        const byId = new Map((state.osmPlaces || []).map((p) => [p.id, p]));
+        for (const p of parsed) byId.set(p.id, p);
+        state.osmPlaces = Array.from(byId.values());
+        state.placesLoadedOnce = true;
+        loaded = true;
+        break;
+      } catch (_) {}
+    }
+    state.isLoadingPlaces = false;
+    if (!loaded) {
+      state.placesError = "OpenStreetMap Overpass is busy right now. Showing verified MoryonGo places.";
+    }
+    drawMapCanvas();
+    if (document.getElementById("modalRoot")?.innerHTML) {
+      // Keep UI responsive without closing user modals
+    }
+  }
+
+  async function fetchOsmEnvLayerForWeb(envType) {
+    if (state.envLoading[envType]) return;
+    state.envLoading[envType] = true;
+    const bbox = "13.18,121.79,13.56,122.16";
+    let qBody = "";
+    if (envType === "rivers_waterways") {
+      qBody = `way["waterway"~"^(river|stream)$"](${bbox});`;
+    } else if (envType === "coastlines_beaches") {
+      qBody = `way["natural"~"^(beach|coastline)$"](${bbox});node["natural"="beach"](${bbox});`;
+    } else if (envType === "parks_natural") {
+      qBody = `way["leisure"="park"](${bbox});way["natural"~"^(wood|peak)$"](${bbox});node["natural"="peak"](${bbox});way["landuse"="forest"](${bbox});`;
+    } else if (envType === "barangay_boundaries") {
+      qBody = `relation["boundary"="administrative"]["admin_level"="10"](${bbox});way["boundary"="administrative"]["admin_level"="10"](${bbox});`;
+    } else if (envType === "roads_streets") {
+      qBody = `way["highway"~"^(primary|secondary|tertiary|unclassified|residential)$"](${bbox});`;
+    }
+    if (!qBody) { state.envLoading[envType] = false; return; }
+    const query = `[out:json][timeout:18];(${qBody});out geom 180;`;
+    for (const ep of OVERPASS_ENDPOINTS) {
+      try {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 14000);
+        const res = await fetch(ep, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: "data=" + encodeURIComponent(query),
+          signal: ctrl.signal
+        });
+        clearTimeout(tid);
+        if (!res.ok) continue;
+        const json = await res.json();
+        const list = [];
+        for (const el of (json.elements || [])) {
+          const tags = el.tags || {};
+          const name = tags.name || "";
+          if (el.type === "node" && typeof el.lat === "number" && typeof el.lon === "number") {
+            list.push({ id: `${envType}_${el.id}`, name, featureType: envType, coords: [[el.lon, el.lat]], isPoint: true, isPolygon: false, source: "OpenStreetMap" });
+          } else if (el.type === "way" && Array.isArray(el.geometry) && el.geometry.length >= 2) {
+            const coords = el.geometry.map((g) => [g.lon, g.lat]);
+            const first = coords[0], last = coords[coords.length - 1];
+            const isClosed = coords.length >= 4 && Math.abs(first[0] - last[0]) < 1e-5 && Math.abs(first[1] - last[1]) < 1e-5;
+            list.push({ id: `${envType}_${el.id}`, name, featureType: envType, coords, isPoint: false, isPolygon: isClosed && envType !== "roads_streets" && envType !== "rivers_waterways", source: "OpenStreetMap" });
+          } else if (el.type === "relation" && Array.isArray(el.members)) {
+            for (const m of el.members) {
+              if (Array.isArray(m.geometry) && m.geometry.length >= 2) {
+                list.push({ id: `${envType}_${el.id}_${m.ref}`, name, featureType: envType, coords: m.geometry.map((g) => [g.lon, g.lat]), isPoint: false, isPolygon: false, source: "OpenStreetMap" });
+              }
+            }
+          }
+        }
+        state.envFeatures[envType] = list;
+        break;
+      } catch (_) {}
+    }
+    state.envLoading[envType] = false;
+    drawMapCanvas();
+  }
+
+  function clusterPlacesForZoom(places, zoom, selectedId) {
+    if (zoom >= 13.4 || places.length <= 1) {
+      return { singles: places, clusters: [] };
+    }
+    const cellDeg = zoom < 11.2 ? 0.045 : (zoom < 12.2 ? 0.022 : 0.010);
+    const buckets = new Map();
+    const singles = [];
+    for (const p of places) {
+      if (selectedId && p.id === selectedId) {
+        singles.push(p);
+        continue;
+      }
+      const key = `${Math.floor(p.lat / cellDeg)}:${Math.floor(p.lng / cellDeg)}`;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(p);
+    }
+    const clusters = [];
+    for (const list of buckets.values()) {
+      if (list.length === 1) {
+        singles.push(list[0]);
+      } else {
+        const avgLat = list.reduce((a, b) => a + b.lat, 0) / list.length;
+        const avgLng = list.reduce((a, b) => a + b.lng, 0) / list.length;
+        clusters.push({ lat: avgLat, lng: avgLng, count: list.length, places: list, color: getPlaceCategoryDef(list[0].category).color });
+      }
+    }
+    return { singles, clusters };
+  }
+
+  function normalizeSearchToken(s) {
+    return (s || "")
+      .toLowerCase()
+      .replace(/\bsta\.?\s*cruz\b/g, "santa cruz")
+      .replace(/\bbrgy\.?\b/g, "")
+      .replace(/\bbalancan\b/g, "balanacan")
+      .replace(/\bboak\b/g, "boac")
+      .replace(/\btorijos\b/g, "torrijos")
+      .replace(/\bmogpogue\b/g, "mogpog")
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function levenshteinSmall(a, b) {
+    if (a === b) return 0;
+    if (!a.length) return b.length;
+    if (!b.length) return a.length;
+    if (Math.abs(a.length - b.length) > 2) return 3;
+    const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      let cur = [i];
+      for (let j = 1; j <= b.length; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        cur[j] = Math.min(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+      }
+      for (let j = 0; j <= b.length; j++) prev[j] = cur[j];
+    }
+    return prev[b.length];
+  }
+
+  function fuzzyScore(rawQuery, rawTarget) {
+    const q = normalizeSearchToken(rawQuery);
+    const t = normalizeSearchToken(rawTarget);
+    if (!q || !t) return 0;
+    if (t === q) return 100;
+    if (t.startsWith(q)) return 90;
+    if (t.includes(q)) return 75;
+    const qWords = q.split(" ").filter(Boolean);
+    const tWords = t.split(" ").filter(Boolean);
+    if (qWords.every((qw) => tWords.some((tw) => tw.startsWith(qw) || (qw.length >= 4 && levenshteinSmall(qw, tw) <= 1)))) {
+      return 62;
+    }
+    if (q.length >= 4 && tWords.some((tw) => levenshteinSmall(q, tw) <= 1)) return 55;
+    return 0;
+  }
+
+  function searchAllMarinduque(query) {
+    const q = normalizeSearchToken(query);
+    if (!q) return [];
+    const results = [];
+
+    // 1. Place Categories (e.g. "hospital", "restaurants", "banks", "schools")
+    for (const cat of PLACE_CATEGORIES) {
+      const hay = `${cat.titleEn} ${cat.titleFil} ${cat.keywords.join(" ")}`;
+      const sc = fuzzyScore(q, hay);
+      if (sc > 0) {
+        results.push({
+          kind: "category",
+          id: "cat_" + cat.key,
+          title: cat.titleEn,
+          subtitle: `Filter map & Places Directory · ${cat.titleFil}`,
+          icon: cat.icon,
+          categoryKey: cat.key,
+          score: sc + 5
+        });
+      }
+    }
+
+    // 2. Merged Places & Establishments
+    for (const p of getMergedPlaces()) {
+      const cat = getPlaceCategoryDef(p.category);
+      const sc = Math.max(
+        fuzzyScore(q, p.name),
+        fuzzyScore(q, `${p.subCategory || ""} ${p.barangay || ""} ${p.municipality || ""}`) * 0.85
+      );
+      if (sc > 0) {
+        results.push({
+          kind: "place",
+          id: p.id,
+          title: p.name,
+          subtitle: `${cat.titleEn} · ${p.municipality || "Marinduque"} · ${placeStatusLabel(p.verificationStatus)}`,
+          icon: cat.icon,
+          lat: p.lat,
+          lng: p.lng,
+          place: p,
+          score: sc + (p.verificationStatus === "verified" ? 6 : 0)
+        });
+      }
+    }
+
+    // 3. Commuter Stops & Terminals
+    for (const s of (state.stops || [])) {
+      const sc = Math.max(fuzzyScore(q, s.name), fuzzyScore(q, s.barangay || "") * 0.8);
+      if (sc > 0) {
+        results.push({
+          kind: "stop",
+          id: "stop_" + s.id,
+          title: s.name,
+          subtitle: `${s.barangay || "Marinduque"} · ${s.kind || "Transit Stop"}`,
+          icon: s.kind === "port" ? "⚓" : "📍",
+          lat: s.lat,
+          lng: s.lng,
+          stop: s,
+          score: sc + 4
+        });
+      }
+    }
+
+    // 4. All 6 Municipalities
+    for (const [mName, mLat, mLng] of MUNI_CENTERS) {
+      const sc = fuzzyScore(q, mName);
+      if (sc > 0) {
+        const mRec = (state.municipalities || []).find((m) => m.name === mName);
+        results.push({
+          kind: "municipality",
+          id: "muni_" + mName,
+          title: `${mName}, Marinduque`,
+          subtitle: `Municipality · ${mRec?.barangays?.length || ""} barangays`,
+          icon: "🧭",
+          lat: mLat,
+          lng: mLng,
+          municipality: mName,
+          score: sc + 8
+        });
+      }
+    }
+
+    // 5. All 218 PSGC Barangays
+    for (const m of (state.municipalities || [])) {
+      const center = MUNI_CENTERS.find(([nm]) => nm === m.name);
+      for (const bItem of (m.barangays || [])) {
+        const bName = typeof bItem === "string" ? bItem : (bItem?.name || "");
+        if (!bName) continue;
+        const sc = fuzzyScore(q, `${bName} ${m.name}`);
+        if (sc > 0) {
+          const matchedStop = (state.stops || []).find((s) => (s.barangay || "").toLowerCase() === bName.toLowerCase());
+          results.push({
+            kind: "barangay",
+            id: `brgy_${m.name}_${bName}`,
+            title: `Brgy. ${bName}`,
+            subtitle: `${m.name}, Marinduque · PSGC Barangay`,
+            icon: "🏘️",
+            lat: matchedStop ? matchedStop.lat : (center ? center[1] : 13.4466),
+            lng: matchedStop ? matchedStop.lng : (center ? center[2] : 121.8417),
+            municipality: m.name,
+            barangay: bName,
+            stop: matchedStop || null,
+            score: sc
+          });
+        }
+      }
+    }
+
+    // 6. Named Public / Commercial Buildings (NEVER private houses!)
+    for (const b of (state.buildings || [])) {
+      if (!b || b.category === "house" || !b.hasOfficialName) continue;
+      const sc = fuzzyScore(q, `${b.name} ${b.subType || ""}`);
+      if (sc > 0) {
+        results.push({
+          kind: "building",
+          id: "bld_" + b.id,
+          title: b.name,
+          subtitle: `${b.subType || "Public Building"} · Marinduque`,
+          icon: "🏢",
+          lat: b.centerLat,
+          lng: b.centerLng,
+          building: b,
+          score: sc
+        });
+      }
+    }
+
+    // 7. Loaded Geographic Features (roads, rivers, parks, beaches)
+    for (const list of Object.values(state.envFeatures || {})) {
+      for (const f of (list || [])) {
+        if (!f.name || !f.coords?.length) continue;
+        const sc = fuzzyScore(q, f.name);
+        if (sc > 0) {
+          const pt = f.coords[Math.floor(f.coords.length / 2)];
+          results.push({
+            kind: "feature",
+            id: "feat_" + f.id,
+            title: f.name,
+            subtitle: `${f.featureType.replace(/_/g, " ")} · OpenStreetMap`,
+            icon: "🌿",
+            lat: pt[1],
+            lng: pt[0],
+            score: sc - 4
+          });
+        }
+      }
+    }
+
+    // Deduplicate & sort top 10
+    const seen = new Set();
+    return results
+      .sort((a, b) => b.score - a.score)
+      .filter((r) => {
+        const key = `${r.kind}:${r.title.toLowerCase()}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 10);
   }
 
   function clearOptionalMapLayers() {
@@ -782,6 +1365,148 @@
     return Math.round(total * 4) / 4;
   }
 
+  const AUDIENCE_LABELS = {
+    private_only: "Private Only",
+    authorized_monitors: "Authorized Monitors",
+    community_live: "Community Live"
+  };
+
+  function audienceLabel(key) {
+    return AUDIENCE_LABELS[key] || "Private Only";
+  }
+
+  function formatDurationClock(totalSec) {
+    const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+    const hh = Math.floor(s / 3600);
+    const mm = Math.floor((s % 3600) / 60);
+    const ss = s % 60;
+    if (hh > 0) return `${hh}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+    return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+  }
+
+  function saveLiveCheckpoint() {
+    const m = state.liveMeter;
+    if (!m || m.status === "idle" || !m.sessionId) {
+      writeJson(KEYS.liveSessionCheckpoint, null);
+      return;
+    }
+    writeJson(KEYS.liveSessionCheckpoint, {
+      sessionId: m.sessionId,
+      tripCode: m.tripCode,
+      mode: m.mode,
+      originLabel: m.originLabel,
+      destinationLabel: m.destinationLabel,
+      baseFare: m.baseFare,
+      baseKm: m.baseKm,
+      perKmRate: m.perKmRate,
+      fareType: m.fareType,
+      distanceMeters: m.distanceMeters,
+      elapsedSec: m.elapsedSec,
+      shareBeacon: m.shareBeacon,
+      allowedAudience: m.allowedAudience,
+      recordJourneyPath: m.recordJourneyPath,
+      retentionDays: m.retentionDays,
+      startedAtMs: m.startedAtMs,
+      lastFixMs: m.lastFixMs,
+      points: m.points.slice(-120),
+      savedAtMs: Date.now()
+    });
+  }
+
+  function deriveLiveSessionState(sess, nowMs = Date.now()) {
+    if (!sess) return "ended";
+    if (sess.status === "ended") return "ended";
+    if (sess.status === "paused") return "paused";
+    const age = Math.max(0, nowMs - (sess.lastUpdatedAtMs || sess.startTimeMs || nowMs));
+    if (sess.status === "disconnected" || age > 120000) return "disconnected";
+    if (sess.status === "stale" || age > 35000) return "stale";
+    return "active";
+  }
+
+  function getLiveSessionsForMonitor() {
+    const nowMs = Date.now();
+    const list = [];
+    const lm = state.liveMeter;
+    if (lm.status !== "idle" && lm.points.length > 0) {
+      const lastPt = lm.points[lm.points.length - 1];
+      const sess = {
+        sessionId: lm.sessionId || "local_active_session",
+        userId: "current_browser_user",
+        displayName: state.driverProfile
+          ? `${state.driverProfile.driverName} (#${state.driverProfile.bodyNumber || "MRQ"})`
+          : "My Live GPS Device",
+        tripCode: lm.tripCode || "MRQ-LIVE",
+        mode: lm.mode,
+        municipality: state.driverProfile?.municipality || nearestMunicipalityName(lastPt.lat, lastPt.lng),
+        originName: lm.originLabel || "Current GPS",
+        destinationName: lm.destinationLabel || state.activePlan?.toName || "In transit",
+        latitude: lastPt.lat,
+        longitude: lastPt.lng,
+        accuracy: typeof lm.accuracyM === "number" ? lm.accuracyM : null,
+        speed: typeof lm.speedKmh === "number" ? lm.speedKmh : null,
+        heading: typeof lm.heading === "number" ? lm.heading : null,
+        distanceKm: lm.distanceMeters / 1000,
+        farePhp: lm.farePhp,
+        status: lm.status === "paused" ? "paused" : (state.isOffline ? "disconnected" : (lm.status === "stale" ? "stale" : "active")),
+        sharingEnabled: !!lm.shareBeacon,
+        allowedAudience: lm.shareBeacon ? (lm.allowedAudience || "authorized_monitors") : "private_only",
+        startTimeMs: lm.startedAtMs || nowMs,
+        lastUpdatedAtMs: lm.lastFixMs || nowMs,
+        elapsedSec: lm.elapsedSec,
+        isOwnSession: true
+      };
+      list.push(sess);
+    }
+    // Include recently ended sessions (within 6h) so the "Ended" filter works cleanly with real data
+    for (const h of (state.trackingHistory || []).slice(0, 8)) {
+      if ((nowMs - (h.endTimeMs || 0)) > 6 * 3600 * 1000) continue;
+      const lastPt = (h.sampledPath && h.sampledPath.length) ? h.sampledPath[h.sampledPath.length - 1] : null;
+      if (!lastPt) continue;
+      list.push({
+        sessionId: h.sessionId,
+        userId: "current_browser_user",
+        displayName: h.displayName || "My Completed Journey",
+        tripCode: h.tripCode || "MRQ-END",
+        mode: h.mode || "jeepney",
+        municipality: h.municipality || "Boac",
+        originName: h.originName || "GPS Start",
+        destinationName: h.destinationName || "GPS End",
+        latitude: lastPt.lat,
+        longitude: lastPt.lng,
+        accuracy: typeof lastPt.acc === "number" ? lastPt.acc : null,
+        speed: null,
+        heading: null,
+        distanceKm: Number(h.distanceKm || 0),
+        farePhp: Number(h.farePhp || 0),
+        status: "ended",
+        sharingEnabled: false,
+        allowedAudience: "private_only",
+        startTimeMs: h.startTimeMs || nowMs,
+        lastUpdatedAtMs: h.endTimeMs || nowMs,
+        elapsedSec: h.durationSeconds || 0,
+        isOwnSession: true
+      });
+    }
+    // Enforce RBAC visibility scope
+    const isMonitor = state.monitorRole === "authorized_monitor";
+    return list.filter((s) => {
+      if (s.isOwnSession) return true;
+      if (!s.sharingEnabled) return false;
+      if (s.allowedAudience === "community_live") return true;
+      if (s.allowedAudience === "authorized_monitors" && isMonitor) return true;
+      return false;
+    });
+  }
+
+  function nearestMunicipalityName(lat, lng) {
+    let best = "Boac", bestD = Infinity;
+    for (const [name, mLat, mLng] of MUNI_CENTERS) {
+      const d = haversineKm(lat, lng, mLat, mLng);
+      if (d < bestD) { bestD = d; best = name; }
+    }
+    return best;
+  }
+
   function stopGpsTimers() {
     if (gpsWatchId !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(gpsWatchId);
@@ -793,7 +1518,9 @@
     }
   }
 
-  function startLiveMeter(cfg) {
+  let smoothUserMarker = { lat: null, lng: null, rafId: null };
+
+  function startLiveMeter(cfg, restoredCheckpoint = null) {
     if (!navigator.geolocation) {
       showToast("Browser Geolocation is not supported on this device");
       return;
@@ -804,69 +1531,127 @@
     const baseKm = Math.max(0, Number(cfg.baseKm) || 4);
     const perKmRate = Math.max(0, Number(cfg.perKmRate) || 1.8);
     const fareType = cfg.fareType === "discounted" ? "discounted" : "regular";
+    const shareBeacon = !!cfg.shareBeacon;
+    const allowedAudience = shareBeacon
+      ? (["authorized_monitors", "community_live"].includes(cfg.allowedAudience) ? cfg.allowedAudience : "authorized_monitors")
+      : "private_only";
+    const recordJourneyPath = cfg.recordJourneyPath !== false;
+    const retentionDays = 30;
+    state.trackingPrefs = { allowedAudience, recordJourneyPath, retentionDays };
+    writeJson(KEYS.trackingPrefs, state.trackingPrefs);
     state.replayedTripId = null;
+    state.pendingSessionCheckpoint = null;
+    state.followUserLocation = true;
+
+    const nowMs = Date.now();
+    const sessionId = restoredCheckpoint?.sessionId || `sess_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const tripCode = restoredCheckpoint?.tripCode || `MRQ-${String(nowMs).slice(-4)}`;
+    const initialPoints = restoredCheckpoint?.points ? restoredCheckpoint.points.slice() : [];
+    const initialDistM = restoredCheckpoint?.distanceMeters || 0;
+
     state.liveMeter = {
-      status: "acquiring",
+      sessionId,
+      tripCode,
+      status: initialPoints.length ? "tracking" : "acquiring",
       mode,
       originLabel: (cfg.originLabel || "Current GPS").trim(),
-      destinationLabel: (cfg.destinationLabel || "").trim(),
+      destinationLabel: (cfg.destinationLabel || state.activePlan?.toName || "").trim(),
       baseFare,
       baseKm,
       perKmRate,
       fareType,
-      distanceMeters: 0,
-      farePhp: computeLiveMeterFare(0, baseFare, baseKm, perKmRate, fareType),
-      speedKmh: 0,
+      distanceMeters: initialDistM,
+      farePhp: computeLiveMeterFare(initialDistM, baseFare, baseKm, perKmRate, fareType),
+      speedKmh: null,
+      heading: null,
       accuracyM: null,
-      elapsedSec: 0,
-      points: [],
-      shareBeacon: !!cfg.shareBeacon,
-      lastFixMs: 0,
-      startedAtMs: Date.now(),
+      elapsedSec: restoredCheckpoint?.elapsedSec || 0,
+      points: initialPoints,
+      shareBeacon,
+      allowedAudience,
+      recordJourneyPath,
+      retentionDays,
+      lastFixMs: restoredCheckpoint?.lastFixMs || 0,
+      startedAtMs: restoredCheckpoint?.startedAtMs || nowMs,
+      lastCloudSyncMs: 0,
+      syncWritesCount: 0,
+      queuedOfflineUpdates: 0,
       error: null
     };
+    saveLiveCheckpoint();
+
     gpsWatchId = navigator.geolocation.watchPosition(
       (pos) => {
         const m = state.liveMeter;
         if (m.status === "paused" || m.status === "idle") return;
-        const { latitude, longitude, accuracy, speed } = pos.coords;
+        const { latitude, longitude, accuracy, speed, heading } = pos.coords;
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
         const now = Date.now();
-        m.accuracyM = typeof accuracy === "number" ? Math.round(accuracy) : null;
+        m.accuracyM = typeof accuracy === "number" && Number.isFinite(accuracy) && accuracy > 0 ? Math.round(accuracy) : null;
+        m.heading = typeof heading === "number" && Number.isFinite(heading) && heading >= 0 ? heading : null;
         if (typeof accuracy === "number" && accuracy > 65) {
           m.status = "acquiring";
           render();
           return;
         }
         const prev = m.points[m.points.length - 1];
+        let movedMeters = 0;
         if (prev) {
           const dMeters = haversineKm(prev.lat, prev.lng, latitude, longitude) * 1000;
           const dtSec = Math.max(0.5, (now - prev.ts) / 1000);
           const impliedMps = dMeters / dtSec;
-          if (dMeters < 4 || impliedMps > 42) {
+          if (impliedMps > 42) {
             m.lastFixMs = now;
-            m.status = "tracking";
+            m.status = state.isOffline ? "disconnected" : "tracking";
             return;
           }
-          m.distanceMeters += dMeters;
-          m.speedKmh = typeof speed === "number" && speed >= 0 ? speed * 3.6 : impliedMps * 3.6;
+          if (dMeters >= 4) {
+            movedMeters = dMeters;
+            m.distanceMeters += dMeters;
+            m.points.push({ lat: latitude, lng: longitude, ts: now, acc: m.accuracyM });
+            if (m.points.length > 600) m.points = m.points.filter((_, idx) => idx % 2 === 0 || idx === m.points.length - 1);
+          }
+          m.speedKmh = typeof speed === "number" && Number.isFinite(speed) && speed >= 0
+            ? Number((speed * 3.6).toFixed(1))
+            : (movedMeters >= 4 ? Number((impliedMps * 3.6).toFixed(1)) : null);
         } else {
-          m.speedKmh = typeof speed === "number" && speed >= 0 ? speed * 3.6 : 0;
+          m.points.push({ lat: latitude, lng: longitude, ts: now, acc: m.accuracyM });
+          m.speedKmh = typeof speed === "number" && Number.isFinite(speed) && speed >= 0 ? Number((speed * 3.6).toFixed(1)) : null;
         }
-        m.points.push({ lat: latitude, lng: longitude, ts: now, acc: m.accuracyM });
         m.lastFixMs = now;
-        m.status = "tracking";
+        m.status = state.isOffline ? "disconnected" : "tracking";
         m.error = null;
         m.farePhp = computeLiveMeterFare(m.distanceMeters, m.baseFare, m.baseKm, m.perKmRate, m.fareType);
+
+        // Adaptive write throttling: moving >= 10m & >= 4s, stationary >= 20s
+        const syncIntervalMs = movedMeters >= 10 ? 4000 : 20000;
+        if (now - m.lastCloudSyncMs >= syncIntervalMs) {
+          if (state.isOffline) {
+            m.queuedOfflineUpdates += 1;
+          } else {
+            m.lastCloudSyncMs = now;
+            m.syncWritesCount += 1;
+            m.queuedOfflineUpdates = 0;
+          }
+          saveLiveCheckpoint();
+        }
+
         state.userLocation = { name: "Live GPS", lat: latitude, lng: longitude };
         if (state.tab === "map" && !state.subScreen) {
-          state.camera.lat = latitude;
-          state.camera.lng = longitude;
+          if (state.followUserLocation) {
+            state.camera.lat = latitude;
+            state.camera.lng = longitude;
+          }
+          render();
+        } else if (state.subScreen === "live_dashboard") {
           render();
         }
       },
       (err) => {
         state.liveMeter.status = "error";
-        state.liveMeter.error = err?.message || "Location permission denied or unavailable";
+        state.liveMeter.error = err?.code === 1
+          ? "Location permission denied. Allow location access in your browser settings to use Live GPS Tracking."
+          : (err?.message || "GPS signal unavailable");
         showToast(state.liveMeter.error);
         render();
       },
@@ -874,9 +1659,11 @@
     );
     gpsTickTimer = setInterval(() => {
       const m = state.liveMeter;
-      if (m.status === "tracking" || m.status === "acquiring" || m.status === "stale") {
+      if (m.status === "tracking" || m.status === "acquiring" || m.status === "stale" || m.status === "disconnected") {
         m.elapsedSec += 1;
-        if (m.lastFixMs > 0 && Date.now() - m.lastFixMs > 30000) {
+        if (state.isOffline) {
+          m.status = "disconnected";
+        } else if (m.lastFixMs > 0 && Date.now() - m.lastFixMs > 35000) {
           m.status = "stale";
         }
         if ((state.tab === "map" && !state.subScreen) || state.subScreen === "live_dashboard") {
@@ -884,57 +1671,132 @@
         }
       }
     }, 1000);
-    showToast("Live GPS Digital Fare Meter started");
+    showToast(restoredCheckpoint ? `Resumed Live GPS session ${tripCode}` : "Live GPS tracking started");
+    render();
+  }
+
+  function restoreInterruptedSession() {
+    const ckpt = state.pendingSessionCheckpoint;
+    if (!ckpt) return;
+    startLiveMeter(ckpt, ckpt);
+  }
+
+  function discardInterruptedSession() {
+    state.pendingSessionCheckpoint = null;
+    writeJson(KEYS.liveSessionCheckpoint, null);
+    showToast("Previous interrupted session ended");
     render();
   }
 
   function pauseLiveMeter() {
-    if (state.liveMeter.status === "tracking" || state.liveMeter.status === "stale" || state.liveMeter.status === "acquiring") {
+    if (["tracking", "stale", "acquiring", "disconnected"].includes(state.liveMeter.status)) {
       state.liveMeter.status = "paused";
+      saveLiveCheckpoint();
+      showToast("Live tracking paused");
       render();
     }
   }
 
   function resumeLiveMeter() {
     if (state.liveMeter.status === "paused") {
-      state.liveMeter.status = "tracking";
+      state.liveMeter.status = state.isOffline ? "disconnected" : "tracking";
       state.liveMeter.lastFixMs = Date.now();
+      saveLiveCheckpoint();
+      showToast("Live tracking resumed");
       render();
     }
+  }
+
+  function toggleLiveSharing(enabled) {
+    const m = state.liveMeter;
+    if (m.status === "idle") return;
+    m.shareBeacon = !!enabled;
+    m.allowedAudience = enabled
+      ? (m.allowedAudience === "private_only" ? "authorized_monitors" : m.allowedAudience)
+      : "private_only";
+    saveLiveCheckpoint();
+    showToast(enabled ? `Sharing live location (${audienceLabel(m.allowedAudience)})` : "Stopped sharing live location — session is now Private");
+    render();
+  }
+
+  function purgeExpiredTrackingHistory() {
+    const nowMs = Date.now();
+    const before = state.trackingHistory.length;
+    state.trackingHistory = state.trackingHistory.filter((h) => !h.expiresAtMs || h.expiresAtMs > nowMs);
+    writeJson(KEYS.trackingHistory, state.trackingHistory);
+    const removed = before - state.trackingHistory.length;
+    showToast(removed > 0 ? `Purged ${removed} expired journey record(s)` : "No expired history records found");
+    render();
   }
 
   function stopLiveMeter(saveTrip = true) {
     stopGpsTimers();
     const m = state.liveMeter;
+    const endMs = Date.now();
     if (saveTrip && (m.distanceMeters > 0 || m.points.length > 0)) {
+      const distKm = Number((m.distanceMeters / 1000).toFixed(3));
+      const distanceReliable = m.points.length >= 2 && m.distanceMeters >= 15;
+      const firstPt = m.points[0];
+      const muni = firstPt ? nearestMunicipalityName(firstPt.lat, firstPt.lng) : "Boac";
       const trip = {
-        id: "gpstrip_" + Date.now(),
+        id: "gpstrip_" + endMs,
         mode: m.mode,
         originLabel: m.originLabel || "Recorded GPS Start",
         destinationLabel: m.destinationLabel || "Recorded GPS End",
-        distanceKm: Number((m.distanceMeters / 1000).toFixed(3)),
+        distanceKm: distKm,
         farePhp: m.farePhp,
         fareType: m.fareType,
         elapsedSec: m.elapsedSec,
-        points: m.points.slice(0, 600),
-        startedAtMs: m.startedAtMs || Date.now(),
-        endedAtMs: Date.now()
+        points: m.recordJourneyPath ? m.points.slice(0, 600) : [],
+        startedAtMs: m.startedAtMs || endMs,
+        endedAtMs: endMs
       };
       state.recordedGpsTrips.unshift(trip);
       writeJson(KEYS.gpsTrips, state.recordedGpsTrips);
-      showToast(`Saved GPS trip · ${trip.distanceKm.toFixed(2)} km · ${formatPeso(trip.farePhp)}`);
+
+      const historyRec = {
+        sessionId: m.sessionId || `sess_${endMs}`,
+        tripCode: m.tripCode || `MRQ-${String(endMs).slice(-4)}`,
+        displayName: state.driverProfile ? state.driverProfile.driverName : "Commuter",
+        mode: m.mode,
+        municipality: muni,
+        originName: trip.originLabel,
+        destinationName: trip.destinationLabel,
+        startTimeMs: m.startedAtMs || endMs,
+        endTimeMs: endMs,
+        durationSeconds: m.elapsedSec,
+        distanceKm: distKm,
+        distanceReliable,
+        farePhp: m.farePhp,
+        pointCount: m.points.length,
+        sampledPath: m.recordJourneyPath ? m.points.slice(0, 200) : [],
+        expiresAtMs: endMs + (m.retentionDays || 30) * 24 * 3600 * 1000
+      };
+      state.trackingHistory.unshift(historyRec);
+      writeJson(KEYS.trackingHistory, state.trackingHistory);
+      showToast(`Journey ended & saved · ${distKm.toFixed(2)} km · ${formatPeso(m.farePhp)}`);
     } else {
-      showToast("Live GPS meter stopped");
+      showToast("Live GPS tracking ended");
     }
     state.liveMeter = {
       ...state.liveMeter,
+      sessionId: "",
+      tripCode: "",
       status: "idle",
       distanceMeters: 0,
-      speedKmh: 0,
+      speedKmh: null,
+      heading: null,
+      accuracyM: null,
       elapsedSec: 0,
       points: [],
+      shareBeacon: false,
+      lastCloudSyncMs: 0,
+      syncWritesCount: 0,
+      queuedOfflineUpdates: 0,
       error: null
     };
+    state.pendingSessionCheckpoint = null;
+    writeJson(KEYS.liveSessionCheckpoint, null);
     render();
   }
 
@@ -1489,10 +2351,11 @@
   }
 
   function getFilteredBuildings() {
-    if (state.buildingFilter === "business") return state.buildings.filter((b) => b.category === "business");
-    if (state.buildingFilter === "house") return state.buildings.filter((b) => b.category === "house");
-    if (state.buildingFilter === "civic") return state.buildings.filter((b) => b.category === "civic");
-    return state.buildings;
+    const safeList = (state.buildings || []).map(sanitizeBuildingPrivacy);
+    if (state.buildingFilter === "business") return safeList.filter((b) => b.category === "business");
+    if (state.buildingFilter === "house") return safeList.filter((b) => b.category === "house");
+    if (state.buildingFilter === "civic") return safeList.filter((b) => b.category === "civic");
+    return safeList;
   }
 
   function collectNearbyCachedBuildings(cellLat, cellLng) {
@@ -1502,7 +2365,7 @@
         const list = buildingTileCache.get(`${cellLat + dLa}:${cellLng + dLo}`);
         if (!list) continue;
         for (const b of list) {
-          if (!merged.has(b.id)) merged.set(b.id, b);
+          if (!merged.has(b.id)) merged.set(b.id, sanitizeBuildingPrivacy(b));
         }
       }
     }
@@ -1552,7 +2415,9 @@
 
   function scheduleFetch3DBuildings(immediate = false) {
     if (buildingFetchTimer) clearTimeout(buildingFetchTimer);
-    if (!state.is3DMode || state.camera.zoom < 14.8) {
+    const wants2DBuildings = !!(state.mapLayers?.residential_buildings || state.mapLayers?.commercial_buildings);
+    const minZoom = state.is3DMode ? 14.8 : 14.5;
+    if ((!state.is3DMode && !wants2DBuildings) || state.camera.zoom < minZoom) {
       state.isLoadingBuildings = false;
       update3DStatusBarDom();
       return;
@@ -1847,6 +2712,69 @@
     const showActiveJourney = !!layers.active_journey;
     const showSavedPlaces = !!layers.saved_places;
     const showLiveShared = !!layers.live_shared_locations;
+    const showParksNatural = !!layers.parks_natural;
+    const showCoastBeaches = !!layers.coastlines_beaches;
+    const showRivers = !!layers.rivers_waterways;
+    const showBrgyBoundaries = !!layers.barangay_boundaries;
+    const showRoadsLayer = !!layers.roads_streets;
+    const showResBuildings = !!layers.residential_buildings;
+    const showComBuildings = !!layers.commercial_buildings;
+
+    const drawEnvFeatureList = (list, strokeCol, fillCol, lineW, dash) => {
+      if (!list || !list.length) return;
+      ctx.save();
+      ctx.strokeStyle = strokeCol;
+      ctx.fillStyle = fillCol;
+      ctx.lineWidth = lineW;
+      if (dash) ctx.setLineDash(dash);
+      for (const f of list) {
+        if (!f.coords || !f.coords.length) continue;
+        if (f.isPoint) {
+          const [px, py] = toScreen(f.coords[0][0], f.coords[0][1]);
+          if (px < -20 || px > w + 20 || py < -20 || py > h + 20) continue;
+          ctx.beginPath();
+          ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          f.coords.forEach(([lo, la], i) => {
+            const [x, y] = toScreen(lo, la);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          if (f.isPolygon) {
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    };
+
+    // GEOGRAPHY LAYERS (zOrder 4–6)
+    if (showParksNatural) {
+      drawEnvFeatureList(state.envFeatures.parks_natural, "rgba(22,163,74,0.85)", "rgba(34,197,94,0.22)", 1.6);
+    }
+    if (showCoastBeaches) {
+      // Highlight official island coastline + OSM beaches
+      ctx.save();
+      ctx.strokeStyle = "#0284C7";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      MARINDUQUE_COASTLINE.forEach(([lo, la], i) => {
+        const [x, y] = toScreen(lo, la);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.restore();
+      drawEnvFeatureList(state.envFeatures.coastlines_beaches, "rgba(217,119,6,0.9)", "rgba(251,191,36,0.32)", 2.2);
+    }
+    if (showRivers) {
+      drawEnvFeatureList(state.envFeatures.rivers_waterways, "rgba(14,165,233,0.85)", "rgba(14,165,233,0.18)", 2.0);
+    }
 
     // LAYER 1 (zOrder 10): Municipality Boundaries (real OSM polygons if fetched + verified municipality centers)
     const muniHits = [];
@@ -1899,6 +2827,47 @@
         ctx.restore();
         muniHits.push({ name: mName, lat: mLat, lng: mLng, x: mx, y: my - 12 });
       });
+    }
+
+    // GEOGRAPHY LAYERS (zOrder 12–18): Barangay Boundaries, Roads & Streets, 2D Residential (anonymous) & Commercial Footprints
+    if (showBrgyBoundaries) {
+      drawEnvFeatureList(state.envFeatures.barangay_boundaries, "rgba(124,58,237,0.72)", "rgba(124,58,237,0.06)", 1.5, [4, 4]);
+    }
+    if (showRoadsLayer) {
+      drawEnvFeatureList(state.envFeatures.roads_streets, isDarkSurface ? "rgba(248,250,252,0.52)" : "rgba(71,85,105,0.58)", "transparent", 1.8);
+    }
+    if ((showResBuildings || showComBuildings) && !state.is3DMode && zoom >= 14.5) {
+      const bAll = (state.buildings || []).map(sanitizeBuildingPrivacy);
+      ctx.save();
+      for (const b of bAll) {
+        const isRes = b.category === "house";
+        if (isRes && !showResBuildings) continue;
+        if (!isRes && !showComBuildings) continue;
+        if (!b.polygon || b.polygon.length < 3) continue;
+        const [cxB, cyB] = toScreen(b.centerLng, b.centerLat);
+        if (cxB < -80 || cxB > w + 80 || cyB < -80 || cyB > h + 80) continue;
+        ctx.beginPath();
+        b.polygon.forEach(([bLa, bLo], i) => {
+          const [px, py] = toScreen(bLo, bLa);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+        ctx.fillStyle = isRes ? "rgba(186,132,84,0.34)" : (b.category === "civic" ? "rgba(47,111,78,0.40)" : "rgba(200,74,66,0.40)");
+        ctx.strokeStyle = isRes ? "rgba(120,82,48,0.65)" : (b.category === "civic" ? "#1E563B" : "#9E2A2B");
+        ctx.lineWidth = 1.2;
+        ctx.fill();
+        ctx.stroke();
+        // Privacy rule: NEVER draw personal names on residential footprints; only label public/commercial buildings with official names
+        if (!isRes && b.hasOfficialName && zoom >= 16.0) {
+          ctx.font = "600 9.5px -apple-system, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillStyle = isDarkSurface ? "#F7ECDB" : "#1D1611";
+          ctx.fillText(b.name.slice(0, 18), cxB, cyB);
+          ctx.textAlign = "left";
+        }
+      }
+      ctx.restore();
     }
 
     // LAYER 2 (zOrder 20): Jeepney Routes (OSRM geometry with casing, route code badges, and tap hit-testing)
@@ -2132,6 +3101,74 @@
       stopHits.push({ stop: s, x, y });
     }
 
+    // PLACES & ESTABLISHMENTS LAYERS (zOrder 42–52): Clustered category markers
+    const placeHits = [];
+    const placeClusterHits = [];
+    const activePlaceCats = new Set(
+      MAP_LAYER_DEFS.filter((d) => d.categoryKey && layers[d.id]).map((d) => d.categoryKey)
+    );
+    if (activePlaceCats.size > 0 || state.selectedPlace) {
+      const visiblePlaces = getMergedPlaces().filter((p) => {
+        if (state.selectedPlace && state.selectedPlace.id === p.id) return true;
+        return activePlaceCats.has(p.category);
+      });
+      const { singles: pSingles, clusters: pClusters } = clusterPlacesForZoom(visiblePlaces, zoom, state.selectedPlace?.id);
+      for (const cl of pClusters) {
+        const [x, y] = toScreen(cl.lng, cl.lat);
+        if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, 12.5, 0, Math.PI * 2);
+        ctx.fillStyle = cl.color || "#0D9488";
+        ctx.globalAlpha = 0.24;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, 9.2, 0, Math.PI * 2);
+        ctx.fillStyle = cl.color || "#0D9488";
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.font = "800 9.5px -apple-system, sans-serif";
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "center";
+        ctx.fillText(String(cl.count), x, y + 3.4);
+        ctx.restore();
+        placeClusterHits.push({ cluster: cl, x, y });
+      }
+      for (const pl of pSingles) {
+        const [x, y] = toScreen(pl.lng, pl.lat);
+        if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
+        const cat = getPlaceCategoryDef(pl.category);
+        const isSel = state.selectedPlace && state.selectedPlace.id === pl.id;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, isSel ? 11.5 : 8.5, 0, Math.PI * 2);
+        ctx.fillStyle = isSel ? "#B3122C" : cat.color;
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = isSel ? 2.4 : 1.8;
+        ctx.stroke();
+        ctx.font = "800 9.5px -apple-system, sans-serif";
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "center";
+        ctx.fillText(cat.badge, x, y + 3.4);
+        if (isSel || zoom >= 13.6) {
+          ctx.textAlign = "left";
+          ctx.font = isSel ? "700 11.5px -apple-system, sans-serif" : "600 10.5px -apple-system, sans-serif";
+          ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,252,244,0.92)";
+          ctx.lineWidth = 3;
+          const lbl = pl.name.slice(0, 24);
+          ctx.strokeText(lbl, x + 11, y + 3.5);
+          ctx.fillStyle = isDarkSurface ? "#F7ECDB" : "#1D1611";
+          ctx.fillText(lbl, x + 11, y + 3.5);
+        }
+        ctx.restore();
+        placeHits.push({ place: pl, x, y });
+      }
+    }
+
     // LAYER 5 (zOrder 50): Dedicated Verified Ports & Terminals (P = Seaport, J = Jeepney Terminal, T = Tricycle TODA)
     if (showPortsTerminals) {
       const hubs = collectVerifiedHubs();
@@ -2181,11 +3218,13 @@
       }
 
       const replayedTrip = state.replayedTripId
-        ? state.recordedGpsTrips.find((t) => t.id === state.replayedTripId)
+        ? (state.recordedGpsTrips.find((t) => t.id === state.replayedTripId)
+            || state.trackingHistory.find((h) => h.sessionId === state.replayedTripId))
         : null;
+      const replayPts = replayedTrip ? (replayedTrip.points || replayedTrip.sampledPath || []) : [];
       const trailPts = state.liveMeter.points.length >= 2
         ? state.liveMeter.points
-        : (replayedTrip && replayedTrip.points?.length >= 2 ? replayedTrip.points : []);
+        : (replayPts.length >= 2 ? replayPts : []);
       if (trailPts.length >= 2) {
         ctx.save();
         ctx.beginPath();
@@ -2254,31 +3293,122 @@
       }
     }
 
-    // LAYER 8 (zOrder 80): Live Shared Locations (strictly authorized consenting GPS beacons only)
-    if (showLiveShared && state.liveMeter.shareBeacon && state.liveMeter.points.length) {
-      const lastPt = state.liveMeter.points[state.liveMeter.points.length - 1];
-      const [bx, by] = toScreen(lastPt.lng, lastPt.lat);
-      const ageSec = state.liveMeter.lastFixMs ? Math.max(0, Math.round((Date.now() - state.liveMeter.lastFixMs) / 1000)) : 0;
-      const isStale = ageSec > 45;
+    // LAYER 8 (zOrder 80): Live GPS Locations (authorized consenting trackers, deduplicated)
+    if (showLiveShared) {
+      const liveSessions = getLiveSessionsForMonitor().filter((s) => !s.isOwnSession && s.status !== "ended");
+      const nowMs = Date.now();
+      const metersPerPx = Math.max(0.05, (156543.03392 * Math.cos((state.camera.lat * Math.PI) / 180)) / Math.pow(2, z));
+      for (const s of liveSessions) {
+        const [bx, by] = toScreen(s.longitude, s.latitude);
+        if (bx < -40 || bx > w + 40 || by < -40 || by > h + 40) continue;
+        const st = deriveLiveSessionState(s, nowMs);
+        const col = st === "active" ? "#0D9488" : (st === "paused" ? "#D97706" : "#6B7280");
+        ctx.save();
+        if (typeof s.accuracy === "number" && s.accuracy > 0) {
+          const accR = Math.max(12, Math.min(72, s.accuracy / metersPerPx));
+          ctx.beginPath();
+          ctx.arc(bx, by, accR, 0, Math.PI * 2);
+          ctx.fillStyle = st === "active" ? "rgba(13,148,136,0.14)" : "rgba(107,114,128,0.14)";
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.arc(bx, by, 8.5, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        const ageSec = Math.max(0, Math.round((nowMs - (s.lastUpdatedAtMs || nowMs)) / 1000));
+        const tag = st === "active" ? `${s.displayName} (${ageSec}s)` : `${s.displayName} (${st.toUpperCase()})`;
+        ctx.font = "700 10px -apple-system, sans-serif";
+        ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,255,255,0.94)";
+        ctx.lineWidth = 3;
+        ctx.strokeText(tag, bx + 11, by + 4);
+        ctx.fillStyle = col;
+        ctx.fillText(tag, bx + 11, by + 4);
+        ctx.restore();
+      }
+    }
+
+    // LAYER 9: Smooth Live User GPS Marker with accuracy radius circle & heading cone (zero duplicate markers)
+    if (state.userLocation && typeof state.userLocation.lat === "number" && typeof state.userLocation.lng === "number") {
+      if (smoothUserMarker.lat === null || smoothUserMarker.lng === null) {
+        smoothUserMarker.lat = state.userLocation.lat;
+        smoothUserMarker.lng = state.userLocation.lng;
+      } else {
+        const dLat = state.userLocation.lat - smoothUserMarker.lat;
+        const dLng = state.userLocation.lng - smoothUserMarker.lng;
+        if (Math.hypot(dLat, dLng) > 0.000005 && Math.hypot(dLat, dLng) < 0.05) {
+          smoothUserMarker.lat += dLat * 0.35;
+          smoothUserMarker.lng += dLng * 0.35;
+          if (!smoothUserMarker.rafId) {
+            smoothUserMarker.rafId = requestAnimationFrame(() => {
+              smoothUserMarker.rafId = null;
+              if (state.tab === "map" && !state.subScreen) drawMapCanvas();
+            });
+          }
+        } else {
+          smoothUserMarker.lat = state.userLocation.lat;
+          smoothUserMarker.lng = state.userLocation.lng;
+        }
+      }
+      const [ux, uy] = toScreen(smoothUserMarker.lng, smoothUserMarker.lat);
+      const lm = state.liveMeter;
+      const isLive = lm.status !== "idle";
+      const userColor = lm.status === "paused"
+        ? "#D97706"
+        : (lm.status === "stale" || lm.status === "disconnected"
+          ? "#6B7280"
+          : (isLive ? "#0D9488" : "#2F6F4E"));
+      const metersPerPx = Math.max(0.05, (156543.03392 * Math.cos((smoothUserMarker.lat * Math.PI) / 180)) / Math.pow(2, z));
+
       ctx.save();
+      if (isLive && typeof lm.accuracyM === "number" && lm.accuracyM > 0) {
+        const accR = Math.max(14, Math.min(90, lm.accuracyM / metersPerPx));
+        ctx.beginPath();
+        ctx.arc(ux, uy, accR, 0, Math.PI * 2);
+        ctx.fillStyle = lm.status === "paused" ? "rgba(217,119,6,0.14)" : "rgba(13,148,136,0.15)";
+        ctx.fill();
+        ctx.strokeStyle = lm.status === "paused" ? "rgba(217,119,6,0.5)" : "rgba(13,148,136,0.5)";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      if (isLive && lm.status === "tracking" && typeof lm.heading === "number") {
+        const rad = ((lm.heading - 90) * Math.PI) / 180;
+        ctx.beginPath();
+        ctx.moveTo(ux, uy);
+        ctx.arc(ux, uy, 28, rad - 0.45, rad + 0.45);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(13,148,136,0.34)";
+        ctx.fill();
+      }
       ctx.beginPath();
-      ctx.arc(bx, by, 15, 0, Math.PI * 2);
-      ctx.fillStyle = isStale ? "rgba(217,119,6,0.22)" : "rgba(13,148,136,0.25)";
+      ctx.arc(ux, uy, 14, 0, Math.PI * 2);
+      ctx.fillStyle = isLive ? "rgba(13,148,136,0.24)" : "rgba(47,111,78,0.22)";
       ctx.fill();
+      if (lm.status === "stale" || lm.status === "disconnected") {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "#6B7280";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       ctx.beginPath();
-      ctx.arc(bx, by, 8, 0, Math.PI * 2);
-      ctx.fillStyle = isStale ? "#D97706" : "#0D9488";
+      ctx.arc(ux, uy, 7.5, 0, Math.PI * 2);
+      ctx.fillStyle = userColor;
       ctx.fill();
       ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
-      const bLbl = isStale ? `Beacon · ${ageSec}s (Stale)` : `Shared Beacon · Live`;
-      ctx.font = "700 10px -apple-system, sans-serif";
-      ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,255,255,0.94)";
-      ctx.lineWidth = 3;
-      ctx.strokeText(bLbl, bx + 11, by + 4);
-      ctx.fillStyle = isStale ? "#B45309" : "#0F766E";
-      ctx.fillText(bLbl, bx + 11, by + 4);
+      if (isLive && lm.shareBeacon && showLiveShared) {
+        const lbl = lm.status === "paused" ? "Live GPS (Paused)" : `Sharing · ${audienceLabel(lm.allowedAudience)}`;
+        ctx.font = "700 10px -apple-system, sans-serif";
+        ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,255,255,0.94)";
+        ctx.lineWidth = 3;
+        ctx.strokeText(lbl, ux + 12, uy + 4);
+        ctx.fillStyle = userColor;
+        ctx.fillText(lbl, ux + 12, uy + 4);
+      }
       ctx.restore();
     }
 
@@ -2301,6 +3431,9 @@
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
         moved += Math.hypot(dx, dy);
+        if (moved > 6 && state.liveMeter.status !== "idle") {
+          state.followUserLocation = false;
+        }
         lastX = e.clientX;
         lastY = e.clientY;
         const z = state.camera.zoom;
@@ -2341,6 +3474,32 @@
             }
           }
 
+          // 2b. Place cluster marker tap -> zoom in to expand
+          for (const pch of canvas._placeClusterHits || []) {
+            if (Math.hypot(pch.x - tx, pch.y - ty) < 20) {
+              state.camera.lat = pch.cluster.lat;
+              state.camera.lng = pch.cluster.lng;
+              state.camera.zoom = Math.min(15.2, Math.max(state.camera.zoom + 1.8, 13.6));
+              drawMapCanvas();
+              return;
+            }
+          }
+
+          // 2c. Individual Marinduque Place / Establishment pin tap
+          let placeHit = null, bestPlaceD = 22;
+          for (const item of canvas._placeHits || []) {
+            const d = Math.hypot(item.x - tx, item.y - ty);
+            if (d < bestPlaceD) { bestPlaceD = d; placeHit = item.place; }
+          }
+          if (placeHit) {
+            state.selectedBuilding = null;
+            state.selectedStop = null;
+            state.highlightedRouteId = null;
+            state.selectedPlace = placeHit;
+            render();
+            return;
+          }
+
           // 3. Individual stop / port / terminal tap
           let hit = null, best = 24;
           for (const item of canvas._stopHits || []) {
@@ -2349,6 +3508,7 @@
           }
           if (hit) {
             state.selectedBuilding = null;
+            state.selectedPlace = null;
             state.selectedStop = hit;
             state.highlightedRouteId = null;
             render();
@@ -2416,7 +3576,7 @@
             render();
             return;
           }
-        } else if (state.is3DMode) {
+        } else if (state.is3DMode || state.mapLayers?.residential_buildings || state.mapLayers?.commercial_buildings) {
           scheduleFetch3DBuildings(false);
         }
       });
@@ -2424,11 +3584,13 @@
         e.preventDefault();
         state.camera.zoom = Math.max(9.5, Math.min(18.2, state.camera.zoom + (e.deltaY < 0 ? 0.55 : -0.55)));
         drawMapCanvas();
-        if (state.is3DMode) scheduleFetch3DBuildings(false);
+        if (state.is3DMode || state.mapLayers?.residential_buildings || state.mapLayers?.commercial_buildings) scheduleFetch3DBuildings(false);
       }, { passive: false });
     }
     canvas._stopHits = stopHits;
     canvas._clusterHits = clusterHits;
+    canvas._placeHits = placeHits;
+    canvas._placeClusterHits = placeClusterHits;
     canvas._savedHits = savedHits;
     canvas._muniHits = muniHits;
     canvas._routeHits = routeHits;
@@ -2463,10 +3625,9 @@
     const quickStops = quickIds.map((id) => state.stops.find((s) => s.id === id)).filter(Boolean);
     const savedShortcuts = (state.savedPlaces || []).slice(0, 3);
 
-    const q = state.mapSearch.trim().toLowerCase();
-    const hits = q
-      ? state.stops.filter((s) => s.name.toLowerCase().includes(q) || (s.barangay || "").toLowerCase().includes(q)).slice(0, 6)
-      : [];
+    const q = state.mapSearch.trim();
+    const unifiedHits = q ? searchAllMarinduque(q) : [];
+    state._lastSearchHits = unifiedHits;
 
     const highlighted = state.routes.find((r) => r.id === state.highlightedRouteId);
     let bottomCard = "";
@@ -2575,7 +3736,10 @@
             <button class="outline-btn" id="saveTripBtn" type="button" style="min-height:40px">★ Save</button>
             <button class="outline-btn" id="clearPlanBtn" type="button" style="min-height:40px">✕</button>
           </div>
-          <button class="crimson-btn" id="startTripBtn" type="button" style="min-height:44px">${fil ? "Simulan ang Biyahe" : "Start Trip"}</button>
+          <div class="row" style="gap:8px">
+            <button class="crimson-btn grow" id="startTripBtn" type="button" style="min-height:44px">${fil ? "Simulan ang Biyahe" : "Start Trip"}</button>
+            <button class="outline-btn" id="startLiveGpsFromTripBtn" type="button" style="width:auto;min-height:44px;padding:0 14px">📡 Live GPS</button>
+          </div>
         </div>
       `;
     } else if (highlighted) {
@@ -2616,6 +3780,39 @@
           <div class="row">
             <button class="crimson-btn" id="inspectBuilding3dBtn" type="button" style="min-height:44px">${fil ? "Buksan ang 3D Model" : "Inspect 3D Model"}</button>
             <button class="outline-btn" id="directionsToBuildingBtn" type="button" style="min-height:44px;width:auto;padding:0 14px">${fil ? "Ruta" : "Directions"}</button>
+          </div>
+        </div>
+      `;
+    } else if (state.selectedPlace) {
+      const pl = state.selectedPlace;
+      const cat = getPlaceCategoryDef(pl.category);
+      const isVerified = pl.verificationStatus === "verified";
+      bottomCard = `
+        <div class="moryon-card pad-14 stack-10">
+          <div class="row-between">
+            <div class="grow">
+              <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:4px">
+                <span class="label-xs" style="color:${cat.color}">${cat.icon} ${esc(fil ? cat.titleFil : cat.titleEn)}</span>
+                <span class="status-pill ${isVerified ? "verified" : "draft"}">${esc(placeStatusLabel(pl.verificationStatus))}</span>
+              </div>
+              <div class="title-md">${esc(pl.name)}</div>
+              <div class="body-sm">${esc(pl.address || `${pl.municipality || "Marinduque"}, Marinduque`)}</div>
+            </div>
+            <button id="closePlaceBtn" type="button" style="border:none;background:transparent;color:var(--ink-soft);font-size:1.1rem;cursor:pointer">✕</button>
+          </div>
+          <div class="body-sm" style="display:flex;flex-wrap:wrap;gap:10px">
+            ${pl.subCategory ? `<span>• ${esc(pl.subCategory)}</span>` : ""}
+            <span>• ${pl.lat.toFixed(5)}° N, ${pl.lng.toFixed(5)}° E</span>
+            ${pl.openingHours ? `<span>• 🕒 ${esc(pl.openingHours)}</span>` : ""}
+            ${pl.contactPhone ? `<span>• ☎ ${esc(pl.contactPhone)}</span>` : ""}
+          </div>
+          <div class="label-xs" style="color:var(--ink-soft)">Source: ${esc(pl.source || "OpenStreetMap")} · ${esc(pl.lastVerifiedDate || "Not Yet Verified")}</div>
+          <div class="row" style="flex-wrap:wrap;gap:6px">
+            <button class="crimson-btn" id="navigateToPlaceBtn" type="button" style="min-height:40px;flex:1">${fil ? "Ruta Papunta" : "Navigate Here"}</button>
+            <button class="outline-btn" id="viewPlaceOnMapBtn" type="button" style="min-height:40px;width:auto;padding:0 11px">${fil ? "I-zoom" : "View"}</button>
+            <button class="outline-btn" id="savePlaceBtn" type="button" style="min-height:40px;width:auto;padding:0 11px">★ Save</button>
+            <button class="outline-btn" id="sharePlaceBtn" type="button" style="min-height:40px;width:auto;padding:0 11px">↗</button>
+            <button class="outline-btn" id="reportPlaceInfoBtn" type="button" style="min-height:40px;width:auto;padding:0 11px">⚑ ${fil ? "I-report" : "Report"}</button>
           </div>
         </div>
       `;
@@ -2693,17 +3890,26 @@
             ${state.mapSearch ? `<button id="clearMapSearch" type="button" style="border:none;background:transparent;color:var(--ink-soft);cursor:pointer">✕</button>` : `<span class="layer-tag">${layerTag}</span>`}
           </div>
 
-          ${hits.length ? `
+          ${q ? `
             <div class="search-dropdown">
-              ${hits.map((s) => `
-                <button class="search-hit" data-stop-hit="${esc(s.id)}" type="button">
-                  <span style="color:var(--primary)">📍</span>
+              ${unifiedHits.length ? unifiedHits.map((h, idx) => `
+                <button class="search-hit" data-unified-hit="${idx}" type="button">
+                  <span>${h.icon || "📍"}</span>
                   <div class="grow">
-                    <div class="title-sm">${esc(s.name)}</div>
-                    <div class="body-sm">${esc(s.barangay || "Marinduque")} · ${esc(s.kind || "Stop")}</div>
+                    <div class="title-sm">${esc(h.title)}</div>
+                    <div class="body-sm">${esc(h.subtitle)}</div>
                   </div>
                 </button>
-              `).join("")}
+              `).join("") : `
+                <div class="pad-12 stack-8">
+                  <div class="title-sm">${fil ? "Walang nahanap na lugar" : "No matching Marinduque places found"}</div>
+                  <div class="body-sm">${fil ? "Subukan ang pangalan ng bayan (Boac, Mogpog, Gasan, Buenavista, Torrijos, Santa Cruz), kategorya (hospital, school, market), o i-load ang OSM Places." : "Try a municipality (Boac, Mogpog, Gasan, Buenavista, Torrijos, Santa Cruz), category (hospital, school, market), or load live OSM places."}</div>
+                  <div class="row" style="gap:8px">
+                    <button class="outline-btn" id="searchLoadOsmPlacesBtn" type="button" style="min-height:36px">${state.isLoadingPlaces ? "Loading OSM…" : "Load OSM Places"}</button>
+                    <button class="crimson-btn" id="searchOpenPlacesDirBtn" type="button" style="min-height:36px">Places Directory</button>
+                  </div>
+                </div>
+              `}
             </div>
           ` : ""}
 
@@ -2770,19 +3976,35 @@
         </div>
 
         <div class="map-bottom-dock">
+          ${state.pendingSessionCheckpoint && state.liveMeter.status === "idle" ? `
+            <div class="meter-hud-card row-between" style="margin-bottom:8px;border-color:#d97706">
+              <div class="grow">
+                <div class="label-xs" style="color:#d97706">INTERRUPTED LIVE GPS SESSION (${esc(state.pendingSessionCheckpoint.tripCode || "MRQ")})</div>
+                <div class="body-sm">${((state.pendingSessionCheckpoint.distanceMeters || 0) / 1000).toFixed(2)} km · ${formatDurationClock(state.pendingSessionCheckpoint.elapsedSec || 0)} · Resume without duplicating?</div>
+              </div>
+              <div class="row" style="gap:6px">
+                <button class="outline-btn" id="discardRestoredSessionBtn" type="button" style="width:auto;min-height:34px;padding:0 10px">End</button>
+                <button class="crimson-btn" id="resumeRestoredSessionBtn" type="button" style="width:auto;min-height:34px;padding:0 12px;background:#0d9488">Resume</button>
+              </div>
+            </div>
+          ` : ""}
           ${state.liveMeter.status !== "idle" ? (() => {
             const lm = state.liveMeter;
-            const mm = String(Math.floor(lm.elapsedSec / 60)).padStart(2, "0");
-            const ss = String(lm.elapsedSec % 60).padStart(2, "0");
+            const lastPt = lm.points.length ? lm.points[lm.points.length - 1] : null;
+            const speedText = typeof lm.speedKmh === "number" ? `${Math.round(lm.speedKmh)} km/h` : "N/A";
+            const accText = typeof lm.accuracyM === "number" ? `±${lm.accuracyM}m` : "Acc N/A";
+            const headingText = typeof lm.heading === "number" ? `${Math.round(lm.heading)}°` : "Heading N/A";
+            const startClock = lm.startedAtMs ? new Date(lm.startedAtMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—";
+            const updClock = lm.lastFixMs ? new Date(lm.lastFixMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "Acquiring…";
             return `
               <div class="meter-hud-card stack-8" style="margin-bottom:8px">
                 <div class="row-between">
-                  <div class="row" style="gap:6px">
-                    <span class="status-pill ${lm.status === "tracking" ? "active" : (lm.status === "stale" ? "stale" : "draft")}">${esc(lm.status)}</span>
+                  <div class="row" style="gap:6px;flex-wrap:wrap">
+                    <span class="status-pill ${lm.status === "tracking" ? "active" : (lm.status === "stale" || lm.status === "disconnected" ? "stale" : "draft")}">${esc(lm.status.toUpperCase())}</span>
                     <span class="mode-badge ${lm.mode}">${modeLabel(lm.mode)}</span>
-                    ${lm.shareBeacon ? `<span class="label-xs" style="color:#0d9488">LIVE BEACON</span>` : ""}
+                    <span class="label-xs" style="color:${lm.shareBeacon ? "#0d9488" : "var(--ink-soft)"}">${lm.shareBeacon ? `SHARING · ${audienceLabel(lm.allowedAudience)}` : "PRIVATE"}</span>
                   </div>
-                  <span class="body-sm">${mm}:${ss}${lm.accuracyM ? ` · ±${lm.accuracyM}m` : ""}</span>
+                  <span class="body-sm">${formatDurationClock(lm.elapsedSec)} · ${accText}</span>
                 </div>
                 <div class="meter-hud-metrics">
                   <div class="meter-metric-box">
@@ -2795,25 +4017,33 @@
                   </div>
                   <div class="meter-metric-box">
                     <div class="label-xs">SPEED</div>
-                    <div class="meter-metric-val">${Math.round(lm.speedKmh)} km/h</div>
+                    <div class="meter-metric-val">${speedText}</div>
                   </div>
                 </div>
-                <div class="row" style="gap:8px">
+                <div class="body-sm" style="font-size:0.74rem">
+                  Start ${startClock} · Last fix ${updClock} · ${headingText}${lastPt ? ` · ${lastPt.lat.toFixed(4)}, ${lastPt.lng.toFixed(4)}` : ""} · ${lm.syncWritesCount} syncs${lm.queuedOfflineUpdates ? ` (${lm.queuedOfflineUpdates} queued offline)` : ""}
+                </div>
+                ${lm.error ? `<div class="body-sm" style="color:var(--primary)">${esc(lm.error)}</div>` : ""}
+                <div class="row" style="gap:6px;flex-wrap:wrap">
                   ${lm.status === "paused"
-                    ? `<button class="outline-btn" id="meterResumeBtn" type="button" style="min-height:38px">▶ Resume</button>`
-                    : `<button class="outline-btn" id="meterPauseBtn" type="button" style="min-height:38px">⏸ Pause</button>`}
-                  <button class="crimson-btn" id="meterStopSaveBtn" type="button" style="min-height:38px">■ Stop &amp; Save</button>
+                    ? `<button class="outline-btn grow" id="meterResumeBtn" type="button" style="min-height:36px">▶ Resume</button>`
+                    : `<button class="outline-btn grow" id="meterPauseBtn" type="button" style="min-height:36px">⏸ Pause</button>`}
+                  <button class="outline-btn grow" id="meterToggleShareBtn" type="button" style="min-height:36px;border-color:${lm.shareBeacon ? "#0d9488" : "var(--line)"};color:${lm.shareBeacon ? "#0d9488" : "var(--ink)"}">${lm.shareBeacon ? "🚫 Stop Sharing" : "📡 Share Location"}</button>
+                  <button class="outline-btn" id="meterCenterBtn" type="button" style="width:auto;min-height:36px;padding:0 10px" title="Center on my live location">${state.followUserLocation ? "◎ Following" : "◎ Center"}</button>
+                  <button class="crimson-btn" id="meterStopSaveBtn" type="button" style="width:auto;min-height:36px;padding:0 12px">■ End Journey</button>
                 </div>
               </div>
             `;
           })() : (state.replayedTripId ? (() => {
-            const rt = state.recordedGpsTrips.find((t) => t.id === state.replayedTripId);
+            const rt = state.recordedGpsTrips.find((t) => t.id === state.replayedTripId)
+              || state.trackingHistory.find((h) => h.sessionId === state.replayedTripId);
+            const ptsCount = rt ? (rt.points?.length || rt.sampledPath?.length || 0) : 0;
             return rt ? `
               <div class="meter-hud-card row-between" style="margin-bottom:8px">
                 <div class="grow">
                   <div class="label-xs" style="color:#0d9488">RECORDED GPS TRAIL REPLAY</div>
-                  <div class="title-sm">${esc(rt.originLabel)} → ${esc(rt.destinationLabel)}</div>
-                  <div class="body-sm">${rt.distanceKm.toFixed(2)} km · ${formatPeso(rt.farePhp)} · ${rt.points.length} GPS pts</div>
+                  <div class="title-sm">${esc(rt.originLabel || rt.originName)} → ${esc(rt.destinationLabel || rt.destinationName)}</div>
+                  <div class="body-sm">${Number(rt.distanceKm || 0).toFixed(2)} km · ${formatPeso(rt.farePhp || 0)} · ${ptsCount} GPS pts</div>
                 </div>
                 <button class="outline-btn" id="clearReplayTrailBtn" type="button" style="width:auto;min-height:36px;padding:0 10px">✕</button>
               </div>
@@ -3555,29 +4785,155 @@
     `;
   }
 
-  // SUBSCREEN B2: PHASE 3 LIVE COMPUTER & MOBILE TRANSPORT MONITORING DASHBOARD
+  // Embedded Real-Time Live Monitoring Map inside Desktop & Mobile Dashboard
+  function drawDashboardLiveMap() {
+    const canvas = document.getElementById("dashLiveMapCanvas");
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(240, Math.round(rect.width || canvas.clientWidth || 480));
+    const h = Math.max(180, Math.round(rect.height || canvas.clientHeight || 220));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const isDark = state.prefs.theme === "dark";
+    ctx.fillStyle = isDark ? "#0D1A26" : "#DCEEF5";
+    ctx.fillRect(0, 0, w, h);
+
+    // Project Marinduque island bounds cleanly into dashboard canvas
+    const minLat = 13.16, maxLat = 13.58, minLng = 121.74, maxLng = 122.19;
+    const padX = 24, padY = 18;
+    const toXY = (lng, lat) => [
+      padX + ((lng - minLng) / (maxLng - minLng)) * (w - padX * 2),
+      padY + ((maxLat - lat) / (maxLat - minLat)) * (h - padY * 2)
+    ];
+
+    // Draw Marinduque island + Maniwaya silhouette
+    const drawMiniPoly = (ring) => {
+      if (!ring || ring.length < 3) return;
+      ctx.save();
+      ctx.beginPath();
+      ring.forEach(([lo, la], i) => {
+        const [x, y] = toXY(lo, la);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = isDark ? "#1C2E24" : "#F3EFE1";
+      ctx.fill();
+      ctx.strokeStyle = isDark ? "#335444" : "#9E957F";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+    };
+    drawMiniPoly(MARINDUQUE_COASTLINE);
+    drawMiniPoly(MANIWAYA_ISLAND);
+
+    // Draw Marinduque jeepney highway routes softly for geographic orientation
+    for (const r of state.routes || []) {
+      if (!r.geometry || r.geometry.length < 2) continue;
+      ctx.save();
+      ctx.beginPath();
+      r.geometry.forEach(([lo, la], i) => {
+        const [x, y] = toXY(lo, la);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = (r.color || "#B3122C") + "66";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw 6 municipality labels
+    ctx.save();
+    ctx.font = "700 10px -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    for (const [mName, mLat, mLng] of MUNI_CENTERS) {
+      const [mx, my] = toXY(mLng, mLat);
+      ctx.fillStyle = isDark ? "rgba(230,235,240,0.65)" : "rgba(48,38,29,0.68)";
+      ctx.fillText(mName, mx, my + 3);
+    }
+    ctx.restore();
+
+    // Draw active trail if current session is recording
+    if (state.liveMeter.points.length >= 2) {
+      ctx.save();
+      ctx.beginPath();
+      state.liveMeter.points.forEach((p, idx) => {
+        const [tx, ty] = toXY(p.lng, p.lat);
+        if (idx === 0) ctx.moveTo(tx, ty);
+        else ctx.lineTo(tx, ty);
+      });
+      ctx.strokeStyle = "#0D9488";
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw deduplicated live sessions authorized for current role
+    const nowMs = Date.now();
+    const sessions = getLiveSessionsForMonitor();
+    for (const s of sessions) {
+      const st = deriveLiveSessionState(s, nowMs);
+      const [sx, sy] = toXY(s.longitude, s.latitude);
+      const isSel = state.dashSelectedSessionId === s.sessionId;
+      const col = st === "active" ? "#0D9488" : (st === "paused" ? "#D97706" : (st === "ended" ? "#475569" : "#6B7280"));
+      ctx.save();
+      if (isSel) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 14, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(179,18,44,0.22)";
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(sx, sy, isSel ? 7.5 : 6, 0, Math.PI * 2);
+      ctx.fillStyle = col;
+      ctx.fill();
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.font = "700 10px -apple-system, sans-serif";
+      ctx.fillStyle = isDark ? "#F7ECDB" : "#1D1611";
+      ctx.textAlign = "left";
+      ctx.fillText(s.displayName.slice(0, 18), sx + 9, sy + 3.5);
+      ctx.restore();
+    }
+  }
+
+  // SUBSCREEN B2: LIVE GPS TRACKING & REAL-TIME JOURNEY MONITORING DASHBOARD (Desktop + Mobile)
   function renderLiveDashboardSub() {
     const mergedRoutes = getAllMergedRoutes();
     const terminals = getAllTerminalsAndPorts();
     const lm = state.liveMeter;
-    const activeBeacons = (lm.status !== "idle" && lm.shareBeacon && lm.points.length > 0)
-      ? [{
-          id: "local_live_beacon",
-          vehicleName: state.driverProfile ? `${state.driverProfile.driverName} (#${state.driverProfile.bodyNumber})` : "Active Browser GPS Device",
-          mode: lm.mode,
-          municipality: state.driverProfile?.municipality || "Boac",
-          status: lm.status,
-          originLabel: lm.originLabel,
-          destinationLabel: lm.destinationLabel || "In transit",
-          lastPt: lm.points[lm.points.length - 1],
-          speedKmh: lm.speedKmh,
-          accuracyM: lm.accuracyM,
-          distanceKm: lm.distanceMeters / 1000,
-          farePhp: lm.farePhp
-        }]
-      : [];
-
+    const nowMs = Date.now();
+    const isMonitor = state.monitorRole === "authorized_monitor";
+    const allLiveSessions = getLiveSessionsForMonitor();
     const q = state.dashSearch.trim().toLowerCase();
+
+    const filteredLiveSessions = allLiveSessions.filter((s) => {
+      const st = deriveLiveSessionState(s, nowMs);
+      if (state.dashLiveStatusFilter !== "all" && st !== state.dashLiveStatusFilter) return false;
+      if (state.dashModeFilter !== "all" && s.vehicleType !== state.dashModeFilter) return false;
+      if (state.dashMuniFilter !== "All" && (s.municipality || "Boac") !== state.dashMuniFilter) return false;
+      if (q && !(s.displayName || "").toLowerCase().includes(q)
+        && !(s.originName || "").toLowerCase().includes(q)
+        && !(s.destinationName || "").toLowerCase().includes(q)
+        && !(s.municipality || "").toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const activeLiveCount = allLiveSessions.filter((s) => deriveLiveSessionState(s, nowMs) === "active").length;
+    const selectedSession = filteredLiveSessions.find((s) => s.sessionId === state.dashSelectedSessionId)
+      || allLiveSessions.find((s) => s.sessionId === state.dashSelectedSessionId)
+      || filteredLiveSessions[0]
+      || null;
+
     const filteredRoutes = mergedRoutes.filter((r) => {
       if (state.dashModeFilter !== "all" && r.mode !== state.dashModeFilter) return false;
       if (state.dashMuniFilter !== "All" && (r.municipality || "Boac") !== state.dashMuniFilter) return false;
@@ -3597,43 +4953,167 @@
       if (q && !(t.originLabel || "").toLowerCase().includes(q) && !(t.destinationLabel || "").toLowerCase().includes(q)) return false;
       return true;
     });
+    const filteredHistory = (state.trackingHistory || []).filter((h) => {
+      if (state.dashModeFilter !== "all" && h.vehicleType !== state.dashModeFilter) return false;
+      if (state.dashMuniFilter !== "All" && (h.municipality || "Boac") !== state.dashMuniFilter) return false;
+      if (q && !(h.originName || "").toLowerCase().includes(q) && !(h.destinationName || "").toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const expiredHistoryCount = (state.trackingHistory || []).filter((h) => h.retentionExpiresAtMs > 0 && nowMs > h.retentionExpiresAtMs).length;
 
-    const vehiclesHtml = `
+    const formatDuration = (sec) => {
+      const s = Math.max(0, Math.round(sec || 0));
+      const mm = Math.floor(s / 60);
+      const ss = s % 60;
+      return `${mm}m ${ss}s`;
+    };
+    const audienceLabel = (aud) => aud === "community_live" ? "Community Live Map" : (aud === "authorized_monitors" ? "Authorized Monitors" : "Private Only");
+
+    const roleAccessBannerHtml = `
+      <div class="moryon-card pad-14 stack-8" style="border-color:rgba(13,148,136,0.35)">
+        <div class="row-between" style="flex-wrap:wrap;gap:8px">
+          <div>
+            <div class="label-xs" style="color:#0d9488">ROLE-BASED LIVE MONITORING ACCESS</div>
+            <div class="title-sm">${isMonitor ? "Authorized Monitor View" : "Commuter Privacy View"}</div>
+            <div class="body-sm">${isMonitor
+              ? "Authorized monitors can inspect consenting Authorized Monitor &amp; Community Live sessions. Private-only sessions stay restricted to their owner."
+              : "You only see your own active tracking session and explicitly shared Community Live sessions. Switch role if authorized."}</div>
+          </div>
+          <div class="chip-wrap">
+            <button class="filter-chip ${!isMonitor ? "active" : ""}" data-monitor-role="commuter" type="button">Commuter</button>
+            <button class="filter-chip ${isMonitor ? "active" : ""}" data-monitor-role="authorized_monitor" type="button">Authorized Monitor</button>
+          </div>
+        </div>
+        <div class="body-sm" style="background:var(--surface-2);border-radius:10px;padding:8px 10px">
+          Browser PWA Limitation: Web browsers only collect live GPS while the tab is open and active. Background tracking when the screen is locked or browser is closed is restricted by browser OS policies — use the native MoryonGo Android app for foreground-service tracking.
+        </div>
+      </div>
+    `;
+
+    const liveMapCardHtml = `
       <div class="moryon-card pad-14 stack-10">
         <div class="row-between">
           <div>
-            <div class="title-md">Live GPS Vehicles (${activeBeacons.length})</div>
-            <div class="body-sm">Real authorized GPS beacons only — zero fabricated vehicles</div>
+            <div class="title-md">Live Monitoring Map</div>
+            <div class="body-sm">Real consenting GPS coordinates across Marinduque · ${filteredLiveSessions.length} matching session${filteredLiveSessions.length === 1 ? "" : "s"}</div>
           </div>
-          <button class="crimson-btn" id="dashStartMeterBtn" type="button" style="width:auto;min-height:36px;padding:0 12px">${lm.status === "idle" ? "Start GPS Meter" : "View on Map"}</button>
+          <button class="crimson-btn" id="dashStartMeterBtn" type="button" style="width:auto;min-height:36px;padding:0 12px">${lm.status === "idle" ? "Start Live Tracking" : "Open Full Map"}</button>
         </div>
-        ${activeBeacons.length === 0
+        <div class="dash-live-map-wrap">
+          <canvas id="dashLiveMapCanvas" class="dash-live-map-canvas"></canvas>
+        </div>
+        <div class="chip-scroll">
+          ${[["all", "All Status"], ["active", "Active"], ["paused", "Paused"], ["ended", "Ended"], ["stale", "Stale"], ["disconnected", "Disconnected"]]
+            .map(([k, lbl]) => `<button class="filter-chip ${state.dashLiveStatusFilter === k ? "active" : ""}" data-dash-live-status="${k}" type="button">${lbl}</button>`).join("")}
+        </div>
+      </div>
+    `;
+
+    const inspectorHtml = selectedSession ? (() => {
+      const st = deriveLiveSessionState(selectedSession, nowMs);
+      const elapsedSec = selectedSession.startedAtMs ? Math.max(0, Math.round(((st === "ended" ? selectedSession.lastUpdatedAtMs : nowMs) - selectedSession.startedAtMs) / 1000)) : 0;
+      return `
+        <div class="moryon-card pad-14 stack-10" style="border-color:rgba(13,148,136,0.45)">
+          <div class="row-between">
+            <div>
+              <div class="label-xs" style="color:#0d9488">SESSION DETAILS INSPECTOR</div>
+              <div class="title-md">${esc(selectedSession.displayName)}</div>
+            </div>
+            <span class="status-pill ${st === "active" ? "active" : (st === "paused" ? "stale" : "draft")}">${esc(st.toUpperCase())}</span>
+          </div>
+          <div class="dash-kv">
+            <div><div class="label-xs">COORDINATES</div><div class="body-sm">${selectedSession.latitude.toFixed(5)}°N, ${selectedSession.longitude.toFixed(5)}°E</div></div>
+            <div><div class="label-xs">SHARING SCOPE</div><div class="body-sm">${selectedSession.sharingEnabled ? esc(audienceLabel(selectedSession.allowedAudience)) : "Private Only (Sharing Off)"}</div></div>
+            <div><div class="label-xs">START TIME</div><div class="body-sm">${selectedSession.startedAtMs ? new Date(selectedSession.startedAtMs).toLocaleTimeString() : "Unavailable"}</div></div>
+            <div><div class="label-xs">LAST UPDATE</div><div class="body-sm">${selectedSession.lastUpdatedAtMs ? new Date(selectedSession.lastUpdatedAtMs).toLocaleTimeString() : "Unavailable"}</div></div>
+            <div><div class="label-xs">ELAPSED DURATION</div><div class="body-sm">${formatDuration(elapsedSec)}</div></div>
+            <div><div class="label-xs">DISTANCE</div><div class="body-sm">${Number(selectedSession.distanceKm || 0).toFixed(2)} km (${selectedSession.pointCount || 0} pts)</div></div>
+            <div><div class="label-xs">ACCURACY</div><div class="body-sm">${typeof selectedSession.accuracy === "number" ? `±${Math.round(selectedSession.accuracy)} m` : "Unavailable"}</div></div>
+            <div><div class="label-xs">SPEED / HEADING</div><div class="body-sm">${typeof selectedSession.speed === "number" ? `${Math.round(selectedSession.speed)} km/h` : "Unavailable"} · ${typeof selectedSession.heading === "number" ? `${Math.round(selectedSession.heading)}°` : "Unavailable"}</div></div>
+            <div><div class="label-xs">ORIGIN → DESTINATION</div><div class="body-sm">${esc(selectedSession.originName || "GPS Origin")} → ${esc(selectedSession.destinationName || "In transit")}</div></div>
+            <div><div class="label-xs">TRANSPORT / TOWN</div><div class="body-sm">${esc(modeLabel(selectedSession.vehicleType))} · ${esc(selectedSession.municipality || "Marinduque")}</div></div>
+          </div>
+          <button class="crimson-btn dash-zoom-session" data-zoom-session="${esc(selectedSession.sessionId)}" type="button" style="min-height:38px">Zoom to Session on Full Map</button>
+        </div>
+      `;
+    })() : "";
+
+    const vehiclesHtml = `
+      ${liveMapCardHtml}
+      <div class="moryon-card pad-14 stack-10">
+        <div class="row-between">
+          <div>
+            <div class="title-md">Live Tracking Sessions (${filteredLiveSessions.length})</div>
+            <div class="body-sm">Real device GPS fixes only · Zero fake or simulated markers</div>
+          </div>
+          <span class="label-xs" style="color:#0d9488">${lm.syncWritesCount} writes · ${lm.queuedOfflineUpdates} queued</span>
+        </div>
+        ${filteredLiveSessions.length === 0
           ? `<div style="border-radius:12px;background:var(--surface-2);padding:16px;text-align:center">
-               <div class="title-sm">No live GPS vehicle beacons broadcasting right now</div>
-               <p class="body-sm" style="margin-top:4px">Start the Live GPS Digital Fare Meter with "Broadcast Live Beacon" enabled to see real telemetry here.</p>
+               <div class="title-sm">No matching live GPS tracking sessions</div>
+               <p class="body-sm" style="margin-top:4px">Start Live Tracking on the Map tab with explicit consent to monitor real GPS sessions here.</p>
              </div>`
-          : activeBeacons.map((v) => `
-              <div style="border:1px solid #0d9488;border-radius:14px;padding:12px" class="stack-8">
-                <div class="row-between">
-                  <div class="row" style="gap:6px">
-                    <span class="mode-badge ${v.mode}">${modeLabel(v.mode)}</span>
-                    <span class="status-pill ${v.status === "tracking" ? "active" : "stale"}">${esc(v.status)}</span>
+          : filteredLiveSessions.map((s) => {
+              const st = deriveLiveSessionState(s, nowMs);
+              const isSel = selectedSession && selectedSession.sessionId === s.sessionId;
+              return `
+                <div class="dash-session-row ${isSel ? "selected" : ""}" data-select-session="${esc(s.sessionId)}">
+                  <div class="row-between">
+                    <div class="row" style="gap:6px">
+                      <span class="mode-badge ${s.vehicleType}">${modeLabel(s.vehicleType)}</span>
+                      <span class="status-pill ${st === "active" ? "active" : (st === "paused" ? "stale" : "draft")}">${esc(st.toUpperCase())}</span>
+                      <span class="label-xs">${s.sharingEnabled ? esc(audienceLabel(s.allowedAudience)) : "Private"}</span>
+                    </div>
+                    <button class="outline-btn dash-zoom-session" data-zoom-session="${esc(s.sessionId)}" type="button" style="width:auto;min-height:30px;padding:0 10px;font-size:0.75rem">Zoom</button>
                   </div>
-                  <span class="body-sm">${Math.round(v.speedKmh)} km/h · ±${v.accuracyM || "—"}m</span>
+                  <div class="title-sm" style="margin-top:4px">${esc(s.displayName)}</div>
+                  <div class="body-sm">${esc(s.originName || "GPS Start")} → ${esc(s.destinationName || "In transit")} · ${Number(s.distanceKm || 0).toFixed(2)} km</div>
+                  <div class="body-sm">${s.latitude.toFixed(5)}°N, ${s.longitude.toFixed(5)}°E · ${typeof s.accuracy === "number" ? `±${Math.round(s.accuracy)}m` : "Accuracy unavailable"} · ${typeof s.speed === "number" ? `${Math.round(s.speed)} km/h` : "Speed unavailable"}</div>
                 </div>
-                <div class="title-sm">${esc(v.vehicleName)}</div>
-                <div class="body-sm">${esc(v.originLabel)} → ${esc(v.destinationLabel)} · ${v.distanceKm.toFixed(2)} km · ${formatPeso(v.farePhp)}</div>
-                <div class="body-sm">GPS: ${v.lastPt.lat.toFixed(5)}°N, ${v.lastPt.lng.toFixed(5)}°E · Updated ${new Date(v.lastPt.ts).toLocaleTimeString()}</div>
-              </div>
-            `).join("")}
+              `;
+            }).join("")}
+      </div>
+      ${inspectorHtml}
+      <div class="moryon-card pad-14 stack-6">
+        <div class="title-sm">Usage &amp; Sync Guardrails</div>
+        <p class="body-sm">Adaptive GPS throttling adjusts automatically (3s moving / 12s stationary / 20s low-battery) with duplicate-coordinate suppression, offline buffering, and automatic 30-day history expiration to manage backend read/write quotas responsibly.</p>
       </div>
     `;
 
     const tripsHtml = `
       <div class="moryon-card pad-14 stack-10">
-        <div class="title-md">Recorded GPS Trips (${filteredTrips.length})</div>
+        <div class="row-between">
+          <div>
+            <div class="title-md">Secure Journey History (${filteredHistory.length})</div>
+            <div class="body-sm">30-day automatic retention · Owner-only access &amp; deletion</div>
+          </div>
+          ${expiredHistoryCount > 0 ? `<button class="outline-btn" id="dashPurgeHistoryBtn" type="button" style="width:auto;min-height:34px;padding:0 10px">Purge Expired (${expiredHistoryCount})</button>` : ""}
+        </div>
+        ${filteredHistory.length === 0
+          ? `<div class="body-sm">No completed journeys saved yet. End a Live Tracking session to store its journey summary and sampled path here.</div>`
+          : filteredHistory.map((h) => `
+              <div style="border:1px solid var(--line);border-radius:12px;padding:10px 12px" class="stack-8">
+                <div class="row-between">
+                  <div class="row" style="gap:6px">
+                    <span class="mode-badge ${h.vehicleType}">${modeLabel(h.vehicleType)}</span>
+                    <span class="status-pill ${h.distanceReliable ? "verified" : "draft"}">${h.distanceReliable ? "Verified GPS" : "Unverified GPS"}</span>
+                  </div>
+                  <span class="body-sm">${Number(h.distanceKm || 0).toFixed(2)} km · ${formatDuration(h.durationSeconds)}</span>
+                </div>
+                <div class="title-sm">${esc(h.originName)} → ${esc(h.destinationName)}</div>
+                <div class="body-sm">${new Date(h.endedAtMs || h.startedAtMs).toLocaleString()} · ${h.pointCount || 0} GPS pts · Expires ${h.retentionExpiresAtMs ? new Date(h.retentionExpiresAtMs).toLocaleDateString() : "in 30 days"}</div>
+                <div class="row" style="gap:8px">
+                  <button class="outline-btn dash-replay-history" data-hist-id="${esc(h.sessionId)}" type="button" style="min-height:36px" ${!(h.sampledPath && h.sampledPath.length >= 2) ? "disabled" : ""}>Replay Journey Trail</button>
+                  <button class="outline-btn danger dash-del-history" data-hist-id="${esc(h.sessionId)}" type="button" style="width:auto;min-height:36px;padding:0 12px">🗑️</button>
+                </div>
+              </div>
+            `).join("")}
+      </div>
+
+      <div class="moryon-card pad-14 stack-10">
+        <div class="title-md">Recorded GPS Fare Meter Trips (${filteredTrips.length})</div>
         ${filteredTrips.length === 0
-          ? `<div class="body-sm">No recorded GPS trips yet. Use the Live GPS Meter on the Map tab to record distance, fare, and GPS trails.</div>`
+          ? `<div class="body-sm">No recorded GPS fare meter trips yet. Use the Live GPS Meter on the Map tab to record distance, fare, and GPS trails.</div>`
           : filteredTrips.map((tr) => `
               <div style="border:1px solid var(--line);border-radius:12px;padding:10px 12px" class="stack-8">
                 <div class="row-between">
@@ -3723,18 +5203,69 @@
       </div>
     `;
 
+    const pendingCorrections = (state.placeCorrections || []).filter((c) => c.status === "pending");
+    const placesQaHtml = `
+      <div class="moryon-card pad-14 stack-10">
+        <div class="row-between">
+          <div>
+            <div class="title-md">Marinduque Places &amp; Data QA</div>
+            <div class="body-sm">${getMergedPlaces().length} total places · ${state.adminPlaces.length} admin verified · ${pendingCorrections.length} pending review</div>
+          </div>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button class="crimson-btn" id="dashAddPlaceBtn" type="button" style="min-height:38px;flex:1">+ Add Verified Place</button>
+          <button class="outline-btn" id="dashDedupePlacesBtn" type="button" style="min-height:38px;width:auto;padding:0 12px">Deduplicate</button>
+        </div>
+        <div class="h-divider"></div>
+        <div class="label-xs">COMMUTER PLACE CORRECTIONS (${state.placeCorrections.length})</div>
+        ${state.placeCorrections.length === 0
+          ? `<div class="body-sm">No commuter place corrections submitted yet. Commuters can report outdated info from any Place Details card on the map.</div>`
+          : state.placeCorrections.slice(0, 20).map((c) => `
+              <div style="border-bottom:1px solid var(--line);padding-bottom:8px" class="stack-4">
+                <div class="row-between">
+                  <span class="title-sm">${esc(c.placeName)}</span>
+                  <span class="status-pill ${c.status === "approved" ? "verified" : "draft"}">${esc(c.status.toUpperCase())}</span>
+                </div>
+                <div class="body-sm">${esc(c.issueType)} · ${esc(c.notes || "No extra notes")}</div>
+                <div class="label-xs">${esc(c.municipality || "Marinduque")} · ${new Date(c.createdAtMs).toLocaleString()}</div>
+                ${c.status === "pending" ? `
+                  <div class="row" style="gap:6px;margin-top:4px">
+                    <button class="crimson-btn" data-review-corr="${esc(c.id)}:approved" type="button" style="min-height:34px;font-size:0.78rem">Approve</button>
+                    <button class="outline-btn" data-review-corr="${esc(c.id)}:rejected" type="button" style="min-height:34px;font-size:0.78rem">Reject</button>
+                  </div>
+                ` : ""}
+              </div>
+            `).join("")}
+        <div class="h-divider"></div>
+        <div class="label-xs">ADMIN VERIFIED PLACES (${state.adminPlaces.length})</div>
+        ${state.adminPlaces.length === 0
+          ? `<div class="body-sm">No custom verified public places added yet.</div>`
+          : state.adminPlaces.slice(0, 20).map((p) => `
+              <div class="row-between" style="border-bottom:1px solid var(--line);padding-bottom:6px">
+                <div>
+                  <div class="title-sm">${esc(p.name)}</div>
+                  <div class="body-sm">${esc(getPlaceCategoryDef(p.category).titleEn)} · ${esc(p.municipality)} · ${esc(placeStatusLabel(p.verificationStatus))}</div>
+                </div>
+                <button class="outline-btn dash-del-place" data-place-id="${esc(p.id)}" type="button" style="width:auto;min-height:32px;padding:0 10px">Delete</button>
+              </div>
+            `).join("")}
+      </div>
+    `;
+
     return `
-      ${renderSubHeader("Live Transport Dashboard", "Responsive Desktop & Mobile Monitoring · Jeepney, Tricycle & Ferry")}
+      ${renderSubHeader("Live GPS Monitoring Dashboard", "Real-Time Journey Tracking · Desktop & Mobile · Jeepney, Tricycle & Ferry")}
       <div class="scroll-body stack-12">
+        ${roleAccessBannerHtml}
+
         <div class="dash-kpi-grid">
-          <div class="dash-kpi-card"><div class="label-xs">LIVE GPS TRACKERS</div><div class="dash-kpi-num" style="color:#0d9488">${activeBeacons.length}</div></div>
-          <div class="dash-kpi-card"><div class="label-xs">RECORDED GPS TRIPS</div><div class="dash-kpi-num">${state.recordedGpsTrips.length}</div></div>
+          <div class="dash-kpi-card"><div class="label-xs">ACTIVE LIVE SESSIONS</div><div class="dash-kpi-num" style="color:#0d9488">${activeLiveCount}</div></div>
+          <div class="dash-kpi-card"><div class="label-xs">JOURNEY HISTORY</div><div class="dash-kpi-num">${state.trackingHistory.length}</div></div>
           <div class="dash-kpi-card"><div class="label-xs">TRANSPORT ROUTES</div><div class="dash-kpi-num">${mergedRoutes.length}</div></div>
-          <div class="dash-kpi-card"><div class="label-xs">TERMINALS &amp; PORTS</div><div class="dash-kpi-num">${terminals.length}</div></div>
+          <div class="dash-kpi-card"><div class="label-xs">PLACES &amp; TERMINALS</div><div class="dash-kpi-num">${getMergedPlaces().length}</div></div>
         </div>
 
         <div class="moryon-card pad-14 stack-10">
-          <input id="dashSearchInput" class="field-input" type="search" placeholder="Filter routes, terminals, trips…" value="${esc(state.dashSearch)}" />
+          <input id="dashSearchInput" class="field-input" type="search" placeholder="Filter live sessions, routes, terminals, history…" value="${esc(state.dashSearch)}" />
           <div class="chip-scroll">
             ${[["all", "All Modes"], ["jeepney", "Jeepney"], ["tricycle", "Tricycle"], ["ferry", "Ferry"]]
               .map(([k, lbl]) => `<button class="filter-chip secondary ${state.dashModeFilter === k ? "active" : ""}" data-dash-mode="${k}" type="button">${lbl}</button>`).join("")}
@@ -3742,11 +5273,11 @@
               .map((m) => `<button class="filter-chip ${state.dashMuniFilter === m ? "active" : ""}" data-dash-muni="${esc(m)}" type="button">${esc(m)}</button>`).join("")}
           </div>
           <div class="chip-scroll">
-            ${[["all", "All Status"], ...VERIFICATION_STATUSES]
+            ${[["all", "All Data Status"], ...VERIFICATION_STATUSES]
               .map(([k, lbl]) => `<button class="filter-chip ${state.dashStatusFilter === k ? "active" : ""}" data-dash-status="${k}" type="button">${lbl}</button>`).join("")}
           </div>
           <div class="chip-scroll">
-            ${[["vehicles", "Live Vehicles"], ["trips", "GPS Trips"], ["admin", "Routes & Terminals"], ["audit", "Audit Log"]]
+            ${[["vehicles", `Live Sessions (${allLiveSessions.length})`], ["trips", `Journey History (${state.trackingHistory.length})`], ["admin", "Routes & Terminals"], ["places_qa", `Places & QA (${pendingCorrections.length})`], ["audit", "Audit Log"]]
               .map(([k, lbl]) => `<button class="filter-chip ${state.dashTab === k ? "active" : ""}" data-dash-tab="${k}" type="button">${lbl}</button>`).join("")}
           </div>
         </div>
@@ -3757,7 +5288,8 @@
             ${state.dashTab === "trips" || window.innerWidth >= 860 ? tripsHtml : ""}
           </div>
           <div class="stack-12">
-            ${state.dashTab === "audit" ? auditHtml : (state.dashTab === "admin" || window.innerWidth >= 860 ? adminDbHtml : (state.dashTab === "trips" ? tripsHtml : adminDbHtml))}
+            ${state.dashTab === "audit" ? auditHtml : (state.dashTab === "places_qa" ? placesQaHtml : (state.dashTab === "admin" || window.innerWidth >= 860 ? adminDbHtml : (state.dashTab === "trips" ? tripsHtml : adminDbHtml)))}
+            ${window.innerWidth >= 860 && state.dashTab !== "places_qa" ? placesQaHtml : ""}
             ${window.innerWidth >= 860 && state.dashTab !== "audit" ? auditHtml : ""}
           </div>
         </div>
@@ -4181,16 +5713,18 @@
     const offlineInfo = getOfflineAvailabilityInfo(fil);
     const hubsCount = collectVerifiedHubs().length;
     const savedCount = (state.savedPlaces || []).length;
-    const beaconCount = state.liveMeter.shareBeacon && state.liveMeter.points.length ? 1 : 0;
+    const beaconCount = getLiveSessionsForMonitor().filter((s) => s.sharingEnabled && deriveLiveSessionState(s) !== "ended").length;
     const brgyQ = (state.layerBrgySearch || "").trim().toLowerCase();
     const brgyMatches = brgyQ
       ? (state.municipalities || []).flatMap((m) =>
           (m.barangays || [])
-            .filter((b) => b.toLowerCase().includes(brgyQ) || m.name.toLowerCase().includes(brgyQ))
-            .map((b) => ({ barangay: b, municipality: m.name }))
+            .map((b) => (typeof b === "string" ? b : (b?.name || "")))
+            .filter((bName) => bName && (bName.toLowerCase().includes(brgyQ) || m.name.toLowerCase().includes(brgyQ)))
+            .map((bName) => ({ barangay: bName, municipality: m.name }))
         ).slice(0, 6)
       : [];
 
+    const allPlaces = getMergedPlaces();
     const layerBadge = (id) => {
       if (id === "municipality_boundaries") return state.municipalityBoundaries.length ? `${state.municipalityBoundaries.length} polygons` : "6 towns";
       if (id === "jeepney_routes") return `${state.routes.length} routes`;
@@ -4200,8 +5734,34 @@
       if (id === "active_journey") return state.activePlan || state.liveMeter.points.length >= 2 ? "Active" : "Standby";
       if (id === "saved_places") return `${savedCount} saved`;
       if (id === "live_shared_locations") return beaconCount ? `${beaconCount} live` : "0 beacons";
+      if (id === "residential_buildings") return "Privacy-safe";
+      if (id === "commercial_buildings") return `${(state.buildings || []).filter((b) => b.category !== "house").length} loaded`;
+      const def = MAP_LAYER_DEFS.find((d) => d.id === id);
+      if (def?.categoryKey) return `${allPlaces.filter((p) => p.category === def.categoryKey).length} mapped`;
+      if (def?.envType) {
+        if (state.envLoading[def.envType]) return "Loading…";
+        const cnt = (state.envFeatures[def.envType] || []).length;
+        return cnt ? `${cnt} OSM` : "OSM on demand";
+      }
       return "";
     };
+
+    const renderLayerRows = (group) => MAP_LAYER_DEFS.filter((d) => d.group === group).map((def) => {
+      const on = !!state.mapLayers?.[def.id];
+      return `
+        <label class="layer-toggle-row ${on ? "on" : ""}">
+          <span class="layer-toggle-icon">${def.icon}</span>
+          <div class="grow">
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <span class="title-sm">${esc(fil ? def.titleFil : def.titleEn)}</span>
+              <span class="layer-count-pill">${esc(layerBadge(def.id))}</span>
+            </div>
+            <div class="body-sm">${esc(fil ? def.subFil : def.subEn)}</div>
+          </div>
+          <input class="layer-chk" data-layer-id="${def.id}" type="checkbox" ${on ? "checked" : ""} />
+        </label>
+      `;
+    }).join("");
 
     const contextualStyleCard = (() => {
       if (curStyle.id === "satellite") {
@@ -4277,25 +5837,22 @@
 
         <div class="stack-8">
           <div class="row-between">
-            <div class="label-xs">${fil ? "MGA COMMUTER LAYER" : "COMMUTER LAYERS"}</div>
+            <div class="label-xs">${fil ? "MGA COMMUTER LAYER" : "COMMUTER OVERLAYS"}</div>
             <span class="body-sm">${MAP_LAYER_DEFS.filter((d) => state.mapLayers?.[d.id]).length}/${MAP_LAYER_DEFS.length} on</span>
           </div>
-          ${MAP_LAYER_DEFS.map((def) => {
-            const on = !!state.mapLayers?.[def.id];
-            return `
-              <label class="layer-toggle-row ${on ? "on" : ""}">
-                <span class="layer-toggle-icon">${def.icon}</span>
-                <div class="grow">
-                  <div class="row" style="gap:6px;flex-wrap:wrap">
-                    <span class="title-sm">${esc(fil ? def.titleFil : def.titleEn)}</span>
-                    <span class="layer-count-pill">${esc(layerBadge(def.id))}</span>
-                  </div>
-                  <div class="body-sm">${esc(fil ? def.subFil : def.subEn)}</div>
-                </div>
-                <input class="layer-chk" data-layer-id="${def.id}" type="checkbox" ${on ? "checked" : ""} />
-              </label>
-            `;
-          }).join("")}
+          ${renderLayerRows("commuter")}
+
+          ${state.mapLayers?.live_shared_locations ? `
+            <div class="moryon-card pad-12 stack-8" style="background:var(--surface-2)">
+              <div class="label-xs">${fil ? "LIVE GPS MARKER LEGEND" : "LIVE GPS MARKER LEGEND"}</div>
+              <div class="row" style="gap:10px;flex-wrap:wrap;font-size:0.74rem">
+                <span><strong style="color:#0d9488">●</strong> Active Live GPS</span>
+                <span><strong style="color:#d97706">●</strong> Paused</span>
+                <span><strong style="color:#6b7280">◌</strong> Stale / Disconnected</span>
+              </div>
+              <div class="body-sm">Only consenting, authorized real-device GPS trackers appear on this layer.</div>
+            </div>
+          ` : ""}
 
           ${state.mapLayers?.municipality_boundaries ? `
             <div class="moryon-card pad-12 stack-8" style="background:var(--surface-2)">
@@ -4333,6 +5890,31 @@
         <div class="h-divider"></div>
 
         <div class="stack-8">
+          <div class="row-between">
+            <div class="label-xs">${fil ? "MGA LUGAR AT ESTABLISYIMENTO SA MARINDUQUE" : "MARINDUQUE PLACES & ESTABLISHMENTS"}</div>
+            <span class="body-sm">${allPlaces.length} total</span>
+          </div>
+          <div class="row" style="gap:8px">
+            <button type="button" class="crimson-btn" id="openPlacesDirectoryFromLayer" style="min-height:38px;flex:1">${fil ? "Buksan ang Places Directory" : "Browse Places Directory"}</button>
+            <button type="button" class="outline-btn" id="loadOsmPlacesFromLayer" style="min-height:38px;width:auto;padding:0 12px">${state.isLoadingPlaces ? "Loading…" : "Load Area OSM"}</button>
+          </div>
+          ${state.placesError ? `<div class="body-sm" style="color:var(--primary)">${esc(state.placesError)}</div>` : ""}
+          ${renderLayerRows("places")}
+        </div>
+
+        <div class="h-divider"></div>
+
+        <div class="stack-8">
+          <div class="label-xs">${fil ? "MGA GUSALI AT HEOGRAPIYA NG ISLA" : "BUILDINGS & ISLAND GEOGRAPHY"}</div>
+          <div class="moryon-card pad-12" style="background:var(--surface-2)">
+            <div class="body-sm">🔒 <strong>Residential Privacy:</strong> Residential building footprints are strictly anonymous — homeowner names, phones, emails, and occupancy are never shown or indexed.</div>
+          </div>
+          ${renderLayerRows("geography")}
+        </div>
+
+        <div class="h-divider"></div>
+
+        <div class="stack-8">
           <button type="button" class="outline-btn" id="toggleLegendBtn" style="min-height:38px">
             ${state.showLayerLegend ? "▾ Hide Map Legend" : "▸ Show Map Legend"}
           </button>
@@ -4345,8 +5927,12 @@
                 <div class="legend-item"><span class="legend-sq" style="background:#0369A1">P</span><span>Verified Seaport / Pier</span></div>
                 <div class="legend-item"><span class="legend-sq" style="background:#2F6F4E">J</span><span>Jeepney Terminal</span></div>
                 <div class="legend-item"><span class="legend-sq" style="background:#B45309">T</span><span>Tricycle TODA Hub</span></div>
-                <div class="legend-item"><span class="legend-dot" style="background:#1D4ED8"></span><span>Saved Places (H / W / ★)</span></div>
-                <div class="legend-item"><span class="legend-dot" style="background:#0D9488"></span><span>Live GPS Trail &amp; Beacon</span></div>
+                <div class="legend-item"><span class="legend-sq" style="background:#DC2626">H</span><span>Hospital / Health</span></div>
+                <div class="legend-item"><span class="legend-sq" style="background:#7C3AED">E</span><span>School / Education</span></div>
+                <div class="legend-item"><span class="legend-sq" style="background:#1D4ED8">G</span><span>Government Office</span></div>
+                <div class="legend-item"><span class="legend-sq" style="background:#D97706">F</span><span>Restaurant / Food</span></div>
+                <div class="legend-item"><span class="legend-dot" style="background:#0EA5E9"></span><span>Rivers &amp; Coastlines</span></div>
+                <div class="legend-item"><span class="legend-dot" style="background:#16A34A"></span><span>Parks &amp; Natural Features</span></div>
               </div>
             </div>
           ` : ""}
@@ -4379,6 +5965,13 @@
         state.tab = "more";
         state.subScreen = "offline_maps";
         render();
+      };
+      const openDirBtn = document.getElementById("openPlacesDirectoryFromLayer");
+      if (openDirBtn) openDirBtn.onclick = () => openPlacesDirectoryModal();
+      const loadOsmBtn = document.getElementById("loadOsmPlacesFromLayer");
+      if (loadOsmBtn) loadOsmBtn.onclick = async () => {
+        await fetchOsmPlacesForWeb(state.camera.lat, state.camera.lng, false);
+        openLayerPickerModal();
       };
       document.querySelectorAll(".layer-chk").forEach((chk) => {
         chk.onchange = () => {
@@ -4445,6 +6038,205 @@
         render();
         openLayerPickerModal();
         showToast(fil ? "Ibinalik sa default" : "Restored default map & layers");
+      };
+    });
+  }
+
+  function openPlacesDirectoryModal() {
+    const fil = state.prefs.language === "fil";
+    const all = getMergedPlaces();
+    const town = state.placesDirTown || "All";
+    const cat = state.placesDirCat || "all";
+    const q = (state.placesDirQuery || "").trim().toLowerCase();
+    const filtered = all.filter((p) => {
+      if (town !== "All" && (p.municipality || "").toLowerCase() !== town.toLowerCase()) return false;
+      if (cat !== "all" && p.category !== cat) return false;
+      if (q && !`${p.name} ${p.barangay || ""} ${p.municipality || ""} ${p.subCategory || ""}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    openModal(`
+      <div class="row-between">
+        <div>
+          <div class="title-md">${fil ? "Direktoryo ng mga Lugar sa Marinduque" : "Marinduque Places Directory"}</div>
+          <div class="body-sm">${filtered.length} ${fil ? "lugar · 6 bayan · 10 kategorya" : "places · 6 municipalities · 10 categories"}</div>
+        </div>
+        <button class="back-btn" id="mClose" type="button">✕</button>
+      </div>
+      <div class="layer-modal-scroll stack-10">
+        <div class="row" style="gap:8px">
+          <input id="placesDirSearchInput" class="field-input grow" type="search" placeholder="${fil ? "Maghanap ng establisyimento..." : "Search establishments, schools, hospitals..."}" value="${esc(state.placesDirQuery || "")}" />
+          <button id="placesDirLoadOsmBtn" class="outline-btn" type="button" style="width:auto;min-height:40px;padding:0 12px">${state.isLoadingPlaces ? "Loading…" : "Load OSM"}</button>
+        </div>
+        <div class="chip-scroll">
+          ${["All", ...MUNI_CENTERS.map(([m]) => m)].map((m) => `
+            <button type="button" class="filter-chip ${town === m ? "active" : ""}" data-dir-town="${esc(m)}">${esc(m)}</button>
+          `).join("")}
+        </div>
+        <div class="chip-scroll">
+          <button type="button" class="filter-chip secondary ${cat === "all" ? "active" : ""}" data-dir-cat="all">All Categories</button>
+          ${PLACE_CATEGORIES.map((c) => `
+            <button type="button" class="filter-chip secondary ${cat === c.key ? "active" : ""}" data-dir-cat="${c.key}">${c.icon} ${esc(fil ? c.titleFil : c.titleEn)}</button>
+          `).join("")}
+        </div>
+        ${filtered.length === 0 ? `
+          <div class="moryon-card pad-14 stack-8" style="background:var(--surface-2)">
+            <div class="title-sm">${fil ? "Walang nahanap na naka-verify o OSM na lugar" : "No mapped places match this filter yet"}</div>
+            <div class="body-sm">${fil ? "Hindi nag-iimbento ang MoryonGo ng mga tindahan. Pindutin ang Load OSM upang kumuha ng totoong OpenStreetMap data sa Marinduque." : "MoryonGo never fabricates establishments. Tap Load OSM to fetch live OpenStreetMap places for Marinduque."}</div>
+          </div>
+        ` : filtered.slice(0, 60).map((p) => {
+          const c = getPlaceCategoryDef(p.category);
+          return `
+            <button type="button" class="search-hit" data-pick-dir-place="${esc(p.id)}" style="border-radius:12px;border:1px solid var(--line);background:var(--surface)">
+              <span style="font-size:1.15rem">${c.icon}</span>
+              <div class="grow">
+                <div class="title-sm">${esc(p.name)}</div>
+                <div class="body-sm">${esc(c.titleEn)} · ${esc(p.municipality || "Marinduque")} · ${esc(placeStatusLabel(p.verificationStatus))}</div>
+              </div>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    `, () => {
+      document.getElementById("mClose").onclick = closeModal;
+      const inp = document.getElementById("placesDirSearchInput");
+      if (inp) inp.oninput = () => {
+        state.placesDirQuery = inp.value;
+        openPlacesDirectoryModal();
+        const next = document.getElementById("placesDirSearchInput");
+        if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+      };
+      const loadBtn = document.getElementById("placesDirLoadOsmBtn");
+      if (loadBtn) loadBtn.onclick = async () => {
+        await fetchOsmPlacesForWeb(state.camera.lat, state.camera.lng, true);
+        openPlacesDirectoryModal();
+      };
+      document.querySelectorAll("[data-dir-town]").forEach((b) => {
+        b.onclick = () => { state.placesDirTown = b.dataset.dirTown; openPlacesDirectoryModal(); };
+      });
+      document.querySelectorAll("[data-dir-cat]").forEach((b) => {
+        b.onclick = () => { state.placesDirCat = b.dataset.dirCat; openPlacesDirectoryModal(); };
+      });
+      document.querySelectorAll("[data-pick-dir-place]").forEach((b) => {
+        b.onclick = () => {
+          const pl = getMergedPlaces().find((x) => x.id === b.dataset.pickDirPlace);
+          if (pl) {
+            state.selectedPlace = pl;
+            state.selectedStop = null;
+            state.selectedBuilding = null;
+            state.highlightedRouteId = null;
+            state.camera.lat = pl.lat;
+            state.camera.lng = pl.lng;
+            state.camera.zoom = Math.max(state.camera.zoom, 15.2);
+            closeModal();
+            render();
+          }
+        };
+      });
+    });
+  }
+
+  function openPlaceCorrectionModal(place) {
+    const fil = state.prefs.language === "fil";
+    openModal(`
+      <div class="row-between">
+        <div>
+          <div class="title-md">${fil ? "I-report ang Maling Impormasyon" : "Report Incorrect Place Info"}</div>
+          <div class="body-sm">${esc(place.name)} · ${esc(place.municipality || "Marinduque")}</div>
+        </div>
+        <button class="back-btn" id="mClose" type="button">✕</button>
+      </div>
+      <form id="placeCorrForm" class="stack-10">
+        <label class="stack-4">
+          <span class="label-xs">ISSUE TYPE</span>
+          <select id="pcIssueType" class="field-input">
+            <option value="Wrong location / pin">Wrong location / pin</option>
+            <option value="Wrong name or category">Wrong name or category</option>
+            <option value="Permanently closed / inactive">Permanently closed / inactive</option>
+            <option value="Outdated hours or contact">Outdated hours or contact</option>
+            <option value="Duplicate record">Duplicate record</option>
+          </select>
+        </label>
+        <label class="stack-4">
+          <span class="label-xs">DETAILS / SUGGESTED CORRECTION</span>
+          <textarea id="pcNotes" class="field-input" rows="3" placeholder="Share verified details for MoryonGo admin review..." required></textarea>
+        </label>
+        <button class="crimson-btn" type="submit" style="min-height:44px">Submit for Admin Review</button>
+      </form>
+    `, () => {
+      document.getElementById("mClose").onclick = closeModal;
+      document.getElementById("placeCorrForm").onsubmit = (e) => {
+        e.preventDefault();
+        const rec = {
+          id: "pc_" + Date.now(),
+          placeId: place.id,
+          placeName: place.name,
+          municipality: place.municipality || "Marinduque",
+          issueType: document.getElementById("pcIssueType").value,
+          notes: document.getElementById("pcNotes").value.trim(),
+          status: "pending",
+          createdAtMs: Date.now()
+        };
+        state.placeCorrections.unshift(rec);
+        writeJson(KEYS.placeCorrections, state.placeCorrections);
+        appendAuditLog("PLACE_CORRECTION", "place", place.id, `Commuter reported "${rec.issueType}" for ${place.name}`);
+        closeModal();
+        showToast("Correction submitted for MoryonGo QA review");
+      };
+    });
+  }
+
+  function openAdminPlaceModal() {
+    openModal(`
+      <div class="row-between">
+        <div class="title-md">Add Verified Public Place</div>
+        <button class="back-btn" id="mClose" type="button">✕</button>
+      </div>
+      <form id="adminPlaceForm" class="stack-10">
+        <input id="apName" class="field-input" placeholder="Official public / business name" required />
+        <select id="apCategory" class="field-input">
+          ${PLACE_CATEGORIES.map((c) => `<option value="${c.key}">${c.icon} ${esc(c.titleEn)}</option>`).join("")}
+        </select>
+        <select id="apMuni" class="field-input">
+          ${MUNI_CENTERS.map(([m]) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")}
+        </select>
+        <input id="apBrgy" class="field-input" placeholder="Barangay (optional)" />
+        <div class="row" style="gap:8px">
+          <input id="apLat" class="field-input" type="number" step="0.00001" value="${state.camera.lat.toFixed(5)}" required />
+          <input id="apLng" class="field-input" type="number" step="0.00001" value="${state.camera.lng.toFixed(5)}" required />
+        </div>
+        <input id="apHours" class="field-input" placeholder="Verified opening hours (optional — leave blank if unknown)" />
+        <input id="apPhone" class="field-input" placeholder="Verified public contact (optional)" />
+        <div class="body-sm">Strict privacy: only add public places, government offices, or commercial establishments — never private residences.</div>
+        <button class="crimson-btn" type="submit" style="min-height:44px">Save Verified Place</button>
+      </form>
+    `, () => {
+      document.getElementById("mClose").onclick = closeModal;
+      document.getElementById("adminPlaceForm").onsubmit = (e) => {
+        e.preventDefault();
+        const muni = document.getElementById("apMuni").value;
+        const brgy = document.getElementById("apBrgy").value.trim();
+        const rec = {
+          id: "adm_pl_" + Date.now(),
+          name: document.getElementById("apName").value.trim(),
+          category: document.getElementById("apCategory").value,
+          subCategory: getPlaceCategoryDef(document.getElementById("apCategory").value).titleEn,
+          municipality: muni,
+          barangay: brgy,
+          address: [brgy ? `Brgy. ${brgy}` : "", muni, "Marinduque"].filter(Boolean).join(", "),
+          lat: Number(document.getElementById("apLat").value),
+          lng: Number(document.getElementById("apLng").value),
+          openingHours: document.getElementById("apHours").value.trim(),
+          contactPhone: document.getElementById("apPhone").value.trim(),
+          verificationStatus: "verified",
+          source: "MoryonGo Admin Verified",
+          lastVerifiedDate: new Date().toISOString().slice(0, 10)
+        };
+        state.adminPlaces.unshift(rec);
+        writeJson(KEYS.adminPlaces, state.adminPlaces);
+        appendAuditLog("CREATE", "place", rec.id, `Added verified public place ${rec.name} (${rec.municipality})`);
+        closeModal();
+        render();
+        showToast(`Added ${rec.name}`);
       };
     });
   }
@@ -4726,12 +6518,19 @@
 
   function openLiveMeterSetupModal() {
     const lm = state.liveMeter;
+    const savedAudience = state.trackingPrefs?.allowedAudience || "private_only";
+    const defaultDest = lm.destinationLabel || state.destinationPoint?.name || state.activePlan?.toName || "";
+    const defaultShare = lm.shareBeacon || savedAudience !== "private_only";
     openModal(`
-      <div class="row-between"><div class="title-md">Live GPS Digital Fare Meter</div><button class="back-btn" id="mClose" type="button">✕</button></div>
-      <p class="body-sm">Tracks real foreground GPS distance &amp; computes live fare. Strictly Jeepney, Tricycle &amp; Ferry.</p>
+      <div class="row-between"><div class="title-md">Start Live GPS Tracking &amp; Fare Meter</div><button class="back-btn" id="mClose" type="button">✕</button></div>
+      <div class="moryon-card pad-12 stack-8" style="background:var(--surface-2)">
+        <div class="label-xs" style="color:var(--primary)">🔒 LOCATION PRIVACY &amp; CONSENT DISCLOSURE</div>
+        <p class="body-sm">MoryonGo collects your real device GPS coordinates, timestamps, and optional accuracy/speed/heading only while an active session is running. Never simulated. You can pause, stop sharing, or end tracking at any time. Journey history expires after 30 days and can be deleted anytime.</p>
+        <p class="body-sm" style="font-size:0.74rem"><strong>Browser Notice:</strong> Web browsers track GPS while this tab stays open in the foreground. For background tracking with an ongoing notification, use the MoryonGo Android app.</p>
+      </div>
       <form id="liveMeterForm" class="stack-10">
         <div>
-          <div class="label-xs" style="margin-bottom:4px">TRANSPORT MODE</div>
+          <div class="label-xs" style="margin-bottom:4px">TRANSPORT MODE (MARINDUQUE)</div>
           <select id="lmMode" class="field-select">
             <option value="jeepney" ${lm.mode === "jeepney" ? "selected" : ""}>Jeepney (Default ₱13 base / 4 km + ₱1.80/km)</option>
             <option value="tricycle" ${lm.mode === "tricycle" ? "selected" : ""}>Tricycle (Default ₱15 base / 2 km + ₱5.00/km)</option>
@@ -4745,20 +6544,42 @@
         </div>
         <div class="row" style="gap:8px">
           <input id="lmOrigin" class="field-input" value="${esc(lm.originLabel)}" placeholder="Origin label" />
-          <input id="lmDest" class="field-input" value="${esc(lm.destinationLabel)}" placeholder="Destination (optional)" />
+          <input id="lmDest" class="field-input" value="${esc(defaultDest)}" placeholder="Destination (optional)" />
         </div>
         <select id="lmFareType" class="field-select">
           <option value="regular" ${state.prefs.fareType !== "discounted" ? "selected" : ""}>Regular Fare</option>
           <option value="discounted" ${state.prefs.fareType === "discounted" ? "selected" : ""}>Student / Senior / PWD (20% Off)</option>
         </select>
+        <div>
+          <div class="label-xs" style="margin-bottom:4px">WHO CAN SEE MY LIVE LOCATION?</div>
+          <select id="lmAudience" class="field-select">
+            <option value="private_only" ${!defaultShare || savedAudience === "private_only" ? "selected" : ""}>Private Only (Not shared — personal fare meter &amp; map)</option>
+            <option value="authorized_monitors" ${defaultShare && savedAudience === "authorized_monitors" ? "selected" : ""}>Authorized Monitors (MoryonGo Dashboard monitors only)</option>
+            <option value="community_live" ${defaultShare && savedAudience === "community_live" ? "selected" : ""}>Community Live (Opt-in Live GPS Locations layer)</option>
+          </select>
+        </div>
         <label class="row" style="gap:8px;cursor:pointer">
-          <input id="lmBeacon" type="checkbox" ${lm.shareBeacon ? "checked" : ""} />
-          <span class="body-sm">Opt-in: Show live GPS telemetry in Live Transport Dashboard</span>
+          <input id="lmRecordPath" type="checkbox" ${state.trackingPrefs?.recordJourneyPath !== false ? "checked" : ""} />
+          <span class="body-sm">Save sampled GPS trail to private 30-day Journey History</span>
         </label>
-        <button class="crimson-btn" type="submit">Start Live GPS Meter</button>
+        <label class="row" style="gap:8px;cursor:pointer;padding:8px;border:1px solid var(--line);border-radius:12px">
+          <input id="lmConsent" type="checkbox" required />
+          <span class="body-sm"><strong>Explicit Consent:</strong> I consent to real-time foreground GPS tracking and my selected sharing visibility during this active journey.</span>
+        </label>
+        <div class="row" style="gap:8px">
+          <button class="outline-btn" id="lmCancelBtn" type="button" style="width:38%">Cancel</button>
+          <button class="crimson-btn grow" id="lmSubmitBtn" type="submit" disabled>Start Live Tracking</button>
+        </div>
       </form>
     `, () => {
       document.getElementById("mClose").onclick = closeModal;
+      const cancelBtn = document.getElementById("lmCancelBtn");
+      if (cancelBtn) cancelBtn.onclick = closeModal;
+      const consentEl = document.getElementById("lmConsent");
+      const submitBtn = document.getElementById("lmSubmitBtn");
+      if (consentEl && submitBtn) {
+        consentEl.onchange = () => { submitBtn.disabled = !consentEl.checked; };
+      }
       const modeSel = document.getElementById("lmMode");
       modeSel.onchange = () => {
         if (modeSel.value === "tricycle") {
@@ -4777,6 +6598,8 @@
       };
       document.getElementById("liveMeterForm").onsubmit = (e) => {
         e.preventDefault();
+        if (!document.getElementById("lmConsent").checked) return;
+        const audience = document.getElementById("lmAudience").value;
         closeModal();
         startLiveMeter({
           mode: modeSel.value,
@@ -4786,7 +6609,9 @@
           originLabel: document.getElementById("lmOrigin").value,
           destinationLabel: document.getElementById("lmDest").value,
           fareType: document.getElementById("lmFareType").value,
-          shareBeacon: document.getElementById("lmBeacon").checked
+          shareBeacon: audience !== "private_only",
+          allowedAudience: audience,
+          recordJourneyPath: document.getElementById("lmRecordPath").checked
         });
       };
     });
@@ -5158,6 +6983,7 @@
 
     bindScreenEvents();
     if (!isSub && state.tab === "map") requestAnimationFrame(drawMapCanvas);
+    if (state.subScreen === "live_dashboard") requestAnimationFrame(drawDashboardLiveMap);
   }
 
   function bindScreenEvents() {
@@ -5177,6 +7003,68 @@
     }
     const clrSearch = document.getElementById("clearMapSearch");
     if (clrSearch) clrSearch.onclick = () => { state.mapSearch = ""; render(); };
+    const sLoadOsm = document.getElementById("searchLoadOsmPlacesBtn");
+    if (sLoadOsm) sLoadOsm.onclick = async () => {
+      await fetchOsmPlacesForWeb(state.camera.lat, state.camera.lng, true);
+      render();
+    };
+    const sOpenDir = document.getElementById("searchOpenPlacesDirBtn");
+    if (sOpenDir) sOpenDir.onclick = () => { state.mapSearch = ""; render(); openPlacesDirectoryModal(); };
+    document.querySelectorAll("[data-unified-hit]").forEach((el) => {
+      el.onclick = () => {
+        const hit = (state._lastSearchHits || [])[Number(el.dataset.unifiedHit)];
+        if (!hit) return;
+        state.mapSearch = "";
+        state.highlightedRouteId = null;
+        if (hit.kind === "category") {
+          const def = MAP_LAYER_DEFS.find((d) => d.categoryKey === hit.categoryKey);
+          if (def) setMapLayerEnabled(def.id, true);
+          state.placesDirCat = hit.categoryKey;
+          render();
+          openPlacesDirectoryModal();
+          return;
+        }
+        if (hit.kind === "place" && hit.place) {
+          state.selectedPlace = hit.place;
+          state.selectedStop = null;
+          state.selectedBuilding = null;
+          state.camera.lat = hit.lat;
+          state.camera.lng = hit.lng;
+          state.camera.zoom = Math.max(state.camera.zoom, 15.0);
+          render();
+          return;
+        }
+        if (hit.kind === "stop" && hit.stop) {
+          state.selectedStop = hit.stop;
+          state.selectedPlace = null;
+          state.selectedBuilding = null;
+          state.camera.lat = hit.lat;
+          state.camera.lng = hit.lng;
+          state.camera.zoom = Math.max(state.camera.zoom, 13.0);
+          render();
+          return;
+        }
+        if (hit.kind === "building" && hit.building) {
+          state.selectedBuilding = sanitizeBuildingPrivacy(hit.building);
+          state.selectedPlace = null;
+          state.selectedStop = null;
+          state.camera.lat = hit.lat;
+          state.camera.lng = hit.lng;
+          state.camera.zoom = Math.max(state.camera.zoom, 16.5);
+          render();
+          return;
+        }
+        // Municipality, barangay, or geographic feature
+        state.selectedPlace = null;
+        state.selectedBuilding = null;
+        state.selectedStop = hit.stop || null;
+        state.camera.lat = hit.lat;
+        state.camera.lng = hit.lng;
+        state.camera.zoom = hit.kind === "municipality" ? 12.6 : 14.0;
+        render();
+        showToast(hit.title);
+      };
+    });
     document.querySelectorAll("[data-stop-hit], [data-quick-stop]").forEach((el) => {
       el.onclick = () => {
         const id = el.dataset.stopHit || el.dataset.quickStop;
@@ -5184,6 +7072,7 @@
         if (st) {
           state.mapSearch = "";
           state.selectedBuilding = null;
+          state.selectedPlace = null;
           state.selectedStop = st;
           state.highlightedRouteId = null;
           state.camera.lat = st.lat;
@@ -5255,18 +7144,34 @@
       render();
     };
 
-    // Phase 2 Live GPS Meter Controls
+    // Phase 2 + Live GPS Tracking Controls
     const openMeterBtn = document.getElementById("openLiveMeterBtn");
     if (openMeterBtn) openMeterBtn.onclick = () => {
       if (state.liveMeter.status === "idle") openLiveMeterSetupModal();
-      else showToast("Live GPS Meter is active below");
+      else showToast("Live GPS tracking is active below");
     };
     const mPause = document.getElementById("meterPauseBtn");
     if (mPause) mPause.onclick = pauseLiveMeter;
     const mResume = document.getElementById("meterResumeBtn");
     if (mResume) mResume.onclick = resumeLiveMeter;
+    const mToggleShare = document.getElementById("meterToggleShareBtn");
+    if (mToggleShare) mToggleShare.onclick = () => toggleLiveSharing(!state.liveMeter.shareBeacon);
+    const mCenter = document.getElementById("meterCenterBtn");
+    if (mCenter) mCenter.onclick = () => {
+      state.followUserLocation = true;
+      if (state.userLocation) {
+        state.camera.lat = state.userLocation.lat;
+        state.camera.lng = state.userLocation.lng;
+        if (state.camera.zoom < 14.0) state.camera.zoom = 14.6;
+      }
+      render();
+    };
     const mStop = document.getElementById("meterStopSaveBtn");
     if (mStop) mStop.onclick = () => stopLiveMeter(true);
+    const resumeCkptBtn = document.getElementById("resumeRestoredSessionBtn");
+    if (resumeCkptBtn) resumeCkptBtn.onclick = restoreInterruptedSession;
+    const discardCkptBtn = document.getElementById("discardRestoredSessionBtn");
+    if (discardCkptBtn) discardCkptBtn.onclick = discardInterruptedSession;
     const clrReplay = document.getElementById("clearReplayTrailBtn");
     if (clrReplay) clrReplay.onclick = () => { state.replayedTripId = null; render(); };
 
@@ -5371,6 +7276,37 @@
       planTrip(state.originPoint, { name: b.name, lat: b.centerLat, lng: b.centerLng });
       render();
     };
+    const closePl = document.getElementById("closePlaceBtn");
+    if (closePl) closePl.onclick = () => { state.selectedPlace = null; render(); };
+    const navPl = document.getElementById("navigateToPlaceBtn");
+    if (navPl && state.selectedPlace) navPl.onclick = () => {
+      const pl = state.selectedPlace;
+      state.selectedPlace = null;
+      planTrip(state.originPoint, { name: pl.name, lat: pl.lat, lng: pl.lng });
+      render();
+    };
+    const viewPl = document.getElementById("viewPlaceOnMapBtn");
+    if (viewPl && state.selectedPlace) viewPl.onclick = () => {
+      state.camera.lat = state.selectedPlace.lat;
+      state.camera.lng = state.selectedPlace.lng;
+      state.camera.zoom = Math.max(state.camera.zoom, 16.2);
+      drawMapCanvas();
+      showToast(`Centered on ${state.selectedPlace.name}`);
+    };
+    const savePl = document.getElementById("savePlaceBtn");
+    if (savePl && state.selectedPlace) savePl.onclick = () => {
+      const pl = state.selectedPlace;
+      state.savedPlaces.unshift({ id: "pl_" + Date.now(), label: pl.name, name: pl.address || pl.municipality || "Marinduque", lat: pl.lat, lng: pl.lng });
+      writeJson(KEYS.savedPlaces, state.savedPlaces);
+      showToast(`Saved ${pl.name}`);
+    };
+    const sharePl = document.getElementById("sharePlaceBtn");
+    if (sharePl && state.selectedPlace) sharePl.onclick = () => {
+      const pl = state.selectedPlace;
+      shareTextOrCopy(`MoryonGo · ${pl.name} (${getPlaceCategoryDef(pl.category).titleEn})\n${pl.address || pl.municipality}\nStatus: ${placeStatusLabel(pl.verificationStatus)}\nLocation: ${pl.lat.toFixed(5)}, ${pl.lng.toFixed(5)}`, pl.name);
+    };
+    const repPl = document.getElementById("reportPlaceInfoBtn");
+    if (repPl && state.selectedPlace) repPl.onclick = () => openPlaceCorrectionModal(state.selectedPlace);
     const closeStop = document.getElementById("closeStopBtn");
     if (closeStop) closeStop.onclick = () => { state.selectedStop = null; render(); };
     const clrHi = document.getElementById("clearHighlightBtn");
@@ -5420,6 +7356,8 @@
       state.navStepIndex = 0;
       render();
     };
+    const startLiveFromTrip = document.getElementById("startLiveGpsFromTripBtn");
+    if (startLiveFromTrip) startLiveFromTrip.onclick = () => openLiveMeterSetupModal();
     const stopJourneyBtn = document.getElementById("stopJourneyBtn");
     if (stopJourneyBtn) stopJourneyBtn.onclick = () => { state.isNavigatingTrip = false; render(); };
     const prevStepBtn = document.getElementById("prevStepBtn");
@@ -5775,7 +7713,62 @@
     document.querySelectorAll("[data-dash-mode]").forEach((b) => { b.onclick = () => { state.dashModeFilter = b.dataset.dashMode; render(); }; });
     document.querySelectorAll("[data-dash-muni]").forEach((b) => { b.onclick = () => { state.dashMuniFilter = b.dataset.dashMuni; render(); }; });
     document.querySelectorAll("[data-dash-status]").forEach((b) => { b.onclick = () => { state.dashStatusFilter = b.dataset.dashStatus; render(); }; });
+    document.querySelectorAll("[data-dash-live-status]").forEach((b) => { b.onclick = () => { state.dashLiveStatusFilter = b.dataset.dashLiveStatus; render(); }; });
     document.querySelectorAll("[data-dash-tab]").forEach((b) => { b.onclick = () => { state.dashTab = b.dataset.dashTab; render(); }; });
+    document.querySelectorAll("[data-monitor-role]").forEach((b) => {
+      b.onclick = () => {
+        state.monitorRole = b.dataset.monitorRole === "authorized_monitor" ? "authorized_monitor" : "commuter";
+        writeJson(KEYS.monitorRole, state.monitorRole);
+        render();
+      };
+    });
+    document.querySelectorAll("[data-select-session]").forEach((el) => {
+      el.onclick = (e) => {
+        if (e.target && e.target.closest(".dash-zoom-session")) return;
+        state.dashSelectedSessionId = el.dataset.selectSession;
+        render();
+      };
+    });
+    document.querySelectorAll(".dash-zoom-session").forEach((b) => {
+      b.onclick = () => {
+        const sess = getLiveSessionsForMonitor().find((s) => s.sessionId === b.dataset.zoomSession);
+        if (sess) {
+          state.followUserLocation = false;
+          state.mapLayers.live_shared_locations = true;
+          persistMapLayerPrefs();
+          state.camera.lat = sess.latitude;
+          state.camera.lng = sess.longitude;
+          state.camera.zoom = 14.5;
+          state.subScreen = null;
+          state.tab = "map";
+          showToast(`Focused on ${sess.displayName}`);
+          render();
+        }
+      };
+    });
+    const purgeBtn = document.getElementById("dashPurgeHistoryBtn");
+    if (purgeBtn) purgeBtn.onclick = purgeExpiredTrackingHistory;
+    document.querySelectorAll(".dash-replay-history").forEach((b) => {
+      b.onclick = () => {
+        const rec = state.trackingHistory.find((h) => h.sessionId === b.dataset.histId);
+        if (rec && rec.sampledPath?.length) {
+          state.replayedTripId = rec.sessionId;
+          state.subScreen = null;
+          state.tab = "map";
+          const p0 = rec.sampledPath[0];
+          state.camera.lat = p0.lat; state.camera.lng = p0.lng; state.camera.zoom = 13.5;
+          render();
+        }
+      };
+    });
+    document.querySelectorAll(".dash-del-history").forEach((b) => {
+      b.onclick = () => {
+        state.trackingHistory = state.trackingHistory.filter((h) => h.sessionId !== b.dataset.histId);
+        writeJson(KEYS.trackingHistory, state.trackingHistory);
+        showToast("Deleted journey from history");
+        render();
+      };
+    });
     const dStartMeter = document.getElementById("dashStartMeterBtn");
     if (dStartMeter) dStartMeter.onclick = () => {
       state.subScreen = null;
@@ -5827,6 +7820,45 @@
         state.adminRoutes = state.adminRoutes.filter((x) => x.id !== b.dataset.routeId);
         writeJson(KEYS.adminRoutes, state.adminRoutes);
         if (r) appendAuditLog("DELETE", "transport_route", r.id, `Deleted route ${r.code} (${r.name})`);
+        render();
+      };
+    });
+    const dAddPlace = document.getElementById("dashAddPlaceBtn");
+    if (dAddPlace) dAddPlace.onclick = openAdminPlaceModal;
+    const dDedupePl = document.getElementById("dashDedupePlacesBtn");
+    if (dDedupePl) dDedupePl.onclick = () => {
+      const before = state.adminPlaces.length;
+      const seen = new Set();
+      state.adminPlaces = state.adminPlaces.filter((p) => {
+        const k = `${(p.name || "").toLowerCase().trim()}_${Math.round(p.lat * 1000)}_${Math.round(p.lng * 1000)}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      writeJson(KEYS.adminPlaces, state.adminPlaces);
+      const removed = before - state.adminPlaces.length;
+      appendAuditLog("DEDUPLICATE", "place", "admin_places", `Removed ${removed} duplicate admin place records`);
+      showToast(removed > 0 ? `Removed ${removed} duplicate place(s)` : "No duplicate admin places found");
+      render();
+    };
+    document.querySelectorAll("[data-review-corr]").forEach((b) => {
+      b.onclick = () => {
+        const [cid, nextStatus] = b.dataset.reviewCorr.split(":");
+        const c = state.placeCorrections.find((x) => x.id === cid);
+        if (c) {
+          c.status = nextStatus;
+          writeJson(KEYS.placeCorrections, state.placeCorrections);
+          appendAuditLog("REVIEW_CORRECTION", "place", c.placeId, `${nextStatus.toUpperCase()} correction for ${c.placeName}`);
+          render();
+        }
+      };
+    });
+    document.querySelectorAll(".dash-del-place").forEach((b) => {
+      b.onclick = () => {
+        const p = state.adminPlaces.find((x) => x.id === b.dataset.placeId);
+        state.adminPlaces = state.adminPlaces.filter((x) => x.id !== b.dataset.placeId);
+        writeJson(KEYS.adminPlaces, state.adminPlaces);
+        if (p) appendAuditLog("DELETE", "place", p.id, `Deleted verified place ${p.name}`);
         render();
       };
     });
@@ -6004,8 +8036,27 @@
     if (window.visualViewport) {
       window.visualViewport.addEventListener("resize", onViewportResize);
     }
-    window.addEventListener("online", () => { state.isOffline = false; state.connectionState = "online"; savePublicOfflineDirectorySnapshot(); render(); });
-    window.addEventListener("offline", () => { state.isOffline = true; state.connectionState = "offline"; render(); });
+    window.addEventListener("online", () => {
+      state.isOffline = false;
+      state.connectionState = "online";
+      if (state.liveMeter.status === "disconnected") {
+        state.liveMeter.status = "tracking";
+        state.liveMeter.queuedOfflineUpdates = 0;
+        state.liveMeter.syncWritesCount += 1;
+        saveLiveCheckpoint();
+      }
+      savePublicOfflineDirectorySnapshot();
+      render();
+    });
+    window.addEventListener("offline", () => {
+      state.isOffline = true;
+      state.connectionState = "offline";
+      if (state.liveMeter.status === "tracking") {
+        state.liveMeter.status = "disconnected";
+        saveLiveCheckpoint();
+      }
+      render();
+    });
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         if (state.isPickingOnMap) { state.isPickingOnMap = false; render(); }

@@ -269,6 +269,69 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isAllowedTrackingAudience(aud) {
+      return aud in ['private_only', 'authorized_monitors', 'community_live'];
+    }
+
+    function isValidLiveTrackingSession(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.status in ['active', 'paused', 'ended'] &&
+             data.sharingEnabled is bool &&
+             isAllowedTrackingAudience(data.allowedAudience) &&
+             isValidTimestamp(data.startedAt) &&
+             isValidTimestamp(data.lastUpdatedAt) &&
+             data.originName is string && data.originName.size() <= 120 &&
+             data.destinationName is string && data.destinationName.size() <= 120 &&
+             (!('destinationId' in data) || data.destinationId == null || (data.destinationId is string && data.destinationId.size() <= 128)) &&
+             data.journeyId is string && data.journeyId.size() <= 64 &&
+             data.municipality is string && data.municipality.size() <= 40 &&
+             isAllowedTransportMode(data.vehicleType) &&
+             (!('routeName' in data) || data.routeName == null || (data.routeName is string && data.routeName.size() <= 120)) &&
+             data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+             data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+             data.accuracy is number && data.accuracy >= -1.0 && data.accuracy <= 5000.0 &&
+             data.heading is number && data.heading >= -1.0 && data.heading <= 360.0 &&
+             data.speed is number && data.speed >= -1.0 && data.speed <= 250.0 &&
+             data.locationTimestampMs is int && data.locationTimestampMs >= 0 &&
+             data.pointCount is int && data.pointCount >= 0 && data.pointCount <= 50000 &&
+             data.distanceKm is number && data.distanceKm >= 0.0 && data.distanceKm <= 2000.0 &&
+             data.expiresAtMs is int && data.expiresAtMs >= 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidTrackingPermission(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.sharingEnabled is bool &&
+             isAllowedTrackingAudience(data.allowedAudience) &&
+             data.recordJourneyPath is bool &&
+             data.retentionDays is int && data.retentionDays >= 1 && data.retentionDays <= 90 &&
+             isValidTimestamp(data.consentAcceptedAt) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTrackingHistoryRecord(data) {
+      return data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+             data.journeyDate is string && data.journeyDate.size() >= 4 && data.journeyDate.size() <= 32 &&
+             data.startedAtMs is int && data.startedAtMs >= 0 &&
+             data.endedAtMs is int && data.endedAtMs >= data.startedAtMs &&
+             data.originName is string && data.originName.size() >= 1 && data.originName.size() <= 120 &&
+             data.destinationName is string && data.destinationName.size() >= 1 && data.destinationName.size() <= 120 &&
+             (!('destinationId' in data) || data.destinationId == null || (data.destinationId is string && data.destinationId.size() <= 128)) &&
+             data.municipality is string && data.municipality.size() <= 40 &&
+             isAllowedTransportMode(data.vehicleType) &&
+             (!('routeName' in data) || data.routeName == null || (data.routeName is string && data.routeName.size() <= 120)) &&
+             data.distanceKm is number && data.distanceKm >= 0.0 && data.distanceKm <= 2000.0 &&
+             data.distanceReliable is bool &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+             data.pointCount is int && data.pointCount >= 0 && data.pointCount <= 50000 &&
+             data.trailEncoded is string && data.trailEncoded.size() <= 15000 &&
+             data.status in ['completed', 'ended', 'cancelled'] &&
+             data.retentionExpiresAtMs is int && data.retentionExpiresAtMs >= data.endedAtMs &&
+             isValidTimestamp(data.createdAt);
+    }
+
     // Owner-only user profile (PII isolated here)
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -385,6 +448,73 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(destId);
       }
+
+      // Owner-only private GPS journey tracking history with retention expiry and user deletion
+      match /tracking_history/{sessionId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(sessionId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll(['sessionId', 'journeyDate', 'startedAtMs', 'endedAtMs', 'originName', 'destinationName', 'municipality', 'vehicleType', 'distanceKm', 'distanceReliable', 'durationSeconds', 'pointCount', 'trailEncoded', 'status', 'retentionExpiresAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['sessionId', 'journeyDate', 'startedAtMs', 'endedAtMs', 'originName', 'destinationName', 'destinationId', 'municipality', 'vehicleType', 'routeName', 'distanceKm', 'distanceReliable', 'durationSeconds', 'pointCount', 'trailEncoded', 'status', 'retentionExpiresAtMs', 'createdAt']) &&
+                         isValidTrackingHistoryRecord(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+    }
+
+    // Consent-gated real-time GPS tracking sessions (role & audience isolated)
+    match /live_tracking_sessions/{sessionId} {
+      allow list: if (isSignedIn() && existing().userId == request.auth.uid) ||
+                     (isTransportAdmin() && existing().sharingEnabled == true && existing().allowedAudience in ['authorized_monitors', 'community_live']) ||
+                     (isSignedIn() && existing().sharingEnabled == true && existing().allowedAudience == 'community_live' && existing().status in ['active', 'paused']);
+
+      allow get: if isValidId(sessionId) && (
+                      (isSignedIn() && existing().userId == request.auth.uid) ||
+                      (isTransportAdmin() && existing().sharingEnabled == true && existing().allowedAudience in ['authorized_monitors', 'community_live']) ||
+                      (isSignedIn() && existing().sharingEnabled == true && existing().allowedAudience == 'community_live' && existing().status in ['active', 'paused'])
+                    );
+
+      allow create: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'status', 'sharingEnabled', 'allowedAudience', 'startedAt', 'lastUpdatedAt', 'originName', 'destinationName', 'journeyId', 'municipality', 'vehicleType', 'latitude', 'longitude', 'accuracy', 'heading', 'speed', 'locationTimestampMs', 'pointCount', 'distanceKm', 'expiresAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'status', 'sharingEnabled', 'allowedAudience', 'startedAt', 'lastUpdatedAt', 'destinationId', 'destinationName', 'originName', 'journeyId', 'municipality', 'vehicleType', 'routeName', 'latitude', 'longitude', 'accuracy', 'heading', 'speed', 'locationTimestampMs', 'pointCount', 'distanceKm', 'expiresAtMs', 'createdAt']) &&
+                       isValidLiveTrackingSession(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       existing().userId == request.auth.uid &&
+                       isValidLiveTrackingSession(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().startedAt == existing().startedAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'status', 'sharingEnabled', 'allowedAudience', 'lastUpdatedAt', 'destinationId', 'destinationName', 'originName', 'municipality', 'vehicleType', 'routeName', 'latitude', 'longitude', 'accuracy', 'heading', 'speed', 'locationTimestampMs', 'pointCount', 'distanceKm', 'expiresAtMs']);
+
+      allow delete: if isSignedIn() && isValidId(sessionId) && existing().userId == request.auth.uid;
+    }
+
+    // Owner-only explicit opt-in GPS sharing consent & retention preferences
+    match /tracking_permissions/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'sharingEnabled', 'allowedAudience', 'recordJourneyPath', 'retentionDays', 'consentAcceptedAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'sharingEnabled', 'allowedAudience', 'recordJourneyPath', 'retentionDays', 'consentAcceptedAt', 'createdAt', 'updatedAt']) &&
+                       isValidTrackingPermission(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidTrackingPermission(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['sharingEnabled', 'allowedAudience', 'recordJourneyPath', 'retentionDays', 'consentAcceptedAt', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
     }
 
     // Live foreground GPS beacons for authorized Jeepney, Tricycle, and Ferry units

@@ -290,6 +290,80 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "barangay", "lat", "lng", "createdAt", "updatedAt"]
+    },
+    "LiveTrackingSession": {
+      "title": "LiveTrackingSession",
+      "description": "Consent-based real-time GPS journey tracking session with audience-scoped access control and expiration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "paused", "ended"] },
+        "sharingEnabled": { "type": "boolean" },
+        "allowedAudience": { "type": "string", "enum": ["private_only", "authorized_monitors", "community_live"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "lastUpdatedAt": { "type": "string", "format": "date-time" },
+        "destinationId": { "type": "string" },
+        "destinationName": { "type": "string" },
+        "originName": { "type": "string" },
+        "journeyId": { "type": "string" },
+        "municipality": { "type": "string" },
+        "vehicleType": { "type": "string", "enum": ["jeepney", "tricycle", "ferry"] },
+        "routeName": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracy": { "type": "number", "description": "GPS accuracy in meters, or -1 when unavailable." },
+        "heading": { "type": "number", "description": "Bearing in degrees (0-360), or -1 when unavailable." },
+        "speed": { "type": "number", "description": "Speed in km/h, or -1 when unavailable." },
+        "locationTimestampMs": { "type": "integer" },
+        "pointCount": { "type": "integer" },
+        "distanceKm": { "type": "number" },
+        "expiresAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "status", "sharingEnabled", "allowedAudience", "startedAt", "lastUpdatedAt", "originName", "destinationName", "journeyId", "municipality", "vehicleType", "latitude", "longitude", "accuracy", "heading", "speed", "locationTimestampMs", "pointCount", "distanceKm", "expiresAtMs", "createdAt"]
+    },
+    "TrackingPermission": {
+      "title": "TrackingPermission",
+      "description": "Owner-only opt-in GPS sharing consent, audience scope, and history retention preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sharingEnabled": { "type": "boolean" },
+        "allowedAudience": { "type": "string", "enum": ["private_only", "authorized_monitors", "community_live"] },
+        "recordJourneyPath": { "type": "boolean" },
+        "retentionDays": { "type": "integer" },
+        "consentAcceptedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sharingEnabled", "allowedAudience", "recordJourneyPath", "retentionDays", "consentAcceptedAt", "createdAt", "updatedAt"]
+    },
+    "TrackingHistoryRecord": {
+      "title": "TrackingHistoryRecord",
+      "description": "Owner-only completed or ended GPS journey tracking history with explicit retention expiry and deletion control.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "journeyDate": { "type": "string" },
+        "startedAtMs": { "type": "integer" },
+        "endedAtMs": { "type": "integer" },
+        "originName": { "type": "string" },
+        "destinationName": { "type": "string" },
+        "destinationId": { "type": "string" },
+        "municipality": { "type": "string" },
+        "vehicleType": { "type": "string", "enum": ["jeepney", "tricycle", "ferry"] },
+        "routeName": { "type": "string" },
+        "distanceKm": { "type": "number" },
+        "distanceReliable": { "type": "boolean" },
+        "durationSeconds": { "type": "integer" },
+        "pointCount": { "type": "integer" },
+        "trailEncoded": { "type": "string" },
+        "status": { "type": "string", "enum": ["completed", "ended", "cancelled"] },
+        "retentionExpiresAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "journeyDate", "startedAtMs", "endedAtMs", "originName", "destinationName", "municipality", "vehicleType", "distanceKm", "distanceReliable", "durationSeconds", "pointCount", "trailEncoded", "status", "retentionExpiresAtMs", "createdAt"]
     }
   },
   "firestore": {
@@ -321,9 +395,21 @@
       "schema": { "$ref": "#/entities/GpsTrip" },
       "description": "Owner-only recorded real-time GPS distance and digital fare meter trips."
     },
+    "/users/{userId}/tracking_history/{sessionId}": {
+      "schema": { "$ref": "#/entities/TrackingHistoryRecord" },
+      "description": "Owner-only private GPS journey tracking history with retention expiry and user deletion."
+    },
     "/users/{userId}/recent_destinations/{destId}": {
       "schema": { "$ref": "#/entities/RecentDestination" },
       "description": "Owner-only user-selected recent destinations with privacy controls."
+    },
+    "/live_tracking_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LiveTrackingSession" },
+      "description": "Consent-gated real-time GPS tracking sessions scoped by owner, authorized monitors, or opt-in community live map."
+    },
+    "/tracking_permissions/{userId}": {
+      "schema": { "$ref": "#/entities/TrackingPermission" },
+      "description": "Owner-only explicit GPS sharing consent, audience, and retention settings."
     },
     "/gps_vehicles/{userId}": {
       "schema": { "$ref": "#/entities/GpsVehicle" },

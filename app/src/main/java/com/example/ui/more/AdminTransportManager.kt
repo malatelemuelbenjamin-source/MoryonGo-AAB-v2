@@ -53,6 +53,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.MarinduqueMunicipalityCenters
+import com.example.data.MarinduquePlace
+import com.example.data.PlaceCategory
+import com.example.data.PlaceVerificationStatus
 import com.example.data.TerminalType
 import com.example.data.TransportAuditLog
 import com.example.data.TransportMode
@@ -105,14 +108,32 @@ fun AdminTransportManagerPanel(
         verificationStatus: String,
         sourceDocumentation: String
     ) -> Unit,
-    onDeleteTerminal: (terminalId: String, terminalName: String) -> Unit
+    onDeleteTerminal: (terminalId: String, terminalName: String) -> Unit,
+    onReviewPlaceCorrection: (correctionId: String, approve: Boolean) -> Unit = { _, _ -> },
+    onSaveAdminPlace: (
+        existingId: String?,
+        name: String,
+        categoryKey: String,
+        municipality: String,
+        barangay: String,
+        address: String,
+        lat: Double,
+        lng: Double,
+        description: String,
+        operatingHours: String,
+        contactInfo: String,
+        statusKey: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeduplicatePlaces: () -> Unit = {}
 ) {
     val extra = LocalMoryonColors.current
-    var adminSubTab by remember { mutableStateOf("routes") } // "routes", "terminals", "audit"
+    var adminSubTab by remember { mutableStateOf("routes") } // "routes", "terminals", "places_qa", "audit"
     var editingRoute by remember { mutableStateOf<TransportRouteRecord?>(null) }
     var showRouteDialog by remember { mutableStateOf(false) }
     var editingTerminal by remember { mutableStateOf<TransportTerminalRecord?>(null) }
     var showTerminalDialog by remember { mutableStateOf(false) }
+    var editingPlace by remember { mutableStateOf<MarinduquePlace?>(null) }
+    var showPlaceDialog by remember { mutableStateOf(false) }
 
     if (!uiState.isTransportAdmin) {
         MoryonCard(modifier = Modifier.fillMaxWidth()) {
@@ -167,9 +188,11 @@ fun AdminTransportManagerPanel(
                 }
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val pendingCorrections = uiState.placeCorrections.count { it.reviewStatus == "pending" }
                     val tabs = listOf(
                         "routes" to "Routes (${uiState.transportRoutes.size})",
                         "terminals" to "Terminals (${uiState.transportTerminals.count { !it.isBundledBaseline }})",
+                        "places_qa" to "Places & QA ($pendingCorrections)",
                         "audit" to "Audit Log (${uiState.transportAuditLogs.size})"
                     )
                     items(tabs, key = { it.first }) { (key, label) ->
@@ -278,6 +301,180 @@ fun AdminTransportManagerPanel(
                 }
             }
 
+            "places_qa" -> {
+                MoryonCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Marinduque Places Verification & QA",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Review commuter-submitted place corrections, add verified public establishments, and remove duplicates. Private residences are strictly excluded.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingPlace = null
+                                    showPlaceDialog = true
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("admin_add_place_btn")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add Place")
+                            }
+                            OutlinedButton(
+                                onClick = onDeduplicatePlaces,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("admin_dedup_places_btn")
+                            ) {
+                                Text("Deduplicate")
+                            }
+                        }
+                    }
+                }
+
+                if (uiState.placeCorrections.isEmpty()) {
+                    MoryonCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "No commuter place corrections in queue. Reports submitted from Place Details appear here for Approve / Reject review.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                } else {
+                    uiState.placeCorrections.forEach { corr ->
+                        MoryonCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = corr.proposedName.ifBlank { corr.placeName },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = when (corr.reviewStatus) {
+                                            "approved" -> extra.leafSoft
+                                            "rejected" -> MaterialTheme.colorScheme.errorContainer
+                                            else -> MaterialTheme.colorScheme.primaryContainer
+                                        }
+                                    ) {
+                                        Text(
+                                            text = corr.reviewStatus.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${corr.issueType.replace("_", " ").uppercase()} · ${corr.municipality} · Submitted ${corr.submittedAt} by ${corr.submittedBy}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (corr.proposedAddress.isNotBlank()) {
+                                    Text("Address: ${corr.proposedAddress}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (corr.proposedHours.isNotBlank()) {
+                                    Text("Hours: ${corr.proposedHours}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (corr.notes.isNotBlank()) {
+                                    Text("Notes: ${corr.notes}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (corr.reviewStatus == "pending") {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { onReviewPlaceCorrection(corr.id, true) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(40.dp)
+                                                .testTag("approve_corr_${corr.id}")
+                                        ) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = extra.leaf, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Approve & Verify", color = extra.leaf)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onReviewPlaceCorrection(corr.id, false) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(40.dp)
+                                                .testTag("reject_corr_${corr.id}")
+                                        ) {
+                                            Text("Reject", color = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (uiState.adminPlaces.isNotEmpty()) {
+                    MoryonCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Admin Verified Places (${uiState.adminPlaces.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            uiState.adminPlaces.forEach { pl ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(pl.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = "${pl.category.titleEn} · ${pl.municipality} · ${pl.verificationStatus.labelEn}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            editingPlace = pl
+                                            showPlaceDialog = true
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Edit place", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             "audit" -> {
                 if (uiState.transportAuditLogs.isEmpty()) {
                     MoryonCard(modifier = Modifier.fillMaxWidth()) {
@@ -333,6 +530,125 @@ fun AdminTransportManagerPanel(
             }
         )
     }
+
+    if (showPlaceDialog) {
+        AdminPlaceEditorDialog(
+            initial = editingPlace,
+            onDismiss = { showPlaceDialog = false },
+            onSave = { name, catKey, muni, brgy, addr, lat, lng, desc, hours, contact, statusKey ->
+                onSaveAdminPlace(editingPlace?.id, name, catKey, muni, brgy, addr, lat, lng, desc, hours, contact, statusKey)
+                showPlaceDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun AdminPlaceEditorDialog(
+    initial: MarinduquePlace?,
+    onDismiss: () -> Unit,
+    onSave: (
+        name: String,
+        categoryKey: String,
+        municipality: String,
+        barangay: String,
+        address: String,
+        lat: Double,
+        lng: Double,
+        description: String,
+        operatingHours: String,
+        contactInfo: String,
+        statusKey: String
+    ) -> Unit
+) {
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var categoryKey by remember { mutableStateOf(initial?.categoryKey ?: PlaceCategory.GOVERNMENT.key) }
+    var municipality by remember { mutableStateOf(initial?.municipality?.ifBlank { "Boac" } ?: "Boac") }
+    var barangay by remember { mutableStateOf(initial?.barangay.orEmpty()) }
+    var address by remember { mutableStateOf(initial?.address.orEmpty()) }
+    val defCenter = MarinduqueMunicipalityCenters.centers[municipality] ?: (13.4466 to 121.8417)
+    var latStr by remember { mutableStateOf((initial?.lat ?: defCenter.first).toString()) }
+    var lngStr by remember { mutableStateOf((initial?.lng ?: defCenter.second).toString()) }
+    var description by remember { mutableStateOf(initial?.description.orEmpty()) }
+    var hours by remember { mutableStateOf(initial?.operatingHours.orEmpty()) }
+    var contact by remember { mutableStateOf(initial?.contactInfo.orEmpty()) }
+    var statusKey by remember { mutableStateOf(initial?.verificationStatusKey ?: PlaceVerificationStatus.VERIFIED.key) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Add Verified Public Place" else "Edit Public Place", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Public Place / Establishment Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(PlaceCategory.entries, key = { it.key }) { cat ->
+                        FilterChip(selected = categoryKey == cat.key, onClick = { categoryKey = cat.key }, label = { Text(cat.titleEn) })
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(MunicipalitiesList, key = { it }) { m ->
+                        FilterChip(
+                            selected = municipality == m,
+                            onClick = {
+                                municipality = m
+                                if (initial == null) {
+                                    val c = MarinduqueMunicipalityCenters.centers[m]
+                                    if (c != null) {
+                                        latStr = c.first.toString()
+                                        lngStr = c.second.toString()
+                                    }
+                                }
+                            },
+                            label = { Text(m) }
+                        )
+                    }
+                }
+                OutlinedTextField(value = barangay, onValueChange = { barangay = it }, label = { Text("Barangay") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Street / Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = latStr,
+                        onValueChange = { latStr = it },
+                        label = { Text("Latitude") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = lngStr,
+                        onValueChange = { lngStr = it },
+                        label = { Text("Longitude") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(value = hours, onValueChange = { hours = it }, label = { Text("Operating Hours (verified only)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = contact, onValueChange = { contact = it }, label = { Text("Public Business Contact (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(PlaceVerificationStatus.entries, key = { it.key }) { st ->
+                        FilterChip(selected = statusKey == st.key, onClick = { statusKey = st.key }, label = { Text(st.labelEn) })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val lat = latStr.toDoubleOrNull() ?: defCenter.first
+                    val lng = lngStr.toDoubleOrNull() ?: defCenter.second
+                    if (name.trim().isNotEmpty()) {
+                        onSave(name, categoryKey, municipality, barangay, address, lat, lng, description, hours, contact, statusKey)
+                    }
+                }
+            ) { Text("Save Place") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

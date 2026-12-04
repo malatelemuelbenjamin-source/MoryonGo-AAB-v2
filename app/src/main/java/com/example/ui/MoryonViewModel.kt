@@ -10,6 +10,7 @@ import com.example.data.CommuterFareReport
 import com.example.data.CommuterProfile
 import com.example.data.DashboardLiveStats
 import com.example.data.DriverProfile
+import com.example.data.EnvironmentFeatureType
 import com.example.data.GeoPoint
 import com.example.data.GpsBatteryProfile
 import com.example.data.GpsRecordedTrip
@@ -17,21 +18,29 @@ import com.example.data.GpsTrackingStatus
 import com.example.data.GpsVehicleBeacon
 import com.example.data.LiveFareRateConfig
 import com.example.data.LiveMeterState
+import com.example.data.LiveTrackingCheckpoint
+import com.example.data.LiveTrackingSession
 import com.example.data.MapBaseStyle
 import com.example.data.MapLayerId
 import com.example.data.MapLayerManager
 import com.example.data.MapLayerPrefsStore
 import com.example.data.MarinduqueDirectory
 import com.example.data.MarinduqueMunicipalityCenters
+import com.example.data.MarinduquePlace
+import com.example.data.MarinduquePlacesRepository
 import com.example.data.MunicipalityBoundaryPolygon
 import com.example.data.MunicipalityBoundaryRepository
 import com.example.data.MoryonCloudRepository
 import com.example.data.MoryonRepository
 import com.example.data.MultiStopJourneyPlan
+import com.example.data.NaturalFeatureGeometry
 import com.example.data.OfflineMapManager
 import com.example.data.OfflineMapsUiState
 import com.example.data.OfflineSyncAction
 import com.example.data.PersistedUserState
+import com.example.data.PlaceCorrectionSubmission
+import com.example.data.PlaceRegistryStore
+import com.example.data.PlaceVerificationStatus
 import com.example.data.PostComment
 import com.example.data.RecentDestination
 import com.example.data.RideReport
@@ -41,6 +50,9 @@ import com.example.data.SavedPlace
 import com.example.data.SavedTrip
 import com.example.data.Stop
 import com.example.data.TerminalType
+import com.example.data.TrackingAudience
+import com.example.data.TrackingHistoryRecord
+import com.example.data.TrackingPermission
 import com.example.data.TransitRoute
 import com.example.data.TransportAuditLog
 import com.example.data.TransportMode
@@ -52,6 +64,9 @@ import com.example.data.WeatherInfo
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.example.domain.LiveGpsTrackerEngine
+import com.example.domain.LiveTrackingForegroundService
+import com.example.domain.LiveTrackingServiceAction
+import com.example.domain.LiveTrackingServiceBridge
 import com.example.domain.SaniAssistantEngine
 import com.example.domain.TripPlanOption
 import com.example.domain.TripPlannerEngine
@@ -95,9 +110,22 @@ data class MoryonUiState(
     val satelliteLabelsEnabled: Boolean = true,
     val municipalityBoundaries: List<MunicipalityBoundaryPolygon> = MapLayerManager.baselineMunicipalities(),
     val isLoadingMunicipalityBoundaries: Boolean = false,
-    // Phase 2: Real-Time GPS Location Tracking & Digital Fare Meter
+    // Complete Marinduque Places, Geography & QA Registry
+    val places: List<MarinduquePlace> = emptyList(),
+    val selectedPlace: MarinduquePlace? = null,
+    val isLoadingPlaces: Boolean = false,
+    val placesError: String? = null,
+    val environmentFeatures: List<NaturalFeatureGeometry> = emptyList(),
+    val isLoadingEnvironment: Boolean = false,
+    val placeCorrections: List<PlaceCorrectionSubmission> = emptyList(),
+    val adminPlaces: List<MarinduquePlace> = emptyList(),
+    // Phase 2 & Live GPS Tracking: Real-Time GPS Location Tracking, Consent Sessions & Journey History
     val liveMeter: LiveMeterState = LiveMeterState(),
     val liveGpsVehicles: List<GpsVehicleBeacon> = emptyList(),
+    val liveTrackingSessions: List<LiveTrackingSession> = emptyList(),
+    val trackingPermission: TrackingPermission? = null,
+    val trackingHistory: List<TrackingHistoryRecord> = emptyList(),
+    val pendingRestorableSession: LiveTrackingCheckpoint? = null,
     val recordedGpsTrips: List<GpsRecordedTrip> = emptyList(),
     val replayedGpsTrip: GpsRecordedTrip? = null,
     val focusedVehicleId: String? = null,
@@ -192,6 +220,9 @@ class MoryonViewModel(
     private val syncJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private val mapLayerPrefsStore = MapLayerPrefsStore(appContext.applicationContext)
+    private val placeRegistryStore = PlaceRegistryStore(appContext.applicationContext)
+    private var cachedOsmPlaces: List<MarinduquePlace> = emptyList()
+    private val envFeaturesByType = mutableMapOf<EnvironmentFeatureType, List<NaturalFeatureGeometry>>()
 
     private val offlineMapManager = OfflineMapManager(
         context = appContext.applicationContext,
@@ -207,17 +238,30 @@ class MoryonViewModel(
     init {
         val persistedLayers = mapLayerPrefsStore.loadVisibility()
         val persistedSatLabels = mapLayerPrefsStore.loadSatelliteLabels()
+        val persistedAdminPlaces = placeRegistryStore.loadAdminPlaces()
+        val persistedCorrections = placeRegistryStore.loadCorrections()
         _uiState.update {
             it.copy(
                 mapLayers = persistedLayers,
                 showAllStops = MapLayerManager.isEnabled(persistedLayers, MapLayerId.ALL_STOPS),
                 showJeepneyRoutes = MapLayerManager.isEnabled(persistedLayers, MapLayerId.JEEPNEY_ROUTES),
                 satelliteLabelsEnabled = persistedSatLabels,
-                municipalityBoundaries = MunicipalityBoundaryRepository.getCachedOrBaseline()
+                municipalityBoundaries = MunicipalityBoundaryRepository.getCachedOrBaseline(),
+                adminPlaces = persistedAdminPlaces,
+                placeCorrections = persistedCorrections
             )
         }
         if (MapLayerManager.isEnabled(persistedLayers, MapLayerId.MUNICIPALITY_BOUNDARIES)) {
             loadMunicipalityBoundaries()
+        }
+        MapLayerId.environmentFeatureLayers.forEach { layer ->
+            val envType = layer.linkedEnvFeature
+            if (envType != null && MapLayerManager.isEnabled(persistedLayers, layer)) {
+                loadEnvironmentLayer(envType)
+            }
+        }
+        if (MapLayerId.placeCategoryLayers.any { MapLayerManager.isEnabled(persistedLayers, it) }) {
+            loadPlacesForArea(13.395, 121.955, fullIslandOverview = true)
         }
         viewModelScope.launch {
             offlineMapManager.state.collect { off ->
@@ -225,7 +269,26 @@ class MoryonViewModel(
             }
         }
 
+        val persistedRestorable = liveGpsEngine.loadRestorableCheckpoint()
+        if (persistedRestorable != null) {
+            _uiState.update { it.copy(pendingRestorableSession = persistedRestorable) }
+        }
+
+        // Subscribe to Foreground Location Service notification action buttons (no duplicate GPS listeners)
         viewModelScope.launch {
+            LiveTrackingServiceBridge.actions.collect { action ->
+                when (action) {
+                    LiveTrackingServiceAction.PAUSE -> pauseLiveMeter()
+                    LiveTrackingServiceAction.RESUME -> resumeLiveMeter()
+                    LiveTrackingServiceAction.STOP_SHARING -> toggleLiveSharing(false)
+                    LiveTrackingServiceAction.END_JOURNEY -> stopLiveMeter(saveToCloud = true)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            var lastServiceNotifMs = 0L
+            var lastServiceRunning = false
             liveGpsEngine.state.collect { meter ->
                 _uiState.update { cur ->
                     val updatedLoc = if (meter.currentLat != null && meter.currentLng != null && meter.isRunning) {
@@ -236,6 +299,25 @@ class MoryonViewModel(
                         userLocation = updatedLoc,
                         hasLiveGps = cur.hasLiveGps || (meter.currentLat != null && meter.isRunning)
                     )
+                }
+                val now = System.currentTimeMillis()
+                if (meter.isRunning) {
+                    if (!lastServiceRunning || (now - lastServiceNotifMs) >= 5000L) {
+                        lastServiceRunning = true
+                        lastServiceNotifMs = now
+                        LiveTrackingForegroundService.startOrUpdate(
+                            context = appContext,
+                            isPaused = meter.status == GpsTrackingStatus.PAUSED,
+                            sharingEnabled = meter.sharingEnabled,
+                            audienceKey = meter.allowedAudience,
+                            distanceKm = meter.totalDistanceKm,
+                            elapsedSec = meter.elapsedSeconds,
+                            destination = meter.destinationName
+                        )
+                    }
+                } else if (lastServiceRunning) {
+                    lastServiceRunning = false
+                    LiveTrackingForegroundService.stop(appContext)
                 }
             }
         }
@@ -254,12 +336,15 @@ class MoryonViewModel(
             }
             val greeting = SaniAssistantEngine.greeting(_uiState.value.userState.preferences.language)
 
+            val mergedStops = buildMergedStops()
+            val mergedTerminals = buildMergedTerminals()
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    stops = buildMergedStops(),
+                    stops = mergedStops,
                     routes = buildEnrichedRoutes(),
-                    transportTerminals = buildMergedTerminals(),
+                    transportTerminals = mergedTerminals,
+                    places = buildMergedPlaces(mergedStops, mergedTerminals, it.adminPlaces, cachedOsmPlaces),
                     posts = buildCloudPosts(),
                     saniMessages = listOf(
                         SaniMessage(
@@ -453,6 +538,31 @@ class MoryonViewModel(
                 .catch { error -> handleStreamError("gps_trips", error) }
                 .collect { trips ->
                     _uiState.update { it.copy(recordedGpsTrips = trips) }
+                }
+        }
+
+        // Consent-gated Live GPS Tracking Sessions, Permissions & Owner Tracking History
+        viewModelScope.launch {
+            cloudRepository.observeTrackingPermission(currentUserId)
+                .catch { error -> handleStreamError("tracking_permissions", error) }
+                .collect { perm ->
+                    _uiState.update { it.copy(trackingPermission = perm) }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeLiveTrackingSessions(currentUserId, isAdmin)
+                .catch { error -> handleStreamError("live_tracking_sessions", error) }
+                .collect { sessions ->
+                    _uiState.update { it.copy(liveTrackingSessions = sessions) }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeTrackingHistory(currentUserId)
+                .catch { error -> handleStreamError("tracking_history", error) }
+                .collect { history ->
+                    _uiState.update { it.copy(trackingHistory = history) }
                 }
         }
 
@@ -793,6 +903,13 @@ class MoryonViewModel(
         }
         if (layerId == MapLayerId.MUNICIPALITY_BOUNDARIES && enabled) {
             loadMunicipalityBoundaries()
+        }
+        val linkedEnv = layerId.linkedEnvFeature
+        if (linkedEnv != null && enabled) {
+            loadEnvironmentLayer(linkedEnv)
+        }
+        if (layerId.linkedPlaceCategory != null && enabled && cachedOsmPlaces.isEmpty()) {
+            loadPlacesForArea(13.395, 121.955, fullIslandOverview = true)
         }
     }
 
@@ -1202,48 +1319,188 @@ class MoryonViewModel(
     }
 
     // =========================================================================
-    // PHASE 2: REAL-TIME GPS TRACKING & DIGITAL FARE METER ACTIONS
+    // PHASE 2 & LIVE GPS TRACKING: REAL-TIME JOURNEY MONITORING & FARE METER
     // =========================================================================
 
     fun startLiveMeter(config: LiveFareRateConfig) {
-        val origin = _uiState.value.userLocation.name.ifBlank { "${config.municipality} Starting Point" }
-        val profile = GpsBatteryProfile.fromKey(_uiState.value.userState.preferences.gpsBatteryProfile)
-        val started = liveGpsEngine.startTracking(config, origin, profile)
+        val cur = _uiState.value
+        val origin = cur.userLocation.name.ifBlank { "${config.municipality} Starting Point" }
+        val effectiveDestName = config.destinationName.ifBlank {
+            cur.destinationPoint?.name ?: cur.activePlan?.toName.orEmpty()
+        }
+        val enrichedConfig = config.copy(destinationName = effectiveDestName)
+        val profile = GpsBatteryProfile.fromKey(cur.userState.preferences.gpsBatteryProfile)
+        val started = liveGpsEngine.startTracking(enrichedConfig, origin, profile)
         if (started) {
-            _uiState.update { it.copy(replayedGpsTrip = null, lastCompletedMeterSnapshot = null) }
-            showToast("Live GPS Meter started (${TransportMode.fromKey(config.vehicleType).label} · ${profile.labelEn})")
+            _uiState.update {
+                it.copy(
+                    replayedGpsTrip = null,
+                    lastCompletedMeterSnapshot = null,
+                    pendingRestorableSession = null
+                )
+            }
+            // Persist user's explicit consent & audience preferences to Firestore
+            viewModelScope.launch {
+                getCloudRepository().saveTrackingPermission(
+                    userId = currentUserId,
+                    sharingEnabled = enrichedConfig.sharingEnabled || enrichedConfig.broadcastBeacon,
+                    allowedAudience = enrichedConfig.allowedAudience,
+                    recordJourneyPath = enrichedConfig.recordJourneyPath,
+                    retentionDays = enrichedConfig.retentionDays
+                )
+            }
+            val shareTag = if (enrichedConfig.sharingEnabled || enrichedConfig.broadcastBeacon) {
+                "Sharing: ${TrackingAudience.fromKey(enrichedConfig.allowedAudience).label}"
+            } else "Private GPS"
+            showToast("Live GPS Tracking started (${TransportMode.fromKey(enrichedConfig.vehicleType).label} · $shareTag)")
         } else {
             showToast("Location permission required for live GPS tracking")
         }
     }
 
+    fun startJourneyLiveTracking(plan: TripPlan, sharingEnabled: Boolean, audienceKey: String) {
+        val primaryLeg = plan.legs.firstOrNull { it.mode in TransportMode.allowedKeys }
+        val mode = primaryLeg?.mode ?: "jeepney"
+        val cur = _uiState.value
+        val baseConfig = LiveFareRateConfig(
+            vehicleType = mode,
+            baseFarePhp = when (mode) {
+                "tricycle" -> 15.0
+                "ferry" -> 260.0
+                else -> 13.0
+            },
+            baseDistanceKm = when (mode) {
+                "tricycle" -> 2.0
+                "ferry" -> 10.0
+                else -> 4.0
+            },
+            perKmPhp = when (mode) {
+                "tricycle" -> 5.0
+                "ferry" -> 8.0
+                else -> 2.0
+            },
+            fareType = cur.userState.preferences.fareType,
+            broadcastBeacon = sharingEnabled && audienceKey == TrackingAudience.COMMUNITY_LIVE.key,
+            sharingEnabled = sharingEnabled,
+            allowedAudience = if (sharingEnabled) audienceKey else TrackingAudience.PRIVATE_ONLY.key,
+            routeCode = primaryLeg?.routeCode.orEmpty(),
+            routeName = primaryLeg?.routeName.orEmpty(),
+            municipality = MarinduqueMunicipalityCenters.nearestMunicipality(cur.originPoint.lat, cur.originPoint.lng),
+            destinationName = plan.toName,
+            recordJourneyPath = true,
+            retentionDays = cur.trackingPermission?.retentionDays ?: 30
+        )
+        startLiveMeter(baseConfig)
+    }
+
+    fun restoreInterruptedSession() {
+        val cp = _uiState.value.pendingRestorableSession ?: return
+        val profile = GpsBatteryProfile.fromKey(_uiState.value.userState.preferences.gpsBatteryProfile)
+        val started = liveGpsEngine.startTracking(
+            config = cp.config,
+            originLabel = cp.originName,
+            batteryProfile = profile,
+            restoredSessionId = cp.sessionId,
+            restoredTripCode = cp.tripCode,
+            restoredStartedAtMs = cp.startedAtMs,
+            restoredElapsedSeconds = cp.elapsedSeconds,
+            restoredDistanceKm = cp.totalDistanceKm,
+            restoredTrailPoints = cp.trailPoints
+        )
+        if (started) {
+            _uiState.update { it.copy(pendingRestorableSession = null) }
+            showToast("Restored interrupted GPS session (${cp.tripCode})")
+        } else {
+            showToast("Grant location permission to restore your GPS session")
+        }
+    }
+
+    fun discardInterruptedSession() {
+        val cp = _uiState.value.pendingRestorableSession
+        liveGpsEngine.clearRestorableCheckpoint()
+        _uiState.update { it.copy(pendingRestorableSession = null) }
+        if (cp != null) {
+            viewModelScope.launch {
+                getCloudRepository().endLiveTrackingSession(cp.sessionId, currentUserId)
+            }
+        }
+    }
+
+    fun toggleLiveSharing(enabled: Boolean, audienceKey: String? = null) {
+        val curMeter = _uiState.value.liveMeter
+        if (!curMeter.isRunning) {
+            showToast("Start live GPS tracking first before sharing your location.")
+            return
+        }
+        val targetAudience = when {
+            !enabled -> TrackingAudience.PRIVATE_ONLY.key
+            audienceKey != null && audienceKey in TrackingAudience.allowedKeys -> audienceKey
+            curMeter.allowedAudience != TrackingAudience.PRIVATE_ONLY.key -> curMeter.allowedAudience
+            else -> TrackingAudience.AUTHORIZED_MONITORS.key
+        }
+        liveGpsEngine.setSharingEnabled(enabled, targetAudience)
+        viewModelScope.launch {
+            val cloud = getCloudRepository()
+            cloud.saveTrackingPermission(
+                userId = currentUserId,
+                sharingEnabled = enabled,
+                allowedAudience = targetAudience,
+                recordJourneyPath = curMeter.recordJourneyPath,
+                retentionDays = curMeter.retentionDays
+            )
+            if (!enabled || targetAudience != TrackingAudience.COMMUNITY_LIVE.key) {
+                cloud.clearLiveGpsBeacon(currentUserId)
+            }
+        }
+        showToast(
+            if (enabled) "Sharing live location (${TrackingAudience.fromKey(targetAudience).label})"
+            else "Stopped sharing live location — session is now private"
+        )
+    }
+
     fun pauseLiveMeter() {
         liveGpsEngine.pauseTracking()
-        showToast("Live GPS Meter paused")
+        showToast("Live GPS Tracking paused")
     }
 
     fun resumeLiveMeter() {
         liveGpsEngine.resumeTracking()
-        showToast("Live GPS Meter resumed")
+        showToast("Live GPS Tracking resumed")
     }
 
     fun stopLiveMeter(saveToCloud: Boolean = true) {
         val snapshot = liveGpsEngine.stopTracking()
-        if (snapshot.config.broadcastBeacon) {
-            viewModelScope.launch {
-                getCloudRepository().clearLiveGpsBeacon(currentUserId)
+        LiveTrackingForegroundService.stop(appContext)
+
+        viewModelScope.launch {
+            val cloud = getCloudRepository()
+            if (snapshot.sessionId.isNotBlank()) {
+                cloud.endLiveTrackingSession(snapshot.sessionId, currentUserId)
+            }
+            if (snapshot.config.broadcastBeacon || snapshot.sharingEnabled) {
+                cloud.clearLiveGpsBeacon(currentUserId)
             }
         }
+
         if (snapshot.startedAtMs > 0L) {
-            _uiState.update { it.copy(lastCompletedMeterSnapshot = snapshot) }
+            _uiState.update { it.copy(lastCompletedMeterSnapshot = snapshot, pendingRestorableSession = null) }
             if (saveToCloud) {
-                val destLabel = if (snapshot.currentLat != null && snapshot.currentLng != null) {
-                    "${MarinduqueMunicipalityCenters.nearestMunicipality(snapshot.currentLat, snapshot.currentLng)} Drop-off"
-                } else {
-                    "${snapshot.config.municipality} Drop-off"
+                val destLabel = snapshot.destinationName.ifBlank {
+                    if (snapshot.currentLat != null && snapshot.currentLng != null) {
+                        "${MarinduqueMunicipalityCenters.nearestMunicipality(snapshot.currentLat, snapshot.currentLng)} Drop-off"
+                    } else {
+                        "${snapshot.config.municipality} Drop-off"
+                    }
                 }
+                val endedAtMs = System.currentTimeMillis()
+                val journeyDate = java.time.Instant.ofEpochMilli(snapshot.startedAtMs)
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .toLocalDate()
+                    .toString()
+
                 viewModelScope.launch {
-                    val res = getCloudRepository().saveRecordedGpsTrip(
+                    val cloud = getCloudRepository()
+                    val res = cloud.saveRecordedGpsTrip(
                         userId = currentUserId,
                         tripCode = snapshot.tripCode.ifBlank { "MRQ-GPS" },
                         vehicleType = snapshot.config.vehicleType,
@@ -1254,11 +1511,32 @@ class MoryonViewModel(
                         durationSeconds = snapshot.elapsedSeconds,
                         calculatedFare = snapshot.calculatedFarePhp,
                         fareType = snapshot.config.fareType,
-                        trailPoints = snapshot.trailPoints,
+                        trailPoints = if (snapshot.recordJourneyPath) snapshot.trailPoints else emptyList(),
                         status = "completed"
                     )
+                    cloud.saveTrackingHistory(
+                        userId = currentUserId,
+                        sessionId = snapshot.sessionId.ifBlank { "hist_$endedAtMs" },
+                        journeyDate = journeyDate,
+                        startedAtMs = snapshot.startedAtMs,
+                        endedAtMs = endedAtMs,
+                        originName = snapshot.originName.ifBlank { "Starting Point" },
+                        destinationName = destLabel,
+                        destinationId = snapshot.destinationId,
+                        municipality = snapshot.config.municipality,
+                        vehicleType = snapshot.config.vehicleType,
+                        routeName = snapshot.config.routeName,
+                        distanceKm = snapshot.totalDistanceKm,
+                        distanceReliable = snapshot.isDistanceReliable,
+                        durationSeconds = snapshot.elapsedSeconds,
+                        trailPoints = if (snapshot.recordJourneyPath) snapshot.trailPoints else emptyList(),
+                        retentionDays = snapshot.retentionDays,
+                        status = "ended"
+                    )
                     if (res.isFailure) {
-                        showToast("Trip ended (offline — cloud save pending)")
+                        showToast("Journey ended (offline — cloud save pending)")
+                    } else {
+                        showToast("Journey ended & saved to your private history")
                     }
                 }
             }
@@ -1282,6 +1560,30 @@ class MoryonViewModel(
         }
     }
 
+    fun replayTrackingHistoryOnMap(record: TrackingHistoryRecord) {
+        if (record.trailPoints.size < 2) {
+            showToast("This journey has no recorded GPS trail points to replay.")
+            return
+        }
+        val syntheticTrip = GpsRecordedTrip(
+            id = record.id,
+            tripCode = record.sessionId.takeLast(8).uppercase(),
+            vehicleType = record.vehicleType,
+            originName = record.originName,
+            destinationName = record.destinationName,
+            municipality = record.municipality,
+            distanceKm = record.distanceKm,
+            durationSeconds = record.durationSeconds,
+            calculatedFare = 0.0,
+            fareType = "regular",
+            pointCount = record.pointCount,
+            trailPoints = record.trailPoints,
+            status = record.status,
+            createdAt = record.createdAt
+        )
+        replayGpsTripOnMap(syntheticTrip)
+    }
+
     fun focusVehicleOnMap(vehicle: GpsVehicleBeacon) {
         _uiState.update {
             it.copy(
@@ -1298,10 +1600,46 @@ class MoryonViewModel(
         }
     }
 
+    fun focusTrackingSessionOnMap(session: LiveTrackingSession) {
+        val speedLabel = if (session.hasSpeed) " · %.0f km/h".format(session.speed) else ""
+        val stateLabel = session.derivedState().label
+        _uiState.update {
+            it.copy(
+                focusedVehicleId = session.userId,
+                selectedStop = Stop(
+                    id = "sess_${session.sessionId}",
+                    name = "${session.displayName} ($stateLabel)",
+                    lat = session.latitude,
+                    lng = session.longitude,
+                    barangay = "${session.municipality}${if (session.destinationName.isNotBlank()) " → ${session.destinationName}" else ""}$speedLabel",
+                    kind = "vehicle"
+                )
+            )
+        }
+    }
+
     fun deleteRecordedGpsTrip(tripId: String) {
         viewModelScope.launch {
             val res = getCloudRepository().deleteGpsTrip(currentUserId, tripId)
             showToast(if (res.isSuccess) "Removed recorded GPS trip" else "Could not remove GPS trip")
+        }
+    }
+
+    fun deleteTrackingHistory(sessionId: String) {
+        viewModelScope.launch {
+            val res = getCloudRepository().deleteTrackingHistory(currentUserId, sessionId)
+            showToast(if (res.isSuccess) "Deleted journey history record" else "Could not delete journey record")
+        }
+    }
+
+    fun purgeExpiredTrackingHistory() {
+        viewModelScope.launch {
+            val res = getCloudRepository().purgeExpiredTrackingHistory(currentUserId)
+            val count = res.getOrNull() ?: 0
+            showToast(
+                if (count > 0) "Purged $count expired journey record(s)"
+                else "No expired tracking records found"
+            )
         }
     }
 
@@ -1310,28 +1648,72 @@ class MoryonViewModel(
         val lng = snapshot.currentLng ?: return
         val profile = _uiState.value.userState.profile
         val driver = _uiState.value.driverProfile
-        val statusStr = when (snapshot.status) {
+        val sessionStatus = when (snapshot.status) {
+            GpsTrackingStatus.PAUSED -> "paused"
+            GpsTrackingStatus.STOPPED -> "ended"
+            else -> "active"
+        }
+        val beaconStatus = when (snapshot.status) {
             GpsTrackingStatus.PAUSED -> "paused"
             GpsTrackingStatus.STOPPED -> "stopped"
             else -> "active"
         }
+        val displayName = driver?.driverName?.ifBlank { profile.name } ?: profile.name
+        val routeName = snapshot.config.routeName.ifBlank { driver?.routeOrToda ?: "${snapshot.config.municipality} Local" }
+        val now = System.currentTimeMillis()
+        val expiresAtMs = now + 6L * 3600_000L // 6-hour automatic session expiration guardrail
+
         viewModelScope.launch {
-            getCloudRepository().upsertLiveGpsBeacon(
-                userId = currentUserId,
-                displayName = driver?.driverName?.ifBlank { profile.name } ?: profile.name,
-                vehicleType = snapshot.config.vehicleType,
-                bodyNumber = snapshot.config.bodyNumber.ifBlank { driver?.bodyNumber ?: "MRQ-LIVE" },
-                routeCode = snapshot.config.routeCode,
-                routeName = snapshot.config.routeName.ifBlank { driver?.routeOrToda ?: "${snapshot.config.municipality} Local" },
-                municipality = snapshot.config.municipality,
-                lat = lat,
-                lng = lng,
-                speedKmh = snapshot.speedKmh,
-                accuracyM = snapshot.accuracyM.toDouble(),
-                heading = snapshot.heading.toDouble(),
-                tripId = snapshot.tripCode,
-                status = statusStr
-            )
+            val cloud = getCloudRepository()
+            // Always update consent-scoped live_tracking_sessions record (strictly isolated by sharingEnabled + allowedAudience)
+            if (snapshot.sessionId.isNotBlank()) {
+                val res = cloud.upsertLiveTrackingSession(
+                    sessionId = snapshot.sessionId,
+                    userId = currentUserId,
+                    displayName = displayName,
+                    status = sessionStatus,
+                    sharingEnabled = snapshot.sharingEnabled,
+                    allowedAudience = snapshot.allowedAudience,
+                    originName = snapshot.originName,
+                    destinationId = snapshot.destinationId,
+                    destinationName = snapshot.destinationName,
+                    journeyId = snapshot.tripCode,
+                    municipality = snapshot.config.municipality,
+                    vehicleType = snapshot.config.vehicleType,
+                    routeName = routeName,
+                    latitude = lat,
+                    longitude = lng,
+                    accuracy = if (snapshot.hasAccuracy) snapshot.accuracyM.toDouble() else -1.0,
+                    heading = if (snapshot.hasHeading) snapshot.heading.toDouble() else -1.0,
+                    speed = if (snapshot.hasSpeed) snapshot.speedKmh else -1.0,
+                    locationTimestampMs = snapshot.lastFixTimestampMs.coerceAtLeast(now),
+                    pointCount = snapshot.trailPoints.size,
+                    distanceKm = snapshot.totalDistanceKm,
+                    expiresAtMs = expiresAtMs
+                )
+                if (res.isSuccess) {
+                    liveGpsEngine.recordCloudWriteSuccess()
+                }
+            }
+            // Keep legacy gps_vehicles beacon synced ONLY when user explicitly opted into community_live / broadcastBeacon
+            if (snapshot.sharingEnabled && snapshot.allowedAudience == TrackingAudience.COMMUNITY_LIVE.key) {
+                cloud.upsertLiveGpsBeacon(
+                    userId = currentUserId,
+                    displayName = displayName,
+                    vehicleType = snapshot.config.vehicleType,
+                    bodyNumber = snapshot.config.bodyNumber.ifBlank { driver?.bodyNumber ?: "MRQ-LIVE" },
+                    routeCode = snapshot.config.routeCode,
+                    routeName = routeName,
+                    municipality = snapshot.config.municipality,
+                    lat = lat,
+                    lng = lng,
+                    speedKmh = snapshot.speedKmh,
+                    accuracyM = snapshot.accuracyM.toDouble(),
+                    heading = snapshot.heading.toDouble(),
+                    tripId = snapshot.tripCode,
+                    status = beaconStatus
+                )
+            }
         }
     }
 
@@ -1603,6 +1985,7 @@ class MoryonViewModel(
     }
 
     fun setNetworkOnline(isOnline: Boolean) {
+        liveGpsEngine.setNetworkOnline(isOnline)
         val prev = _uiState.value.connectionState
         if (!isOnline) {
             _uiState.update { it.copy(connectionState = CommuterConnectionState.OFFLINE) }
@@ -1677,8 +2060,239 @@ class MoryonViewModel(
         showToast("Cleared offline maps, cached directory & local history")
     }
 
+    // =========================================================================
+    // MARINDUQUE COMPLETE PLACES, ENVIRONMENT LAYERS & ADMIN QA WORKFLOW
+    // =========================================================================
+
+    private fun buildMergedPlaces(
+        stops: List<Stop>,
+        terminals: List<TransportTerminalRecord>,
+        adminPlaces: List<MarinduquePlace>,
+        osmPlaces: List<MarinduquePlace>
+    ): List<MarinduquePlace> {
+        val verifiedTransport = MarinduquePlacesRepository.buildVerifiedTransportPlaces(stops, terminals)
+        return MarinduquePlacesRepository.deduplicatePlaces(adminPlaces + verifiedTransport + osmPlaces)
+    }
+
+    fun selectPlace(place: MarinduquePlace?) {
+        _uiState.update {
+            it.copy(
+                selectedPlace = place,
+                selectedStop = if (place != null) null else it.selectedStop
+            )
+        }
+    }
+
+    fun loadPlacesForArea(
+        centerLat: Double,
+        centerLng: Double,
+        fullIslandOverview: Boolean = false
+    ) {
+        if (_uiState.value.isLoadingPlaces) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingPlaces = true, placesError = null) }
+            val res = MarinduquePlacesRepository.fetchOsmPlacesAround(
+                centerLat = centerLat,
+                centerLng = centerLng,
+                fullIslandOverview = fullIslandOverview
+            )
+            res.onSuccess { osmList ->
+                cachedOsmPlaces = osmList
+                _uiState.update { cur ->
+                    cur.copy(
+                        isLoadingPlaces = false,
+                        placesError = null,
+                        places = buildMergedPlaces(cur.stops, cur.transportTerminals, cur.adminPlaces, cachedOsmPlaces)
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        isLoadingPlaces = false,
+                        placesError = err.message ?: "OpenStreetMap places temporarily unavailable offline."
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadEnvironmentLayer(
+        type: EnvironmentFeatureType,
+        centerLat: Double = 13.395,
+        centerLng: Double = 121.955
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingEnvironment = true) }
+            val res = MarinduquePlacesRepository.fetchEnvironmentFeatures(type, centerLat, centerLng)
+            res.onSuccess { list ->
+                envFeaturesByType[type] = list
+                _uiState.update { cur ->
+                    cur.copy(
+                        isLoadingEnvironment = false,
+                        environmentFeatures = envFeaturesByType.values.flatten()
+                    )
+                }
+            }.onFailure {
+                _uiState.update { it.copy(isLoadingEnvironment = false) }
+            }
+        }
+    }
+
+    fun submitPlaceCorrection(
+        place: MarinduquePlace,
+        issueType: String,
+        proposedName: String,
+        proposedAddress: String,
+        proposedHours: String,
+        proposedContact: String,
+        notes: String
+    ) {
+        val profile = _uiState.value.userState.profile
+        val submission = PlaceCorrectionSubmission(
+            id = "pcorr_${UUID.randomUUID().toString().take(8)}",
+            placeId = place.id,
+            placeName = place.name,
+            categoryKey = place.categoryKey,
+            municipality = place.municipality.ifBlank { MarinduquePlacesRepository.nearestMunicipality(place.lat, place.lng) },
+            barangay = place.barangay,
+            lat = place.lat,
+            lng = place.lng,
+            issueType = issueType,
+            proposedName = proposedName.ifBlank { place.name },
+            proposedAddress = proposedAddress,
+            proposedHours = proposedHours,
+            proposedContact = proposedContact,
+            notes = notes,
+            submittedBy = profile.name.ifBlank { "Commuter" },
+            submittedAt = MarinduquePlacesRepository.todayIsoDate(),
+            reviewStatus = "pending"
+        )
+        _uiState.update { cur ->
+            val next = listOf(submission) + cur.placeCorrections
+            placeRegistryStore.saveCorrections(next)
+            cur.copy(placeCorrections = next)
+        }
+        showToast("Correction submitted for admin verification")
+    }
+
+    fun reviewPlaceCorrection(correctionId: String, approve: Boolean) {
+        val cur = _uiState.value
+        val target = cur.placeCorrections.firstOrNull { it.id == correctionId } ?: return
+        val reviewer = cur.userState.profile.name.ifBlank { "MoryonGo Admin" }
+        val today = MarinduquePlacesRepository.todayIsoDate()
+
+        val updatedCorrections = cur.placeCorrections.map { item ->
+            if (item.id == correctionId) {
+                item.copy(
+                    reviewStatus = if (approve) "approved" else "rejected",
+                    reviewedBy = reviewer,
+                    reviewedAt = today
+                )
+            } else item
+        }
+        placeRegistryStore.saveCorrections(updatedCorrections)
+
+        var updatedAdminPlaces = cur.adminPlaces
+        if (approve) {
+            val nextStatus = when (target.issueType) {
+                "closed_or_inactive" -> PlaceVerificationStatus.INACTIVE.key
+                "duplicate" -> PlaceVerificationStatus.INACTIVE.key
+                else -> PlaceVerificationStatus.VERIFIED.key
+            }
+            val existing = cur.places.firstOrNull { it.id == target.placeId }
+            val resolved = MarinduquePlace(
+                id = if (target.issueType == "new_place") "admin_place_${UUID.randomUUID().toString().take(8)}" else target.placeId,
+                name = target.proposedName.ifBlank { target.placeName },
+                categoryKey = target.categoryKey,
+                subCategory = existing?.subCategory.orEmpty(),
+                municipality = target.municipality,
+                barangay = target.barangay.ifBlank { existing?.barangay.orEmpty() },
+                address = target.proposedAddress.ifBlank { existing?.address.orEmpty() },
+                lat = target.lat,
+                lng = target.lng,
+                description = target.notes.ifBlank { existing?.description.orEmpty() },
+                operatingHours = target.proposedHours.ifBlank { existing?.operatingHours.orEmpty() },
+                contactInfo = target.proposedContact.ifBlank { existing?.contactInfo.orEmpty() },
+                dataSource = "MoryonGo Admin Verified",
+                verificationStatusKey = nextStatus,
+                lastVerifiedDate = today
+            )
+            updatedAdminPlaces = listOf(resolved) + updatedAdminPlaces.filterNot { it.id == resolved.id }
+            placeRegistryStore.saveAdminPlaces(updatedAdminPlaces)
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                placeCorrections = updatedCorrections,
+                adminPlaces = updatedAdminPlaces,
+                places = buildMergedPlaces(state.stops, state.transportTerminals, updatedAdminPlaces, cachedOsmPlaces)
+            )
+        }
+        showToast(if (approve) "Approved & verified place update" else "Rejected place correction")
+    }
+
+    fun upsertAdminPlace(
+        existingId: String?,
+        name: String,
+        categoryKey: String,
+        municipality: String,
+        barangay: String,
+        address: String,
+        lat: Double,
+        lng: Double,
+        description: String,
+        operatingHours: String,
+        contactInfo: String,
+        statusKey: String
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        val today = MarinduquePlacesRepository.todayIsoDate()
+        val id = existingId?.takeIf { it.isNotBlank() } ?: "admin_place_${UUID.randomUUID().toString().take(8)}"
+        val record = MarinduquePlace(
+            id = id,
+            name = cleanName,
+            categoryKey = categoryKey,
+            municipality = municipality,
+            barangay = barangay.trim(),
+            address = address.trim(),
+            lat = lat,
+            lng = lng,
+            description = description.trim(),
+            operatingHours = operatingHours.trim(),
+            contactInfo = contactInfo.trim(),
+            dataSource = "MoryonGo Admin Verified",
+            verificationStatusKey = statusKey,
+            lastVerifiedDate = if (statusKey == PlaceVerificationStatus.VERIFIED.key) today else null
+        )
+        _uiState.update { cur ->
+            val nextAdmin = listOf(record) + cur.adminPlaces.filterNot { it.id == id }
+            placeRegistryStore.saveAdminPlaces(nextAdmin)
+            cur.copy(
+                adminPlaces = nextAdmin,
+                places = buildMergedPlaces(cur.stops, cur.transportTerminals, nextAdmin, cachedOsmPlaces)
+            )
+        }
+        showToast("Saved place: $cleanName")
+    }
+
+    fun deduplicateAdminPlaces() {
+        _uiState.update { cur ->
+            val before = cur.adminPlaces.size
+            val deduped = MarinduquePlacesRepository.deduplicatePlaces(cur.adminPlaces)
+            placeRegistryStore.saveAdminPlaces(deduped)
+            val removed = (before - deduped.size).coerceAtLeast(0)
+            showToast(if (removed > 0) "Removed $removed duplicate place record(s)" else "No duplicate admin places found")
+            cur.copy(
+                adminPlaces = deduped,
+                places = buildMergedPlaces(cur.stops, cur.transportTerminals, deduped, cachedOsmPlaces)
+            )
+        }
+    }
+
     override fun onCleared() {
         liveGpsEngine.release()
+        LiveTrackingForegroundService.stop(appContext)
         super.onCleared()
     }
 

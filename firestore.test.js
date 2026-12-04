@@ -921,5 +921,214 @@ test("Phase 5 Personalization: preferences, saved trip rename, and private recen
   );
 });
 
+// 9. Live GPS Tracking Sessions, Tracking Permissions & Private Tracking History (RBAC + Privacy)
+test("Live GPS Tracking Sessions: owner CRUD, role-based audience isolation, private session protection & tracking history", async () => {
+  const ADMIN_UID = "admin_monitor_1";
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const ts = pastDate(6000);
+  const nowMs = Date.now();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("transport_admins").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      role: "admin",
+      status: "active",
+      createdAt: ts,
+    });
+  });
+
+  // Unauthenticated access denied
+  await assertFails(
+    unauthDb
+      .collection("live_tracking_sessions")
+      .where("sharingEnabled", "==", true)
+      .where("allowedAudience", "==", "community_live")
+      .where("status", "in", ["active", "paused"])
+      .get()
+  );
+
+  // Alice saves explicit tracking_permissions consent (owner-only)
+  await assertSucceeds(
+    aliceDb.collection("tracking_permissions").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      sharingEnabled: true,
+      allowedAudience: "authorized_monitors",
+      recordJourneyPath: true,
+      retentionDays: 30,
+      consentAcceptedAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("tracking_permissions").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("tracking_permissions").get());
+
+  // 1) Alice creates a PRIVATE session (sharingEnabled: false, private_only)
+  await assertSucceeds(
+    aliceDb.collection("live_tracking_sessions").doc("sess_private_1").set({
+      userId: ALICE_UID,
+      displayName: "Alice Commuter",
+      status: "active",
+      sharingEnabled: false,
+      allowedAudience: "private_only",
+      startedAt: ts,
+      lastUpdatedAt: ts,
+      originName: "Boac Town Center",
+      destinationName: "Gasan Public Market",
+      journeyId: "jrn_001",
+      municipality: "Boac",
+      vehicleType: "jeepney",
+      latitude: 13.4466,
+      longitude: 121.8417,
+      accuracy: 8.5,
+      heading: 182.0,
+      speed: 28.0,
+      locationTimestampMs: nowMs - 2000,
+      pointCount: 4,
+      distanceKm: 1.2,
+      expiresAtMs: nowMs + 14400000,
+      createdAt: ts,
+    })
+  );
+
+  // Neither ordinary commuter Bob NOR admin can read Alice's private_only session!
+  await assertFails(bobDb.collection("live_tracking_sessions").doc("sess_private_1").get());
+  await assertFails(adminDb.collection("live_tracking_sessions").doc("sess_private_1").get());
+  // Owner Alice can read & list her own sessions
+  await assertSucceeds(aliceDb.collection("live_tracking_sessions").doc("sess_private_1").get());
+  await assertSucceeds(
+    aliceDb.collection("live_tracking_sessions").where("userId", "==", ALICE_UID).get()
+  );
+
+  // 2) Alice creates an AUTHORIZED_MONITORS shared session
+  await assertSucceeds(
+    aliceDb.collection("live_tracking_sessions").doc("sess_monitor_1").set({
+      userId: ALICE_UID,
+      displayName: "Alice Commuter",
+      status: "active",
+      sharingEnabled: true,
+      allowedAudience: "authorized_monitors",
+      startedAt: ts,
+      lastUpdatedAt: ts,
+      destinationId: "balanacan",
+      originName: "Boac Terminal",
+      destinationName: "Balanacan Port",
+      journeyId: "jrn_002",
+      municipality: "Mogpog",
+      vehicleType: "jeepney",
+      routeName: "Balanacan Port – Boac",
+      latitude: 13.4744,
+      longitude: 121.8606,
+      accuracy: -1.0, // accuracy unavailable supported safely
+      heading: -1.0,
+      speed: -1.0,
+      locationTimestampMs: nowMs - 1000,
+      pointCount: 12,
+      distanceKm: 5.4,
+      expiresAtMs: nowMs + 14400000,
+      createdAt: ts,
+    })
+  );
+
+  // Admin CAN read/list authorized_monitors sessions; ordinary commuter Bob CANNOT!
+  await assertSucceeds(adminDb.collection("live_tracking_sessions").doc("sess_monitor_1").get());
+  await assertSucceeds(
+    adminDb
+      .collection("live_tracking_sessions")
+      .where("sharingEnabled", "==", true)
+      .where("allowedAudience", "in", ["authorized_monitors", "community_live"])
+      .get()
+  );
+  await assertFails(bobDb.collection("live_tracking_sessions").doc("sess_monitor_1").get());
+
+  // 3) Alice updates session to community_live; Bob can list active/paused community_live, cannot modify or hijack
+  await assertSucceeds(
+    aliceDb.collection("live_tracking_sessions").doc("sess_monitor_1").update({
+      allowedAudience: "community_live",
+      latitude: 13.4820,
+      longitude: 121.8612,
+      lastUpdatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    bobDb
+      .collection("live_tracking_sessions")
+      .where("sharingEnabled", "==", true)
+      .where("allowedAudience", "==", "community_live")
+      .where("status", "in", ["active", "paused"])
+      .get()
+  );
+  // Bob cannot list unfiltered sessions or tamper with Alice's coordinates
+  await assertFails(bobDb.collection("live_tracking_sessions").get());
+  await assertFails(
+    bobDb.collection("live_tracking_sessions").doc("sess_monitor_1").update({
+      latitude: 13.0,
+      lastUpdatedAt: pastDate(500),
+    })
+  );
+
+  // Invalid coordinates (> 90 deg) rejected even for owner
+  await assertFails(
+    aliceDb.collection("live_tracking_sessions").doc("sess_monitor_1").update({
+      latitude: 99.5,
+      lastUpdatedAt: pastDate(500),
+    })
+  );
+
+  // Revoking sharing immediately blocks Bob & Admin from reading
+  await assertSucceeds(
+    aliceDb.collection("live_tracking_sessions").doc("sess_monitor_1").update({
+      sharingEnabled: false,
+      allowedAudience: "private_only",
+      status: "ended",
+      lastUpdatedAt: pastDate(200),
+    })
+  );
+  await assertFails(bobDb.collection("live_tracking_sessions").doc("sess_monitor_1").get());
+  await assertFails(adminDb.collection("live_tracking_sessions").doc("sess_monitor_1").get());
+
+  // 4) Private tracking history under /users/{userId}/tracking_history/{sessionId}
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("tracking_history").doc("sess_monitor_1").set({
+      sessionId: "sess_monitor_1",
+      journeyDate: "2026-12-04",
+      startedAtMs: nowMs - 1800000,
+      endedAtMs: nowMs - 1000,
+      originName: "Boac Terminal",
+      destinationName: "Balanacan Port",
+      destinationId: "balanacan",
+      municipality: "Mogpog",
+      vehicleType: "jeepney",
+      routeName: "Balanacan Port – Boac",
+      distanceKm: 18.4,
+      distanceReliable: true,
+      durationSeconds: 1799,
+      pointCount: 48,
+      trailEncoded: "13.44661,121.84173;13.52930,121.86060",
+      status: "completed",
+      retentionExpiresAtMs: nowMs + 30 * 86400000,
+      createdAt: ts,
+    })
+  );
+
+  // Owner can list & delete own history; Bob and Admin cannot access Alice's private history
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("tracking_history").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("tracking_history").get()
+  );
+  await assertFails(
+    adminDb.collection("users").doc(ALICE_UID).collection("tracking_history").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("tracking_history").doc("sess_monitor_1").delete()
+  );
+});
+
+
 
 

@@ -81,34 +81,132 @@ enum class MapBaseStyle(
     }
 }
 
+enum class MapLayerGroup(val titleEn: String, val titleFil: String) {
+    COMMUTER("Commuter Overlays", "Mga Layer ng Commuter"),
+    PLACES("Places & Establishments", "Mga Lugar at Negosyo"),
+    GEOGRAPHY("Buildings & Geography", "Mga Gusali at Heograpiya")
+}
+
 /**
- * Centralized registry of all commuter map overlays, ordered deterministically by [zOrder].
+ * Centralized registry of all commuter, places, building & geographic map overlays,
+ * ordered deterministically by [zOrder].
+ * Preserves all existing 8 commuter layers and adds 18 optional environment & places layers.
  */
 enum class MapLayerId(
     val key: String,
     val zOrder: Int,
     val defaultEnabled: Boolean,
     val isOptionalOverlay: Boolean,
+    val group: MapLayerGroup,
     val titleEn: String,
     val titleFil: String,
     val descriptionEn: String,
-    val descriptionFil: String
+    val descriptionFil: String,
+    val linkedPlaceCategory: PlaceCategory? = null,
+    val linkedEnvFeature: EnvironmentFeatureType? = null
 ) {
+    // --- Geographic Environment & Boundaries (zOrder 4..18) ---
+    PARKS_NATURAL(
+        key = "parks_natural",
+        zOrder = 4,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.GEOGRAPHY,
+        titleEn = "Parks & Natural Features",
+        titleFil = "Mga Parke at Kalikasan",
+        descriptionEn = "OSM parks, forests, mountains, waterfalls & springs",
+        descriptionFil = "Mga parke, gubat, bundok, talon at bukal (OSM)",
+        linkedEnvFeature = EnvironmentFeatureType.PARK_NATURAL
+    ),
+    COASTLINES_BEACHES(
+        key = "coastlines_beaches",
+        zOrder = 6,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.GEOGRAPHY,
+        titleEn = "Coastlines & Beaches",
+        titleFil = "Baybayin at Beach",
+        descriptionEn = "Marinduque shoreline, beaches, bays & coastal features",
+        descriptionFil = "Mga baybayin, beach at dalampasigan (OSM)",
+        linkedEnvFeature = EnvironmentFeatureType.COASTLINE_BEACH
+    ),
+    RIVERS_WATERWAYS(
+        key = "rivers_waterways",
+        zOrder = 8,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.GEOGRAPHY,
+        titleEn = "Rivers & Waterways",
+        titleFil = "Mga Ilog at Daluyan",
+        descriptionEn = "Mapped rivers, streams & waterways across Marinduque",
+        descriptionFil = "Mga ilog at sapa sa buong Marinduque (OSM)",
+        linkedEnvFeature = EnvironmentFeatureType.RIVER_WATERWAY
+    ),
     MUNICIPALITY_BOUNDARIES(
         key = "municipality_boundaries",
         zOrder = 10,
         defaultEnabled = false,
         isOptionalOverlay = true,
+        group = MapLayerGroup.GEOGRAPHY,
         titleEn = "Municipality Boundaries",
         titleFil = "Hangganan ng 6 na Bayan",
         descriptionEn = "Boac, Mogpog, Gasan, Buenavista, Torrijos & Santa Cruz",
         descriptionFil = "Boac, Mogpog, Gasan, Buenavista, Torrijos at Santa Cruz"
     ),
+    BARANGAY_BOUNDARIES(
+        key = "barangay_boundaries",
+        zOrder = 12,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.GEOGRAPHY,
+        titleEn = "Barangay Boundaries",
+        titleFil = "Hangganan ng Barangay",
+        descriptionEn = "Available OSM barangay borders (unmapped areas never fabricated)",
+        descriptionFil = "Mga hangganan ng barangay mula sa OSM",
+        linkedEnvFeature = EnvironmentFeatureType.BARANGAY_BOUNDARY
+    ),
+    ROADS_STREETS(
+        key = "roads_streets",
+        zOrder = 15,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.GEOGRAPHY,
+        titleEn = "Roads & Streets",
+        titleFil = "Mga Kalsada at Kalye",
+        descriptionEn = "Mapped island roads & town street network overlay",
+        descriptionFil = "Mga pangunahing kalsada at kalye sa bayan (OSM)",
+        linkedEnvFeature = EnvironmentFeatureType.ROAD_STREET
+    ),
+    RESIDENTIAL_BUILDINGS(
+        key = "residential_buildings",
+        zOrder = 17,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.GEOGRAPHY,
+        titleEn = "Residential Building Footprints",
+        titleFil = "Mga Bahay (Anonymous Outlines)",
+        descriptionEn = "Anonymous OSM residential outlines only (no personal info)",
+        descriptionFil = "Outline ng gusali lang — walang pribadong pangalan"
+    ),
+    COMMERCIAL_BUILDINGS(
+        key = "commercial_buildings",
+        zOrder = 18,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.GEOGRAPHY,
+        titleEn = "Commercial & Public Footprints",
+        titleFil = "Mga Gusaling Komersyal at Publiko",
+        descriptionEn = "Mapped shops, civic halls, schools & commercial footprints",
+        descriptionFil = "Mga gusaling pangnegosyo at pampubliko (OSM)"
+    ),
+
+    // --- Core Preserved Commuter Overlays (zOrder 20..70) ---
     JEEPNEY_ROUTES(
         key = "jeepney_routes",
         zOrder = 20,
         defaultEnabled = true,
         isOptionalOverlay = false,
+        group = MapLayerGroup.COMMUTER,
         titleEn = "Jeepney Routes",
         titleFil = "Mga Ruta ng Jeepney",
         descriptionEn = "Color-coded verified island highway routes",
@@ -119,6 +217,7 @@ enum class MapLayerId(
         zOrder = 30,
         defaultEnabled = false,
         isOptionalOverlay = true,
+        group = MapLayerGroup.COMMUTER,
         titleEn = "Barangay Information",
         titleFil = "Impormasyon ng Barangay",
         descriptionEn = "218 PSGC barangay labels & quick town zoom",
@@ -129,6 +228,7 @@ enum class MapLayerId(
         zOrder = 40,
         defaultEnabled = true,
         isOptionalOverlay = false,
+        group = MapLayerGroup.COMMUTER,
         titleEn = "All Stops",
         titleFil = "Lahat ng Sakayan",
         descriptionEn = "Terminals, ports, landmarks & barangay stops",
@@ -139,26 +239,153 @@ enum class MapLayerId(
         zOrder = 50,
         defaultEnabled = false,
         isOptionalOverlay = true,
+        group = MapLayerGroup.COMMUTER,
         titleEn = "Ports & Terminals",
         titleFil = "Mga Pantalan at Terminal",
         descriptionEn = "Seaports, jeepney terminals & TODA hubs",
         descriptionFil = "Pantalan, jeepney terminal at TODA hub"
     ),
+
+    // --- 10 Places & Establishments Category Layers (zOrder 52..59) ---
+    PLACES_FOOD(
+        key = "places_food",
+        zOrder = 52,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.PLACES,
+        titleEn = "Restaurants & Food",
+        titleFil = "Kainan at Restaurant",
+        descriptionEn = "Restaurants, carinderias, cafés, bakeries & food stalls",
+        descriptionFil = "Mga kainan, cafe, panaderya at karinderya",
+        linkedPlaceCategory = PlaceCategory.FOOD_DINING
+    ),
+    PLACES_SHOPPING(
+        key = "places_shopping",
+        zOrder = 53,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.PLACES,
+        titleEn = "Shopping & Markets",
+        titleFil = "Pamilihan at Tindahan",
+        descriptionEn = "Public markets, groceries, hardware & retail shops",
+        descriptionFil = "Palengke, grocery, hardware at mga tindahan",
+        linkedPlaceCategory = PlaceCategory.SHOPPING_MARKETS
+    ),
+    PLACES_GOVERNMENT(
+        key = "places_government",
+        zOrder = 54,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.PLACES,
+        titleEn = "Government Offices",
+        titleFil = "Tanggapan ng Gobyerno",
+        descriptionEn = "Capitol, municipal/barangay halls, police & fire stations",
+        descriptionFil = "Kapitolyo, munisipyo, barangay hall, pulisya at bumbero",
+        linkedPlaceCategory = PlaceCategory.GOVERNMENT
+    ),
+    PLACES_HEALTH(
+        key = "places_health",
+        zOrder = 55,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.PLACES,
+        titleEn = "Hospitals & Health Facilities",
+        titleFil = "Ospital at Kalusugan",
+        descriptionEn = "Hospitals, RHUs, clinics, dental & pharmacies",
+        descriptionFil = "Ospital, RHU, klinika at mga botika",
+        linkedPlaceCategory = PlaceCategory.HEALTH
+    ),
+    PLACES_EDUCATION(
+        key = "places_education",
+        zOrder = 56,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.PLACES,
+        titleEn = "Schools & Education",
+        titleFil = "Paaralan at Edukasyon",
+        descriptionEn = "Public & private schools, colleges, MarSU & libraries",
+        descriptionFil = "Mga paaralan, kolehiyo, unibersidad at aklatan",
+        linkedPlaceCategory = PlaceCategory.EDUCATION
+    ),
+    PLACES_TRANSPORT(
+        key = "places_transport",
+        zOrder = 56,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.PLACES,
+        titleEn = "Transportation & Terminals",
+        titleFil = "Transportasyon at Terminal",
+        descriptionEn = "Ports, terminals, fuel stations, parking & airport",
+        descriptionFil = "Pantalan, terminal, gasolinahan at paliparan",
+        linkedPlaceCategory = PlaceCategory.TRANSPORTATION
+    ),
+    PLACES_TOURISM(
+        key = "places_tourism",
+        zOrder = 57,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.PLACES,
+        titleEn = "Tourism & Attractions",
+        titleFil = "Turismo at Pasyalan",
+        descriptionEn = "Beaches, landmarks, museums, churches & waterfalls",
+        descriptionFil = "Mga beach, simbahan, museo, talon at pasyalan",
+        linkedPlaceCategory = PlaceCategory.TOURISM
+    ),
+    PLACES_HOTELS(
+        key = "places_hotels",
+        zOrder = 58,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.PLACES,
+        titleEn = "Hotels & Resorts",
+        titleFil = "Hotel at Resort",
+        descriptionEn = "Resorts, hotels, inns & guesthouses",
+        descriptionFil = "Mga resort, hotel, inn at tuluyan",
+        linkedPlaceCategory = PlaceCategory.HOTELS_RESORTS
+    ),
+    PLACES_BANKS(
+        key = "places_banks",
+        zOrder = 58,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.PLACES,
+        titleEn = "Banks & ATMs",
+        titleFil = "Bangko at ATM",
+        descriptionEn = "Banks, ATMs & remittance centers",
+        descriptionFil = "Mga bangko, ATM at padala center",
+        linkedPlaceCategory = PlaceCategory.BANKS_ATMS
+    ),
+    PLACES_SERVICES(
+        key = "places_services",
+        zOrder = 59,
+        defaultEnabled = false,
+        isOptionalOverlay = true,
+        group = MapLayerGroup.PLACES,
+        titleEn = "Other Public Services",
+        titleFil = "Iba Pang Serbisyo",
+        descriptionEn = "Telecom, repair, laundry, water & public amenities",
+        descriptionFil = "Telecom, repair, laundry, water refilling at iba pa",
+        linkedPlaceCategory = PlaceCategory.OTHER_SERVICES
+    ),
+
+    // --- Active Journey, Saved Places & Authorized Live Beacons (zOrder 60..70) ---
     ACTIVE_JOURNEY(
         key = "active_journey",
         zOrder = 60,
         defaultEnabled = true,
         isOptionalOverlay = true,
-        titleEn = "Active Journey",
-        titleFil = "Kasalukuyang Biyahe",
-        descriptionEn = "Selected trip route, live GPS trail & destination",
-        descriptionFil = "Napiling ruta, live GPS trail at destinasyon"
+        group = MapLayerGroup.COMMUTER,
+        titleEn = "My Active Journey",
+        titleFil = "Aking Kasalukuyang Biyahe",
+        descriptionEn = "Active planned route, live GPS trail & destination progress",
+        descriptionFil = "Napiling ruta, live GPS trail at progreso ng biyahe"
     ),
     SAVED_PLACES(
         key = "saved_places",
         zOrder = 65,
         defaultEnabled = true,
         isOptionalOverlay = true,
+        group = MapLayerGroup.COMMUTER,
         titleEn = "Saved Places",
         titleFil = "Mga Naka-save na Lugar",
         descriptionEn = "Saved Home, Work & bookmarked destinations",
@@ -169,15 +396,19 @@ enum class MapLayerId(
         zOrder = 70,
         defaultEnabled = true,
         isOptionalOverlay = true,
-        titleEn = "Live Shared Locations",
-        titleFil = "Live na Shared GPS",
-        descriptionEn = "Authorized consenting beacons only (not all vehicles)",
-        descriptionFil = "Mga awtorisadong beacon lang na may pahintulot"
+        group = MapLayerGroup.COMMUTER,
+        titleEn = "Live GPS Locations",
+        titleFil = "Live na Lokasyon ng GPS",
+        descriptionEn = "Authorized consenting live GPS sessions & beacons only",
+        descriptionFil = "Mga awtorisadong live GPS session at beacon na may pahintulot"
     );
 
     companion object {
         fun fromKey(key: String?): MapLayerId? = entries.firstOrNull { it.key == key }
         val orderedEntries: List<MapLayerId> = entries.sortedBy { it.zOrder }
+        val placeCategoryLayers: List<MapLayerId> = entries.filter { it.linkedPlaceCategory != null }
+        val environmentFeatureLayers: List<MapLayerId> = entries.filter { it.linkedEnvFeature != null }
+        fun forCategory(cat: PlaceCategory): MapLayerId? = entries.firstOrNull { it.linkedPlaceCategory == cat }
     }
 }
 

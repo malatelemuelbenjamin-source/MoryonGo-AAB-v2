@@ -2,6 +2,8 @@ package com.example.ui.map
 
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -35,20 +37,28 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.example.data.BuildingCategory
+import com.example.data.EnvironmentFeatureType
 import com.example.data.GeoPoint
 import com.example.data.GpsTrackingStatus
 import com.example.data.GpsVehicleBeacon
 import com.example.data.HubCategory
 import com.example.data.LiveGpsPoint
+import com.example.data.LiveSessionDerivedState
+import com.example.data.LiveTrackingSession
 import com.example.data.MapBaseStyle
 import com.example.data.MapLayerId
 import com.example.data.MapLayerManager
 import com.example.data.MapTileHealth
 import com.example.data.MapTileLoadStatus
+import com.example.data.MarinduquePlace
+import com.example.data.MarinduquePlacesRepository
 import com.example.data.MunicipalityBoundaryPolygon
+import com.example.data.NaturalFeatureGeometry
 import com.example.data.OfflineTileDiskBridge
 import com.example.data.OfflineTileMath
 import com.example.data.OsmBuilding
+import com.example.data.PlaceClusterMarker
+import com.example.data.ResidentialPrivacyGuard
 import com.example.data.SavedPlace
 import com.example.data.Stop
 import com.example.data.StopClusterMarker
@@ -270,8 +280,19 @@ fun MarinduqueMapCanvas(
     hasOfflineDownloadedTiles: Boolean = false,
     tileRetryTick: Int = 0,
     liveVehicles: List<GpsVehicleBeacon> = emptyList(),
+    liveTrackingSessions: List<LiveTrackingSession> = emptyList(),
+    currentUserId: String = "",
+    userAccuracyM: Float = 0f,
+    userHasAccuracy: Boolean = false,
+    userHeading: Float = 0f,
+    userHasHeading: Boolean = false,
+    isLiveTrackingActive: Boolean = false,
+    isLiveTrackingPaused: Boolean = false,
     liveTrailPoints: List<LiveGpsPoint> = emptyList(),
     replayedTrailPoints: List<LiveGpsPoint> = emptyList(),
+    places: List<MarinduquePlace> = emptyList(),
+    selectedPlace: MarinduquePlace? = null,
+    environmentFeatures: List<NaturalFeatureGeometry> = emptyList(),
     onCameraMove: (lat: Double, lng: Double, zoom: Float) -> Unit,
     onStopTap: (Stop) -> Unit,
     onClusterTap: (StopClusterMarker) -> Unit = {},
@@ -279,6 +300,9 @@ fun MarinduqueMapCanvas(
     onSavedPlaceTap: (SavedPlace) -> Unit = {},
     onMunicipalityTap: (MunicipalityBoundaryPolygon) -> Unit = {},
     onBuildingTap: (OsmBuilding) -> Unit = {},
+    onPlaceTap: (MarinduquePlace) -> Unit = {},
+    onPlaceClusterTap: (PlaceClusterMarker) -> Unit = {},
+    onSessionTap: (LiveTrackingSession) -> Unit = {},
     onTileHealthChanged: (MapTileHealth) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -301,16 +325,62 @@ fun MarinduqueMapCanvas(
         MapLayerManager.collectVerifiedHubs(stops, transportTerminals)
     }
 
+    // Active place category filter + clustering (never duplicates pins when multiple categories are active)
+    val enabledPlaceCategories = remember(effectiveVisibility) {
+        MapLayerId.placeCategoryLayers
+            .filter { MapLayerManager.isEnabled(effectiveVisibility, it) }
+            .mapNotNull { it.linkedPlaceCategory }
+            .toSet()
+    }
+    val visibleCategoryPlaces = remember(places, enabledPlaceCategories, selectedPlace?.id) {
+        if (enabledPlaceCategories.isEmpty() && selectedPlace == null) {
+            emptyList()
+        } else {
+            val base = places.filter { it.category in enabledPlaceCategories || it.id == selectedPlace?.id }
+            if (selectedPlace != null && base.none { it.id == selectedPlace.id }) {
+                base + selectedPlace
+            } else {
+                base
+            }
+        }
+    }
+    val clusteredPlaces = remember(visibleCategoryPlaces, zoomLevel, selectedPlace?.id) {
+        MarinduquePlacesRepository.clusterPlaces(visibleCategoryPlaces, zoomLevel, selectedPlace?.id)
+    }
+
+    // Privacy-sanitized building footprints split into anonymous residential vs commercial/civic
+    val sanitizedBuildings = remember(buildings) {
+        buildings.map { ResidentialPrivacyGuard.sanitizeBuildingForDisplay(it) }
+    }
+    val residentialBuildings = remember(sanitizedBuildings) {
+        sanitizedBuildings.filter { it.category == BuildingCategory.HOUSE }
+    }
+    val commercialCivicBuildings = remember(sanitizedBuildings) {
+        sanitizedBuildings.filter { it.category != BuildingCategory.HOUSE }
+    }
+    val residentialClusters = remember(residentialBuildings, zoomLevel) {
+        if (zoomLevel < 14.5f && residentialBuildings.isNotEmpty()) {
+            MarinduquePlacesRepository.clusterBuildings(residentialBuildings, zoomLevel, isCommercial = false)
+        } else emptyList()
+    }
+    val commercialClusters = remember(commercialCivicBuildings, zoomLevel) {
+        if (zoomLevel < 14.5f && commercialCivicBuildings.isNotEmpty()) {
+            MarinduquePlacesRepository.clusterBuildings(commercialCivicBuildings, zoomLevel, isCommercial = true)
+        } else emptyList()
+    }
+
     val latestLat by rememberUpdatedState(centerLat)
     val latestLng by rememberUpdatedState(centerLng)
     val latestZoom by rememberUpdatedState(zoomLevel)
     val latestClusters by rememberUpdatedState(clusteredStops)
+    val latestPlaceClusters by rememberUpdatedState(clusteredPlaces)
     val latestHubs by rememberUpdatedState(verifiedHubs)
     val latestRoutes by rememberUpdatedState(routes)
     val latestSavedPlaces by rememberUpdatedState(savedPlaces)
     val latestBoundaries by rememberUpdatedState(municipalityBoundaries)
     val latestVisibility by rememberUpdatedState(effectiveVisibility)
-    val latestBuildings by rememberUpdatedState(buildings)
+    val latestBuildings by rememberUpdatedState(sanitizedBuildings)
+    val latestCommercialBuildings by rememberUpdatedState(commercialCivicBuildings)
     val latestIs3D by rememberUpdatedState(is3DMode)
     val latestOnCameraMove by rememberUpdatedState(onCameraMove)
     val latestOnStopTap by rememberUpdatedState(onStopTap)
@@ -319,6 +389,28 @@ fun MarinduqueMapCanvas(
     val latestOnSavedPlaceTap by rememberUpdatedState(onSavedPlaceTap)
     val latestOnMunicipalityTap by rememberUpdatedState(onMunicipalityTap)
     val latestOnBuildingTap by rememberUpdatedState(onBuildingTap)
+    val animatedUserLatOffset by animateFloatAsState(
+        targetValue = (userLocation.lat - 13.385).toFloat(),
+        animationSpec = tween(durationMillis = 420),
+        label = "liveUserLatOffset"
+    )
+    val animatedUserLngOffset by animateFloatAsState(
+        targetValue = (userLocation.lng - 121.965).toFloat(),
+        animationSpec = tween(durationMillis = 420),
+        label = "liveUserLngOffset"
+    )
+    val smoothUserLat = 13.385 + animatedUserLatOffset.toDouble()
+    val smoothUserLng = 121.965 + animatedUserLngOffset.toDouble()
+
+    val otherLiveSessions = remember(liveTrackingSessions, currentUserId) {
+        liveTrackingSessions
+            .filter { it.userId != currentUserId && it.status != "ended" }
+            .distinctBy { it.userId }
+    }
+    val latestOtherLiveSessions by rememberUpdatedState(otherLiveSessions)
+    val latestOnSessionTap by rememberUpdatedState(onSessionTap)
+    val latestOnPlaceTap by rememberUpdatedState(onPlaceTap)
+    val latestOnPlaceClusterTap by rememberUpdatedState(onPlaceClusterTap)
     val latestOnTileHealth by rememberUpdatedState(onTileHealthChanged)
 
     // Fetch visible street, satellite (+ labels), or night tiles in parallel, or hydrate disk-only tiles for Island Map
@@ -557,6 +649,26 @@ fun MarinduqueMapCanvas(
                         y = (latToWorldY(lat, z) - cy).toFloat() + halfH
                     )
 
+                    // 0. Live shared GPS sessions (when Live GPS Locations layer is enabled)
+                    if (MapLayerManager.isEnabled(latestVisibility, MapLayerId.LIVE_SHARED_LOCATIONS) &&
+                        latestOtherLiveSessions.isNotEmpty()
+                    ) {
+                        var bestSession: LiveTrackingSession? = null
+                        var bestDist = 52f
+                        for (sess in latestOtherLiveSessions) {
+                            val p = project(sess.latitude, sess.longitude)
+                            val d = hypot(tapOffset.x - p.x, tapOffset.y - p.y)
+                            if (d < bestDist) {
+                                bestDist = d
+                                bestSession = sess
+                            }
+                        }
+                        if (bestSession != null) {
+                            latestOnSessionTap(bestSession)
+                            return@detectTapGestures
+                        }
+                    }
+
                     // 1. Saved Places pins (if Saved Places layer enabled)
                     if (MapLayerManager.isEnabled(latestVisibility, MapLayerId.SAVED_PLACES)) {
                         var bestSaved: SavedPlace? = null
@@ -615,7 +727,29 @@ fun MarinduqueMapCanvas(
                         }
                     }
 
-                    // 4. 3D buildings/businesses/houses when 3D mode is active
+                    // 3b. Clustered / individual mapped places (when any Places category is active or a place is selected)
+                    if (latestPlaceClusters.isNotEmpty()) {
+                        var bestPlaceCluster: PlaceClusterMarker? = null
+                        var bestDist = 52f
+                        for (pc in latestPlaceClusters) {
+                            val p = project(pc.lat, pc.lng)
+                            val d = hypot(tapOffset.x - p.x, tapOffset.y - p.y)
+                            if (d < bestDist) {
+                                bestDist = d
+                                bestPlaceCluster = pc
+                            }
+                        }
+                        if (bestPlaceCluster != null) {
+                            if (bestPlaceCluster.isCluster) {
+                                latestOnPlaceClusterTap(bestPlaceCluster)
+                            } else {
+                                latestOnPlaceTap(bestPlaceCluster.primaryPlace)
+                            }
+                            return@detectTapGestures
+                        }
+                    }
+
+                    // 4. 3D buildings or 2D commercial/public building footprints (privacy-sanitized)
                     if (latestIs3D && z >= 14.8 && latestBuildings.isNotEmpty()) {
                         val metersPerPx = (156543.03392 * cos(latestLat * PI / 180.0)) / 2.0.pow(z)
                         val pxPerMeter = (1.0 / metersPerPx).toFloat()
@@ -627,6 +761,16 @@ fun MarinduqueMapCanvas(
                             val extrudePx = (b.heightMeters * pxPerMeter * 0.62f).coerceIn(6f, 96f)
                             val roofPts = basePts.map { Offset(it.x, it.y - extrudePx) }
                             if (pointInScreenPoly(tapOffset, roofPts) || pointInScreenPoly(tapOffset, basePts)) {
+                                latestOnBuildingTap(b)
+                                return@detectTapGestures
+                            }
+                        }
+                    } else if (MapLayerManager.isEnabled(latestVisibility, MapLayerId.COMMERCIAL_BUILDINGS) &&
+                        z >= 14.5 && latestCommercialBuildings.isNotEmpty()
+                    ) {
+                        for (b in latestCommercialBuildings) {
+                            val basePts = b.polygon.map { (lat, lng) -> project(lat, lng) }
+                            if (pointInScreenPoly(tapOffset, basePts)) {
                                 latestOnBuildingTap(b)
                                 return@detectTapGestures
                             }
@@ -763,10 +907,102 @@ fun MarinduqueMapCanvas(
                 }
             }
 
-            // 3. Render enabled Commuter Layers in deterministic MapLayerManager zOrder
+            // 3. Render enabled Commuter, Geography, Building & Place Layers in deterministic zOrder
             val hasRouteFocus = highlightedRouteId != null || activePlan != null
+            var placesRenderedThisFrame = false
             for (layerId in orderedLayers) {
                 when (layerId) {
+                    MapLayerId.PARKS_NATURAL -> {
+                        val naturalFeatures = environmentFeatures.filter { it.type == EnvironmentFeatureType.PARK_NATURAL }
+                        for (feat in naturalFeatures) {
+                            if (feat.points.isEmpty()) continue
+                            if (feat.isPolygon && feat.points.size >= 3) {
+                                val path = Path()
+                                feat.points.forEachIndexed { idx, (la, lo) ->
+                                    val pt = toScreen(la, lo)
+                                    if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                                }
+                                path.close()
+                                drawPath(path, color = Color(0xFF15803D).copy(alpha = if (isDarkLabels) 0.28f else 0.22f))
+                                drawPath(path, color = Color(0xFF16A34A).copy(alpha = 0.72f), style = Stroke(width = 2.2f))
+                            }
+                            val anchor = feat.points[feat.points.size / 2]
+                            val p = toScreen(anchor.first, anchor.second)
+                            if (p.x in -80f..(size.width + 80f) && p.y in -80f..(size.height + 80f)) {
+                                if (!feat.isPolygon) {
+                                    drawCircle(color = Color.White, radius = 9.5f, center = p)
+                                    drawCircle(color = Color(0xFF15803D), radius = 6.5f, center = p)
+                                }
+                                if (feat.name.isNotBlank() && zoomLevel >= 11.4f) {
+                                    drawContext.canvas.nativeCanvas.drawText(feat.name.take(22), p.x, p.y - 12f, smallLabelHaloPaint)
+                                    drawContext.canvas.nativeCanvas.drawText(feat.name.take(22), p.x, p.y - 12f, smallLabelTextPaint)
+                                }
+                            }
+                        }
+                    }
+
+                    MapLayerId.COASTLINES_BEACHES -> {
+                        val coastFeatures = environmentFeatures.filter { it.type == EnvironmentFeatureType.COASTLINE_BEACH }
+                        for (feat in coastFeatures) {
+                            if (feat.points.isEmpty()) continue
+                            if (feat.points.size >= 2) {
+                                val path = Path()
+                                feat.points.forEachIndexed { idx, (la, lo) ->
+                                    val pt = toScreen(la, lo)
+                                    if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                                }
+                                if (feat.isPolygon) {
+                                    path.close()
+                                    drawPath(path, color = Color(0xFFF59E0B).copy(alpha = 0.24f))
+                                }
+                                drawPath(
+                                    path = path,
+                                    color = Color(0xFF0284C7).copy(alpha = 0.86f),
+                                    style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                            }
+                            val anchor = feat.points[feat.points.size / 2]
+                            val p = toScreen(anchor.first, anchor.second)
+                            if (p.x in -80f..(size.width + 80f) && p.y in -80f..(size.height + 80f)) {
+                                drawCircle(color = Color.White, radius = 9f, center = p)
+                                drawCircle(color = Color(0xFF0EA5E9), radius = 6f, center = p)
+                                if (feat.name.isNotBlank() && zoomLevel >= 11.2f) {
+                                    drawContext.canvas.nativeCanvas.drawText(feat.name.take(22), p.x, p.y - 12f, smallLabelHaloPaint)
+                                    drawContext.canvas.nativeCanvas.drawText(feat.name.take(22), p.x, p.y - 12f, smallLabelTextPaint)
+                                }
+                            }
+                        }
+                    }
+
+                    MapLayerId.RIVERS_WATERWAYS -> {
+                        val rivers = environmentFeatures.filter { it.type == EnvironmentFeatureType.RIVER_WATERWAY }
+                        for (feat in rivers) {
+                            if (feat.points.size < 2) continue
+                            val path = Path()
+                            feat.points.forEachIndexed { idx, (la, lo) ->
+                                val pt = toScreen(la, lo)
+                                if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                            }
+                            drawPath(
+                                path = path,
+                                color = Color(0xFF2563EB).copy(alpha = if (isDarkLabels) 0.85f else 0.72f),
+                                style = Stroke(
+                                    width = if (feat.subType == "river") 4.2f else 2.4f,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                            if (feat.name.isNotBlank() && zoomLevel >= 12.2f) {
+                                val mid = feat.points[feat.points.size / 2]
+                                val mp = toScreen(mid.first, mid.second)
+                                if (mp.x in 20f..(size.width - 20f) && mp.y in 40f..(size.height - 40f)) {
+                                    drawContext.canvas.nativeCanvas.drawText(feat.name.take(22), mp.x, mp.y - 8f, smallLabelHaloPaint)
+                                    drawContext.canvas.nativeCanvas.drawText(feat.name.take(22), mp.x, mp.y - 8f, smallLabelTextPaint)
+                                }
+                            }
+                        }
+                    }
+
                     MapLayerId.MUNICIPALITY_BOUNDARIES -> {
                         for (muni in municipalityBoundaries) {
                             val accent = parseHexColor(muni.accentHex)
@@ -797,6 +1033,144 @@ fun MarinduqueMapCanvas(
                                 val muniLabel = "${muni.name.uppercase()} (${muni.barangayCount})"
                                 drawContext.canvas.nativeCanvas.drawText(muniLabel, cPos.x, cPos.y - 14f, smallLabelHaloPaint)
                                 drawContext.canvas.nativeCanvas.drawText(muniLabel, cPos.x, cPos.y - 14f, smallLabelTextPaint)
+                            }
+                        }
+                    }
+
+                    MapLayerId.BARANGAY_BOUNDARIES -> {
+                        val brgyBorders = environmentFeatures.filter { it.type == EnvironmentFeatureType.BARANGAY_BOUNDARY }
+                        for (feat in brgyBorders) {
+                            if (feat.points.size < 2) continue
+                            val path = Path()
+                            feat.points.forEachIndexed { idx, (la, lo) ->
+                                val pt = toScreen(la, lo)
+                                if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                            }
+                            drawPath(
+                                path = path,
+                                color = Color(0xFF7C3AED).copy(alpha = if (isDarkLabels) 0.75f else 0.56f),
+                                style = Stroke(
+                                    width = 2.4f,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round,
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                                )
+                            )
+                            if (feat.name.isNotBlank() && zoomLevel >= 12.2f) {
+                                val anchor = feat.points[feat.points.size / 2]
+                                val ap = toScreen(anchor.first, anchor.second)
+                                if (ap.x in 20f..(size.width - 20f) && ap.y in 40f..(size.height - 40f)) {
+                                    drawContext.canvas.nativeCanvas.drawText(feat.name.take(20), ap.x, ap.y, smallLabelHaloPaint)
+                                    drawContext.canvas.nativeCanvas.drawText(feat.name.take(20), ap.x, ap.y, smallLabelTextPaint)
+                                }
+                            }
+                        }
+                    }
+
+                    MapLayerId.ROADS_STREETS -> {
+                        val roads = environmentFeatures.filter { it.type == EnvironmentFeatureType.ROAD_STREET }
+                        for (feat in roads) {
+                            if (feat.points.size < 2) continue
+                            val path = Path()
+                            feat.points.forEachIndexed { idx, (la, lo) ->
+                                val pt = toScreen(la, lo)
+                                if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                            }
+                            val isMajor = feat.subType in setOf("primary", "secondary", "trunk")
+                            val roadColor = when {
+                                isMajor -> Color(0xFFF59E0B)
+                                feat.subType == "tertiary" -> Color(0xFFEAB308)
+                                else -> if (isDarkLabels) Color(0xFFCBD5E1) else Color(0xFF64748B)
+                            }
+                            drawPath(
+                                path = path,
+                                color = roadColor.copy(alpha = if (isMajor) 0.88f else 0.65f),
+                                style = Stroke(
+                                    width = if (isMajor) 4.4f else 2.2f,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                            if (feat.name.isNotBlank() && (isMajor && zoomLevel >= 13.0f || zoomLevel >= 15.0f)) {
+                                val mid = feat.points[feat.points.size / 2]
+                                val mp = toScreen(mid.first, mid.second)
+                                if (mp.x in 20f..(size.width - 20f) && mp.y in 40f..(size.height - 40f)) {
+                                    drawContext.canvas.nativeCanvas.drawText(feat.name.take(22), mp.x, mp.y - 6f, smallLabelHaloPaint)
+                                    drawContext.canvas.nativeCanvas.drawText(feat.name.take(22), mp.x, mp.y - 6f, smallLabelTextPaint)
+                                }
+                            }
+                        }
+                    }
+
+                    MapLayerId.RESIDENTIAL_BUILDINGS -> {
+                        // Strict privacy: anonymous residential footprints or density clusters ONLY (zero personal labels)
+                        if (zoomLevel >= 14.5f) {
+                            for (b in residentialBuildings) {
+                                if (b.polygon.size < 3) continue
+                                val cPos = toScreen(b.centerLat, b.centerLng)
+                                if (cPos.x < -60f || cPos.x > size.width + 60f || cPos.y < -60f || cPos.y > size.height + 60f) continue
+                                val poly = Path()
+                                b.polygon.forEachIndexed { idx, (la, lo) ->
+                                    val pt = toScreen(la, lo)
+                                    if (idx == 0) poly.moveTo(pt.x, pt.y) else poly.lineTo(pt.x, pt.y)
+                                }
+                                poly.close()
+                                drawPath(
+                                    path = poly,
+                                    color = if (isDarkLabels) Color(0xFF94A3B8).copy(alpha = 0.28f) else Color(0xFF8B6F4E).copy(alpha = 0.24f)
+                                )
+                                drawPath(
+                                    path = poly,
+                                    color = if (isDarkLabels) Color(0xFFCBD5E1).copy(alpha = 0.55f) else Color(0xFF6B533E).copy(alpha = 0.52f),
+                                    style = Stroke(width = 1.2f)
+                                )
+                            }
+                        } else if (zoomLevel >= 11.8f) {
+                            for (bc in residentialClusters) {
+                                val p = toScreen(bc.lat, bc.lng)
+                                if (p.x < -60f || p.x > size.width + 60f || p.y < -60f || p.y > size.height + 60f) continue
+                                val r = (10f + (bc.count.coerceAtMost(40) * 0.28f))
+                                drawCircle(color = Color(0xFF8B6F4E).copy(alpha = 0.25f), radius = r + 5f, center = p)
+                                drawCircle(color = Color(0xFF8B6F4E).copy(alpha = 0.85f), radius = r, center = p)
+                                if (bc.count >= 4) {
+                                    drawContext.canvas.nativeCanvas.drawText("${bc.count}", p.x, p.y + 7f, centerWhitePaint)
+                                }
+                            }
+                        }
+                    }
+
+                    MapLayerId.COMMERCIAL_BUILDINGS -> {
+                        if (zoomLevel >= 14.5f) {
+                            for (b in commercialCivicBuildings) {
+                                if (b.polygon.size < 3) continue
+                                val cPos = toScreen(b.centerLat, b.centerLng)
+                                if (cPos.x < -80f || cPos.x > size.width + 80f || cPos.y < -80f || cPos.y > size.height + 80f) continue
+                                val poly = Path()
+                                b.polygon.forEachIndexed { idx, (la, lo) ->
+                                    val pt = toScreen(la, lo)
+                                    if (idx == 0) poly.moveTo(pt.x, pt.y) else poly.lineTo(pt.x, pt.y)
+                                }
+                                poly.close()
+                                val isCivic = b.category == BuildingCategory.CIVIC
+                                val fill = if (isCivic) Color(0xFF1E40AF).copy(alpha = 0.30f) else Color(0xFFC84A42).copy(alpha = 0.30f)
+                                val stroke = if (isCivic) Color(0xFF2563EB) else Color(0xFFB91C1C)
+                                drawPath(path = poly, color = fill)
+                                drawPath(path = poly, color = stroke.copy(alpha = 0.85f), style = Stroke(width = 1.8f))
+                                if (b.hasOfficialName && zoomLevel >= 15.8f) {
+                                    drawContext.canvas.nativeCanvas.drawText(b.name.take(20), cPos.x, cPos.y - 6f, smallLabelHaloPaint)
+                                    drawContext.canvas.nativeCanvas.drawText(b.name.take(20), cPos.x, cPos.y - 6f, smallLabelTextPaint)
+                                }
+                            }
+                        } else if (zoomLevel >= 11.8f) {
+                            for (bc in commercialClusters) {
+                                val p = toScreen(bc.lat, bc.lng)
+                                if (p.x < -60f || p.x > size.width + 60f || p.y < -60f || p.y > size.height + 60f) continue
+                                val r = (10f + (bc.count.coerceAtMost(35) * 0.28f))
+                                drawCircle(color = Color(0xFFC84A42).copy(alpha = 0.25f), radius = r + 5f, center = p)
+                                drawCircle(color = Color(0xFFC84A42).copy(alpha = 0.88f), radius = r, center = p)
+                                if (bc.count >= 3) {
+                                    drawContext.canvas.nativeCanvas.drawText("${bc.count}", p.x, p.y + 7f, centerWhitePaint)
+                                }
                             }
                         }
                     }
@@ -990,6 +1364,30 @@ fun MarinduqueMapCanvas(
                         }
                     }
 
+                    MapLayerId.PLACES_FOOD,
+                    MapLayerId.PLACES_SHOPPING,
+                    MapLayerId.PLACES_GOVERNMENT,
+                    MapLayerId.PLACES_HEALTH,
+                    MapLayerId.PLACES_EDUCATION,
+                    MapLayerId.PLACES_TRANSPORT,
+                    MapLayerId.PLACES_TOURISM,
+                    MapLayerId.PLACES_HOTELS,
+                    MapLayerId.PLACES_BANKS,
+                    MapLayerId.PLACES_SERVICES -> {
+                        if (!placesRenderedThisFrame) {
+                            placesRenderedThisFrame = true
+                            drawClusteredPlacesLayer(
+                                clusteredPlaces = clusteredPlaces,
+                                selectedPlaceId = selectedPlace?.id,
+                                zoomLevel = zoomLevel,
+                                toScreen = ::toScreen,
+                                centerWhitePaint = centerWhitePaint,
+                                smallLabelHaloPaint = smallLabelHaloPaint,
+                                smallLabelTextPaint = smallLabelTextPaint
+                            )
+                        }
+                    }
+
                     MapLayerId.ACTIVE_JOURNEY -> {
                         if (activePlan != null && activePlan.geometry.size >= 2) {
                             val planPath = Path()
@@ -1080,7 +1478,86 @@ fun MarinduqueMapCanvas(
 
                     MapLayerId.LIVE_SHARED_LOCATIONS -> {
                         val nowMs = System.currentTimeMillis()
+                        val metersPerPx = ((156543.03392 * cos(centerLat * PI / 180.0)) / 2.0.pow(z)).coerceAtLeast(0.05)
+                        val renderedUserIds = mutableSetOf<String>()
+                        if (currentUserId.isNotBlank()) renderedUserIds += currentUserId
+
+                        // 1. Authorized Live Tracking Sessions (deduplicated per user)
+                        for (sess in otherLiveSessions) {
+                            renderedUserIds += sess.userId
+                            val sPos = toScreen(sess.latitude, sess.longitude)
+                            if (sPos.x < -90 || sPos.x > size.width + 90 || sPos.y < -90 || sPos.y > size.height + 90) continue
+                            val derived = sess.derivedState(nowMs)
+                            val modeColor = when (TransportMode.fromKey(sess.vehicleType)) {
+                                TransportMode.FERRY -> Color(0xFF1D4ED8)
+                                TransportMode.TRICYCLE -> Color(0xFFD97706)
+                                TransportMode.JEEPNEY -> Color(0xFF0D9488)
+                            }
+                            val markerColor = when (derived) {
+                                LiveSessionDerivedState.ACTIVE -> modeColor
+                                LiveSessionDerivedState.PAUSED -> Color(0xFFD97706)
+                                LiveSessionDerivedState.STALE, LiveSessionDerivedState.DISCONNECTED -> Color(0xFF6B7280)
+                                LiveSessionDerivedState.ENDED -> Color(0xFF9CA3AF)
+                            }
+
+                            // Accuracy radius ring when device reported valid accuracy
+                            if (sess.accuracy > 0.0) {
+                                val accPx = (sess.accuracy / metersPerPx).toFloat().coerceIn(14f, 110f)
+                                drawCircle(color = markerColor.copy(alpha = 0.14f), radius = accPx, center = sPos)
+                                drawCircle(
+                                    color = markerColor.copy(alpha = 0.45f),
+                                    radius = accPx,
+                                    center = sPos,
+                                    style = Stroke(width = 1.5f)
+                                )
+                            }
+
+                            // Heading cone when active and heading is available
+                            if (derived == LiveSessionDerivedState.ACTIVE && sess.heading >= 0.0) {
+                                val coneR = 34f
+                                drawArc(
+                                    color = markerColor.copy(alpha = 0.34f),
+                                    startAngle = sess.heading.toFloat() - 90f - 28f,
+                                    sweepAngle = 56f,
+                                    useCenter = true,
+                                    topLeft = Offset(sPos.x - coneR, sPos.y - coneR),
+                                    size = Size(coneR * 2f, coneR * 2f)
+                                )
+                            }
+
+                            if (derived == LiveSessionDerivedState.STALE || derived == LiveSessionDerivedState.DISCONNECTED) {
+                                drawCircle(
+                                    color = markerColor.copy(alpha = 0.72f),
+                                    radius = 22f,
+                                    center = sPos,
+                                    style = Stroke(width = 2.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f)))
+                                )
+                            } else {
+                                drawCircle(color = markerColor.copy(alpha = 0.24f), radius = 24f, center = sPos)
+                            }
+                            drawCircle(color = Color.White, radius = 14f, center = sPos)
+                            drawCircle(color = markerColor, radius = 10f, center = sPos)
+
+                            val ageSec = ((nowMs - sess.lastUpdatedAtMs).coerceAtLeast(0L) / 1000L)
+                            val ageStr = if (ageSec < 60L) "${ageSec}s" else "${ageSec / 60L}m"
+                            val stateSuffix = when (derived) {
+                                LiveSessionDerivedState.ACTIVE -> ageStr
+                                LiveSessionDerivedState.PAUSED -> "PAUSED"
+                                LiveSessionDerivedState.STALE -> "STALE · $ageStr"
+                                LiveSessionDerivedState.DISCONNECTED -> "OFFLINE · $ageStr"
+                                LiveSessionDerivedState.ENDED -> "ENDED"
+                            }
+                            val titlePrefix = sess.displayName.ifBlank {
+                                "${TransportMode.fromKey(sess.vehicleType).label.take(4).uppercase()} · ${sess.municipality.ifBlank { sess.sessionId.take(6) }}"
+                            }.take(16)
+                            val badge = "$titlePrefix ($stateSuffix)"
+                            drawContext.canvas.nativeCanvas.drawText(badge, sPos.x + 18f, sPos.y + 8f, haloPaint)
+                            drawContext.canvas.nativeCanvas.drawText(badge, sPos.x + 18f, sPos.y + 8f, textPaint)
+                        }
+
+                        // 2. Legacy public vehicle beacons (only if not already represented by a live session)
                         for (veh in liveVehicles) {
+                            if (veh.userId in renderedUserIds) continue
                             val vPos = toScreen(veh.lat, veh.lng)
                             if (vPos.x < -80 || vPos.x > size.width + 80 || vPos.y < -80 || vPos.y > size.height + 80) continue
                             val conn = veh.connectionState(nowMs)
@@ -1091,11 +1568,8 @@ fun MarinduqueMapCanvas(
                             }
                             val finalColor = if (conn == GpsTrackingStatus.ACTIVE) modeColor else Color(0xFF6B7280)
                             val ageSec = ((nowMs - veh.updatedAtMs).coerceAtLeast(0L) / 1000L)
-                            val ageStr = when {
-                                ageSec < 60L -> "${ageSec}s"
-                                else -> "${ageSec / 60L}m"
-                            }
-                            drawCircle(color = finalColor.copy(alpha = 0.24f), radius = 26f, center = vPos)
+                            val ageStr = if (ageSec < 60L) "${ageSec}s" else "${ageSec / 60L}m"
+                            drawCircle(color = finalColor.copy(alpha = 0.24f), radius = 24f, center = vPos)
                             drawCircle(color = Color.White, radius = 14f, center = vPos)
                             drawCircle(color = finalColor, radius = 10f, center = vPos)
                             val staleTag = if (conn == GpsTrackingStatus.ACTIVE) ageStr else "STALE · $ageStr"
@@ -1105,6 +1579,19 @@ fun MarinduqueMapCanvas(
                         }
                     }
                 }
+            }
+
+            // 3b. Always render a selected place pin even if its category layer toggle is currently OFF
+            if (!placesRenderedThisFrame && clusteredPlaces.isNotEmpty()) {
+                drawClusteredPlacesLayer(
+                    clusteredPlaces = clusteredPlaces,
+                    selectedPlaceId = selectedPlace?.id,
+                    zoomLevel = zoomLevel,
+                    toScreen = ::toScreen,
+                    centerWhitePaint = centerWhitePaint,
+                    smallLabelHaloPaint = smallLabelHaloPaint,
+                    smallLabelTextPaint = smallLabelTextPaint
+                )
             }
 
             // 4. Always keep highlighted route visible even if general Jeepney Routes layer is toggled OFF
@@ -1121,10 +1608,10 @@ fun MarinduqueMapCanvas(
                 }
             }
 
-            // 5. 3D extruded OpenStreetMap buildings when 3D mode is active (only on styles supporting 3D)
-            if (is3DMode && MapBaseStyle.fromId(mapStyle).supports3DBuildings && zoomLevel >= 14.8f && buildings.isNotEmpty()) {
+            // 5. 3D extruded OpenStreetMap buildings when 3D mode is active (privacy-sanitized)
+            if (is3DMode && MapBaseStyle.fromId(mapStyle).supports3DBuildings && zoomLevel >= 14.8f && sanitizedBuildings.isNotEmpty()) {
                 drawExtruded3DBuildings(
-                    buildings = buildings,
+                    buildings = sanitizedBuildings,
                     selectedBuildingId = selectedBuilding?.id,
                     centerLat = centerLat,
                     zoom = z,
@@ -1135,11 +1622,38 @@ fun MarinduqueMapCanvas(
                 )
             }
 
-            // 6. User location pulsing indicator (always visible on top)
-            val userPos = toScreen(userLocation.lat, userLocation.lng)
-            drawCircle(color = Color(0xFF2F6F4E).copy(alpha = 0.24f), radius = 28f, center = userPos)
-            drawCircle(color = Color.White, radius = 12f, center = userPos)
-            drawCircle(color = Color(0xFF2F6F4E), radius = 8f, center = userPos)
+            // 6. User location smooth indicator with accuracy radius circle & directional heading cone
+            val userPos = toScreen(smoothUserLat, smoothUserLng)
+            val userAccent = when {
+                isLiveTrackingPaused -> Color(0xFFD97706)
+                isLiveTrackingActive -> Color(0xFF0D9488)
+                else -> Color(0xFF2F6F4E)
+            }
+            if (userHasAccuracy && userAccuracyM > 0f) {
+                val metersPerPx = ((156543.03392 * cos(smoothUserLat * PI / 180.0)) / 2.0.pow(z)).coerceAtLeast(0.05)
+                val accRadiusPx = (userAccuracyM / metersPerPx).toFloat().coerceIn(18f, 140f)
+                drawCircle(color = userAccent.copy(alpha = 0.14f), radius = accRadiusPx, center = userPos)
+                drawCircle(
+                    color = userAccent.copy(alpha = 0.50f),
+                    radius = accRadiusPx,
+                    center = userPos,
+                    style = Stroke(width = 1.8f)
+                )
+            }
+            if (userHasHeading && isLiveTrackingActive && !isLiveTrackingPaused) {
+                val coneR = 42f
+                drawArc(
+                    color = userAccent.copy(alpha = 0.36f),
+                    startAngle = userHeading - 90f - 26f,
+                    sweepAngle = 52f,
+                    useCenter = true,
+                    topLeft = Offset(userPos.x - coneR, userPos.y - coneR),
+                    size = Size(coneR * 2f, coneR * 2f)
+                )
+            }
+            drawCircle(color = userAccent.copy(alpha = 0.26f), radius = 26f, center = userPos)
+            drawCircle(color = Color.White, radius = 12.5f, center = userPos)
+            drawCircle(color = userAccent, radius = 8.5f, center = userPos)
 
             if (unusedTick < 0) Unit
         }
@@ -1344,3 +1858,51 @@ private fun DrawScope.drawExtruded3DBuildings(
         }
     }
 }
+
+private fun DrawScope.drawClusteredPlacesLayer(
+    clusteredPlaces: List<PlaceClusterMarker>,
+    selectedPlaceId: String?,
+    zoomLevel: Float,
+    toScreen: (Double, Double) -> Offset,
+    centerWhitePaint: android.graphics.Paint,
+    smallLabelHaloPaint: android.graphics.Paint,
+    smallLabelTextPaint: android.graphics.Paint
+) {
+    for (pc in clusteredPlaces) {
+        val pos = toScreen(pc.lat, pc.lng)
+        if (pos.x < -80f || pos.x > size.width + 80f || pos.y < -80f || pos.y > size.height + 80f) continue
+        val catColor = parseHexColor(pc.primaryPlace.category.accentHex)
+        if (pc.isCluster) {
+            drawCircle(color = catColor.copy(alpha = 0.24f), radius = 26f, center = pos)
+            drawCircle(color = Color.White, radius = 18.5f, center = pos)
+            drawCircle(color = catColor, radius = 15f, center = pos)
+            drawContext.canvas.nativeCanvas.drawText(
+                pc.count.toString(),
+                pos.x,
+                pos.y + 8f,
+                centerWhitePaint
+            )
+        } else {
+            val place = pc.primaryPlace
+            val isSelected = place.id == selectedPlaceId
+            val outerR = if (isSelected) 18.5f else 13.5f
+            if (isSelected) {
+                drawCircle(color = catColor.copy(alpha = 0.28f), radius = 32f, center = pos)
+            }
+            drawCircle(color = Color.White, radius = outerR, center = pos)
+            drawCircle(color = catColor, radius = outerR - 3f, center = pos)
+            drawContext.canvas.nativeCanvas.drawText(
+                place.category.shortBadge,
+                pos.x,
+                pos.y + 7.5f,
+                centerWhitePaint
+            )
+            if (isSelected || zoomLevel >= 13.4f) {
+                val lbl = place.name.take(22)
+                drawContext.canvas.nativeCanvas.drawText(lbl, pos.x, pos.y - outerR - 8f, smallLabelHaloPaint)
+                drawContext.canvas.nativeCanvas.drawText(lbl, pos.x, pos.y - outerR - 8f, smallLabelTextPaint)
+            }
+        }
+    }
+}
+

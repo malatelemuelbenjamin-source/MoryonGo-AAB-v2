@@ -14,6 +14,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -1299,6 +1300,424 @@ class MoryonCloudRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // LIVE GPS TRACKING SESSIONS, CONSENT PERMISSIONS & JOURNEY HISTORY
+    // =========================================================================
+
+    fun observeTrackingPermission(userId: String): Flow<TrackingPermission?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user tracking permission observation." }
+        val path = "tracking_permissions/$userId"
+        emitAll(
+            db.collection("tracking_permissions").document(userId)
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(
+                        FirestoreTrackingPermission::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )?.let { doc ->
+                        TrackingPermission(
+                            userId = doc.userId.ifBlank { userId },
+                            sharingEnabled = doc.sharingEnabled,
+                            allowedAudience = if (doc.allowedAudience in TrackingAudience.allowedKeys) {
+                                doc.allowedAudience
+                            } else TrackingAudience.PRIVATE_ONLY.key,
+                            recordJourneyPath = doc.recordJourneyPath,
+                            retentionDays = doc.retentionDays.toInt().coerceIn(1, 90),
+                            consentAcceptedAtMs = (doc.consentAcceptedAt ?: doc.updatedAt ?: Timestamp.now()).toDate().time
+                        )
+                    }
+                }
+                .catch { error ->
+                    logStreamErrorIfSignedIn(error, OperationType.GET, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveTrackingPermission(
+        userId: String,
+        sharingEnabled: Boolean,
+        allowedAudience: String,
+        recordJourneyPath: Boolean,
+        retentionDays: Int
+    ): Result<Unit> {
+        val docPath = "tracking_permissions/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user mismatch." }
+            val safeAudience = if (allowedAudience in TrackingAudience.allowedKeys) {
+                allowedAudience
+            } else TrackingAudience.PRIVATE_ONLY.key
+            val safeRetention = retentionDays.coerceIn(1, 90).toLong()
+            val ref = db.collection("tracking_permissions").document(userId)
+            val existing = ref.get().await()
+            if (!existing.exists()) {
+                ref.set(
+                    mapOf(
+                        "userId" to userId,
+                        "sharingEnabled" to sharingEnabled,
+                        "allowedAudience" to safeAudience,
+                        "recordJourneyPath" to recordJourneyPath,
+                        "retentionDays" to safeRetention,
+                        "consentAcceptedAt" to FieldValue.serverTimestamp(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "sharingEnabled" to sharingEnabled,
+                        "allowedAudience" to safeAudience,
+                        "recordJourneyPath" to recordJourneyPath,
+                        "retentionDays" to safeRetention,
+                        "consentAcceptedAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeLiveTrackingSessions(userId: String, isAdmin: Boolean): Flow<List<LiveTrackingSession>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user session observation." }
+        val path = "live_tracking_sessions"
+
+        val ownFlow = db.collection(path)
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap -> mapLiveTrackingSessions(snap.toObjects(FirestoreLiveTrackingSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)) }
+            .catch { error ->
+                logStreamErrorIfSignedIn(error, OperationType.LIST, path, uid)
+                emit(emptyList())
+            }
+
+        val sharedQuery = if (isAdmin) {
+            db.collection(path)
+                .whereEqualTo("sharingEnabled", true)
+                .whereIn("allowedAudience", listOf(TrackingAudience.AUTHORIZED_MONITORS.key, TrackingAudience.COMMUNITY_LIVE.key))
+        } else {
+            db.collection(path)
+                .whereEqualTo("sharingEnabled", true)
+                .whereEqualTo("allowedAudience", TrackingAudience.COMMUNITY_LIVE.key)
+                .whereIn("status", listOf("active", "paused"))
+        }
+
+        val sharedFlow = sharedQuery
+            .snapshots()
+            .map { snap -> mapLiveTrackingSessions(snap.toObjects(FirestoreLiveTrackingSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)) }
+            .catch { error ->
+                logStreamErrorIfSignedIn(error, OperationType.LIST, path, uid)
+                emit(emptyList())
+            }
+
+        emitAll(
+            combine(ownFlow, sharedFlow) { own, shared ->
+                val merged = LinkedHashMap<String, LiveTrackingSession>()
+                (own + shared).forEach { s -> merged[s.sessionId] = s }
+                merged.values.sortedByDescending { it.lastUpdatedAtMs }
+            }
+        )
+    }
+
+    private fun mapLiveTrackingSessions(docs: List<FirestoreLiveTrackingSession>): List<LiveTrackingSession> {
+        return docs
+            .filter { it.vehicleType in TransportMode.allowedKeys }
+            .map { doc ->
+                val fallbackNow = System.currentTimeMillis()
+                LiveTrackingSession(
+                    sessionId = doc.id,
+                    userId = doc.userId,
+                    displayName = doc.displayName.ifBlank { "MoryonGo Commuter" },
+                    status = doc.status.ifBlank { "active" },
+                    sharingEnabled = doc.sharingEnabled,
+                    allowedAudience = doc.allowedAudience.ifBlank { TrackingAudience.PRIVATE_ONLY.key },
+                    startedAtMs = doc.startedAt?.toDate()?.time ?: doc.locationTimestampMs.takeIf { it > 0L } ?: fallbackNow,
+                    lastUpdatedAtMs = doc.lastUpdatedAt?.toDate()?.time ?: doc.locationTimestampMs.takeIf { it > 0L } ?: fallbackNow,
+                    destinationId = doc.destinationId,
+                    destinationName = doc.destinationName,
+                    originName = doc.originName,
+                    journeyId = doc.journeyId,
+                    municipality = doc.municipality.ifBlank { "Boac" },
+                    vehicleType = doc.vehicleType,
+                    routeName = doc.routeName,
+                    latitude = doc.latitude,
+                    longitude = doc.longitude,
+                    accuracy = doc.accuracy,
+                    heading = doc.heading,
+                    speed = doc.speed,
+                    locationTimestampMs = doc.locationTimestampMs,
+                    pointCount = doc.pointCount.toInt(),
+                    distanceKm = doc.distanceKm,
+                    expiresAtMs = doc.expiresAtMs
+                )
+            }
+    }
+
+    suspend fun upsertLiveTrackingSession(
+        sessionId: String,
+        userId: String,
+        displayName: String,
+        status: String,
+        sharingEnabled: Boolean,
+        allowedAudience: String,
+        originName: String,
+        destinationId: String,
+        destinationName: String,
+        journeyId: String,
+        municipality: String,
+        vehicleType: String,
+        routeName: String,
+        latitude: Double,
+        longitude: Double,
+        accuracy: Double,
+        heading: Double,
+        speed: Double,
+        locationTimestampMs: Long,
+        pointCount: Int,
+        distanceKm: Double,
+        expiresAtMs: Long
+    ): Result<Unit> {
+        val safeSessionId = sessionId.trim().take(64)
+        val docPath = "live_tracking_sessions/$safeSessionId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Cannot write another user's live tracking session." }
+            require(safeSessionId.isNotEmpty()) { "Session ID is required." }
+            val safeMode = if (vehicleType in TransportMode.allowedKeys) vehicleType else "jeepney"
+            val safeStatus = if (status in setOf("active", "paused", "ended")) status else "active"
+            val safeAudience = if (allowedAudience in TrackingAudience.allowedKeys) allowedAudience else TrackingAudience.PRIVATE_ONLY.key
+            val safeMuni = if (municipality in setOf("Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos")) {
+                municipality
+            } else "Boac"
+            val ref = db.collection("live_tracking_sessions").document(safeSessionId)
+            val existing = ref.get().await()
+            val fields = mutableMapOf<String, Any>(
+                "displayName" to displayName.trim().ifBlank { "Marinduque Commuter" }.take(80),
+                "status" to safeStatus,
+                "sharingEnabled" to (sharingEnabled && safeStatus != "ended"),
+                "allowedAudience" to if (sharingEnabled && safeStatus != "ended") safeAudience else TrackingAudience.PRIVATE_ONLY.key,
+                "lastUpdatedAt" to FieldValue.serverTimestamp(),
+                "destinationId" to destinationId.trim().take(64),
+                "destinationName" to destinationName.trim().take(120),
+                "originName" to originName.trim().take(120),
+                "municipality" to safeMuni,
+                "vehicleType" to safeMode,
+                "routeName" to routeName.trim().take(120),
+                "latitude" to latitude.coerceIn(-90.0, 90.0),
+                "longitude" to longitude.coerceIn(-180.0, 180.0),
+                "accuracy" to if (accuracy >= 0.0) accuracy.coerceIn(0.0, 5000.0) else -1.0,
+                "heading" to if (heading in 0.0..360.0) heading else -1.0,
+                "speed" to if (speed >= 0.0) speed.coerceIn(0.0, 250.0) else -1.0,
+                "locationTimestampMs" to locationTimestampMs.coerceAtLeast(1L),
+                "pointCount" to pointCount.coerceIn(0, 100000).toLong(),
+                "distanceKm" to distanceKm.coerceIn(0.0, 2000.0),
+                "expiresAtMs" to expiresAtMs.coerceAtLeast(locationTimestampMs)
+            )
+            if (!existing.exists()) {
+                fields["userId"] = userId
+                fields["journeyId"] = journeyId.trim().take(64)
+                fields["startedAt"] = FieldValue.serverTimestamp()
+                fields["createdAt"] = FieldValue.serverTimestamp()
+                ref.set(fields).await()
+            } else {
+                ref.update(fields).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun endLiveTrackingSession(sessionId: String, userId: String): Result<Unit> {
+        val safeSessionId = sessionId.trim().take(64)
+        if (safeSessionId.isEmpty()) return Result.success(Unit)
+        val docPath = "live_tracking_sessions/$safeSessionId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val ref = db.collection("live_tracking_sessions").document(safeSessionId)
+            val existing = ref.get().await()
+            if (existing.exists()) {
+                val now = System.currentTimeMillis()
+                ref.update(
+                    mapOf(
+                        "status" to "ended",
+                        "sharingEnabled" to false,
+                        "allowedAudience" to TrackingAudience.PRIVATE_ONLY.key,
+                        "lastUpdatedAt" to FieldValue.serverTimestamp(),
+                        "expiresAtMs" to now
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeTrackingHistory(userId: String): Flow<List<TrackingHistoryRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == userId)
+        val path = "users/$userId/tracking_history"
+        emitAll(
+            db.collection("users").document(userId).collection("tracking_history")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        FirestoreTrackingHistoryRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .sortedByDescending { it.startedAtMs }
+                        .map { doc ->
+                            TrackingHistoryRecord(
+                                id = doc.id,
+                                sessionId = doc.sessionId.ifBlank { doc.id },
+                                journeyDate = doc.journeyDate,
+                                startedAtMs = doc.startedAtMs,
+                                endedAtMs = doc.endedAtMs,
+                                originName = doc.originName,
+                                destinationName = doc.destinationName,
+                                destinationId = doc.destinationId,
+                                municipality = doc.municipality,
+                                vehicleType = if (doc.vehicleType in TransportMode.allowedKeys) doc.vehicleType else "jeepney",
+                                routeName = doc.routeName,
+                                distanceKm = doc.distanceKm,
+                                distanceReliable = doc.distanceReliable,
+                                durationSeconds = doc.durationSeconds,
+                                pointCount = doc.pointCount.toInt(),
+                                trailPoints = GpsTrailCodec.decode(doc.trailEncoded),
+                                status = doc.status,
+                                retentionExpiresAtMs = doc.retentionExpiresAtMs,
+                                createdAt = (doc.createdAt ?: Timestamp.now()).toDate().toInstant().toString()
+                            )
+                        }
+                }
+                .catch { error ->
+                    logStreamErrorIfSignedIn(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveTrackingHistory(
+        userId: String,
+        sessionId: String,
+        journeyDate: String,
+        startedAtMs: Long,
+        endedAtMs: Long,
+        originName: String,
+        destinationName: String,
+        destinationId: String,
+        municipality: String,
+        vehicleType: String,
+        routeName: String,
+        distanceKm: Double,
+        distanceReliable: Boolean,
+        durationSeconds: Long,
+        trailPoints: List<LiveGpsPoint>,
+        retentionDays: Int,
+        status: String = "ended"
+    ): Result<Unit> {
+        val safeSessionId = sessionId.trim().ifBlank { "hist_${System.currentTimeMillis()}" }.take(64)
+        val docPath = "users/$userId/tracking_history/$safeSessionId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val safeMode = if (vehicleType in TransportMode.allowedKeys) vehicleType else "jeepney"
+            val safeStatus = if (status in setOf("ended", "completed", "cancelled")) status else "ended"
+            val safeEndMs = maxOf(endedAtMs, startedAtMs)
+            val retentionMs = safeEndMs + (retentionDays.coerceIn(1, 90).toLong() * 86_400_000L)
+            db.collection("users").document(userId)
+                .collection("tracking_history").document(safeSessionId)
+                .set(
+                    mapOf(
+                        "sessionId" to safeSessionId,
+                        "journeyDate" to journeyDate.trim().take(24),
+                        "startedAtMs" to startedAtMs.coerceAtLeast(1L),
+                        "endedAtMs" to safeEndMs.coerceAtLeast(1L),
+                        "originName" to originName.trim().ifBlank { "Starting Point" }.take(120),
+                        "destinationName" to destinationName.trim().ifBlank { "Journey End" }.take(120),
+                        "destinationId" to destinationId.trim().take(64),
+                        "municipality" to municipality.trim().ifBlank { "Boac" }.take(40),
+                        "vehicleType" to safeMode,
+                        "routeName" to routeName.trim().take(120),
+                        "distanceKm" to distanceKm.coerceIn(0.0, 2000.0),
+                        "distanceReliable" to distanceReliable,
+                        "durationSeconds" to durationSeconds.coerceIn(0L, 86400L),
+                        "pointCount" to trailPoints.size.coerceIn(0, 100000).toLong(),
+                        "trailEncoded" to GpsTrailCodec.encode(trailPoints),
+                        "status" to safeStatus,
+                        "retentionExpiresAtMs" to retentionMs,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteTrackingHistory(userId: String, sessionId: String): Result<Unit> {
+        val docPath = "users/$userId/tracking_history/$sessionId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            require(sessionId.isNotBlank())
+            db.collection("users").document(userId)
+                .collection("tracking_history").document(sessionId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun purgeExpiredTrackingHistory(userId: String): Result<Int> {
+        val path = "users/$userId/tracking_history"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val now = System.currentTimeMillis()
+            val snap = db.collection("users").document(userId).collection("tracking_history").get().await()
+            var removed = 0
+            for (doc in snap.documents) {
+                val expires = doc.getLong("retentionExpiresAtMs") ?: 0L
+                if (expires in 1L until now) {
+                    doc.reference.delete().await()
+                    removed++
+                }
+            }
+            Result.success(removed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -86,14 +87,19 @@ import androidx.core.content.ContextCompat
 import com.example.data.BuildingCategory
 import com.example.data.CommuterConnectionState
 import com.example.data.GeoPoint
+import com.example.data.GpsTrackingStatus
 import com.example.data.LiveFareRateConfig
+import com.example.data.LiveTrackingSession
 import com.example.data.MapBaseStyle
 import com.example.data.MapLayerId
 import com.example.data.MapLayerManager
 import com.example.data.MapTileHealth
 import com.example.data.MarinduqueMunicipalityCenters
+import com.example.data.MarinduquePlace
+import com.example.data.MarinduquePlacesRepository
 import com.example.data.OsmBuilding
 import com.example.data.OsmBuildingRepository
+import com.example.data.SearchResultKind
 import com.example.data.Stop
 import com.example.data.TransitRoute
 import com.example.data.TripPlan
@@ -151,12 +157,27 @@ fun MapScreen(
     onPauseLiveMeter: () -> Unit = {},
     onResumeLiveMeter: () -> Unit = {},
     onStopLiveMeter: () -> Unit = {},
+    onToggleLiveSharing: (Boolean) -> Unit = {},
+    onRestoreInterruptedSession: () -> Unit = {},
+    onDiscardInterruptedSession: () -> Unit = {},
+    onFocusTrackingSession: (LiveTrackingSession) -> Unit = {},
     onDismissCompletedMeter: () -> Unit = {},
     onClearReplayedTrip: () -> Unit = {},
     openMeterSetupImmediately: Boolean = false,
     onConsumeOpenMeterSetup: () -> Unit = {},
     onPlanMultiStop: (List<GeoPoint>) -> Unit = {},
-    onOpenOfflineMaps: () -> Unit = {}
+    onOpenOfflineMaps: () -> Unit = {},
+    onSelectPlace: (MarinduquePlace?) -> Unit = {},
+    onLoadPlacesForArea: (Double, Double, Boolean) -> Unit = { _, _, _ -> },
+    onSubmitPlaceCorrection: (
+        place: MarinduquePlace,
+        issueType: String,
+        proposedName: String,
+        proposedAddress: String,
+        proposedHours: String,
+        proposedContact: String,
+        notes: String
+    ) -> Unit = { _, _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val extra = LocalMoryonColors.current
@@ -173,6 +194,8 @@ fun MapScreen(
     var showMultiStopSheet by remember { mutableStateOf(false) }
     var showNearbySheet by remember { mutableStateOf(false) }
     var showLayerSheet by remember { mutableStateOf(false) }
+    var showPlacesDirectorySheet by remember { mutableStateOf(false) }
+    var reportingPlace by remember { mutableStateOf<MarinduquePlace?>(null) }
     var showWeatherSheet by remember { mutableStateOf(false) }
     var pinPickTarget by remember { mutableStateOf<String?>(null) } // null | "destination" | "Home" | "Work"
     val isPickingOnMap = pinPickTarget != null
@@ -184,6 +207,7 @@ fun MapScreen(
     var tileHealth by remember { mutableStateOf(MapTileHealth(styleId = uiState.userState.preferences.mapStyle)) }
     var tileRetryTick by remember { mutableStateOf(0) }
     var focusedBarangayLabel by remember { mutableStateOf<Pair<String, GeoPoint>?>(null) }
+    var followUserLocation by remember { mutableStateOf(true) }
 
     LaunchedEffect(openMeterSetupImmediately) {
         if (openMeterSetupImmediately) {
@@ -191,6 +215,12 @@ fun MapScreen(
                 showLiveMeterSetup = true
             }
             onConsumeOpenMeterSetup()
+        }
+    }
+
+    LaunchedEffect(uiState.liveMeter.isRunning) {
+        if (uiState.liveMeter.isRunning) {
+            followUserLocation = true
         }
     }
 
@@ -204,8 +234,8 @@ fun MapScreen(
         }
     }
 
-    LaunchedEffect(uiState.liveMeter.currentLat, uiState.liveMeter.currentLng, uiState.liveMeter.isRunning) {
-        if (uiState.liveMeter.isRunning && uiState.liveMeter.currentLat != null && uiState.liveMeter.currentLng != null) {
+    LaunchedEffect(uiState.liveMeter.currentLat, uiState.liveMeter.currentLng, uiState.liveMeter.isRunning, followUserLocation) {
+        if (followUserLocation && uiState.liveMeter.isRunning && uiState.liveMeter.currentLat != null && uiState.liveMeter.currentLng != null) {
             centerLat = uiState.liveMeter.currentLat
             centerLng = uiState.liveMeter.currentLng
         }
@@ -261,11 +291,18 @@ fun MapScreen(
 
     val (osmCellLat, osmCellLng) = OsmBuildingRepository.cellKeyFor(centerLat, centerLng)
     val in3DZoom = zoomLevel >= 14.8f
+    val needs2DBuildingFootprints = remember(uiState.mapLayers) {
+        MapLayerManager.isEnabled(uiState.mapLayers, MapLayerId.RESIDENTIAL_BUILDINGS) ||
+            MapLayerManager.isEnabled(uiState.mapLayers, MapLayerId.COMMERCIAL_BUILDINGS)
+    }
+    val hasAnyPlacesLayerOn = remember(uiState.mapLayers) {
+        MapLayerId.placeCategoryLayers.any { MapLayerManager.isEnabled(uiState.mapLayers, it) }
+    }
 
-    // Fetch real Marinduque OpenStreetMap buildings/businesses/houses keyed by quantized grid cell
-    // so smooth finger panning inside a town never cancels an in-flight OSM request
-    LaunchedEffect(is3DMode, osmCellLat, osmCellLng, in3DZoom, reload3DTick) {
-        if (!is3DMode || !in3DZoom) {
+    // Fetch real Marinduque OpenStreetMap buildings when 3D Mode OR 2D footprint layers are active
+    LaunchedEffect(is3DMode, needs2DBuildingFootprints, osmCellLat, osmCellLng, zoomLevel >= 13.5f, reload3DTick) {
+        val shouldLoad = (is3DMode && in3DZoom) || (needs2DBuildingFootprints && zoomLevel >= 13.5f)
+        if (!shouldLoad) {
             isLoadingBuildings = false
             return@LaunchedEffect
         }
@@ -281,6 +318,23 @@ fun MapScreen(
             buildingError = res.error
         } else {
             buildings = res.buildings
+        }
+    }
+
+    // Lazily fetch real OSM places for the current town/viewport whenever any Place category layer is active
+    LaunchedEffect(hasAnyPlacesLayerOn, osmCellLat, osmCellLng) {
+        if (!hasAnyPlacesLayerOn) return@LaunchedEffect
+        delay(280L)
+        onLoadPlacesForArea(centerLat, centerLng, zoomLevel < 11.8f)
+    }
+
+    // Center camera gently when user selects a place
+    LaunchedEffect(uiState.selectedPlace) {
+        uiState.selectedPlace?.let { pl ->
+            selectedBuilding = null
+            centerLat = pl.lat
+            centerLng = pl.lng
+            if (zoomLevel < 13.8f) zoomLevel = 14.4f
         }
     }
 
@@ -368,12 +422,16 @@ fun MapScreen(
             .mapNotNull { id -> uiState.stops.firstOrNull { it.id == id } }
     }
 
-    val searchResults = remember(searchQuery, uiState.stops) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) emptyList()
-        else uiState.stops.filter {
-            it.name.lowercase().contains(q) || it.barangay.lowercase().contains(q)
-        }.take(6)
+    val searchResults = remember(searchQuery, uiState.places, uiState.stops, buildings, uiState.environmentFeatures) {
+        if (searchQuery.trim().isEmpty()) emptyList()
+        else MarinduquePlacesRepository.searchAll(
+            rawQuery = searchQuery,
+            places = uiState.places,
+            stops = uiState.stops,
+            buildings = buildings,
+            environmentFeatures = uiState.environmentFeatures,
+            maxResults = 10
+        )
     }
 
     val highlightedRoute = remember(uiState.highlightedRouteId, uiState.routes) {
@@ -407,15 +465,30 @@ fun MapScreen(
             hasOfflineDownloadedTiles = uiState.offlineMaps.hasAnyDownloadedMap,
             tileRetryTick = tileRetryTick,
             liveVehicles = uiState.liveGpsVehicles,
+            liveTrackingSessions = uiState.liveTrackingSessions,
+            currentUserId = uiState.userState.profile.uid,
+            userAccuracyM = uiState.liveMeter.accuracyM,
+            userHasAccuracy = uiState.liveMeter.hasAccuracy,
+            userHeading = uiState.liveMeter.heading,
+            userHasHeading = uiState.liveMeter.hasHeading,
+            isLiveTrackingActive = uiState.liveMeter.isRunning,
+            isLiveTrackingPaused = uiState.liveMeter.status == GpsTrackingStatus.PAUSED,
             liveTrailPoints = uiState.liveMeter.trailPoints,
             replayedTrailPoints = uiState.replayedGpsTrip?.trailPoints.orEmpty(),
+            places = uiState.places,
+            selectedPlace = uiState.selectedPlace,
+            environmentFeatures = uiState.environmentFeatures,
             onCameraMove = { lat, lng, z ->
+                if (uiState.liveMeter.isRunning) {
+                    followUserLocation = false
+                }
                 centerLat = lat
                 centerLng = lng
                 zoomLevel = z
             },
             onStopTap = { stop ->
                 selectedBuilding = null
+                onSelectPlace(null)
                 onSelectStop(stop)
             },
             onClusterTap = { cluster ->
@@ -426,12 +499,14 @@ fun MapScreen(
             },
             onRouteTap = { route ->
                 selectedBuilding = null
+                onSelectPlace(null)
                 onHighlightRoute(route.id)
             },
             onSavedPlaceTap = { place ->
                 centerLat = place.lat
                 centerLng = place.lng
                 if (zoomLevel < 13.0f) zoomLevel = 13.4f
+                onSelectPlace(null)
                 onSelectStop(
                     Stop(
                         id = "saved_${place.id}",
@@ -451,8 +526,27 @@ fun MapScreen(
             },
             onBuildingTap = { b ->
                 onSelectStop(null)
+                onSelectPlace(null)
                 selectedBuilding = b
                 showBuildingViewer = true
+            },
+            onPlaceTap = { place ->
+                selectedBuilding = null
+                onSelectStop(null)
+                onSelectPlace(place)
+            },
+            onPlaceClusterTap = { pCluster ->
+                centerLat = pCluster.lat
+                centerLng = pCluster.lng
+                zoomLevel = (zoomLevel + 1.6f).coerceIn(13.2f, 17.0f)
+                onShowToast("${pCluster.count} places in this area — zoomed in")
+            },
+            onSessionTap = { sess ->
+                followUserLocation = false
+                centerLat = sess.latitude
+                centerLng = sess.longitude
+                if (zoomLevel < 13.8f) zoomLevel = 14.2f
+                onFocusTrackingSession(sess)
             },
             onTileHealthChanged = { health -> tileHealth = health },
             modifier = Modifier.fillMaxSize()
@@ -697,46 +791,148 @@ fun MapScreen(
                 }
             }
 
-            // Live search results dropdown
-            AnimatedVisibility(visible = searchResults.isNotEmpty()) {
+            // Unified Marinduque search results dropdown (places, categories, stops, 6 towns, 218 barangays, roads)
+            AnimatedVisibility(visible = searchQuery.trim().isNotEmpty()) {
                 MoryonCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 6.dp)
                 ) {
-                    Column {
-                        searchResults.forEachIndexed { idx, stop ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        searchQuery = ""
-                                        onSelectStop(stop)
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    if (searchResults.isEmpty()) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (isFil) "Walang nakitang tugma para sa \"${searchQuery.trim()}\"" else "No matching place found for \"${searchQuery.trim()}\"",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isFil) {
+                                    "Subukan ang bayan (Boac, Mogpog, Gasan, Buenavista, Torrijos, Santa Cruz), kategorya (ospital, kainan, bangko), o i-load ang OSM places."
+                                } else {
+                                    "Try a town (Boac, Mogpog, Gasan, Buenavista, Torrijos, Santa Cruz), barangay, category (hospital, restaurant, bank), or load OSM places."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    onLoadPlacesForArea(centerLat, centerLng, true)
+                                    showPlacesDirectorySheet = true
+                                    searchQuery = ""
+                                },
+                                modifier = Modifier.padding(top = 4.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Place,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stop.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${stop.barangay} · ${stop.kind.replaceFirstChar { it.uppercase() }}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(if (isFil) "Buksan ang Places Directory" else "Browse Places Directory")
                             }
-                            if (idx < searchResults.lastIndex) {
+                        }
+                    } else {
+                        LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                            items(searchResults, key = { it.id }) { item ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            searchQuery = ""
+                                            when (item.kind) {
+                                                SearchResultKind.PLACE -> {
+                                                    val pl = item.place
+                                                    if (pl != null) {
+                                                        onSelectStop(null)
+                                                        selectedBuilding = null
+                                                        onSelectPlace(pl)
+                                                        centerLat = pl.lat
+                                                        centerLng = pl.lng
+                                                        zoomLevel = 15.2f
+                                                    }
+                                                }
+                                                SearchResultKind.STOP, SearchResultKind.TERMINAL -> {
+                                                    val st = item.stop
+                                                    if (st != null) {
+                                                        onSelectPlace(null)
+                                                        onSelectStop(st)
+                                                    }
+                                                }
+                                                SearchResultKind.MUNICIPALITY -> {
+                                                    onSelectPlace(null)
+                                                    onSelectStop(null)
+                                                    centerLat = item.lat
+                                                    centerLng = item.lng
+                                                    zoomLevel = 12.2f
+                                                    onShowToast(item.title)
+                                                }
+                                                SearchResultKind.BARANGAY -> {
+                                                    val brgy = item.barangay
+                                                    onSelectPlace(null)
+                                                    onSelectStop(null)
+                                                    centerLat = item.lat
+                                                    centerLng = item.lng
+                                                    zoomLevel = 13.6f
+                                                    if (brgy != null) {
+                                                        focusedBarangayLabel = "Brgy. ${brgy.name}, ${brgy.municipality}" to GeoPoint(brgy.name, item.lat, item.lng)
+                                                    }
+                                                }
+                                                SearchResultKind.BUILDING -> {
+                                                    val b = item.building
+                                                    if (b != null) {
+                                                        onSelectPlace(null)
+                                                        onSelectStop(null)
+                                                        selectedBuilding = b
+                                                        centerLat = b.centerLat
+                                                        centerLng = b.centerLng
+                                                        zoomLevel = 16.6f
+                                                    }
+                                                }
+                                                SearchResultKind.GEO_FEATURE -> {
+                                                    onSelectPlace(null)
+                                                    onSelectStop(null)
+                                                    centerLat = item.lat
+                                                    centerLng = item.lng
+                                                    zoomLevel = 13.4f
+                                                    onShowToast(item.title)
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Place,
+                                        contentDescription = null,
+                                        tint = item.place?.let { parseHexColor(it.category.accentHex) } ?: MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = item.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = if (isFil) item.kind.labelFil else item.kind.labelEn,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                                 HorizontalDivider(color = extra.line)
                             }
                         }
@@ -1346,11 +1542,41 @@ fun MapScreen(
                     }
                 }
             }
+            if (uiState.pendingRestorableSession != null && !uiState.liveMeter.isRunning) {
+                RestoreTrackingSessionBanner(
+                    checkpoint = uiState.pendingRestorableSession,
+                    onRestore = onRestoreInterruptedSession,
+                    onDiscard = onDiscardInterruptedSession,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
             if (uiState.liveMeter.isRunning) {
+                val activeJourneyProgress = remember(
+                    uiState.activePlan,
+                    uiState.liveMeter.currentLat,
+                    uiState.liveMeter.currentLng,
+                    uiState.liveMeter.isRunning
+                ) {
+                    MapLayerManager.computeActiveJourneyProgress(
+                        plan = uiState.activePlan,
+                        liveLat = uiState.liveMeter.currentLat,
+                        liveLng = uiState.liveMeter.currentLng,
+                        hasLiveGps = uiState.liveMeter.currentLat != null && uiState.liveMeter.currentLng != null
+                    )
+                }
                 LiveMeterFloatingHud(
                     meter = uiState.liveMeter,
+                    journeyProgress = activeJourneyProgress,
+                    isFollowingUser = followUserLocation,
                     onPause = onPauseLiveMeter,
                     onResume = onResumeLiveMeter,
+                    onToggleSharing = onToggleLiveSharing,
+                    onCenterOnMe = {
+                        followUserLocation = true
+                        uiState.liveMeter.currentLat?.let { centerLat = it }
+                        uiState.liveMeter.currentLng?.let { centerLng = it }
+                        if (zoomLevel < 14.0f) zoomLevel = 14.6f
+                    },
                     onStop = onStopLiveMeter,
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
@@ -1398,6 +1624,7 @@ fun MapScreen(
                             navStepIndex = 0
                             isNavigatingTrip = true
                         },
+                        onStartLiveGps = { showLiveMeterSetup = true },
                         onShare = {
                             val text = TripPlannerEngine.formatShareableTripSteps(uiState.activePlan, isFil)
                             sharePlainText(context, text, "MoryonGo Jeepney Route")
@@ -1457,6 +1684,42 @@ fun MapScreen(
                             selectedBuilding = null
                         },
                         onDismiss = { selectedBuilding = null }
+                    )
+                }
+                uiState.selectedPlace != null -> {
+                    val pl = uiState.selectedPlace
+                    val isAlreadySaved = uiState.userState.savedPlaces.any {
+                        it.name.equals(pl.name, ignoreCase = true) ||
+                            (kotlin.math.abs(it.lat - pl.lat) < 0.0005 && kotlin.math.abs(it.lng - pl.lng) < 0.0005)
+                    }
+                    SelectedPlaceBottomCard(
+                        place = pl,
+                        isFil = isFil,
+                        isSaved = isAlreadySaved,
+                        onViewOnMap = {
+                            centerLat = pl.lat
+                            centerLng = pl.lng
+                            zoomLevel = 16.0f
+                        },
+                        onNavigateHere = {
+                            onPlanTrip(uiState.originPoint, GeoPoint(pl.name, pl.lat, pl.lng))
+                            onSelectPlace(null)
+                        },
+                        onToggleSave = {
+                            onSaveCustomPlace(pl.name, "${pl.municipality}, Marinduque", pl.lat, pl.lng)
+                        },
+                        onShare = {
+                            val msg = buildString {
+                                append("MoryonGo · ${pl.name} (${pl.category.titleEn})")
+                                if (pl.municipality.isNotBlank()) append("\n${pl.municipality}, Marinduque")
+                                if (pl.address.isNotBlank()) append("\n${pl.address}")
+                                append("\nLocation: %.5f, %.5f".format(pl.lat, pl.lng))
+                                append("\nStatus: ${pl.verificationStatus.labelEn} (${pl.dataSource})")
+                            }
+                            sharePlainText(context, msg, pl.name)
+                        },
+                        onReportIssue = { reportingPlace = pl },
+                        onDismiss = { onSelectPlace(null) }
                     )
                 }
                 uiState.selectedStop != null -> {
@@ -1632,11 +1895,17 @@ fun MapScreen(
                 routes = uiState.routes,
                 verifiedHubsCount = verifiedHubsCount,
                 savedPlacesCount = uiState.userState.savedPlaces.size,
-                liveBeaconsCount = uiState.liveGpsVehicles.size,
+                liveBeaconsCount = (uiState.liveTrackingSessions.filter { it.status != "ended" }.map { it.userId } +
+                    uiState.liveGpsVehicles.map { it.userId }).toSet().size,
                 hasActiveJourney = uiState.activePlan != null || uiState.liveMeter.isRunning,
                 municipalityBoundaries = uiState.municipalityBoundaries,
                 isLoadingBoundaries = uiState.isLoadingMunicipalityBoundaries,
                 stops = uiState.stops,
+                places = uiState.places,
+                isLoadingPlaces = uiState.isLoadingPlaces,
+                environmentFeatures = uiState.environmentFeatures,
+                isLoadingEnvironment = uiState.isLoadingEnvironment,
+                buildings = buildings,
                 onSelectStyle = { style ->
                     onSetMapStyle(style)
                     if (!MapBaseStyle.fromId(style).supports3DBuildings && is3DMode) {
@@ -1647,6 +1916,17 @@ fun MapScreen(
                 onToggleLayer = onToggleMapLayer,
                 onClearOptionalLayers = onClearOptionalLayers,
                 onRestoreDefaults = onRestoreDefaultMapSettings,
+                onOpenPlacesDirectory = {
+                    showLayerSheet = false
+                    showPlacesDirectorySheet = true
+                    if (uiState.places.size <= uiState.stops.size) {
+                        onLoadPlacesForArea(centerLat, centerLng, true)
+                    }
+                },
+                onLoadPlacesHere = {
+                    onLoadPlacesForArea(centerLat, centerLng, zoomLevel < 12.2f)
+                    onShowToast("Loading real OpenStreetMap places for this Marinduque area...")
+                },
                 onZoomToBarangay = { brgy ->
                     val matchedStop = uiState.stops.firstOrNull {
                         it.barangay.contains(brgy.name, ignoreCase = true) ||
@@ -1682,6 +1962,46 @@ fun MapScreen(
                 onRetryTiles = { tileRetryTick++ }
             )
         }
+    }
+
+    // Marinduque Places & Establishments Directory Modal Sheet
+    if (showPlacesDirectorySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showPlacesDirectorySheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            PlacesDirectorySheetContent(
+                places = uiState.places,
+                isFil = isFil,
+                isLoading = uiState.isLoadingPlaces,
+                errorMessage = uiState.placesError,
+                onRefreshIslandPlaces = { onLoadPlacesForArea(centerLat, centerLng, true) },
+                onSelectPlace = { pl ->
+                    showPlacesDirectorySheet = false
+                    onSelectStop(null)
+                    selectedBuilding = null
+                    onSelectPlace(pl)
+                    centerLat = pl.lat
+                    centerLng = pl.lng
+                    zoomLevel = 15.2f
+                }
+            )
+        }
+    }
+
+    // Community Place Correction / Report Dialog
+    reportingPlace?.let { targetPlace ->
+        PlaceCorrectionDialog(
+            place = targetPlace,
+            isFil = isFil,
+            onDismiss = { reportingPlace = null },
+            onSubmit = { issueType, pName, pAddr, pHours, pContact, notes ->
+                onSubmitPlaceCorrection(targetPlace, issueType, pName, pAddr, pHours, pContact, notes)
+                reportingPlace = null
+            }
+        )
     }
 
     // Live Marinduque Weather & Commute Advisory Sheet
@@ -1720,6 +2040,9 @@ fun MapScreen(
             fareType = uiState.userState.preferences.fareType,
             driverProfile = uiState.driverProfile,
             defaultMunicipality = MarinduqueMunicipalityCenters.nearestMunicipality(centerLat, centerLng),
+            initialDestinationName = uiState.destinationPoint?.name
+                ?: uiState.activePlan?.toName.orEmpty(),
+            savedPermission = uiState.trackingPermission,
             onStart = { cfg ->
                 showLiveMeterSetup = false
                 val hasFine = ContextCompat.checkSelfPermission(
@@ -1728,16 +2051,22 @@ fun MapScreen(
                 val hasCoarse = ContextCompat.checkSelfPermission(
                     context, Manifest.permission.ACCESS_COARSE_LOCATION
                 ) == PackageManager.PERMISSION_GRANTED
-                if (hasFine || hasCoarse) {
+                val needsNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                if ((hasFine || hasCoarse) && !needsNotif) {
                     onStartLiveMeter(cfg)
                 } else {
                     pendingMeterConfig = cfg
-                    meterPermissionLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION
-                        )
-                    )
+                    val perms = buildList {
+                        add(Manifest.permission.ACCESS_FINE_LOCATION)
+                        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }.toTypedArray()
+                    meterPermissionLauncher.launch(perms)
                 }
             },
             onDismiss = { showLiveMeterSetup = false }
@@ -2046,6 +2375,7 @@ private fun ActiveTripPlanCard(
     onSelectOption: (Int) -> Unit = {},
     onCompareOptions: () -> Unit = {},
     onStartTrip: () -> Unit = {},
+    onStartLiveGps: () -> Unit = {},
     onShare: () -> Unit = {},
     onSwap: () -> Unit,
     onSave: () -> Unit,
@@ -2247,13 +2577,33 @@ private fun ActiveTripPlanCard(
             }
 
             Spacer(Modifier.height(10.dp))
-            CrimsonGradientButton(
-                text = if (isFil) "Simulan ang Biyahe" else "Start Trip",
-                onClick = onStartTrip,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("start_trip_button")
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CrimsonGradientButton(
+                    text = if (isFil) "Simulan ang Biyahe" else "Start Trip",
+                    onClick = onStartTrip,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("start_trip_button")
+                )
+                OutlinedButton(
+                    onClick = onStartLiveGps,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("start_live_gps_from_trip_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = "Start Live GPS Tracking",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(if (isFil) "Live GPS" else "Live GPS")
+                }
+            }
         }
     }
 }

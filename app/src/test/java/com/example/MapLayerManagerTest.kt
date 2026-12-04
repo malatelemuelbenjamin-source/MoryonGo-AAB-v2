@@ -58,9 +58,10 @@ class MapLayerManagerTest {
             MapLayerManager.toggleLayer(acc, id, true)
         }
         val ordered = MapLayerManager.orderedEnabledLayers(withAll)
+        assertEquals(25, MapLayerId.entries.size)
         assertEquals(MapLayerId.entries.size, ordered.size)
         assertEquals(ordered.map { it.zOrder }.sorted(), ordered.map { it.zOrder })
-        assertEquals(MapLayerId.MUNICIPALITY_BOUNDARIES, ordered.first())
+        assertEquals(MapLayerId.PARKS_NATURAL, ordered.first())
         assertEquals(MapLayerId.LIVE_SHARED_LOCATIONS, ordered.last())
 
         val cleared = MapLayerManager.clearOptionalLayers(withAll)

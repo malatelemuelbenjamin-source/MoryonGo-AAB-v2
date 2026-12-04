@@ -23,27 +23,41 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AltRoute
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsBoat
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Hotel
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.LayersClear
+import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.SatelliteAlt
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Water
+import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,6 +83,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.BuildingCategory
+import com.example.data.EnvironmentFeatureType
 import com.example.data.MapBaseStyle
 import com.example.data.MapLayerId
 import com.example.data.MapLayerManager
@@ -76,8 +92,11 @@ import com.example.data.MapTileHealth
 import com.example.data.MapTileLoadStatus
 import com.example.data.MarinduqueBarangay
 import com.example.data.MarinduqueDirectory
+import com.example.data.MarinduquePlace
 import com.example.data.MunicipalityBoundaryPolygon
+import com.example.data.NaturalFeatureGeometry
 import com.example.data.OfflineMapsUiState
+import com.example.data.OsmBuilding
 import com.example.data.Stop
 import com.example.data.TransitRoute
 import com.example.ui.components.parseHexColor
@@ -100,6 +119,11 @@ fun UpgradedMapLayersSheetContent(
     municipalityBoundaries: List<MunicipalityBoundaryPolygon>,
     isLoadingBoundaries: Boolean,
     stops: List<Stop>,
+    places: List<MarinduquePlace> = emptyList(),
+    isLoadingPlaces: Boolean = false,
+    environmentFeatures: List<NaturalFeatureGeometry> = emptyList(),
+    isLoadingEnvironment: Boolean = false,
+    buildings: List<OsmBuilding> = emptyList(),
     onSelectStyle: (String) -> Unit,
     onToggleSatelliteLabels: (Boolean) -> Unit,
     onToggleLayer: (MapLayerId, Boolean) -> Unit,
@@ -108,6 +132,8 @@ fun UpgradedMapLayersSheetContent(
     onZoomToBarangay: (MarinduqueBarangay) -> Unit,
     onZoomToMunicipality: (MunicipalityBoundaryPolygon) -> Unit,
     onOpenOfflineMaps: () -> Unit,
+    onOpenPlacesDirectory: () -> Unit = {},
+    onLoadPlacesHere: () -> Unit = {},
     onRetryTiles: () -> Unit
 ) {
     val extra = LocalMoryonColors.current
@@ -397,8 +423,8 @@ fun UpgradedMapLayersSheetContent(
         )
         Spacer(Modifier.height(8.dp))
 
-        // All 8 Functional Commuter Layers
-        val displayOrder = listOf(
+        // Group 1: Preserved Core Commuter Layers (all 8 existing layers)
+        val commuterLayers = listOf(
             MapLayerId.ALL_STOPS,
             MapLayerId.JEEPNEY_ROUTES,
             MapLayerId.MUNICIPALITY_BOUNDARIES,
@@ -410,7 +436,7 @@ fun UpgradedMapLayersSheetContent(
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            displayOrder.forEach { layer ->
+            commuterLayers.forEach { layer ->
                 val enabled = MapLayerManager.isEnabled(layerVisibility, layer)
                 val icon = layerIconFor(layer)
                 val statusBadge = when (layer) {
@@ -426,6 +452,7 @@ fun UpgradedMapLayersSheetContent(
                     MapLayerId.LIVE_SHARED_LOCATIONS -> if (liveBeaconsCount > 0) "$liveBeaconsCount active" else "0 shared beacons"
                     MapLayerId.ACTIVE_JOURNEY -> if (hasActiveJourney) "Active" else "No active trip"
                     MapLayerId.SAVED_PLACES -> "$savedPlacesCount saved"
+                    else -> ""
                 }
                 val testTag = when (layer) {
                     MapLayerId.ALL_STOPS -> "layer_toggle_stops"
@@ -586,6 +613,191 @@ fun UpgradedMapLayersSheetContent(
                         }
                     }
                 }
+                // Compact Live GPS marker legend when Live GPS Locations is ON
+                if (layer == MapLayerId.LIVE_SHARED_LOCATIONS && enabled) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, extra.line),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 36.dp, bottom = 6.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = if (isFil) "Gabay sa Live GPS Marker:" else "Live GPS Marker Legend:",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "• Teal/Blue/Amber = Active · Amber Ring = Paused · Dashed Gray = Stale (>30s)\n• Soft ring = GPS accuracy radius · Cone = Heading (when reported by device)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = extra.line)
+        Spacer(Modifier.height(12.dp))
+
+        // Group 2: Marinduque Places & Establishments (10 Categories)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isFil) "MGA LUGAR AT ESTABLISYIMENTO (10 KATEGORYA)" else "MARINDUQUE PLACES & ESTABLISHMENTS",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = if (isFil) {
+                        "${places.size} lugar na-load · Real OSM & beripikadong datos lang"
+                    } else {
+                        "${places.size} public places loaded · Verified & OpenStreetMap only"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (isLoadingPlaces) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onOpenPlacesDirectory,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("open_places_directory_button")
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(if (isFil) "Direktoryo" else "Places Directory", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = onLoadPlacesHere,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("load_osm_places_here_button")
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(if (isFil) "I-load sa Mapa" else "Load Area OSM", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            MapLayerId.placeCategoryLayers.forEach { layer ->
+                val enabled = MapLayerManager.isEnabled(layerVisibility, layer)
+                val catCount = places.count { it.category == layer.linkedPlaceCategory }
+                val badge = when {
+                    isLoadingPlaces && enabled -> "Loading..."
+                    catCount > 0 -> "$catCount mapped"
+                    else -> "Load OSM"
+                }
+                LayerToggleRow(
+                    icon = layerIconFor(layer),
+                    title = if (isFil) layer.titleFil else layer.titleEn,
+                    description = if (isFil) layer.descriptionFil else layer.descriptionEn,
+                    badge = badge,
+                    checked = enabled,
+                    tag = "layer_toggle_${layer.key}",
+                    onCheckedChange = { onToggleLayer(layer, it) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = extra.line)
+        Spacer(Modifier.height(12.dp))
+
+        // Group 3: Buildings & Marinduque Geography Layers
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isFil) "MGA GUSALI AT HEOGRAPIYA NG ISLA" else "BUILDINGS & ISLAND GEOGRAPHY",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = if (isFil) {
+                        "Proteksyon sa privacy: walang pribadong pangalan ng may-ari ng bahay"
+                    } else {
+                        "Privacy enforced: residential footprints are strictly anonymous"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (isLoadingEnvironment) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        val geoLayers = listOf(
+            MapLayerId.ROADS_STREETS,
+            MapLayerId.RESIDENTIAL_BUILDINGS,
+            MapLayerId.COMMERCIAL_BUILDINGS,
+            MapLayerId.BARANGAY_BOUNDARIES,
+            MapLayerId.RIVERS_WATERWAYS,
+            MapLayerId.COASTLINES_BEACHES,
+            MapLayerId.PARKS_NATURAL
+        )
+        val resCount = buildings.count { it.category == BuildingCategory.HOUSE }
+        val commCount = buildings.count { it.category != BuildingCategory.HOUSE }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            geoLayers.forEach { layer ->
+                val enabled = MapLayerManager.isEnabled(layerVisibility, layer)
+                val badge = when (layer) {
+                    MapLayerId.RESIDENTIAL_BUILDINGS -> if (resCount > 0) "$resCount anonymous" else "Zoom >=14.5 · OSM"
+                    MapLayerId.COMMERCIAL_BUILDINGS -> if (commCount > 0) "$commCount mapped" else "Zoom >=14.5 · OSM"
+                    else -> {
+                        val envType = layer.linkedEnvFeature
+                        val cnt = if (envType != null) environmentFeatures.count { it.type == envType } else 0
+                        when {
+                            isLoadingEnvironment && enabled -> "Loading OSM..."
+                            cnt > 0 -> "$cnt OSM features"
+                            else -> "Loads OSM online"
+                        }
+                    }
+                }
+                LayerToggleRow(
+                    icon = layerIconFor(layer),
+                    title = if (isFil) layer.titleFil else layer.titleEn,
+                    description = if (isFil) layer.descriptionFil else layer.descriptionEn,
+                    badge = badge,
+                    checked = enabled,
+                    tag = "layer_toggle_${layer.key}",
+                    onCheckedChange = { onToggleLayer(layer, it) }
+                )
             }
         }
 
@@ -615,7 +827,7 @@ fun UpgradedMapLayersSheetContent(
                     ) {
                         Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         Text(
-                            text = if (isFil) "Gabay sa Kulay at Icon ng Mapa (Legend)" else "Map Legend (Routes & Markers)",
+                            text = if (isFil) "Gabay sa Kulay at Icon ng Mapa (Legend)" else "Map Legend (Routes, Places & Geography)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -636,8 +848,14 @@ fun UpgradedMapLayersSheetContent(
                         LegendSwatchRow(Color(0xFFB3122C), if (isFil) "Jeepney Terminal (J) / Cluster" else "Jeepney Terminal (J) & Clusters")
                         LegendSwatchRow(Color(0xFFD97706), if (isFil) "Tricycle TODA Hub (T)" else "Tricycle TODA Hub (T)")
                         LegendSwatchRow(Color(0xFFC9962E), if (isFil) "Sakayan sa Barangay" else "Barangay Stop")
-                        LegendSwatchRow(Color(0xFF15803D), if (isFil) "Naka-save na Bahay / Live GPS" else "Saved Home / Your Location")
-                        LegendSwatchRow(Color(0xFF4338CA), if (isFil) "Naka-save na Trabaho (W)" else "Saved Work (W)")
+                        LegendSwatchRow(Color(0xFFD9480F), if (isFil) "Kainan (F) / Pamilihan (S)" else "Food (F) & Shopping (S)")
+                        LegendSwatchRow(Color(0xFFDC2626), if (isFil) "Ospital (+) / Paaralan (E)" else "Health (+) & Schools (E)")
+                        LegendSwatchRow(Color(0xFF1E40AF), if (isFil) "Gobyerno (G) / Bangko (₱)" else "Government (G) & Banks (₱)")
+                        LegendSwatchRow(Color(0xFF0F766E), if (isFil) "Turismo (★) / Hotel (H)" else "Tourism (★) & Hotels (H)")
+                        LegendSwatchRow(Color(0xFF8B6F4E), if (isFil) "Anonymous Residential Footprints" else "Anonymous Residential Footprints")
+                        LegendSwatchRow(Color(0xFFC84A42), if (isFil) "Commercial / Public Footprints" else "Commercial & Civic Footprints")
+                        LegendSwatchRow(Color(0xFF2563EB), if (isFil) "Ilog at Baybayin (OSM)" else "Rivers, Waterways & Coastlines")
+                        LegendSwatchRow(Color(0xFF15803D), if (isFil) "Parke, Gubat at Naka-save na Bahay" else "Parks, Forests & Saved Home")
                         LegendSwatchRow(Color(0xFF0D9488), if (isFil) "Live GPS Beacon / Recorded Trail" else "Authorized Live Beacon / GPS Trail")
                         if (routes.isNotEmpty()) {
                             Spacer(Modifier.height(4.dp))
@@ -794,11 +1012,28 @@ private fun layerIconFor(layer: MapLayerId): ImageVector = when (layer) {
     MapLayerId.ALL_STOPS -> Icons.Default.Place
     MapLayerId.JEEPNEY_ROUTES -> Icons.Default.Route
     MapLayerId.MUNICIPALITY_BOUNDARIES -> Icons.Default.Public
+    MapLayerId.BARANGAY_BOUNDARIES -> Icons.Default.Public
     MapLayerId.BARANGAY_INFO -> Icons.Default.LocationCity
     MapLayerId.PORTS_TERMINALS -> Icons.Default.DirectionsBoat
     MapLayerId.LIVE_SHARED_LOCATIONS -> Icons.Default.GpsFixed
     MapLayerId.ACTIVE_JOURNEY -> Icons.Default.Navigation
     MapLayerId.SAVED_PLACES -> Icons.Default.Bookmark
+    MapLayerId.ROADS_STREETS -> Icons.AutoMirrored.Filled.AltRoute
+    MapLayerId.RESIDENTIAL_BUILDINGS -> Icons.Default.Home
+    MapLayerId.COMMERCIAL_BUILDINGS -> Icons.Default.Business
+    MapLayerId.RIVERS_WATERWAYS -> Icons.Default.Water
+    MapLayerId.COASTLINES_BEACHES -> Icons.Default.Waves
+    MapLayerId.PARKS_NATURAL -> Icons.Default.Park
+    MapLayerId.PLACES_FOOD -> Icons.Default.Restaurant
+    MapLayerId.PLACES_SHOPPING -> Icons.Default.ShoppingBag
+    MapLayerId.PLACES_GOVERNMENT -> Icons.Default.AccountBalance
+    MapLayerId.PLACES_HEALTH -> Icons.Default.LocalHospital
+    MapLayerId.PLACES_EDUCATION -> Icons.Default.School
+    MapLayerId.PLACES_TRANSPORT -> Icons.Default.DirectionsBus
+    MapLayerId.PLACES_TOURISM -> Icons.Default.Landscape
+    MapLayerId.PLACES_HOTELS -> Icons.Default.Hotel
+    MapLayerId.PLACES_BANKS -> Icons.Default.AccountBalanceWallet
+    MapLayerId.PLACES_SERVICES -> Icons.Default.Build
 }
 
 /**

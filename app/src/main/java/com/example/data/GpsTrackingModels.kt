@@ -1,11 +1,14 @@
 package com.example.data
 
+import android.content.Context
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 enum class GpsTrackingStatus(val label: String) {
     STOPPED("Stopped"),
@@ -15,6 +18,42 @@ enum class GpsTrackingStatus(val label: String) {
     WEAK_SIGNAL("Weak GPS Signal"),
     DISCONNECTED("Disconnected"),
     PERMISSION_DENIED("Permission Required")
+}
+
+enum class TrackingAudience(
+    val key: String,
+    val label: String,
+    val description: String
+) {
+    PRIVATE_ONLY(
+        key = "private_only",
+        label = "Private Only",
+        description = "Only visible to you on your own device & account"
+    ),
+    AUTHORIZED_MONITORS(
+        key = "authorized_monitors",
+        label = "Authorized Monitors",
+        description = "Visible to you & authorized MoryonGo transport monitors"
+    ),
+    COMMUNITY_LIVE(
+        key = "community_live",
+        label = "Community Live Map",
+        description = "Visible to signed-in MoryonGo commuters while actively sharing"
+    );
+
+    companion object {
+        val allowedKeys = entries.map { it.key }.toSet()
+        fun fromKey(key: String?): TrackingAudience =
+            entries.firstOrNull { it.key == key } ?: PRIVATE_ONLY
+    }
+}
+
+enum class LiveSessionDerivedState(val key: String, val label: String) {
+    ACTIVE("active", "Active"),
+    PAUSED("paused", "Paused"),
+    ENDED("ended", "Ended"),
+    STALE("stale", "Stale"),
+    DISCONNECTED("disconnected", "Disconnected")
 }
 
 @Serializable
@@ -38,7 +77,14 @@ data class LiveFareRateConfig(
     val bodyNumber: String = "",
     val routeCode: String = "",
     val routeName: String = "",
-    val municipality: String = "Boac"
+    val municipality: String = "Boac",
+    // Consent-gated Live GPS Tracking extensions (all defaulted for 100% backward compatibility)
+    val sharingEnabled: Boolean = false,
+    val allowedAudience: String = TrackingAudience.PRIVATE_ONLY.key,
+    val recordJourneyPath: Boolean = true,
+    val retentionDays: Int = 30,
+    val destinationId: String = "",
+    val destinationName: String = ""
 )
 
 data class LiveMeterState(
@@ -57,7 +103,24 @@ data class LiveMeterState(
     val trailPoints: List<LiveGpsPoint> = emptyList(),
     val lastFixTimestampMs: Long = 0L,
     val statusMessage: String? = null,
-    val startedAtMs: Long = 0L
+    val startedAtMs: Long = 0L,
+    // Real-time GPS tracking & reliability metadata
+    val sessionId: String = "",
+    val sharingEnabled: Boolean = false,
+    val allowedAudience: String = TrackingAudience.PRIVATE_ONLY.key,
+    val recordJourneyPath: Boolean = true,
+    val retentionDays: Int = 30,
+    val destinationId: String = "",
+    val destinationName: String = "",
+    val hasAccuracy: Boolean = false,
+    val hasHeading: Boolean = false,
+    val hasSpeed: Boolean = false,
+    val isMockFixDetected: Boolean = false,
+    val isLowBattery: Boolean = false,
+    val isNetworkOnline: Boolean = true,
+    val queuedUpdatesCount: Int = 0,
+    val cloudWriteCount: Int = 0,
+    val effectiveThrottleMs: Long = 8000L
 ) {
     val isRunning: Boolean
         get() = status == GpsTrackingStatus.ACTIVE ||
@@ -65,6 +128,141 @@ data class LiveMeterState(
             status == GpsTrackingStatus.WEAK_SIGNAL ||
             status == GpsTrackingStatus.PAUSED ||
             status == GpsTrackingStatus.DISCONNECTED
+
+    val isDistanceReliable: Boolean
+        get() = trailPoints.size >= 2 && totalDistanceKm >= 0.01 && !isMockFixDetected
+}
+
+@Serializable
+data class LiveTrackingSession(
+    val sessionId: String,
+    val userId: String,
+    val displayName: String,
+    val status: String, // "active", "paused", "ended"
+    val sharingEnabled: Boolean,
+    val allowedAudience: String, // "private_only", "authorized_monitors", "community_live"
+    val startedAtMs: Long,
+    val lastUpdatedAtMs: Long,
+    val destinationId: String = "",
+    val destinationName: String = "",
+    val originName: String = "",
+    val journeyId: String = "",
+    val municipality: String = "Boac",
+    val vehicleType: String = "jeepney",
+    val routeName: String = "",
+    val latitude: Double,
+    val longitude: Double,
+    val accuracy: Double = -1.0, // -1.0 means unavailable
+    val heading: Double = -1.0,  // -1.0 means unavailable
+    val speed: Double = -1.0,    // -1.0 means unavailable (km/h)
+    val locationTimestampMs: Long,
+    val pointCount: Int = 0,
+    val distanceKm: Double = 0.0,
+    val expiresAtMs: Long = 0L
+) {
+    val hasAccuracy: Boolean get() = accuracy >= 0.0
+    val hasHeading: Boolean get() = heading in 0.0..360.0
+    val hasSpeed: Boolean get() = speed >= 0.0
+
+    fun derivedState(nowMs: Long = System.currentTimeMillis()): LiveSessionDerivedState {
+        if (status == "ended") return LiveSessionDerivedState.ENDED
+        if (status == "paused") return LiveSessionDerivedState.PAUSED
+        if (expiresAtMs > 0L && nowMs > expiresAtMs) return LiveSessionDerivedState.DISCONNECTED
+        val refMs = maxOf(lastUpdatedAtMs, locationTimestampMs)
+        val ageSec = ((nowMs - refMs).coerceAtLeast(0L)) / 1000L
+        return when {
+            ageSec > 90L -> LiveSessionDerivedState.DISCONNECTED
+            ageSec > 30L -> LiveSessionDerivedState.STALE
+            else -> LiveSessionDerivedState.ACTIVE
+        }
+    }
+
+    fun elapsedSeconds(nowMs: Long = System.currentTimeMillis()): Long {
+        if (startedAtMs <= 0L) return 0L
+        val endRef = if (status == "ended") maxOf(lastUpdatedAtMs, startedAtMs) else nowMs
+        return ((endRef - startedAtMs).coerceAtLeast(0L)) / 1000L
+    }
+}
+
+@Serializable
+data class TrackingPermission(
+    val userId: String,
+    val sharingEnabled: Boolean = false,
+    val allowedAudience: String = TrackingAudience.PRIVATE_ONLY.key,
+    val recordJourneyPath: Boolean = true,
+    val retentionDays: Int = 30,
+    val consentAcceptedAtMs: Long = 0L
+)
+
+@Serializable
+data class TrackingHistoryRecord(
+    val id: String,
+    val sessionId: String,
+    val journeyDate: String,
+    val startedAtMs: Long,
+    val endedAtMs: Long,
+    val originName: String,
+    val destinationName: String,
+    val destinationId: String = "",
+    val municipality: String = "Boac",
+    val vehicleType: String = "jeepney",
+    val routeName: String = "",
+    val distanceKm: Double = 0.0,
+    val distanceReliable: Boolean = false,
+    val durationSeconds: Long = 0L,
+    val pointCount: Int = 0,
+    val trailPoints: List<LiveGpsPoint> = emptyList(),
+    val status: String = "ended",
+    val retentionExpiresAtMs: Long = 0L,
+    val createdAt: String = ""
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean =
+        retentionExpiresAtMs > 0L && nowMs > retentionExpiresAtMs
+}
+
+@Serializable
+data class LiveTrackingCheckpoint(
+    val sessionId: String,
+    val tripCode: String,
+    val config: LiveFareRateConfig,
+    val originName: String,
+    val startedAtMs: Long,
+    val elapsedSeconds: Long,
+    val totalDistanceKm: Double,
+    val savedAtMs: Long,
+    val trailPoints: List<LiveGpsPoint> = emptyList()
+)
+
+class LiveTrackingCheckpointStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    fun save(checkpoint: LiveTrackingCheckpoint) {
+        runCatching {
+            val trimmed = checkpoint.copy(trailPoints = checkpoint.trailPoints.takeLast(180))
+            prefs.edit().putString(KEY_ACTIVE_CHECKPOINT, json.encodeToString(trimmed)).apply()
+        }
+    }
+
+    fun loadValid(nowMs: Long = System.currentTimeMillis()): LiveTrackingCheckpoint? {
+        val raw = prefs.getString(KEY_ACTIVE_CHECKPOINT, null) ?: return null
+        val cp = runCatching { json.decodeFromString<LiveTrackingCheckpoint>(raw) }.getOrNull() ?: return null
+        // Discard checkpoints older than 8 hours to prevent stale session resurrection
+        if ((nowMs - cp.savedAtMs) > 8L * 3600_000L) {
+            clear()
+            return null
+        }
+        return cp
+    }
+
+    fun clear() {
+        prefs.edit().remove(KEY_ACTIVE_CHECKPOINT).apply()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "moryongo_live_tracking_checkpoint"
+        const val KEY_ACTIVE_CHECKPOINT = "active_checkpoint_json"
+    }
 }
 
 @Serializable
@@ -113,6 +311,74 @@ data class GpsRecordedTrip(
     val trailPoints: List<LiveGpsPoint>,
     val status: String,
     val createdAt: String
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreLiveTrackingSession(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val status: String = "active",
+    val sharingEnabled: Boolean = false,
+    val allowedAudience: String = "private_only",
+    val startedAt: Timestamp? = null,
+    val lastUpdatedAt: Timestamp? = null,
+    val destinationId: String = "",
+    val destinationName: String = "",
+    val originName: String = "",
+    val journeyId: String = "",
+    val municipality: String = "Boac",
+    val vehicleType: String = "jeepney",
+    val routeName: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val accuracy: Double = -1.0,
+    val heading: Double = -1.0,
+    val speed: Double = -1.0,
+    val locationTimestampMs: Long = 0L,
+    val pointCount: Long = 0L,
+    val distanceKm: Double = 0.0,
+    val expiresAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreTrackingPermission(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val sharingEnabled: Boolean = false,
+    val allowedAudience: String = "private_only",
+    val recordJourneyPath: Boolean = true,
+    val retentionDays: Long = 30L,
+    val consentAcceptedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreTrackingHistoryRecord(
+    @DocumentId val id: String = "",
+    val sessionId: String = "",
+    val journeyDate: String = "",
+    val startedAtMs: Long = 0L,
+    val endedAtMs: Long = 0L,
+    val originName: String = "",
+    val destinationName: String = "",
+    val destinationId: String = "",
+    val municipality: String = "Boac",
+    val vehicleType: String = "jeepney",
+    val routeName: String = "",
+    val distanceKm: Double = 0.0,
+    val distanceReliable: Boolean = false,
+    val durationSeconds: Long = 0L,
+    val pointCount: Long = 0L,
+    val trailEncoded: String = "",
+    val status: String = "ended",
+    val retentionExpiresAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep

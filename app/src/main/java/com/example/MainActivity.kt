@@ -408,12 +408,19 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                 onPauseLiveMeter = viewModel::pauseLiveMeter,
                                 onResumeLiveMeter = viewModel::resumeLiveMeter,
                                 onStopLiveMeter = { viewModel.stopLiveMeter(saveToCloud = true) },
+                                onToggleLiveSharing = viewModel::toggleLiveSharing,
+                                onRestoreInterruptedSession = viewModel::restoreInterruptedSession,
+                                onDiscardInterruptedSession = viewModel::discardInterruptedSession,
+                                onFocusTrackingSession = viewModel::focusTrackingSessionOnMap,
                                 onDismissCompletedMeter = viewModel::dismissCompletedMeterDialog,
                                 onClearReplayedTrip = { viewModel.replayGpsTripOnMap(null) },
                                 openMeterSetupImmediately = openMeterSetupOnMap,
                                 onConsumeOpenMeterSetup = { openMeterSetupOnMap = false },
                                 onPlanMultiStop = viewModel::planMultiStopJourney,
-                                onOpenOfflineMaps = { navController.navigate(OfflineMapsDest) }
+                                onOpenOfflineMaps = { navController.navigate(OfflineMapsDest) },
+                                onSelectPlace = viewModel::selectPlace,
+                                onLoadPlacesForArea = viewModel::loadPlacesForArea,
+                                onSubmitPlaceCorrection = viewModel::submitPlaceCorrection
                             )
                         }
 
@@ -550,11 +557,21 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                 viewModel.focusVehicleOnMap(vehicle)
                                 navigateTopTab(MapDest)
                             },
+                            onFocusSessionOnMap = { session ->
+                                viewModel.focusTrackingSessionOnMap(session)
+                                navigateTopTab(MapDest)
+                            },
                             onViewTripTrailOnMap = { trip ->
                                 viewModel.replayGpsTripOnMap(trip)
                                 navigateTopTab(MapDest)
                             },
+                            onReplayTrackingHistory = { record ->
+                                viewModel.replayTrackingHistoryOnMap(record)
+                                navigateTopTab(MapDest)
+                            },
                             onDeleteRecordedTrip = viewModel::deleteRecordedGpsTrip,
+                            onDeleteTrackingHistory = viewModel::deleteTrackingHistory,
+                            onPurgeExpiredHistory = viewModel::purgeExpiredTrackingHistory,
                             onOpenMapLiveMeter = {
                                 openMeterSetupOnMap = true
                                 navigateTopTab(MapDest)
@@ -562,7 +579,10 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                             onSaveAdminRoute = viewModel::saveAdminTransportRoute,
                             onUpdateAdminRouteStatus = viewModel::updateAdminRouteVerification,
                             onSaveAdminTerminal = viewModel::saveAdminTransportTerminal,
-                            onDeleteAdminTerminal = viewModel::deleteAdminTransportTerminal
+                            onDeleteAdminTerminal = viewModel::deleteAdminTransportTerminal,
+                            onReviewPlaceCorrection = viewModel::reviewPlaceCorrection,
+                            onSaveAdminPlace = viewModel::upsertAdminPlace,
+                            onDeduplicatePlaces = viewModel::deduplicateAdminPlaces
                         )
                     }
 
