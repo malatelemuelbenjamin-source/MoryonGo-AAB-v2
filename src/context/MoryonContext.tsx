@@ -68,12 +68,14 @@ import type {
   TransportMode,
   TripOption,
   TripPlan,
+  UserLiveTelemetry,
   UserPrefs,
   VerificationStatus,
   WeatherState
 } from "../types/moryon";
 import {
   applyFareType,
+  bearingDeg,
   computeLiveMeterFare,
   formatPeso,
   guessMunicipality,
@@ -141,6 +143,17 @@ const INITIAL_METER: LiveMeterState = {
   lastCloudSyncMs: 0,
   syncWritesCount: 0,
   queuedOfflineUpdates: 0,
+  error: null
+};
+
+const INITIAL_USER_TELEMETRY: UserLiveTelemetry = {
+  watching: false,
+  accuracyM: null,
+  speedKmh: null,
+  heading: null,
+  distanceMeters: 0,
+  lastFixMs: 0,
+  trail: [],
   error: null
 };
 
@@ -332,7 +345,9 @@ interface MoryonContextValue {
   purgeExpiredTrackingHistory: () => void;
   deleteTrackingHistoryRecord: (sessionId: string) => void;
   deleteRecordedGpsTrip: (tripId: string) => void;
+  userLiveTelemetry: UserLiveTelemetry;
   locateUserOnMap: () => void;
+  stopLocateWatch: () => void;
 
   // Driver Portal & Fares
   driverProfile: DriverProfile | null;
@@ -604,6 +619,13 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const gpsWatchIdRef = useRef<number | null>(null);
   const gpsTickTimerRef = useRef<number | null>(null);
+  const locateWatchIdRef = useRef<number | null>(null);
+  const locateNotifiedRef = useRef<boolean>(false);
+  const [userLiveTelemetry, setUserLiveTelemetry] = useState<UserLiveTelemetry>(INITIAL_USER_TELEMETRY);
+  const userLiveTelemetryRef = useRef<UserLiveTelemetry>(INITIAL_USER_TELEMETRY);
+  useEffect(() => {
+    userLiveTelemetryRef.current = userLiveTelemetry;
+  }, [userLiveTelemetry]);
 
   const [saniMessages, setSaniMessages] = useState<SaniMessage[]>(WELCOME_SANI_MESSAGES);
 
@@ -1304,6 +1326,22 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   // Live GPS Meter Engine
+  const stopLocateWatch = useCallback(() => {
+    if (locateWatchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(locateWatchIdRef.current);
+      locateWatchIdRef.current = null;
+    }
+    locateNotifiedRef.current = false;
+    setUserLiveTelemetry((prev) => ({
+      ...prev,
+      watching: false,
+      trail: [],
+      distanceMeters: 0,
+      speedKmh: null,
+      error: null
+    }));
+  }, []);
+
   const stopGpsTimers = useCallback(() => {
     if (gpsWatchIdRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(gpsWatchIdRef.current);
@@ -1316,7 +1354,13 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   useEffect(() => {
-    return () => stopGpsTimers();
+    return () => {
+      stopGpsTimers();
+      if (locateWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(locateWatchIdRef.current);
+        locateWatchIdRef.current = null;
+      }
+    };
   }, [stopGpsTimers]);
 
   const saveCheckpointToStorage = useCallback((m: LiveMeterState) => {
@@ -1369,6 +1413,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       stopGpsTimers();
+      if (locateWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(locateWatchIdRef.current);
+        locateWatchIdRef.current = null;
+      }
       const mode: TransportMode = isAllowedMode(cfg.mode) ? cfg.mode : "jeepney";
       const baseFare = Math.max(0, Number(cfg.baseFare) || 13);
       const baseKm = Math.max(0, Number(cfg.baseKm) || 4);
@@ -1438,10 +1486,16 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const now = Date.now();
           const accRounded =
             typeof accuracy === "number" && Number.isFinite(accuracy) && accuracy > 0 ? Math.round(accuracy) : null;
-          const hdg = typeof heading === "number" && Number.isFinite(heading) && heading >= 0 ? heading : null;
+          let hdg = typeof heading === "number" && Number.isFinite(heading) && heading >= 0 ? heading : cur.heading;
 
-          if (typeof accuracy === "number" && accuracy > 65) {
-            setLiveMeter((prev) => ({ ...prev, accuracyM: accRounded, heading: hdg, status: "acquiring" }));
+          // Reject only severe GPS accuracy outliers (> 150m) so real walking & transit tracks smoothly
+          if (typeof accuracy === "number" && accuracy > 150) {
+            setLiveMeter((prev) => ({
+              ...prev,
+              accuracyM: accRounded,
+              heading: hdg,
+              status: cur.points.length > 0 ? prev.status : "acquiring"
+            }));
             return;
           }
 
@@ -1465,7 +1519,16 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               }));
               return;
             }
-            if (dMeters >= 4) {
+            if (hdg === null && dMeters >= 1.2) {
+              hdg = bearingDeg(prevPt.lat, prevPt.lng, latitude, longitude);
+            } else if (typeof heading !== "number" || !Number.isFinite(heading) || heading < 0) {
+              if (dMeters >= 1.2) {
+                hdg = bearingDeg(prevPt.lat, prevPt.lng, latitude, longitude);
+              }
+            }
+            const walkThresholdOk =
+              dMeters >= 1.5 && (dMeters >= 2.6 || !accRounded || dMeters >= accRounded * 0.25 || dtSec >= 2.2);
+            if (walkThresholdOk) {
               movedMeters = dMeters;
               nextDist += dMeters;
               nextPoints = [...cur.points, { lat: latitude, lng: longitude, ts: now, acc: accRounded }];
@@ -1476,16 +1539,16 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             nextSpeed =
               typeof speed === "number" && Number.isFinite(speed) && speed >= 0
                 ? Number((speed * 3.6).toFixed(1))
-                : movedMeters >= 4
+                : dMeters >= 1.2
                   ? Number((impliedMps * 3.6).toFixed(1))
-                  : null;
+                  : 0;
           } else {
             nextPoints = [{ lat: latitude, lng: longitude, ts: now, acc: accRounded }];
             nextSpeed =
-              typeof speed === "number" && Number.isFinite(speed) && speed >= 0 ? Number((speed * 3.6).toFixed(1)) : null;
+              typeof speed === "number" && Number.isFinite(speed) && speed >= 0 ? Number((speed * 3.6).toFixed(1)) : 0;
           }
 
-          const syncIntervalMs = movedMeters >= 10 ? 4000 : 20000;
+          const syncIntervalMs = movedMeters >= 4 ? 3000 : 15000;
           let lastCloudSyncMs = cur.lastCloudSyncMs;
           let syncWritesCount = cur.syncWritesCount;
           let queuedOfflineUpdates = cur.queuedOfflineUpdates;
@@ -1520,8 +1583,17 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (shouldSync) saveCheckpointToStorage(nextState);
 
           setUserLocation({ name: "Live GPS", lat: latitude, lng: longitude });
+          setUserLiveTelemetry((prev) => ({
+            ...prev,
+            watching: true,
+            accuracyM: accRounded,
+            speedKmh: nextSpeed,
+            heading: hdg,
+            lastFixMs: now,
+            error: null
+          }));
           if (followUserRef.current) {
-            setCamera((c) => ({ ...c, lat: latitude, lng: longitude }));
+            setCamera((c) => ({ ...c, lat: latitude, lng: longitude, zoom: Math.max(c.zoom, 15.2) }));
           }
         },
         (err) => {
@@ -1532,7 +1604,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setLiveMeter((prev) => ({ ...prev, status: "error", error: errMsg }));
           showToast(errMsg);
         },
-        { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
       );
 
       gpsTickTimerRef.current = window.setInterval(() => {
@@ -1730,25 +1802,131 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const locateUserOnMap = useCallback(() => {
     setFollowUserLocation(true);
     if (!navigator.geolocation) {
-      setCamera((c) => ({ ...c, lat: userLocation.lat, lng: userLocation.lng, zoom: Math.max(c.zoom, 13.5) }));
-      showToast("Centered on Boac");
+      showToast("Browser GPS is unavailable on this device");
       return;
     }
+
+    // If live meter is already running, re-center immediately on live GPS fix
+    if (gpsWatchIdRef.current !== null) {
+      setCamera((c) => ({ ...c, lat: userLocation.lat, lng: userLocation.lng, zoom: Math.max(c.zoom, 15.2) }));
+      return;
+    }
+
+    // If passive walking GPS watch is already running, re-center smoothly without restarting watcher
+    if (locateWatchIdRef.current !== null && userLiveTelemetryRef.current.lastFixMs > 0) {
+      setCamera((c) => ({ ...c, lat: userLocation.lat, lng: userLocation.lng, zoom: Math.max(c.zoom, 15.4) }));
+      return;
+    }
+
+    if (locateWatchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(locateWatchIdRef.current);
+      locateWatchIdRef.current = null;
+    }
+    locateNotifiedRef.current = false;
+
+    setUserLiveTelemetry((prev) => ({ ...prev, watching: true, error: null }));
+
+    const handleWalkFix = (pos: GeolocationPosition, isInitialSnap: boolean) => {
+      const { latitude, longitude, accuracy, speed, heading } = pos.coords;
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+      const now = Date.now();
+      const accRounded =
+        typeof accuracy === "number" && Number.isFinite(accuracy) && accuracy > 0 ? Math.round(accuracy) : null;
+
+      // Ignore severe outliers (> 220m) during continuous walking tracking
+      if (typeof accuracy === "number" && accuracy > 220) {
+        setUserLiveTelemetry((prev) => ({ ...prev, watching: true, accuracyM: accRounded }));
+        return;
+      }
+
+      const prevTel = userLiveTelemetryRef.current;
+      const prevPt = prevTel.trail[prevTel.trail.length - 1];
+      let nextTrail = prevTel.trail;
+      let nextDist = prevTel.distanceMeters;
+      let nextSpeed: number | null =
+        typeof speed === "number" && Number.isFinite(speed) && speed >= 0 ? Number((speed * 3.6).toFixed(1)) : null;
+      let nextHeading: number | null =
+        typeof heading === "number" && Number.isFinite(heading) && heading >= 0 ? heading : prevTel.heading;
+
+      if (prevPt) {
+        const dMeters = haversineKm(prevPt.lat, prevPt.lng, latitude, longitude) * 1000;
+        const dtSec = Math.max(0.4, (now - prevPt.ts) / 1000);
+        const impliedMps = dMeters / dtSec;
+        if (impliedMps > 42) return;
+
+        if ((typeof heading !== "number" || !Number.isFinite(heading) || heading < 0) && dMeters >= 1.2) {
+          nextHeading = bearingDeg(prevPt.lat, prevPt.lng, latitude, longitude);
+        }
+        if (nextSpeed === null) {
+          nextSpeed = dMeters >= 1.2 ? Number((impliedMps * 3.6).toFixed(1)) : 0;
+        }
+        if (dMeters >= 1.5 && (dMeters >= 2.5 || !accRounded || dMeters >= accRounded * 0.25 || dtSec >= 2.2)) {
+          nextDist += dMeters;
+          nextTrail = [...prevTel.trail, { lat: latitude, lng: longitude, ts: now, acc: accRounded }].slice(-180);
+        }
+      } else {
+        nextTrail = [{ lat: latitude, lng: longitude, ts: now, acc: accRounded }];
+        if (nextSpeed === null) nextSpeed = 0;
+      }
+
+      const pt: GeoPoint = { name: "Live Walking GPS", lat: latitude, lng: longitude };
+      setUserLocation(pt);
+      setOriginPoint(pt);
+      setUserLiveTelemetry({
+        watching: true,
+        accuracyM: accRounded,
+        speedKmh: nextSpeed,
+        heading: nextHeading,
+        distanceMeters: nextDist,
+        lastFixMs: now,
+        trail: nextTrail,
+        error: null
+      });
+
+      if (followUserRef.current) {
+        setCamera((c) => ({
+          ...c,
+          lat: latitude,
+          lng: longitude,
+          zoom: isInitialSnap ? Math.max(c.zoom, 15.6) : Math.max(c.zoom, 14.5)
+        }));
+      }
+
+      if (!locateNotifiedRef.current) {
+        locateNotifiedRef.current = true;
+        showToast("Live GPS active — tracking your walking movement");
+      }
+    };
+
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const pt: GeoPoint = { name: "Current Location", lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setUserLocation(pt);
-        setOriginPoint(pt);
-        setCamera((c) => ({ ...c, lat: pt.lat, lng: pt.lng, zoom: Math.max(c.zoom, 14) }));
-        showToast("Centered on your GPS location");
-      },
-      () => {
-        setCamera((c) => ({ ...c, lat: userLocation.lat, lng: userLocation.lng, zoom: Math.max(c.zoom, 13) }));
-        showToast("Using Boac reference location");
-      },
-      { enableHighAccuracy: prefs.gpsBatteryProfile !== "battery_saver", timeout: 6000 }
+      (pos) => handleWalkFix(pos, true),
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
     );
-  }, [userLocation.lat, userLocation.lng, prefs.gpsBatteryProfile, showToast]);
+
+    locateWatchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => handleWalkFix(pos, false),
+      (err) => {
+        const msg =
+          err?.code === 1
+            ? "Location permission denied. Enable GPS access in browser settings to track your walk."
+            : "Waiting for GPS signal… step outdoors for accurate tracking.";
+        setUserLiveTelemetry((prev) => ({
+          ...prev,
+          watching: err?.code !== 1,
+          error: msg
+        }));
+        if (err?.code === 1) {
+          if (locateWatchIdRef.current !== null) {
+            navigator.geolocation.clearWatch(locateWatchIdRef.current);
+            locateWatchIdRef.current = null;
+          }
+          showToast(msg);
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+    );
+  }, [userLocation.lat, userLocation.lng, showToast]);
 
   // Driver Portal & Fares
   const saveDriverProfile = useCallback(
@@ -2394,7 +2572,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     purgeExpiredTrackingHistory,
     deleteTrackingHistoryRecord,
     deleteRecordedGpsTrip,
+    userLiveTelemetry,
     locateUserOnMap,
+    stopLocateWatch,
     driverProfile,
     saveDriverProfile,
     leaveDriverPortal,

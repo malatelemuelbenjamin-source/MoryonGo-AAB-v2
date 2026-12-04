@@ -123,6 +123,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
     recordedGpsTrips,
     trackingHistory,
     userLocation,
+    userLiveTelemetry,
     is3DMode,
     isMapFullscreen,
     setFollowUserLocation,
@@ -153,12 +154,37 @@ export const MarinduqueMapCanvas: React.FC = () => {
   const routeHitsRef = useRef<HitRoute[]>([]);
   const buildingHitsRef = useRef<HitBuilding[]>([]);
 
-  // Pointer drag refs
-  const dragRef = useRef<{ active: boolean; moved: number; lastX: number; lastY: number }>({
-    active: false,
+  // Pointer pan + multi-touch pinch + soft wheel zoom refs (isolated from tap & app state)
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const gestureRef = useRef<{
+    mode: "none" | "pan" | "pinch";
+    moved: number;
+    wasMultiTouch: boolean;
+    lastX: number;
+    lastY: number;
+    lastPinchDist: number;
+    lastMidX: number;
+    lastMidY: number;
+  }>({
+    mode: "none",
     moved: 0,
+    wasMultiTouch: false,
     lastX: 0,
-    lastY: 0
+    lastY: 0,
+    lastPinchDist: 0,
+    lastMidX: 0,
+    lastMidY: 0
+  });
+  const wheelAnimRef = useRef<{
+    targetZoom: number | null;
+    anchorX: number;
+    anchorY: number;
+    rafId: number | null;
+  }>({
+    targetZoom: null,
+    anchorX: 0,
+    anchorY: 0,
+    rafId: null
   });
 
   useEffect(() => {
@@ -1086,6 +1112,39 @@ export const MarinduqueMapCanvas: React.FC = () => {
       }
     }
 
+    // Walking Live GPS Trail (when walking watch is active outside metered ride)
+    if (liveMeter.status === "idle" && userLiveTelemetry.trail.length >= 2) {
+      const walkPts = userLiveTelemetry.trail;
+      ctx.save();
+      ctx.beginPath();
+      walkPts.forEach((pt, idx) => {
+        const [tx, ty] = toScreen(pt.lng, pt.lat);
+        if (idx === 0) ctx.moveTo(tx, ty);
+        else ctx.lineTo(tx, ty);
+      });
+      ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      ctx.lineWidth = 6;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.stroke();
+      ctx.strokeStyle = "#0D9488";
+      ctx.lineWidth = 3.4;
+      ctx.setLineDash([7, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const startPt = walkPts[0];
+      const [sx, sy] = toScreen(startPt.lng, startPt.lat);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#0F766E";
+      ctx.fill();
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Smooth Live User GPS Marker
     if (userLocation && typeof userLocation.lat === "number" && typeof userLocation.lng === "number") {
       const su = smoothUserRef.current;
@@ -1095,7 +1154,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
       } else {
         const dLat = userLocation.lat - su.lat;
         const dLng = userLocation.lng - su.lng;
-        if (Math.hypot(dLat, dLng) > 0.000005 && Math.hypot(dLat, dLng) < 0.05) {
+        if (Math.hypot(dLat, dLng) > 0.000003 && Math.hypot(dLat, dLng) < 0.05) {
           su.lat += dLat * 0.35;
           su.lng += dLng * 0.35;
           if (!su.rafId) {
@@ -1110,7 +1169,11 @@ export const MarinduqueMapCanvas: React.FC = () => {
         }
       }
       const [ux, uy] = toScreen(su.lng, su.lat);
-      const isLive = liveMeter.status !== "idle";
+      const isMeterLive = liveMeter.status !== "idle";
+      const isWalkWatch = userLiveTelemetry.watching;
+      const isLive = isMeterLive || isWalkWatch;
+      const effectiveAcc = isMeterLive ? liveMeter.accuracyM : userLiveTelemetry.accuracyM;
+      const effectiveHeading = isMeterLive ? liveMeter.heading : userLiveTelemetry.heading;
       const userColor =
         liveMeter.status === "paused"
           ? "#D97706"
@@ -1122,8 +1185,8 @@ export const MarinduqueMapCanvas: React.FC = () => {
       const metersPerPx = Math.max(0.05, (156543.03392 * Math.cos((su.lat * Math.PI) / 180)) / Math.pow(2, zoom));
 
       ctx.save();
-      if (isLive && typeof liveMeter.accuracyM === "number" && liveMeter.accuracyM > 0) {
-        const accR = Math.max(14, Math.min(90, liveMeter.accuracyM / metersPerPx));
+      if (isLive && typeof effectiveAcc === "number" && effectiveAcc > 0) {
+        const accR = Math.max(14, Math.min(90, effectiveAcc / metersPerPx));
         ctx.beginPath();
         ctx.arc(ux, uy, accR, 0, Math.PI * 2);
         ctx.fillStyle = liveMeter.status === "paused" ? "rgba(217,119,6,0.14)" : "rgba(13,148,136,0.15)";
@@ -1132,8 +1195,11 @@ export const MarinduqueMapCanvas: React.FC = () => {
         ctx.lineWidth = 1.4;
         ctx.stroke();
       }
-      if (isLive && liveMeter.status === "tracking" && typeof liveMeter.heading === "number") {
-        const rad = ((liveMeter.heading - 90) * Math.PI) / 180;
+      if (
+        ((isMeterLive && liveMeter.status === "tracking") || (!isMeterLive && isWalkWatch)) &&
+        typeof effectiveHeading === "number"
+      ) {
+        const rad = ((effectiveHeading - 90) * Math.PI) / 180;
         ctx.beginPath();
         ctx.moveTo(ux, uy);
         ctx.arc(ux, uy, 28, rad - 0.45, rad + 0.45);
@@ -1159,7 +1225,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
       ctx.strokeStyle = "#FFFFFF";
       ctx.lineWidth = 2.4;
       ctx.stroke();
-      if (isLive && liveMeter.shareBeacon && showLiveShared) {
+      if (isMeterLive && liveMeter.shareBeacon && showLiveShared) {
         const lbl =
           liveMeter.status === "paused"
             ? "Live GPS (Paused)"
@@ -1170,6 +1236,17 @@ export const MarinduqueMapCanvas: React.FC = () => {
         ctx.strokeText(lbl, ux + 12, uy + 4);
         ctx.fillStyle = userColor;
         ctx.fillText(lbl, ux + 12, uy + 4);
+      } else if (!isMeterLive && isWalkWatch) {
+        const walkSpd =
+          typeof userLiveTelemetry.speedKmh === "number" && userLiveTelemetry.speedKmh >= 0.4
+            ? `${userLiveTelemetry.speedKmh.toFixed(1)} km/h`
+            : "Walking GPS";
+        ctx.font = "700 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
+        ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,255,255,0.94)";
+        ctx.lineWidth = 3;
+        ctx.strokeText(walkSpd, ux + 12, uy + 4);
+        ctx.fillStyle = "#0F766E";
+        ctx.fillText(walkSpd, ux + 12, uy + 4);
       }
       ctx.restore();
     }
@@ -1210,6 +1287,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
     recordedGpsTrips,
     trackingHistory,
     userLocation,
+    userLiveTelemetry,
     is3DMode,
     setTileHealth
   ]);
@@ -1231,8 +1309,10 @@ export const MarinduqueMapCanvas: React.FC = () => {
 
   useEffect(() => {
     const su = smoothUserRef.current;
+    const wa = wheelAnimRef.current;
     return () => {
       if (su.rafId) cancelAnimationFrame(su.rafId);
+      if (wa.rafId) cancelAnimationFrame(wa.rafId);
     };
   }, []);
 
@@ -1382,58 +1462,228 @@ export const MarinduqueMapCanvas: React.FC = () => {
     ]
   );
 
-  // Wheel listener with passive: false so map zoom doesn't scroll container
+  // Soft cursor-anchored wheel / trackpad zoom animation
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+
+    const stepWheelAnim = () => {
+      const wa = wheelAnimRef.current;
+      if (wa.targetZoom === null) {
+        wa.rafId = null;
+        return;
+      }
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
+      let done = false;
+
+      setCamera((c) => {
+        if (wa.targetZoom === null) return c;
+        const diff = wa.targetZoom - c.zoom;
+        if (Math.abs(diff) < 0.005) {
+          done = true;
+          const finalZoom = wa.targetZoom;
+          const wxAtCursor = lngToWorldX(c.lng, c.zoom) + (wa.anchorX - w / 2);
+          const wyAtCursor = latToWorldY(c.lat, c.zoom) + (wa.anchorY - h / 2);
+          const scale = Math.pow(2, finalZoom - c.zoom);
+          const nextWx = wxAtCursor * scale - (wa.anchorX - w / 2);
+          const nextWy = wyAtCursor * scale - (wa.anchorY - h / 2);
+          return {
+            zoom: finalZoom,
+            lng: Math.max(121.6, Math.min(122.3, worldXToLng(nextWx, finalZoom))),
+            lat: Math.max(13.05, Math.min(13.7, worldYToLat(nextWy, finalZoom)))
+          };
+        }
+        const nextZoom = Math.max(9.5, Math.min(18.2, c.zoom + diff * 0.24));
+        const wxAtCursor = lngToWorldX(c.lng, c.zoom) + (wa.anchorX - w / 2);
+        const wyAtCursor = latToWorldY(c.lat, c.zoom) + (wa.anchorY - h / 2);
+        const scale = Math.pow(2, nextZoom - c.zoom);
+        const nextWx = wxAtCursor * scale - (wa.anchorX - w / 2);
+        const nextWy = wyAtCursor * scale - (wa.anchorY - h / 2);
+        return {
+          zoom: nextZoom,
+          lng: Math.max(121.6, Math.min(122.3, worldXToLng(nextWx, nextZoom))),
+          lat: Math.max(13.05, Math.min(13.7, worldYToLat(nextWy, nextZoom)))
+        };
+      });
+
+      if (done) {
+        wa.targetZoom = null;
+        wa.rafId = null;
+      } else {
+        wa.rafId = requestAnimationFrame(stepWheelAnim);
+      }
+    };
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      setCamera((c) => ({
-        ...c,
-        zoom: Math.max(9.5, Math.min(18.2, c.zoom + (e.deltaY < 0 ? 0.55 : -0.55)))
-      }));
+      const rect = canvas.getBoundingClientRect();
+      const wa = wheelAnimRef.current;
+      const baseZoom = wa.targetZoom !== null ? wa.targetZoom : camRef.current.zoom;
+      const delta = e.ctrlKey ? -e.deltaY * 0.015 : e.deltaY < 0 ? 0.55 : -0.55;
+      wa.targetZoom = Math.max(9.5, Math.min(18.2, baseZoom + delta));
+      wa.anchorX = e.clientX - rect.left;
+      wa.anchorY = e.clientY - rect.top;
+      if (!wa.rafId) {
+        wa.rafId = requestAnimationFrame(stepWheelAnim);
+      }
     };
+
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [setCamera]);
+
+  const finishPointer = (e: React.PointerEvent<HTMLCanvasElement>, allowTap: boolean) => {
+    const pointers = pointersRef.current;
+    pointers.delete(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors on detached pointers
+    }
+
+    const g = gestureRef.current;
+    if (pointers.size === 1) {
+      // Dropped from 2 fingers to 1 finger: smoothly transition to pan without jump or tap
+      const [rem] = Array.from(pointers.values());
+      g.mode = "pan";
+      g.wasMultiTouch = true;
+      g.lastX = rem.x;
+      g.lastY = rem.y;
+      return;
+    }
+
+    if (pointers.size === 0) {
+      const shouldTap = allowTap && g.mode === "pan" && !g.wasMultiTouch && g.moved < 8;
+      g.mode = "none";
+      g.moved = 0;
+      g.wasMultiTouch = false;
+      if (shouldTap) {
+        const r = e.currentTarget.getBoundingClientRect();
+        handleTap(e.clientX - r.left, e.clientY - r.top);
+      }
+    }
+  };
 
   return (
     <canvas
       id="marinduqueCanvas"
       ref={canvasRef}
       onPointerDown={(e) => {
-        dragRef.current = { active: true, moved: 0, lastX: e.clientX, lastY: e.clientY };
-        e.currentTarget.setPointerCapture(e.pointerId);
+        const pointers = pointersRef.current;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore capture errors on unsupported synthetic events
+        }
+
+        const g = gestureRef.current;
+        if (pointers.size === 1) {
+          g.mode = "pan";
+          g.moved = 0;
+          g.wasMultiTouch = false;
+          g.lastX = e.clientX;
+          g.lastY = e.clientY;
+        } else if (pointers.size >= 2) {
+          // Stop any pending wheel animation before two-finger pinch starts
+          if (wheelAnimRef.current.rafId) {
+            cancelAnimationFrame(wheelAnimRef.current.rafId);
+            wheelAnimRef.current.rafId = null;
+          }
+          wheelAnimRef.current.targetZoom = null;
+
+          const rect = e.currentTarget.getBoundingClientRect();
+          const pts = Array.from(pointers.values());
+          const p1 = pts[0];
+          const p2 = pts[1];
+          const dist = Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+          const midX = (p1.x + p2.x) / 2 - rect.left;
+          const midY = (p1.y + p2.y) / 2 - rect.top;
+
+          g.mode = "pinch";
+          g.wasMultiTouch = true;
+          g.lastPinchDist = dist;
+          g.lastMidX = midX;
+          g.lastMidY = midY;
+        }
       }}
       onPointerMove={(e) => {
-        if (!dragRef.current.active) return;
-        const dx = e.clientX - dragRef.current.lastX;
-        const dy = e.clientY - dragRef.current.lastY;
-        dragRef.current.moved += Math.hypot(dx, dy);
-        if (dragRef.current.moved > 6 && liveMeter.status !== "idle") {
-          setFollowUserLocation(false);
+        const pointers = pointersRef.current;
+        if (!pointers.has(e.pointerId)) return;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        const g = gestureRef.current;
+        if (pointers.size >= 2 && g.mode === "pinch") {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const w = Math.max(1, rect.width);
+          const h = Math.max(1, rect.height);
+          const pts = Array.from(pointers.values());
+          const p1 = pts[0];
+          const p2 = pts[1];
+          const dist = Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+          const midX = (p1.x + p2.x) / 2 - rect.left;
+          const midY = (p1.y + p2.y) / 2 - rect.top;
+
+          // Low-pass filter pinch distance & midpoint for soft, jitter-free hand zoom
+          const prevDist = Math.max(8, g.lastPinchDist);
+          const smoothDist = prevDist + (dist - prevDist) * 0.46;
+          const rawDelta = Math.log2(smoothDist / prevDist);
+          const zoomDelta = Math.max(-0.22, Math.min(0.22, rawDelta));
+          const prevMidX = g.lastMidX;
+          const prevMidY = g.lastMidY;
+          const smoothMidX = prevMidX + (midX - prevMidX) * 0.62;
+          const smoothMidY = prevMidY + (midY - prevMidY) * 0.62;
+
+          g.lastPinchDist = smoothDist;
+          g.lastMidX = smoothMidX;
+          g.lastMidY = smoothMidY;
+          g.moved += Math.hypot(smoothMidX - prevMidX, smoothMidY - prevMidY);
+
+          setCamera((c) => {
+            const prevZ = c.zoom;
+            const nextZ = Math.max(9.5, Math.min(18.2, prevZ + zoomDelta));
+            const wxAtPrevMid = lngToWorldX(c.lng, prevZ) + (prevMidX - w / 2);
+            const wyAtPrevMid = latToWorldY(c.lat, prevZ) + (prevMidY - h / 2);
+            const scale = Math.pow(2, nextZ - prevZ);
+            const nextWx = wxAtPrevMid * scale - (smoothMidX - w / 2);
+            const nextWy = wyAtPrevMid * scale - (smoothMidY - h / 2);
+            return {
+              zoom: nextZ,
+              lng: Math.max(121.6, Math.min(122.3, worldXToLng(nextWx, nextZ))),
+              lat: Math.max(13.05, Math.min(13.7, worldYToLat(nextWy, nextZ)))
+            };
+          });
+          return;
         }
-        dragRef.current.lastX = e.clientX;
-        dragRef.current.lastY = e.clientY;
-        setCamera((c) => {
-          const z = c.zoom;
-          const newWx = lngToWorldX(c.lng, z) - dx;
-          const newWy = latToWorldY(c.lat, z) - dy;
-          return {
-            zoom: z,
-            lng: Math.max(121.6, Math.min(122.3, worldXToLng(newWx, z))),
-            lat: Math.max(13.05, Math.min(13.7, worldYToLat(newWy, z)))
-          };
-        });
-      }}
-      onPointerUp={(e) => {
-        if (!dragRef.current.active) return;
-        dragRef.current.active = false;
-        if (dragRef.current.moved < 8) {
-          const r = e.currentTarget.getBoundingClientRect();
-          handleTap(e.clientX - r.left, e.clientY - r.top);
+
+        if (pointers.size === 1 && g.mode === "pan") {
+          const dx = e.clientX - g.lastX;
+          const dy = e.clientY - g.lastY;
+          g.moved += Math.hypot(dx, dy);
+          if (g.moved > 6 && (liveMeter.status !== "idle" || userLiveTelemetry.watching)) {
+            setFollowUserLocation(false);
+          }
+          g.lastX = e.clientX;
+          g.lastY = e.clientY;
+          setCamera((c) => {
+            const z = c.zoom;
+            const newWx = lngToWorldX(c.lng, z) - dx;
+            const newWy = latToWorldY(c.lat, z) - dy;
+            return {
+              zoom: z,
+              lng: Math.max(121.6, Math.min(122.3, worldXToLng(newWx, z))),
+              lat: Math.max(13.05, Math.min(13.7, worldYToLat(newWy, z)))
+            };
+          });
         }
       }}
+      onPointerUp={(e) => finishPointer(e, true)}
+      onPointerCancel={(e) => finishPointer(e, false)}
+      onLostPointerCapture={(e) => finishPointer(e, false)}
     />
   );
 };

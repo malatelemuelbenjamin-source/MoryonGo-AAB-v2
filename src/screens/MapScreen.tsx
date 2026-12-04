@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import { MarinduqueMapCanvas } from "../components/map/MarinduqueMapCanvas";
 import {
   MAP_LAYER_DEFS,
@@ -93,7 +93,9 @@ export const MapScreen: React.FC = () => {
     recordedGpsTrips,
     trackingHistory,
     userLocation,
+    userLiveTelemetry,
     locateUserOnMap,
+    stopLocateWatch,
     setActiveModal,
     navigateTab,
     openSubScreen,
@@ -103,6 +105,42 @@ export const MapScreen: React.FC = () => {
   } = useMoryon();
 
   const fil = prefs.language === "fil";
+  const zoomRafRef = useRef<number | null>(null);
+  const camZoomRef = useRef(camera.zoom);
+  camZoomRef.current = camera.zoom;
+
+  useEffect(() => {
+    return () => {
+      if (zoomRafRef.current) cancelAnimationFrame(zoomRafRef.current);
+    };
+  }, []);
+
+  const animateZoomBy = useCallback(
+    (delta: number) => {
+      if (zoomRafRef.current) {
+        cancelAnimationFrame(zoomRafRef.current);
+        zoomRafRef.current = null;
+      }
+      const startZoom = camZoomRef.current;
+      const targetZoom = Math.max(9.5, Math.min(18.2, startZoom + delta));
+      if (Math.abs(targetZoom - startZoom) < 0.005) return;
+      const startTime = performance.now();
+      const duration = 175;
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - startTime) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        const nextZ = startZoom + (targetZoom - startZoom) * eased;
+        setCamera((c) => ({ ...c, zoom: nextZ }));
+        if (t < 1) {
+          zoomRafRef.current = requestAnimationFrame(tick);
+        } else {
+          zoomRafRef.current = null;
+        }
+      };
+      zoomRafRef.current = requestAnimationFrame(tick);
+    },
+    [setCamera]
+  );
 
   const unifiedHits = useMemo(() => {
     if (!mapSearch.trim()) return [];
@@ -1104,7 +1142,7 @@ export const MapScreen: React.FC = () => {
             className="zoom-btn"
             type="button"
             aria-label="Zoom in"
-            onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(18.2, c.zoom + 0.7) }))}
+            onClick={() => animateZoomBy(0.7)}
           >
             +
           </button>
@@ -1113,13 +1151,26 @@ export const MapScreen: React.FC = () => {
             className="zoom-btn"
             type="button"
             aria-label="Zoom out"
-            onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(9.5, c.zoom - 0.7) }))}
+            onClick={() => animateZoomBy(-0.7)}
           >
             −
           </button>
         </div>
 
-        <button className="gps-fab" type="button" aria-label="My location" onClick={locateUserOnMap}>
+        <button
+          className="gps-fab"
+          type="button"
+          title={userLiveTelemetry.watching ? "Live Walking GPS active (tap to center)" : "Track my live GPS"}
+          aria-label="My location"
+          style={
+            userLiveTelemetry.watching
+              ? followUserLocation
+                ? { background: "#0d9488", color: "#ffffff", borderColor: "#0d9488" }
+                : { borderColor: "#0d9488", color: "#0d9488" }
+              : undefined
+          }
+          onClick={locateUserOnMap}
+        >
           <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor">
             <path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z" />
           </svg>
@@ -1280,6 +1331,58 @@ export const MapScreen: React.FC = () => {
                 onClick={() => stopLiveMeter(true)}
               >
                 ■ End Journey
+              </button>
+            </div>
+          </div>
+        )}
+
+        {liveMeter.status === "idle" && userLiveTelemetry.watching && (
+          <div className="meter-hud-card stack-8" style={{ marginBottom: 8 }}>
+            <div className="row-between">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="status-pill active">
+                  {userLiveTelemetry.lastFixMs > 0
+                    ? fil
+                      ? "LIVE WALKING GPS"
+                      : "LIVE WALKING GPS"
+                    : fil
+                      ? "KINUKUHA ANG GPS…"
+                      : "ACQUIRING GPS…"}
+                </span>
+                <span className="body-sm">
+                  {typeof userLiveTelemetry.accuracyM === "number" ? `±${userLiveTelemetry.accuracyM}m` : "Searching"}
+                  {typeof userLiveTelemetry.speedKmh === "number"
+                    ? ` · ${userLiveTelemetry.speedKmh.toFixed(1)} km/h`
+                    : ""}
+                </span>
+              </div>
+              <span className="title-sm" style={{ color: "#0d9488" }}>
+                {userLiveTelemetry.distanceMeters >= 1000
+                  ? `${(userLiveTelemetry.distanceMeters / 1000).toFixed(2)} km`
+                  : `${Math.round(userLiveTelemetry.distanceMeters)} m`}
+              </span>
+            </div>
+            {userLiveTelemetry.error ? (
+              <div className="body-sm" style={{ color: "var(--primary)" }}>
+                {userLiveTelemetry.error}
+              </div>
+            ) : null}
+            <div className="row" style={{ gap: 6 }}>
+              <button
+                className="outline-btn grow"
+                type="button"
+                style={{ minHeight: 34 }}
+                onClick={locateUserOnMap}
+              >
+                {followUserLocation ? "◎ Following" : "◎ Center"}
+              </button>
+              <button
+                className="outline-btn"
+                type="button"
+                style={{ width: "auto", minHeight: 34, padding: "0 12px" }}
+                onClick={stopLocateWatch}
+              >
+                {fil ? "Itigil" : "Stop GPS"}
               </button>
             </div>
           </div>

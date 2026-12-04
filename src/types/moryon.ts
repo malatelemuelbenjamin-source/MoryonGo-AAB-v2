@@ -301,6 +301,17 @@ export interface LiveMeterState {
   error: string | null;
 }
 
+export interface UserLiveTelemetry {
+  watching: boolean;
+  accuracyM: number | null;
+  speedKmh: number | null;
+  heading: number | null;
+  distanceMeters: number;
+  lastFixMs: number;
+  trail: GpsPointSample[];
+  error: string | null;
+}
+
 export interface LiveSessionCheckpoint {
   sessionId: string;
   tripCode: string;
