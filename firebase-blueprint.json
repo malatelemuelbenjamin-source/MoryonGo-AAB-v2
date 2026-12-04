@@ -13,7 +13,7 @@
         "fareType": { "type": "string", "enum": ["regular", "discounted"] },
         "textSize": { "type": "string", "enum": ["normal", "large", "xlarge"] },
         "highContrast": { "type": "boolean" },
-        "mapStyle": { "type": "string", "enum": ["parchment", "osm", "night"] },
+        "mapStyle": { "type": "string", "enum": ["parchment", "osm", "satellite", "night"] },
         "savedRouteIds": { "type": "array", "description": "Bookmarked Marinduque route IDs (max 50)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
@@ -84,7 +84,7 @@
     },
     "CommunityPost": {
       "title": "CommunityPost",
-      "description": "Public commuter update on Marinduque jeepney routes, terminals, and observed fares.",
+      "description": "Public commuter update on Marinduque jeepney, tricycle, and ferry routes, terminals, and fares.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string" },
@@ -95,8 +95,8 @@
         "body": { "type": "string" },
         "status": { "type": "string", "enum": ["published"] },
         "score": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "authorName", "kind", "title", "body", "status", "score", "createdAt", "updatedAt"]
     },
@@ -109,46 +109,166 @@
         "authorName": { "type": "string" },
         "body": { "type": "string" },
         "status": { "type": "string", "enum": ["published"] },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "authorName", "body", "status", "createdAt"]
     },
     "DriverProfile": {
       "title": "DriverProfile",
-      "description": "Registered Marinduque Jeepney or Tricycle driver profile authorized to publish official fares.",
+      "description": "Registered Marinduque Jeepney, Tricycle, or Ferry operator profile authorized to publish official fares and live GPS beacons.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID of the driver." },
+        "userId": { "type": "string" },
         "driverName": { "type": "string" },
-        "vehicleType": { "type": "string", "enum": ["jeepney", "tricycle"] },
-        "bodyNumber": { "type": "string", "description": "Jeepney body number or Tricycle TODA body number." },
+        "vehicleType": { "type": "string", "enum": ["jeepney", "tricycle", "ferry"] },
+        "bodyNumber": { "type": "string" },
         "plateNumber": { "type": "string" },
         "municipality": { "type": "string", "enum": ["Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos"] },
-        "routeOrToda": { "type": "string", "description": "Primary jeepney route or tricycle TODA terminal." },
+        "routeOrToda": { "type": "string" },
         "status": { "type": "string", "enum": ["active"] },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "driverName", "vehicleType", "bodyNumber", "plateNumber", "municipality", "routeOrToda", "status", "createdAt", "updatedAt"]
     },
     "FareReport": {
       "title": "FareReport",
-      "description": "Driver-published official Jeepney or Tricycle fare for a Marinduque barangay or route.",
+      "description": "Driver/operator-published official Jeepney, Tricycle, or Ferry fare for a Marinduque barangay or route.",
       "type": "object",
       "properties": {
         "routeId": { "type": "string" },
         "routeCode": { "type": "string" },
         "routeName": { "type": "string" },
-        "vehicleType": { "type": "string", "enum": ["jeepney", "tricycle"] },
+        "vehicleType": { "type": "string", "enum": ["jeepney", "tricycle", "ferry"] },
         "driverBodyNumber": { "type": "string" },
-        "fareRegular": { "type": "number", "description": "Official regular fare in PHP." },
-        "note": { "type": "string", "description": "Optional driver terminal or route note." },
+        "fareRegular": { "type": "number" },
+        "note": { "type": "string" },
         "authorId": { "type": "string" },
         "authorName": { "type": "string" },
         "status": { "type": "string", "enum": ["published"] },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["routeId", "routeCode", "routeName", "vehicleType", "driverBodyNumber", "fareRegular", "note", "authorId", "authorName", "status", "createdAt"]
+    },
+    "GpsVehicle": {
+      "title": "GpsVehicle",
+      "description": "Live foreground GPS beacon published by an authorized signed-in Jeepney, Tricycle, or Ferry operator/commuter.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "vehicleType": { "type": "string", "enum": ["jeepney", "tricycle", "ferry"] },
+        "bodyNumber": { "type": "string" },
+        "routeCode": { "type": "string" },
+        "routeName": { "type": "string" },
+        "municipality": { "type": "string", "enum": ["Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "speedKmh": { "type": "number" },
+        "accuracyM": { "type": "number" },
+        "heading": { "type": "number" },
+        "tripId": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "paused", "stopped"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "vehicleType", "bodyNumber", "routeCode", "routeName", "municipality", "lat", "lng", "speedKmh", "accuracyM", "heading", "tripId", "status", "createdAt", "updatedAt"]
+    },
+    "GpsTrip": {
+      "title": "GpsTrip",
+      "description": "Owner-only recorded real-time GPS distance and digital fare meter trip.",
+      "type": "object",
+      "properties": {
+        "tripCode": { "type": "string" },
+        "vehicleType": { "type": "string", "enum": ["jeepney", "tricycle", "ferry"] },
+        "originName": { "type": "string" },
+        "destinationName": { "type": "string" },
+        "municipality": { "type": "string" },
+        "distanceKm": { "type": "number" },
+        "durationSeconds": { "type": "integer" },
+        "calculatedFare": { "type": "number" },
+        "fareType": { "type": "string", "enum": ["regular", "discounted"] },
+        "pointCount": { "type": "integer" },
+        "trailEncoded": { "type": "string", "description": "Compact lat,lng;... trail summary for map replay (max 15000 chars)." },
+        "status": { "type": "string", "enum": ["completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripCode", "vehicleType", "originName", "destinationName", "municipality", "distanceKm", "durationSeconds", "calculatedFare", "fareType", "pointCount", "trailEncoded", "status", "createdAt"]
+    },
+    "TransportAdmin": {
+      "title": "TransportAdmin",
+      "description": "Server-provisioned transport administrator role record (read-only for owner; never client-writable).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin"] },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "status", "createdAt"]
+    },
+    "TransportRouteRecord": {
+      "title": "TransportRouteRecord",
+      "description": "Admin-managed Marinduque transport route (Jeepney, Tricycle, or Ferry only) with verification workflow.",
+      "type": "object",
+      "properties": {
+        "routeCode": { "type": "string" },
+        "routeName": { "type": "string" },
+        "transportType": { "type": "string", "enum": ["jeepney", "tricycle", "ferry"] },
+        "municipality": { "type": "string", "enum": ["Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos", "Province-wide"] },
+        "originLocation": { "type": "string" },
+        "destinationLocation": { "type": "string" },
+        "stopSequence": { "type": "array" },
+        "estimatedDistanceKm": { "type": "number" },
+        "estimatedDurationMin": { "type": "integer" },
+        "operatingSchedule": { "type": "string", "description": "Verified schedule string, or empty if not yet verified." },
+        "operatingStatus": { "type": "string", "enum": ["active", "seasonal", "suspended", "inactive"] },
+        "verificationStatus": { "type": "string", "enum": ["draft", "pending_verification", "verified", "rejected", "needs_updating", "inactive"] },
+        "sourceDocumentation": { "type": "string" },
+        "colorHex": { "type": "string" },
+        "lastVerifiedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["routeCode", "routeName", "transportType", "municipality", "originLocation", "destinationLocation", "stopSequence", "estimatedDistanceKm", "estimatedDurationMin", "operatingSchedule", "operatingStatus", "verificationStatus", "sourceDocumentation", "colorHex", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TransportTerminalRecord": {
+      "title": "TransportTerminalRecord",
+      "description": "Admin-managed Marinduque Jeepney terminal, Tricycle TODA terminal, Ferry port, or boarding/drop-off point.",
+      "type": "object",
+      "properties": {
+        "terminalName": { "type": "string" },
+        "terminalType": { "type": "string", "enum": ["jeepney_terminal", "tricycle_terminal", "ferry_port", "boarding_point", "dropoff_point"] },
+        "municipality": { "type": "string", "enum": ["Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos"] },
+        "barangay": { "type": "string" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "description": { "type": "string" },
+        "operatingHours": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["draft", "pending_verification", "verified", "rejected", "needs_updating", "inactive"] },
+        "sourceDocumentation": { "type": "string" },
+        "lastVerifiedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["terminalName", "terminalType", "municipality", "barangay", "lat", "lng", "description", "operatingHours", "verificationStatus", "sourceDocumentation", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TransportAuditLog": {
+      "title": "TransportAuditLog",
+      "description": "Immutable admin change history log for route and terminal management.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["create", "update", "verify", "status_change", "delete"] },
+        "entityType": { "type": "string", "enum": ["route", "terminal", "verification"] },
+        "entityId": { "type": "string" },
+        "summary": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "entityType", "entityId", "summary", "actorId", "actorName", "createdAt"]
     }
   },
   "firestore": {
@@ -158,7 +278,7 @@
     },
     "/driver_profiles/{userId}": {
       "schema": { "$ref": "#/entities/DriverProfile" },
-      "description": "Owner-only registered Marinduque Jeepney or Tricycle driver profile."
+      "description": "Owner-only registered Marinduque Jeepney, Tricycle, or Ferry operator profile."
     },
     "/users/{userId}/saved_places/{placeId}": {
       "schema": { "$ref": "#/entities/SavedPlace" },
@@ -176,6 +296,14 @@
       "schema": { "$ref": "#/entities/RouteIssue" },
       "description": "Owner-only submitted route issue reports."
     },
+    "/users/{userId}/gps_trips/{tripId}": {
+      "schema": { "$ref": "#/entities/GpsTrip" },
+      "description": "Owner-only recorded real-time GPS distance and digital fare meter trips."
+    },
+    "/gps_vehicles/{userId}": {
+      "schema": { "$ref": "#/entities/GpsVehicle" },
+      "description": "Real-time foreground GPS vehicle beacons (owner writes; signed-in users view active/paused beacons)."
+    },
     "/community_posts/{postId}": {
       "schema": { "$ref": "#/entities/CommunityPost" },
       "description": "Shared Marinduque commuter community board posts."
@@ -186,7 +314,23 @@
     },
     "/fare_reports/{reportId}": {
       "schema": { "$ref": "#/entities/FareReport" },
-      "description": "Driver-published Jeepney and Tricycle fares for Marinduque barangays and routes (commuters read-only)."
+      "description": "Driver/operator-published Jeepney, Tricycle, and Ferry fares (commuters read-only)."
+    },
+    "/transport_admins/{userId}": {
+      "schema": { "$ref": "#/entities/TransportAdmin" },
+      "description": "Server-provisioned transport admin role records (never client-writable)."
+    },
+    "/transport_routes/{routeId}": {
+      "schema": { "$ref": "#/entities/TransportRouteRecord" },
+      "description": "Admin-managed Jeepney, Tricycle, and Ferry route records with verification workflow."
+    },
+    "/transport_terminals/{terminalId}": {
+      "schema": { "$ref": "#/entities/TransportTerminalRecord" },
+      "description": "Admin-managed Marinduque terminals, ferry ports, and boarding/drop-off points."
+    },
+    "/transport_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/TransportAuditLog" },
+      "description": "Immutable admin audit trail for transport database changes."
     }
   }
 }

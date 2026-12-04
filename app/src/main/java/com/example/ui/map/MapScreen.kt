@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Work
@@ -84,6 +85,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.BuildingCategory
 import com.example.data.GeoPoint
+import com.example.data.LiveFareRateConfig
+import com.example.data.MarinduqueMunicipalityCenters
 import com.example.data.OsmBuilding
 import com.example.data.OsmBuildingRepository
 import com.example.data.Stop
@@ -133,7 +136,15 @@ fun MapScreen(
     onOpenReportRide: () -> Unit = {},
     onOpenSani: () -> Unit,
     onOpenProfile: () -> Unit,
-    onShowToast: (String) -> Unit
+    onShowToast: (String) -> Unit,
+    onStartLiveMeter: (LiveFareRateConfig) -> Unit = {},
+    onPauseLiveMeter: () -> Unit = {},
+    onResumeLiveMeter: () -> Unit = {},
+    onStopLiveMeter: () -> Unit = {},
+    onDismissCompletedMeter: () -> Unit = {},
+    onClearReplayedTrip: () -> Unit = {},
+    openMeterSetupImmediately: Boolean = false,
+    onConsumeOpenMeterSetup: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val extra = LocalMoryonColors.current
@@ -154,6 +165,48 @@ fun MapScreen(
     var isNavigatingTrip by remember { mutableStateOf(false) }
     var navStepIndex by remember { mutableStateOf(0) }
     var showArrivalDialog by remember { mutableStateOf(false) }
+    var showLiveMeterSetup by remember { mutableStateOf(false) }
+    var pendingMeterConfig by remember { mutableStateOf<LiveFareRateConfig?>(null) }
+
+    LaunchedEffect(openMeterSetupImmediately) {
+        if (openMeterSetupImmediately) {
+            if (!uiState.liveMeter.isRunning) {
+                showLiveMeterSetup = true
+            }
+            onConsumeOpenMeterSetup()
+        }
+    }
+
+    LaunchedEffect(uiState.replayedGpsTrip) {
+        val trail = uiState.replayedGpsTrip?.trailPoints.orEmpty()
+        if (trail.isNotEmpty()) {
+            val mid = trail[trail.size / 2]
+            centerLat = mid.lat
+            centerLng = mid.lng
+            zoomLevel = 12.6f
+        }
+    }
+
+    LaunchedEffect(uiState.liveMeter.currentLat, uiState.liveMeter.currentLng, uiState.liveMeter.isRunning) {
+        if (uiState.liveMeter.isRunning && uiState.liveMeter.currentLat != null && uiState.liveMeter.currentLng != null) {
+            centerLat = uiState.liveMeter.currentLat
+            centerLng = uiState.liveMeter.currentLng
+        }
+    }
+
+    val meterPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val cfg = pendingMeterConfig
+        pendingMeterConfig = null
+        if (granted && cfg != null) {
+            onStartLiveMeter(cfg)
+        } else if (!granted) {
+            onShowToast("Location permission is needed for the Live GPS Digital Fare Meter.")
+        }
+    }
 
     LaunchedEffect(pendingPinTarget) {
         if (pendingPinTarget != null) {
@@ -328,6 +381,9 @@ fun MapScreen(
             is3DMode = is3DMode,
             showAllStops = uiState.showAllStops,
             showJeepneyRoutes = uiState.showJeepneyRoutes,
+            liveVehicles = uiState.liveGpsVehicles,
+            liveTrailPoints = uiState.liveMeter.trailPoints,
+            replayedTrailPoints = uiState.replayedGpsTrip?.trailPoints.orEmpty(),
             onCameraMove = { lat, lng, z ->
                 centerLat = lat
                 centerLng = lng
@@ -1069,6 +1125,30 @@ fun MapScreen(
             }
 
             Surface(
+                onClick = {
+                    if (!uiState.liveMeter.isRunning) {
+                        showLiveMeterSetup = true
+                    } else {
+                        onShowToast("Live GPS Digital Fare Meter is active below")
+                    }
+                },
+                shape = CircleShape,
+                color = if (uiState.liveMeter.isRunning) Color(0xFF0D9488) else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, if (uiState.liveMeter.isRunning) Color(0xFF0D9488) else extra.line),
+                shadowElevation = 4.dp,
+                modifier = Modifier.size(48.dp).testTag("live_meter_fab")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = "Live GPS Digital Fare Meter",
+                        tint = if (uiState.liveMeter.isRunning) Color.White else Color(0xFF0D9488),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Surface(
                 onClick = onOpenSani,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
@@ -1135,6 +1215,46 @@ fun MapScreen(
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
+            }
+            if (uiState.replayedGpsTrip != null) {
+                val trip = uiState.replayedGpsTrip
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    border = BorderStroke(1.5.dp, Color(0xFF0D9488)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "RECORDED GPS TRAIL · ${trip.tripCode}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF0D9488),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${trip.originName} → ${trip.destinationName} (%.2f km)".format(trip.distanceKm),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        IconButton(onClick = onClearReplayedTrip, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear recorded trail")
+                        }
+                    }
+                }
+            }
+            if (uiState.liveMeter.isRunning) {
+                LiveMeterFloatingHud(
+                    meter = uiState.liveMeter,
+                    onPause = onPauseLiveMeter,
+                    onResume = onResumeLiveMeter,
+                    onStop = onStopLiveMeter,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
             }
             when {
                 uiState.activePlan != null && isNavigatingTrip -> {
@@ -1383,6 +1503,42 @@ fun MapScreen(
                 showArrivalDialog = false
                 onClearPlan()
             }
+        )
+    }
+
+    if (showLiveMeterSetup) {
+        LiveMeterSetupSheet(
+            fareType = uiState.userState.preferences.fareType,
+            driverProfile = uiState.driverProfile,
+            defaultMunicipality = MarinduqueMunicipalityCenters.nearestMunicipality(centerLat, centerLng),
+            onStart = { cfg ->
+                showLiveMeterSetup = false
+                val hasFine = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.ACCESS_FINE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+                val hasCoarse = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasFine || hasCoarse) {
+                    onStartLiveMeter(cfg)
+                } else {
+                    pendingMeterConfig = cfg
+                    meterPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                }
+            },
+            onDismiss = { showLiveMeterSetup = false }
+        )
+    }
+
+    uiState.lastCompletedMeterSnapshot?.let { completed ->
+        CompletedMeterSummaryDialog(
+            snapshot = completed,
+            onDismiss = onDismissCompletedMeter
         )
     }
 

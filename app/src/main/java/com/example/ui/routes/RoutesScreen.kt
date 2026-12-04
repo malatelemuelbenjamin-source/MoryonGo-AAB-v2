@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -57,6 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.Stop
 import com.example.data.TransitRoute
+import com.example.data.TransportMode
+import com.example.data.TransportTerminalRecord
 import com.example.domain.GeoMath
 import com.example.ui.MoryonUiState
 import com.example.ui.components.CrimsonGradientButton
@@ -69,17 +72,22 @@ import com.example.ui.theme.LocalMoryonColors
 fun RoutesScreen(
     uiState: MoryonUiState,
     onToggleSaveRoute: (String) -> Unit,
-    onViewRouteOnMap: (String) -> Unit
+    onViewRouteOnMap: (String) -> Unit,
+    onShowTerminalOnMap: (TransportTerminalRecord) -> Unit = {},
+    onDirectionsToTerminal: (TransportTerminalRecord) -> Unit = {}
 ) {
     val extra = LocalMoryonColors.current
     val isFil = uiState.userState.preferences.language == "fil"
     val fareType = uiState.userState.preferences.fareType
     val savedIds = uiState.userState.savedRouteIds.toSet()
 
+    var activeDirectoryTab by remember { mutableStateOf("routes") } // "routes" | "terminals"
     var query by remember { mutableStateOf("") }
     var filterMode by remember { mutableStateOf("all") } // "all", "near_you", "observed", "saved"
+    var transportModeFilter by remember { mutableStateOf("all") } // "all", "jeepney", "tricycle", "ferry"
     var sortMode by remember { mutableStateOf("nearest") } // "nearest", "name"
     var expandedRouteId by remember { mutableStateOf<String?>(null) }
+    var detailModalRoute by remember { mutableStateOf<TransitRoute?>(null) }
 
     val routeProximity = remember(uiState.routes, uiState.stops, uiState.userLocation) {
         val stopById = uiState.stops.associateBy { it.id }
@@ -95,7 +103,7 @@ fun RoutesScreen(
         }
     }
 
-    val filteredRoutes = remember(uiState.routes, query, filterMode, sortMode, savedIds, routeProximity) {
+    val filteredRoutes = remember(uiState.routes, query, filterMode, transportModeFilter, sortMode, savedIds, routeProximity) {
         val q = query.trim().lowercase()
         val base = uiState.routes.filter { route ->
             val matchesQuery = q.isEmpty() ||
@@ -111,7 +119,8 @@ fun RoutesScreen(
                 "saved" -> route.id in savedIds
                 else -> true
             }
-            matchesQuery && matchesFilter
+            val matchesTransport = transportModeFilter == "all" || route.mode.equals(transportModeFilter, ignoreCase = true)
+            matchesQuery && matchesFilter && matchesTransport
         }
         if (sortMode == "name") base.sortedBy { it.name }
         else base.sortedBy { routeProximity[it.id]?.second ?: Double.MAX_VALUE }
@@ -141,12 +150,12 @@ fun RoutesScreen(
                 ) {
                     Column {
                         Text(
-                            text = if (isFil) "Mga Ruta" else "Routes",
+                            text = if (isFil) "Mga Ruta at Terminal" else "Routes & Terminals",
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${uiState.routes.size} verified Marinduque jeepney lines",
+                            text = "${uiState.routes.size} Jeepney, Tricycle & Ferry routes · ${uiState.transportTerminals.size} terminals & ports",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -178,12 +187,45 @@ fun RoutesScreen(
 
                 Spacer(Modifier.height(10.dp))
 
+                // Phase 4: Routes vs Terminals & Ports segmented toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = activeDirectoryTab == "routes",
+                        onClick = { activeDirectoryTab = "routes" },
+                        label = { Text(if (isFil) "Mga Ruta (${uiState.routes.size})" else "Routes (${uiState.routes.size})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.weight(1f).testTag("routes_tab_routes")
+                    )
+                    FilterChip(
+                        selected = activeDirectoryTab == "terminals",
+                        onClick = { activeDirectoryTab = "terminals" },
+                        label = { Text(if (isFil) "Terminal at Port (${uiState.transportTerminals.size})" else "Terminals & Ports (${uiState.transportTerminals.size})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.weight(1f).testTag("routes_tab_terminals")
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = {
                         Text(
-                            if (isFil) "Hanapin ang bayan, port, o code..." else "Search town, port, or route code...",
+                            if (activeDirectoryTab == "terminals") {
+                                if (isFil) "Hanapin ang terminal, TODA, o pantalan..." else "Search terminal, TODA, or ferry port..."
+                            } else {
+                                if (isFil) "Hanapin ang bayan, port, o code..." else "Search town, port, or route code..."
+                            },
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },
@@ -197,48 +239,78 @@ fun RoutesScreen(
                         .testTag("routes_search_input")
                 )
 
-                Spacer(Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val filters = listOf(
-                        "all" to (if (isFil) "Lahat (${uiState.routes.size})" else "All (${uiState.routes.size})"),
-                        "near_you" to (if (isFil) "Malapit sa iyo" else "Near you"),
-                        "observed" to (if (isFil) "May pamasahe" else "Driver fares"),
-                        "saved" to (if (isFil) "Naka-save (${savedIds.size})" else "Saved (${savedIds.size})")
-                    )
-                    items(filters, key = { it.first }) { (key, label) ->
-                        FilterChip(
-                            selected = filterMode == key,
-                            onClick = { filterMode = key },
-                            label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.testTag("routes_filter_$key")
+                if (activeDirectoryTab == "routes") {
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val modeChips = listOf(
+                            "all" to "All Modes",
+                            "jeepney" to "Jeepney",
+                            "tricycle" to "Tricycle",
+                            "ferry" to "Ferry"
                         )
+                        items(modeChips, key = { "mode_${it.first}" }) { (k, lbl) ->
+                            FilterChip(
+                                selected = transportModeFilter == k,
+                                onClick = { transportModeFilter = k },
+                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("routes_mode_$k")
+                            )
+                        }
                     }
-                    item(key = "sort_toggle") {
-                        FilterChip(
-                            selected = sortMode == "nearest",
-                            onClick = { sortMode = if (sortMode == "nearest") "name" else "nearest" },
-                            label = {
-                                Text(
-                                    text = if (sortMode == "nearest") {
-                                        if (isFil) "Sort: Pinakamalapit" else "Sort: Nearest"
-                                    } else {
-                                        "Sort: A–Z"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            },
-                            modifier = Modifier.testTag("routes_sort_toggle")
+
+                    Spacer(Modifier.height(4.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val filters = listOf(
+                            "all" to (if (isFil) "Lahat (${uiState.routes.size})" else "All (${uiState.routes.size})"),
+                            "near_you" to (if (isFil) "Malapit sa iyo" else "Near you"),
+                            "observed" to (if (isFil) "May pamasahe" else "Driver fares"),
+                            "saved" to (if (isFil) "Naka-save (${savedIds.size})" else "Saved (${savedIds.size})")
                         )
+                        items(filters, key = { it.first }) { (key, label) ->
+                            FilterChip(
+                                selected = filterMode == key,
+                                onClick = { filterMode = key },
+                                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier.testTag("routes_filter_$key")
+                            )
+                        }
+                        item(key = "sort_toggle") {
+                            FilterChip(
+                                selected = sortMode == "nearest",
+                                onClick = { sortMode = if (sortMode == "nearest") "name" else "nearest" },
+                                label = {
+                                    Text(
+                                        text = if (sortMode == "nearest") {
+                                            if (isFil) "Sort: Pinakamalapit" else "Sort: Nearest"
+                                        } else {
+                                            "Sort: A–Z"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                modifier = Modifier.testTag("routes_sort_toggle")
+                            )
+                        }
                     }
                 }
             }
         }
 
-        if (filteredRoutes.isEmpty()) {
+        if (activeDirectoryTab == "terminals") {
+            TerminalLocatorSection(
+                terminals = uiState.transportTerminals,
+                searchQuery = query,
+                userLat = uiState.userLocation.lat,
+                userLng = uiState.userLocation.lng,
+                isFil = isFil,
+                onShowTerminalOnMap = onShowTerminalOnMap,
+                onDirectionsToTerminal = onDirectionsToTerminal
+            )
+        } else if (filteredRoutes.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -282,11 +354,27 @@ fun RoutesScreen(
                             expandedRouteId = if (expandedRouteId == route.id) null else route.id
                         },
                         onToggleSave = { onToggleSaveRoute(route.id) },
+                        onOpenDetails = { detailModalRoute = route },
                         onViewOnMap = { onViewRouteOnMap(route.id) }
                     )
                 }
             }
         }
+    }
+
+    detailModalRoute?.let { route ->
+        RouteDetailsModalSheet(
+            route = route,
+            cloudRecord = uiState.transportRoutes.firstOrNull {
+                it.id == route.id || it.routeCode.equals(route.code, ignoreCase = true)
+            },
+            stops = route.stopIds.mapNotNull { id -> uiState.stops.firstOrNull { it.id == id } },
+            fareReports = uiState.fareReports,
+            fareType = fareType,
+            isFil = isFil,
+            onViewOnMap = { onViewRouteOnMap(route.id) },
+            onDismiss = { detailModalRoute = null }
+        )
     }
 }
 
@@ -302,6 +390,7 @@ private fun RouteListCard(
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onToggleSave: () -> Unit,
+    onOpenDetails: () -> Unit,
     onViewOnMap: () -> Unit
 ) {
     val context = LocalContext.current
@@ -345,7 +434,7 @@ private fun RouteListCard(
                     RouteCodePill(code = route.code, hexColor = route.color)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "%.1f km · Jeepney".format(route.distanceKm),
+                        text = "%.1f km · %s".format(route.distanceKm, TransportMode.fromKey(route.mode).label),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -513,10 +602,17 @@ private fun RouteListCard(
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             CrimsonGradientButton(
-                                text = if (isFil) "Tingnan sa Mapa" else "View road path on Map",
+                                text = if (isFil) "Sa Mapa" else "View on Map",
                                 onClick = onViewOnMap,
                                 modifier = Modifier.weight(1f).testTag("view_route_map_${route.code}")
                             )
+                            OutlinedButton(
+                                onClick = onOpenDetails,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.height(48.dp).testTag("route_details_btn_${route.code}")
+                            ) {
+                                Icon(Icons.Default.Info, contentDescription = "Route details", modifier = Modifier.size(18.dp))
+                            }
                             OutlinedButton(
                                 onClick = {
                                     val dirLabel = if (isReturnDirection) "Back" else "Going"

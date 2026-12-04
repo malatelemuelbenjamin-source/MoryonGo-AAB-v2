@@ -532,3 +532,290 @@ test("Driver Portal & Fare reports: commuters blocked from saving fares; registe
   await assertSucceeds(aliceDb.collection("fare_reports").doc("fare_jeep_1").delete());
 });
 
+// 6. Phase 2: Live GPS vehicle beacons & owner-only recorded GPS trips (Jeepney, Tricycle, Ferry ONLY)
+test("Phase 2 GPS Tracking: owner beacon/trip CRUD succeeds; bus/van rejected; cross-user trip isolation enforced", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(5000);
+
+  // Unauthenticated access denied
+  await assertFails(unauthDb.collection("gps_vehicles").where("status", "in", ["active", "paused"]).get());
+
+  // Valid Ferry GPS beacon by owner succeeds
+  await assertSucceeds(
+    aliceDb.collection("gps_vehicles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "MV Balanacan Ferry",
+      vehicleType: "ferry",
+      bodyNumber: "FERRY-01",
+      routeCode: "MRQ-F01",
+      routeName: "Balanacan Port – Dalahican Port",
+      municipality: "Mogpog",
+      lat: 13.5293,
+      lng: 121.8606,
+      speedKmh: 24.5,
+      accuracyM: 8.0,
+      heading: 350.0,
+      tripId: "trip_live_01",
+      status: "active",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bus vehicle type rejected on gps_vehicles
+  await assertFails(
+    bobDb.collection("gps_vehicles").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Invalid Bus",
+      vehicleType: "bus",
+      bodyNumber: "BUS-99",
+      routeCode: "BUS-01",
+      routeName: "Invalid Bus Route",
+      municipality: "Boac",
+      lat: 13.4466,
+      lng: 121.8417,
+      speedKmh: 30.0,
+      accuracyM: 10.0,
+      heading: 90.0,
+      tripId: "",
+      status: "active",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Signed-in commuter Bob can list active/paused beacons (filtered), cannot list unfiltered or overwrite Alice's beacon
+  await assertSucceeds(
+    bobDb.collection("gps_vehicles").where("status", "in", ["active", "paused"]).get()
+  );
+  await assertFails(bobDb.collection("gps_vehicles").get());
+  await assertFails(
+    bobDb.collection("gps_vehicles").doc(ALICE_UID).update({
+      lat: 13.40,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Owner updates own GPS beacon position
+  await assertSucceeds(
+    aliceDb.collection("gps_vehicles").doc(ALICE_UID).update({
+      lat: 13.5310,
+      lng: 121.8599,
+      speedKmh: 26.0,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Owner saves recorded GPS trip (digital fare meter)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("gps_trips").doc("gpstrip_1").set({
+      tripCode: "GPS-1001",
+      vehicleType: "jeepney",
+      originName: "Boac Town Center",
+      destinationName: "Gasan Public Market",
+      municipality: "Boac",
+      distanceKm: 14.2,
+      durationSeconds: 1620,
+      calculatedFare: 38.0,
+      fareType: "regular",
+      pointCount: 84,
+      trailEncoded: "13.4466,121.8417;13.3268,121.8466",
+      status: "completed",
+      createdAt: ts,
+    })
+  );
+
+  // Cross-user read of gps_trips fails
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("gps_trips").get()
+  );
+});
+
+// 7. Phase 3 & Phase 4: Zero-trust Admin Transport Routes, Terminals, Audit Logs & Bus/Van Rejection
+test("Phase 3 & 4 Transport DB: commuter blocked from admin writes & self-promotion; admin CRUD & verified reads succeed; bus/van rejected", async () => {
+  const ADMIN_UID = "admin_mrq_1";
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const commuterDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const ts = pastDate(5000);
+
+  // Seed admin role via server-side context (client cannot write /transport_admins)
+  await assertFails(
+    commuterDb.collection("transport_admins").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      role: "admin",
+      status: "active",
+      createdAt: ts,
+    })
+  );
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("transport_admins").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      role: "admin",
+      status: "active",
+      createdAt: ts,
+    });
+  });
+
+  // Unauthenticated user cannot read transport_routes or transport_terminals
+  await assertFails(
+    unauthDb.collection("transport_routes").where("verificationStatus", "==", "verified").get()
+  );
+  await assertFails(
+    unauthDb.collection("transport_terminals").where("verificationStatus", "==", "verified").get()
+  );
+
+  // Ordinary commuter cannot create a transport route or terminal or audit log
+  await assertFails(
+    commuterDb.collection("transport_routes").doc("rt_commuter_fail").set({
+      routeCode: "MRQ-J99",
+      routeName: "Unauthorized Route",
+      transportType: "jeepney",
+      municipality: "Boac",
+      originLocation: "Boac",
+      destinationLocation: "Gasan",
+      stopSequence: ["Boac", "Gasan"],
+      estimatedDistanceKm: 14.0,
+      estimatedDurationMin: 30,
+      operatingSchedule: "",
+      operatingStatus: "active",
+      verificationStatus: "verified",
+      sourceDocumentation: "None",
+      colorHex: "#B3122C",
+      createdBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin CANNOT create a bus or van route (strictly jeepney, tricycle, ferry only)
+  await assertFails(
+    adminDb.collection("transport_routes").doc("rt_bus_rejected").set({
+      routeCode: "MRQ-B01",
+      routeName: "Invalid Bus Line",
+      transportType: "bus",
+      municipality: "Boac",
+      originLocation: "Boac",
+      destinationLocation: "Santa Cruz",
+      stopSequence: ["Boac", "Santa Cruz"],
+      estimatedDistanceKm: 32.0,
+      estimatedDurationMin: 60,
+      operatingSchedule: "",
+      operatingStatus: "active",
+      verificationStatus: "draft",
+      sourceDocumentation: "Test",
+      colorHex: "#B3122C",
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin creates a verified Ferry route and a draft Tricycle route
+  await assertSucceeds(
+    adminDb.collection("transport_routes").doc("rt_ferry_balanacan").set({
+      routeCode: "MRQ-F01",
+      routeName: "Balanacan Port – Dalahican Port (RoRo Ferry)",
+      transportType: "ferry",
+      municipality: "Mogpog",
+      originLocation: "Balanacan Port, Mogpog",
+      destinationLocation: "Dalahican Port, Lucena",
+      stopSequence: ["Balanacan Port Terminal", "Tayabas Bay Crossing", "Dalahican Port"],
+      estimatedDistanceKm: 52.0,
+      estimatedDurationMin: 180,
+      operatingSchedule: "",
+      operatingStatus: "active",
+      verificationStatus: "verified",
+      sourceDocumentation: "PPA Balanacan Port manifest check",
+      colorHex: "#1D4ED8",
+      lastVerifiedAt: ts,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("transport_routes").doc("rt_trike_draft").set({
+      routeCode: "MRQ-T01",
+      routeName: "Boac Poblacion – Laylay TODA",
+      transportType: "tricycle",
+      municipality: "Boac",
+      originLocation: "Boac Poblacion",
+      destinationLocation: "Laylay Port",
+      stopSequence: ["Boac Public Market", "Laylay Crossing", "Laylay Beach"],
+      estimatedDistanceKm: 3.8,
+      estimatedDurationMin: 12,
+      operatingSchedule: "",
+      operatingStatus: "active",
+      verificationStatus: "draft",
+      sourceDocumentation: "Pending TODA officer confirmation",
+      colorHex: "#D97706",
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Commuter CAN list verified transport_routes, CANNOT list unfiltered (which includes drafts)
+  await assertSucceeds(
+    commuterDb.collection("transport_routes").where("verificationStatus", "==", "verified").get()
+  );
+  await assertFails(commuterDb.collection("transport_routes").get());
+  await assertFails(commuterDb.collection("transport_routes").doc("rt_trike_draft").get());
+
+  // Admin CAN list all transport_routes (including drafts) and transition status to verified
+  await assertSucceeds(adminDb.collection("transport_routes").get());
+  await assertSucceeds(
+    adminDb.collection("transport_routes").doc("rt_trike_draft").update({
+      verificationStatus: "verified",
+      lastVerifiedAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Admin creates a verified Ferry Port terminal; commuter can read verified terminals
+  await assertSucceeds(
+    adminDb.collection("transport_terminals").doc("term_balanacan").set({
+      terminalName: "Balanacan Port RoRo Terminal",
+      terminalType: "ferry_port",
+      municipality: "Mogpog",
+      barangay: "Balanacan",
+      lat: 13.5293,
+      lng: 121.8606,
+      description: "Primary Marinduque RoRo ferry terminal and jeepney staging area.",
+      operatingHours: "",
+      verificationStatus: "verified",
+      sourceDocumentation: "Field survey",
+      lastVerifiedAt: ts,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    commuterDb.collection("transport_terminals").where("verificationStatus", "==", "verified").get()
+  );
+  await assertFails(commuterDb.collection("transport_terminals").get());
+
+  // Admin appends immutable audit log; commuter denied; admin cannot edit/delete audit log
+  await assertSucceeds(
+    adminDb.collection("transport_audit_logs").doc("log_1").set({
+      action: "verify",
+      entityType: "route",
+      entityId: "rt_trike_draft",
+      summary: "Verified Boac Poblacion – Laylay TODA tricycle route.",
+      actorId: ADMIN_UID,
+      actorName: "MoryonGo Admin",
+      createdAt: ts,
+    })
+  );
+  await assertFails(commuterDb.collection("transport_audit_logs").get());
+  await assertFails(adminDb.collection("transport_audit_logs").doc("log_1").delete());
+});
+
+

@@ -34,9 +34,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.example.data.BuildingCategory
 import com.example.data.GeoPoint
+import com.example.data.GpsTrackingStatus
+import com.example.data.GpsVehicleBeacon
+import com.example.data.LiveGpsPoint
 import com.example.data.OsmBuilding
 import com.example.data.Stop
 import com.example.data.TransitRoute
+import com.example.data.TransportMode
 import com.example.data.TripPlan
 import com.example.ui.components.parseHexColor
 import kotlinx.coroutines.Dispatchers
@@ -186,6 +190,9 @@ fun MarinduqueMapCanvas(
     is3DMode: Boolean = false,
     showAllStops: Boolean = true,
     showJeepneyRoutes: Boolean = true,
+    liveVehicles: List<GpsVehicleBeacon> = emptyList(),
+    liveTrailPoints: List<LiveGpsPoint> = emptyList(),
+    replayedTrailPoints: List<LiveGpsPoint> = emptyList(),
     onCameraMove: (lat: Double, lng: Double, zoom: Float) -> Unit,
     onStopTap: (Stop) -> Unit,
     onBuildingTap: (OsmBuilding) -> Unit = {},
@@ -586,6 +593,51 @@ fun MarinduqueMapCanvas(
                     drawContext.canvas.nativeCanvas.drawText(shortLabel, tx, ty, haloPaint)
                     drawContext.canvas.nativeCanvas.drawText(shortLabel, tx, ty, textPaint)
                 }
+            }
+
+            // 6b. Draw Phase 2/3 recorded or live GPS trail in distinct Teal (#0D9488)
+            val trailToDraw = if (liveTrailPoints.size >= 2) liveTrailPoints else replayedTrailPoints
+            if (trailToDraw.size >= 2) {
+                val gpsPath = Path()
+                trailToDraw.forEachIndexed { idx, pt ->
+                    val p = toScreen(pt.lat, pt.lng)
+                    if (idx == 0) gpsPath.moveTo(p.x, p.y) else gpsPath.lineTo(p.x, p.y)
+                }
+                drawPath(
+                    path = gpsPath,
+                    color = Color.White.copy(alpha = 0.9f),
+                    style = Stroke(width = 13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = gpsPath,
+                    color = Color(0xFF0D9488),
+                    style = Stroke(width = 7.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                val startPt = toScreen(trailToDraw.first().lat, trailToDraw.first().lng)
+                val endPt = toScreen(trailToDraw.last().lat, trailToDraw.last().lng)
+                drawCircle(color = Color.White, radius = 11f, center = startPt)
+                drawCircle(color = Color(0xFF16A34A), radius = 7.5f, center = startPt)
+                drawCircle(color = Color.White, radius = 11f, center = endPt)
+                drawCircle(color = Color(0xFF0D9488), radius = 7.5f, center = endPt)
+            }
+
+            // 6c. Draw live authorized Jeepney, Tricycle & Ferry GPS beacons
+            for (veh in liveVehicles) {
+                val vPos = toScreen(veh.lat, veh.lng)
+                if (vPos.x < -80 || vPos.x > size.width + 80 || vPos.y < -80 || vPos.y > size.height + 80) continue
+                val conn = veh.connectionState()
+                val modeColor = when (TransportMode.fromKey(veh.vehicleType)) {
+                    TransportMode.FERRY -> Color(0xFF1D4ED8)
+                    TransportMode.TRICYCLE -> Color(0xFFD97706)
+                    TransportMode.JEEPNEY -> Color(0xFF0D9488)
+                }
+                val finalColor = if (conn == GpsTrackingStatus.ACTIVE) modeColor else Color(0xFF6B7280)
+                drawCircle(color = finalColor.copy(alpha = 0.24f), radius = 26f, center = vPos)
+                drawCircle(color = Color.White, radius = 14f, center = vPos)
+                drawCircle(color = finalColor, radius = 10f, center = vPos)
+                val badge = "${TransportMode.fromKey(veh.vehicleType).label.take(4).uppercase()} #${veh.bodyNumber}"
+                drawContext.canvas.nativeCanvas.drawText(badge, vPos.x + 18f, vPos.y + 8f, haloPaint)
+                drawContext.canvas.nativeCanvas.drawText(badge, vPos.x + 18f, vPos.y + 8f, textPaint)
             }
 
             // Unused variable keep-alive

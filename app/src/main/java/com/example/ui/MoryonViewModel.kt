@@ -1,14 +1,22 @@
 package com.example.ui
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CommunityPost
 import com.example.data.CommuterFareReport
 import com.example.data.CommuterProfile
+import com.example.data.DashboardLiveStats
 import com.example.data.DriverProfile
 import com.example.data.GeoPoint
+import com.example.data.GpsRecordedTrip
+import com.example.data.GpsTrackingStatus
+import com.example.data.GpsVehicleBeacon
+import com.example.data.LiveFareRateConfig
+import com.example.data.LiveMeterState
 import com.example.data.MarinduqueDirectory
+import com.example.data.MarinduqueMunicipalityCenters
 import com.example.data.MoryonCloudRepository
 import com.example.data.MoryonRepository
 import com.example.data.PersistedUserState
@@ -19,10 +27,16 @@ import com.example.data.SaniMessage
 import com.example.data.SavedPlace
 import com.example.data.SavedTrip
 import com.example.data.Stop
+import com.example.data.TerminalType
 import com.example.data.TransitRoute
+import com.example.data.TransportAuditLog
+import com.example.data.TransportMode
+import com.example.data.TransportRouteRecord
+import com.example.data.TransportTerminalRecord
 import com.example.data.TripPlan
 import com.example.data.UserPreferences
 import com.example.data.WeatherInfo
+import com.example.domain.LiveGpsTrackerEngine
 import com.example.domain.SaniAssistantEngine
 import com.example.domain.TripPlanOption
 import com.example.domain.TripPlannerEngine
@@ -62,16 +76,56 @@ data class MoryonUiState(
     val recentSearches: List<GeoPoint> = emptyList(),
     val showAllStops: Boolean = true,
     val showJeepneyRoutes: Boolean = true,
+    // Phase 2: Real-Time GPS Location Tracking & Digital Fare Meter
+    val liveMeter: LiveMeterState = LiveMeterState(),
+    val liveGpsVehicles: List<GpsVehicleBeacon> = emptyList(),
+    val recordedGpsTrips: List<GpsRecordedTrip> = emptyList(),
+    val replayedGpsTrip: GpsRecordedTrip? = null,
+    val focusedVehicleId: String? = null,
+    val lastCompletedMeterSnapshot: LiveMeterState? = null,
+    // Phase 3 & 4: Transport Database, Terminals & Admin Management
+    val isTransportAdmin: Boolean = false,
+    val transportRoutes: List<TransportRouteRecord> = emptyList(),
+    val transportTerminals: List<TransportTerminalRecord> = emptyList(),
+    val transportAuditLogs: List<TransportAuditLog> = emptyList(),
     // SANI assistant state
     val saniMessages: List<SaniMessage> = emptyList(),
     // Snackbar feedback
     val snackbarMessage: String? = null
 ) {
     val isRegisteredDriver: Boolean
-        get() = driverProfile?.status == "active" && driverProfile.vehicleType in setOf("jeepney", "tricycle")
+        get() = driverProfile?.status == "active" && driverProfile.vehicleType in TransportMode.allowedKeys
+
+    val dashboardStats: DashboardLiveStats
+        get() {
+            val now = System.currentTimeMillis()
+            val activeVehicles = liveGpsVehicles.count { it.connectionState(now) == GpsTrackingStatus.ACTIVE }
+            val weakOrDown = liveGpsVehicles.count {
+                val st = it.connectionState(now)
+                st == GpsTrackingStatus.WEAK_SIGNAL || st == GpsTrackingStatus.DISCONNECTED
+            }
+            val activeTrips = liveGpsVehicles.count { it.tripId.isNotBlank() && it.status == "active" } +
+                (if (liveMeter.isRunning && !liveMeter.config.broadcastBeacon) 1 else 0)
+            val verifiedRoutes = routes.count { it.verified }
+            val pendingVer = transportRoutes.count {
+                it.verificationStatus == "draft" || it.verificationStatus == "pending_verification" || it.verificationStatus == "needs_updating"
+            }
+            return DashboardLiveStats(
+                totalTrackingVehicles = liveGpsVehicles.size,
+                activeVehicles = activeVehicles,
+                weakOrDisconnectedVehicles = weakOrDown,
+                activeTripsCount = activeTrips,
+                completedTripsCount = recordedGpsTrips.count { it.status == "completed" },
+                totalRoutesCount = routes.size,
+                verifiedRoutesCount = verifiedRoutes,
+                pendingVerificationCount = pendingVer,
+                totalTerminalsCount = transportTerminals.size
+            )
+        }
 }
 
 class MoryonViewModel(
+    private val appContext: Context,
     private val localRepository: MoryonRepository,
     private val cloudRepositoryFactory: () -> MoryonCloudRepository,
     private val currentUserId: String,
@@ -79,6 +133,7 @@ class MoryonViewModel(
     initialEmail: String
 ) : ViewModel() {
 
+    private val userEmail: String = initialEmail
     private var _cloudRepository: MoryonCloudRepository? = null
     private suspend fun getCloudRepository(): MoryonCloudRepository {
         _cloudRepository?.let { return it }
@@ -103,23 +158,49 @@ class MoryonViewModel(
     val uiState: StateFlow<MoryonUiState> = _uiState.asStateFlow()
 
     private var baseRoutes: List<TransitRoute> = emptyList()
+    private var baseStops: List<Stop> = emptyList()
     private var cloudPosts: List<CommunityPost> = emptyList()
     private var cloudFareReports: List<CommuterFareReport> = emptyList()
+    private var cloudTransportRoutes: List<TransportRouteRecord> = emptyList()
+    private var cloudTransportTerminals: List<TransportTerminalRecord> = emptyList()
     private val cloudCommentsByPost = mutableMapOf<String, List<PostComment>>()
     private val localVoteState = mutableMapOf<String, Int>()
 
+    private val liveGpsEngine = LiveGpsTrackerEngine(
+        context = appContext.applicationContext,
+        scope = viewModelScope,
+        onBeaconPulse = { snapshot -> pushLiveBeacon(snapshot) }
+    )
+
     init {
+        viewModelScope.launch {
+            liveGpsEngine.state.collect { meter ->
+                _uiState.update { cur ->
+                    val updatedLoc = if (meter.currentLat != null && meter.currentLng != null && meter.isRunning) {
+                        GeoPoint("Live GPS (${meter.config.municipality})", meter.currentLat, meter.currentLng)
+                    } else cur.userLocation
+                    cur.copy(
+                        liveMeter = meter,
+                        userLocation = updatedLoc,
+                        hasLiveGps = cur.hasLiveGps || (meter.currentLat != null && meter.isRunning)
+                    )
+                }
+            }
+        }
+
         viewModelScope.launch {
             val seed = localRepository.loadSeedBundle()
             // Guarantee zero hardcoded/fake fares in bundled routes
             baseRoutes = seed.routes.map { it.copy(fareRegular = null) }
+            baseStops = seed.stops
             val greeting = SaniAssistantEngine.greeting(_uiState.value.userState.preferences.language)
 
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    stops = seed.stops,
+                    stops = buildMergedStops(),
                     routes = buildEnrichedRoutes(),
+                    transportTerminals = buildMergedTerminals(),
                     posts = buildCloudPosts(),
                     saniMessages = listOf(
                         SaniMessage(
@@ -145,14 +226,17 @@ class MoryonViewModel(
                 defaultShortcuts = seed.defaultShortcuts
             )
 
-            startCloudListeners(cloudRepo)
+            val isAdmin = cloudRepo.checkIsTransportAdmin(currentUserId, userEmail)
+            _uiState.update { it.copy(isTransportAdmin = isAdmin) }
+
+            startCloudListeners(cloudRepo, isAdmin)
 
             val weather = localRepository.fetchMarinduqueWeather()
             _uiState.update { it.copy(weather = weather) }
         }
     }
 
-    private fun startCloudListeners(cloudRepository: MoryonCloudRepository) {
+    private fun startCloudListeners(cloudRepository: MoryonCloudRepository, isAdmin: Boolean) {
         viewModelScope.launch {
             cloudRepository.observeUserProfile(currentUserId)
                 .catch { error -> handleStreamError("profile", error) }
@@ -287,18 +371,125 @@ class MoryonViewModel(
                     }
                 }
         }
+
+        // Phase 2: Live GPS vehicle beacons & owner recorded GPS trips
+        viewModelScope.launch {
+            cloudRepository.observeActiveGpsVehicles()
+                .catch { error -> handleStreamError("gps_vehicles", error) }
+                .collect { vehicles ->
+                    _uiState.update { it.copy(liveGpsVehicles = vehicles) }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeGpsTrips(currentUserId)
+                .catch { error -> handleStreamError("gps_trips", error) }
+                .collect { trips ->
+                    _uiState.update { it.copy(recordedGpsTrips = trips) }
+                }
+        }
+
+        // Phase 3 & 4: Transport Database routes, terminals & admin audit logs
+        viewModelScope.launch {
+            cloudRepository.observeTransportRoutes(isAdmin)
+                .catch { error -> handleStreamError("transport_routes", error) }
+                .collect { records ->
+                    cloudTransportRoutes = records
+                    _uiState.update { cur ->
+                        cur.copy(
+                            transportRoutes = records,
+                            routes = buildEnrichedRoutes()
+                        )
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observeTransportTerminals(isAdmin)
+                .catch { error -> handleStreamError("transport_terminals", error) }
+                .collect { terminals ->
+                    cloudTransportTerminals = terminals
+                    _uiState.update { cur ->
+                        cur.copy(
+                            stops = buildMergedStops(),
+                            transportTerminals = buildMergedTerminals()
+                        )
+                    }
+                }
+        }
+
+        if (isAdmin) {
+            viewModelScope.launch {
+                cloudRepository.observeTransportAuditLogs()
+                    .catch { error -> handleStreamError("transport_audit_logs", error) }
+                    .collect { logs ->
+                        _uiState.update { it.copy(transportAuditLogs = logs) }
+                    }
+            }
+        }
+    }
+
+    private fun buildMergedStops(): List<Stop> {
+        val existingIds = baseStops.map { it.id }.toSet()
+        val extraFromCloud = cloudTransportTerminals
+            .filter { it.verificationStatus == "verified" && it.id !in existingIds }
+            .map { term ->
+                Stop(
+                    id = term.id,
+                    name = term.terminalName,
+                    lat = term.lat,
+                    lng = term.lng,
+                    barangay = listOf(term.barangay, term.municipality).filter { it.isNotBlank() }.joinToString(", "),
+                    kind = when (term.terminalType) {
+                        "ferry_port" -> "port"
+                        "jeepney_terminal", "tricycle_terminal" -> "terminal"
+                        else -> "stop"
+                    },
+                    source = term.sourceDocumentation.ifBlank { "Verified terminal" }
+                )
+            }
+        return baseStops + extraFromCloud
+    }
+
+    private fun buildMergedTerminals(): List<TransportTerminalRecord> {
+        val cloudNames = cloudTransportTerminals.map { it.terminalName.lowercase() }.toSet()
+        val baselineTerminals = baseStops.filter { it.name.lowercase() !in cloudNames }.map { stop ->
+            val inferredType = when {
+                stop.kind.equals("port", ignoreCase = true) || stop.name.contains("Port", ignoreCase = true) -> "ferry_port"
+                stop.name.contains("TODA", ignoreCase = true) || stop.name.contains("Tricycle", ignoreCase = true) -> "tricycle_terminal"
+                stop.kind.equals("terminal", ignoreCase = true) || stop.name.contains("Terminal", ignoreCase = true) -> "jeepney_terminal"
+                else -> "boarding_point"
+            }
+            val muni = MarinduqueMunicipalityCenters.nearestMunicipality(stop.lat, stop.lng)
+            TransportTerminalRecord(
+                id = "base_${stop.id}",
+                terminalName = stop.name,
+                terminalType = inferredType,
+                municipality = muni,
+                barangay = stop.barangay,
+                lat = stop.lat,
+                lng = stop.lng,
+                description = stop.source.ifBlank { "Baseline Marinduque commuter stop & terminal." },
+                operatingHours = "",
+                verificationStatus = "verified",
+                sourceDocumentation = "MoryonGo Marinduque baseline stop directory",
+                isBundledBaseline = true
+            )
+        }
+        return cloudTransportTerminals + baselineTerminals
     }
 
     private fun buildEnrichedRoutes(): List<TransitRoute> {
         val latestByRoute = cloudFareReports
-            .filter { it.vehicleType == "jeepney" }
+            .filter { it.vehicleType in TransportMode.allowedKeys }
             .groupBy { it.routeId }
             .mapValues { (_, list) -> list.first() }
-        return baseRoutes.map { route ->
+
+        val enrichedBase = baseRoutes.map { route ->
             val latest = latestByRoute[route.id]
             if (latest != null) {
                 val note = buildString {
-                    append("Driver ${latest.authorName}")
+                    append("${TransportMode.fromKey(latest.vehicleType).label} operator ${latest.authorName}")
                     if (latest.driverBodyNumber.isNotBlank()) append(" (${latest.driverBodyNumber})")
                     if (latest.note.isNotBlank()) append(" · ${latest.note}")
                 }
@@ -307,6 +498,41 @@ class MoryonViewModel(
                 route.copy(fareRegular = null)
             }
         }
+
+        val existingCodes = enrichedBase.map { it.code.uppercase() }.toSet()
+        val cloudVerified = cloudTransportRoutes
+            .filter { it.verificationStatus == "verified" && it.operatingStatus != "inactive" && it.routeCode.uppercase() !in existingCodes }
+            .map { rec ->
+                val latest = latestByRoute[rec.id]
+                val fareNote = if (latest != null) {
+                    "${TransportMode.fromKey(latest.vehicleType).label} operator ${latest.authorName} (${latest.driverBodyNumber})"
+                } else ""
+                val scheduleText = if (rec.operatingSchedule.isNotBlank()) {
+                    "Schedule: ${rec.operatingSchedule}"
+                } else {
+                    "Schedule not yet verified"
+                }
+                val originCenter = MarinduqueMunicipalityCenters.centers[rec.municipality] ?: (13.4466 to 121.8417)
+                TransitRoute(
+                    id = rec.id,
+                    code = rec.routeCode,
+                    name = rec.routeName,
+                    mode = rec.transportType,
+                    origin = rec.originLocation,
+                    destination = rec.destinationLocation,
+                    color = rec.colorHex.ifBlank { TransportMode.fromKey(rec.transportType).defaultColorHex },
+                    status = rec.operatingStatus,
+                    verified = rec.verificationStatus == "verified",
+                    notes = "$scheduleText · ${rec.sourceDocumentation.ifBlank { "Verified in MoryonGo Transport DB" }}",
+                    fareClass = rec.transportType,
+                    fareRegular = latest?.fareRegular,
+                    fareNote = fareNote,
+                    distanceKm = rec.estimatedDistanceKm,
+                    stopIds = emptyList(),
+                    coords = listOf(listOf(originCenter.second, originCenter.first))
+                )
+            }
+        return enrichedBase + cloudVerified
     }
 
     private fun handleStreamError(streamName: String, error: Throwable) {
@@ -673,8 +899,8 @@ class MoryonViewModel(
         municipality: String,
         routeOrToda: String
     ) {
-        if (vehicleType !in setOf("jeepney", "tricycle")) {
-            showToast("Only Jeepney and Tricycle drivers are supported.")
+        if (vehicleType !in TransportMode.allowedKeys) {
+            showToast("Only Jeepney, Tricycle, and Ferry operators are supported.")
             return
         }
         viewModelScope.launch {
@@ -687,10 +913,10 @@ class MoryonViewModel(
                 municipality = municipality,
                 routeOrToda = routeOrToda
             )
-            val modeLabel = if (vehicleType == "tricycle") "Tricycle" else "Jeepney"
+            val modeLabel = TransportMode.fromKey(vehicleType).label
             showToast(
-                if (res.isSuccess) "$modeLabel driver profile saved"
-                else "Could not save driver profile"
+                if (res.isSuccess) "$modeLabel operator profile saved"
+                else "Could not save operator profile"
             )
         }
     }
@@ -708,11 +934,11 @@ class MoryonViewModel(
     fun submitFareReport(routeId: String, fareRegular: Double, note: String, vehicleTypeOverride: String? = null) {
         val driver = _uiState.value.driverProfile
         if (driver == null || driver.status != "active") {
-            showToast("Only registered Jeepney or Tricycle drivers can publish fares")
+            showToast("Only registered Jeepney, Tricycle, or Ferry operators can publish fares")
             return
         }
-        val route = baseRoutes.firstOrNull { it.id == routeId } ?: return
-        val effectiveMode = vehicleTypeOverride?.takeIf { it in setOf("jeepney", "tricycle") } ?: driver.vehicleType
+        val route = _uiState.value.routes.firstOrNull { it.id == routeId } ?: return
+        val effectiveMode = vehicleTypeOverride?.takeIf { it in TransportMode.allowedKeys } ?: driver.vehicleType
         viewModelScope.launch {
             val res = getCloudRepository().submitFareReport(
                 route = route,
@@ -732,11 +958,11 @@ class MoryonViewModel(
     fun submitBarangayFareReport(barangayId: String, fareRegular: Double, note: String, vehicleTypeOverride: String? = null) {
         val driver = _uiState.value.driverProfile
         if (driver == null || driver.status != "active") {
-            showToast("Only registered Jeepney or Tricycle drivers can publish fares")
+            showToast("Only registered Jeepney, Tricycle, or Ferry operators can publish fares")
             return
         }
         val barangay = MarinduqueDirectory.findBarangayById(barangayId) ?: return
-        val effectiveMode = vehicleTypeOverride?.takeIf { it in setOf("jeepney", "tricycle") } ?: driver.vehicleType
+        val effectiveMode = vehicleTypeOverride?.takeIf { it in TransportMode.allowedKeys } ?: driver.vehicleType
         viewModelScope.launch {
             val res = getCloudRepository().submitBarangayFareReport(
                 barangay = barangay,
@@ -789,6 +1015,279 @@ class MoryonViewModel(
         viewModelScope.launch {
             getCloudRepository().updatePreferences(currentUserId, nextPrefs)
         }
+    }
+
+    // =========================================================================
+    // PHASE 2: REAL-TIME GPS TRACKING & DIGITAL FARE METER ACTIONS
+    // =========================================================================
+
+    fun startLiveMeter(config: LiveFareRateConfig) {
+        val origin = _uiState.value.userLocation.name.ifBlank { "${config.municipality} Starting Point" }
+        val started = liveGpsEngine.startTracking(config, origin)
+        if (started) {
+            _uiState.update { it.copy(replayedGpsTrip = null, lastCompletedMeterSnapshot = null) }
+            showToast("Live GPS Digital Meter started (${TransportMode.fromKey(config.vehicleType).label})")
+        } else {
+            showToast("Location permission required for live GPS tracking")
+        }
+    }
+
+    fun pauseLiveMeter() {
+        liveGpsEngine.pauseTracking()
+        showToast("Live GPS Meter paused")
+    }
+
+    fun resumeLiveMeter() {
+        liveGpsEngine.resumeTracking()
+        showToast("Live GPS Meter resumed")
+    }
+
+    fun stopLiveMeter(saveToCloud: Boolean = true) {
+        val snapshot = liveGpsEngine.stopTracking()
+        if (snapshot.config.broadcastBeacon) {
+            viewModelScope.launch {
+                getCloudRepository().clearLiveGpsBeacon(currentUserId)
+            }
+        }
+        if (snapshot.startedAtMs > 0L) {
+            _uiState.update { it.copy(lastCompletedMeterSnapshot = snapshot) }
+            if (saveToCloud) {
+                val destLabel = if (snapshot.currentLat != null && snapshot.currentLng != null) {
+                    "${MarinduqueMunicipalityCenters.nearestMunicipality(snapshot.currentLat, snapshot.currentLng)} Drop-off"
+                } else {
+                    "${snapshot.config.municipality} Drop-off"
+                }
+                viewModelScope.launch {
+                    val res = getCloudRepository().saveRecordedGpsTrip(
+                        userId = currentUserId,
+                        tripCode = snapshot.tripCode.ifBlank { "MRQ-GPS" },
+                        vehicleType = snapshot.config.vehicleType,
+                        originName = snapshot.originName.ifBlank { "Starting Point" },
+                        destinationName = destLabel,
+                        municipality = snapshot.config.municipality,
+                        distanceKm = snapshot.totalDistanceKm,
+                        durationSeconds = snapshot.elapsedSeconds,
+                        calculatedFare = snapshot.calculatedFarePhp,
+                        fareType = snapshot.config.fareType,
+                        trailPoints = snapshot.trailPoints,
+                        status = "completed"
+                    )
+                    if (res.isFailure) {
+                        showToast("Trip ended (offline — cloud save pending)")
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissCompletedMeterDialog() {
+        _uiState.update { it.copy(lastCompletedMeterSnapshot = null) }
+    }
+
+    fun replayGpsTripOnMap(trip: GpsRecordedTrip?) {
+        _uiState.update {
+            it.copy(
+                replayedGpsTrip = trip,
+                activePlan = if (trip != null) null else it.activePlan,
+                highlightedRouteId = if (trip != null) null else it.highlightedRouteId
+            )
+        }
+        if (trip != null) {
+            showToast("Viewing recorded GPS path: ${trip.tripCode}")
+        }
+    }
+
+    fun focusVehicleOnMap(vehicle: GpsVehicleBeacon) {
+        _uiState.update {
+            it.copy(
+                focusedVehicleId = vehicle.userId,
+                selectedStop = Stop(
+                    id = "veh_${vehicle.userId}",
+                    name = "${TransportMode.fromKey(vehicle.vehicleType).label} #${vehicle.bodyNumber}",
+                    lat = vehicle.lat,
+                    lng = vehicle.lng,
+                    barangay = "${vehicle.routeName.ifBlank { vehicle.municipality }} · %.0f km/h".format(vehicle.speedKmh),
+                    kind = "vehicle"
+                )
+            )
+        }
+    }
+
+    fun deleteRecordedGpsTrip(tripId: String) {
+        viewModelScope.launch {
+            val res = getCloudRepository().deleteGpsTrip(currentUserId, tripId)
+            showToast(if (res.isSuccess) "Removed recorded GPS trip" else "Could not remove GPS trip")
+        }
+    }
+
+    private fun pushLiveBeacon(snapshot: LiveMeterState) {
+        val lat = snapshot.currentLat ?: return
+        val lng = snapshot.currentLng ?: return
+        val profile = _uiState.value.userState.profile
+        val driver = _uiState.value.driverProfile
+        val statusStr = when (snapshot.status) {
+            GpsTrackingStatus.PAUSED -> "paused"
+            GpsTrackingStatus.STOPPED -> "stopped"
+            else -> "active"
+        }
+        viewModelScope.launch {
+            getCloudRepository().upsertLiveGpsBeacon(
+                userId = currentUserId,
+                displayName = driver?.driverName?.ifBlank { profile.name } ?: profile.name,
+                vehicleType = snapshot.config.vehicleType,
+                bodyNumber = snapshot.config.bodyNumber.ifBlank { driver?.bodyNumber ?: "MRQ-LIVE" },
+                routeCode = snapshot.config.routeCode,
+                routeName = snapshot.config.routeName.ifBlank { driver?.routeOrToda ?: "${snapshot.config.municipality} Local" },
+                municipality = snapshot.config.municipality,
+                lat = lat,
+                lng = lng,
+                speedKmh = snapshot.speedKmh,
+                accuracyM = snapshot.accuracyM.toDouble(),
+                heading = snapshot.heading.toDouble(),
+                tripId = snapshot.tripCode,
+                status = statusStr
+            )
+        }
+    }
+
+    // =========================================================================
+    // PHASE 3 & 4: ADMIN TRANSPORT ROUTE & TERMINAL MANAGEMENT ACTIONS
+    // =========================================================================
+
+    fun saveAdminTransportRoute(
+        existingId: String?,
+        routeCode: String,
+        routeName: String,
+        transportType: String,
+        municipality: String,
+        originLocation: String,
+        destinationLocation: String,
+        stopSequenceCsv: String,
+        estimatedDistanceKm: Double,
+        estimatedDurationMin: Int,
+        operatingSchedule: String,
+        operatingStatus: String,
+        verificationStatus: String,
+        sourceDocumentation: String
+    ) {
+        if (!_uiState.value.isTransportAdmin) {
+            showToast("Admin authorization is required to manage transport routes.")
+            return
+        }
+        if (transportType !in TransportMode.allowedKeys) {
+            showToast("Only Jeepney, Tricycle, and Ferry routes are permitted.")
+            return
+        }
+        val stops = stopSequenceCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val actorName = _uiState.value.userState.profile.name
+        viewModelScope.launch {
+            val res = getCloudRepository().saveTransportRoute(
+                existingId = existingId,
+                routeCode = routeCode,
+                routeName = routeName,
+                transportType = transportType,
+                municipality = municipality,
+                originLocation = originLocation,
+                destinationLocation = destinationLocation,
+                stopSequence = stops,
+                estimatedDistanceKm = estimatedDistanceKm,
+                estimatedDurationMin = estimatedDurationMin,
+                operatingSchedule = operatingSchedule,
+                operatingStatus = operatingStatus,
+                verificationStatus = verificationStatus,
+                sourceDocumentation = sourceDocumentation,
+                actorName = actorName
+            )
+            showToast(
+                if (res.isSuccess) "Saved ${TransportMode.fromKey(transportType).label} route $routeCode"
+                else "Could not save transport route"
+            )
+        }
+    }
+
+    fun updateAdminRouteVerification(
+        routeId: String,
+        routeCode: String,
+        verificationStatus: String,
+        operatingStatus: String,
+        sourceDocumentation: String
+    ) {
+        if (!_uiState.value.isTransportAdmin) {
+            showToast("Admin authorization is required.")
+            return
+        }
+        val actorName = _uiState.value.userState.profile.name
+        viewModelScope.launch {
+            val res = getCloudRepository().updateTransportRouteStatus(
+                routeId = routeId,
+                routeCode = routeCode,
+                verificationStatus = verificationStatus,
+                operatingStatus = operatingStatus,
+                sourceDocumentation = sourceDocumentation,
+                actorName = actorName
+            )
+            showToast(
+                if (res.isSuccess) "Route $routeCode updated to $verificationStatus"
+                else "Could not update route status"
+            )
+        }
+    }
+
+    fun saveAdminTransportTerminal(
+        existingId: String?,
+        terminalName: String,
+        terminalType: String,
+        municipality: String,
+        barangay: String,
+        lat: Double,
+        lng: Double,
+        description: String,
+        operatingHours: String,
+        verificationStatus: String,
+        sourceDocumentation: String
+    ) {
+        if (!_uiState.value.isTransportAdmin) {
+            showToast("Admin authorization is required to manage terminals.")
+            return
+        }
+        val actorName = _uiState.value.userState.profile.name
+        viewModelScope.launch {
+            val res = getCloudRepository().saveTransportTerminal(
+                existingId = existingId,
+                terminalName = terminalName,
+                terminalType = terminalType,
+                municipality = municipality,
+                barangay = barangay,
+                lat = lat,
+                lng = lng,
+                description = description,
+                operatingHours = operatingHours,
+                verificationStatus = verificationStatus,
+                sourceDocumentation = sourceDocumentation,
+                actorName = actorName
+            )
+            showToast(
+                if (res.isSuccess) "Saved ${TerminalType.fromKey(terminalType).label}: $terminalName"
+                else "Could not save terminal record"
+            )
+        }
+    }
+
+    fun deleteAdminTransportTerminal(terminalId: String, terminalName: String) {
+        if (!_uiState.value.isTransportAdmin) {
+            showToast("Admin authorization is required.")
+            return
+        }
+        val actorName = _uiState.value.userState.profile.name
+        viewModelScope.launch {
+            val res = getCloudRepository().deleteTransportTerminal(terminalId, terminalName, actorName)
+            showToast(if (res.isSuccess) "Removed terminal $terminalName" else "Could not remove terminal")
+        }
+    }
+
+    override fun onCleared() {
+        liveGpsEngine.release()
+        super.onCleared()
     }
 
     private companion object {

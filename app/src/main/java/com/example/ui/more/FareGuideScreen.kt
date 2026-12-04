@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Commute
+import androidx.compose.material.icons.filled.DirectionsBoat
 import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Search
@@ -73,16 +74,17 @@ fun FareGuideScreen(
     val extra = LocalMoryonColors.current
     var fareType by remember { mutableStateOf(uiState.userState.preferences.fareType) }
     var activeTab by remember { mutableStateOf("barangays") } // "barangays" or "routes"
-    var vehicleFilter by remember { mutableStateOf("all") } // "all", "jeepney", "tricycle"
+    var vehicleFilter by remember { mutableStateOf("all") } // "all", "jeepney", "tricycle", "ferry"
     var selectedMunicipality by remember { mutableStateOf("All") }
     var searchQuery by remember { mutableStateOf("") }
 
-    // Filter driver-published fares by selected vehicle mode (strictly Jeepney & Tricycle)
+    // Filter driver-published fares by selected transport mode (strictly Jeepney, Tricycle & Ferry)
     val visibleReports = remember(uiState.fareReports, vehicleFilter) {
         when (vehicleFilter) {
             "jeepney" -> uiState.fareReports.filter { it.vehicleType == "jeepney" }
             "tricycle" -> uiState.fareReports.filter { it.vehicleType == "tricycle" }
-            else -> uiState.fareReports.filter { it.vehicleType in setOf("jeepney", "tricycle") }
+            "ferry" -> uiState.fareReports.filter { it.vehicleType == "ferry" }
+            else -> uiState.fareReports.filter { it.vehicleType in setOf("jeepney", "tricycle", "ferry") }
         }
     }
 
@@ -128,7 +130,7 @@ fun FareGuideScreen(
     ) {
         MoryonSubHeader(
             title = "Fare guide",
-            subtitle = "Jeepney & Tricycle · 6 municipalities · $totalBarangays barangays",
+            subtitle = "Jeepney, Tricycle & Ferry · 6 municipalities · $totalBarangays barangays",
             onBack = onBack
         )
 
@@ -180,16 +182,20 @@ fun FareGuideScreen(
                             }
                         }
 
-                        // Vehicle filter: strictly Jeepney & Tricycle only
-                        Row(
+                        // Vehicle filter: strictly Jeepney, Tricycle & Ferry only
+                        LazyRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(
-                                Triple("all", "All Modes", null),
-                                Triple("jeepney", "Jeepney", Icons.Default.Commute),
-                                Triple("tricycle", "Tricycle", Icons.Default.TwoWheeler)
-                            ).forEach { (key, label, icon) ->
+                            items(
+                                listOf(
+                                    Triple("all", "All Modes", null),
+                                    Triple("jeepney", "Jeepney", Icons.Default.Commute),
+                                    Triple("tricycle", "Tricycle", Icons.Default.TwoWheeler),
+                                    Triple("ferry", "Ferry", Icons.Default.DirectionsBoat)
+                                ),
+                                key = { it.first }
+                            ) { (key, label, icon) ->
                                 FilterChip(
                                     selected = vehicleFilter == key,
                                     onClick = { vehicleFilter = key },
@@ -733,10 +739,17 @@ private fun ReadOnlyBarangayFareRow(
 
 @Composable
 internal fun VehicleModeBadge(vehicleType: String) {
-    val isTricycle = vehicleType == "tricycle"
     val extra = LocalMoryonColors.current
-    val bg = if (isTricycle) extra.leafSoft else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-    val fg = if (isTricycle) extra.leaf else MaterialTheme.colorScheme.primary
+    val (bg, fg, icon, label) = when (vehicleType) {
+        "tricycle" -> QuadBadge(extra.leafSoft, extra.leaf, Icons.Default.TwoWheeler, "Tricycle")
+        "ferry" -> QuadBadge(
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            Icons.Default.DirectionsBoat,
+            "Ferry"
+        )
+        else -> QuadBadge(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), MaterialTheme.colorScheme.primary, Icons.Default.Commute, "Jeepney")
+    }
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = bg
@@ -747,16 +760,23 @@ internal fun VehicleModeBadge(vehicleType: String) {
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
-                imageVector = if (isTricycle) Icons.Default.TwoWheeler else Icons.Default.Commute,
+                imageVector = icon,
                 contentDescription = null,
                 tint = fg,
                 modifier = Modifier.size(12.dp)
             )
             Text(
-                text = if (isTricycle) "Tricycle" else "Jeepney",
+                text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = fg
             )
         }
     }
 }
+
+private data class QuadBadge(
+    val bg: androidx.compose.ui.graphics.Color,
+    val fg: androidx.compose.ui.graphics.Color,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val label: String
+)

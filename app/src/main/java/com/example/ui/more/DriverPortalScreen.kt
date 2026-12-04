@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Commute
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DirectionsBoat
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.Payments
@@ -109,7 +110,7 @@ fun DriverPortalScreen(
     ) {
         MoryonSubHeader(
             title = "Driver Portal",
-            subtitle = "Jeepney & Tricycle official fare publishing",
+            subtitle = "Jeepney, Tricycle & Ferry official fare publishing",
             onBack = onBack
         )
 
@@ -152,10 +153,10 @@ fun DriverPortalScreen(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = if (driver.vehicleType == "tricycle") {
-                                                Icons.Default.TwoWheeler
-                                            } else {
-                                                Icons.Default.Commute
+                                            imageVector = when (driver.vehicleType) {
+                                                "tricycle" -> Icons.Default.TwoWheeler
+                                                "ferry" -> Icons.Default.DirectionsBoat
+                                                else -> Icons.Default.Commute
                                             },
                                             contentDescription = null,
                                             tint = extra.leaf,
@@ -344,7 +345,7 @@ fun DriverPortalScreen(
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    text = "Use the buttons above to publish official Jeepney or Tricycle fares for your route or barangays.",
+                                    text = "Use the buttons above to publish official Jeepney, Tricycle, or Ferry fares for your route or barangays.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -516,7 +517,7 @@ private fun DriverRegistrationCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Strictly for Jeepney & Tricycle operators only. Registered drivers unlock official fare publishing.",
+                        text = "Strictly for Jeepney, Tricycle & Ferry operators only. Registered operators unlock official fare publishing.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -524,18 +525,18 @@ private fun DriverRegistrationCard(
             }
 
             Text(
-                text = "SELECT VEHICLE TYPE (JEEPNEY OR TRICYCLE ONLY)",
+                text = "SELECT TRANSPORT MODE (JEEPNEY, TRICYCLE OR FERRY)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 VehicleChoiceTile(
                     title = "Jeepney",
-                    subtitle = "Inter-municipal & town routes",
+                    subtitle = "Town & island routes",
                     icon = Icons.Default.Commute,
                     selected = vehicleType == "jeepney",
                     onClick = { vehicleType = "jeepney" },
@@ -545,13 +546,23 @@ private fun DriverRegistrationCard(
                 )
                 VehicleChoiceTile(
                     title = "Tricycle",
-                    subtitle = "Barangay & TODA service",
+                    subtitle = "Barangay & TODA",
                     icon = Icons.Default.TwoWheeler,
                     selected = vehicleType == "tricycle",
                     onClick = { vehicleType = "tricycle" },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("driver_vehicle_tricycle")
+                )
+                VehicleChoiceTile(
+                    title = "Ferry",
+                    subtitle = "Port & sea crossings",
+                    icon = Icons.Default.DirectionsBoat,
+                    selected = vehicleType == "ferry",
+                    onClick = { vehicleType = "ferry" },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("driver_vehicle_ferry")
                 )
             }
 
@@ -572,8 +583,24 @@ private fun DriverRegistrationCard(
                 OutlinedTextField(
                     value = bodyNumber,
                     onValueChange = { bodyNumber = it },
-                    label = { Text(if (vehicleType == "tricycle") "TODA / Body # *" else "Jeepney Body # *") },
-                    placeholder = { Text(if (vehicleType == "tricycle") "TODA-12" else "MRQ-104") },
+                    label = {
+                        Text(
+                            when (vehicleType) {
+                                "tricycle" -> "TODA / Body # *"
+                                "ferry" -> "Vessel / Ferry # *"
+                                else -> "Jeepney Body # *"
+                            }
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            when (vehicleType) {
+                                "tricycle" -> "TODA-12"
+                                "ferry" -> "MV-MRQ01"
+                                else -> "MRQ-104"
+                            }
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
@@ -582,7 +609,7 @@ private fun DriverRegistrationCard(
                 OutlinedTextField(
                     value = plateNumber,
                     onValueChange = { plateNumber = it },
-                    label = { Text("Plate # (optional)") },
+                    label = { Text("Plate / Registry #") },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
@@ -614,11 +641,22 @@ private fun DriverRegistrationCard(
             OutlinedTextField(
                 value = routeOrToda,
                 onValueChange = { routeOrToda = it },
-                label = { Text(if (vehicleType == "tricycle") "TODA Association / Terminal *" else "Primary Jeepney Route *") },
+                label = {
+                    Text(
+                        when (vehicleType) {
+                            "tricycle" -> "TODA Association / Terminal *"
+                            "ferry" -> "Primary Port / Ferry Route *"
+                            else -> "Primary Jeepney Route *"
+                        }
+                    )
+                },
                 placeholder = {
                     Text(
-                        if (vehicleType == "tricycle") "e.g. Boac Public Market TODA"
-                        else "e.g. Balanacan Port – Boac"
+                        when (vehicleType) {
+                            "tricycle" -> "e.g. Boac Public Market TODA"
+                            "ferry" -> "e.g. Balanacan Port – Dalahican"
+                            else -> "e.g. Balanacan Port – Boac"
+                        }
                     )
                 },
                 singleLine = true,
@@ -631,7 +669,11 @@ private fun DriverRegistrationCard(
 
             CrimsonGradientButton(
                 text = if (existingProfile == null) {
-                    if (vehicleType == "tricycle") "Register as Tricycle Driver" else "Register as Jeepney Driver"
+                    when (vehicleType) {
+                        "tricycle" -> "Register as Tricycle Driver"
+                        "ferry" -> "Register as Ferry Operator"
+                        else -> "Register as Jeepney Driver"
+                    }
                 } else {
                     "Save driver profile"
                 },
@@ -761,15 +803,22 @@ private fun DriverPublishFareDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Strictly Jeepney or Tricycle mode selector
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("jeepney" to "Jeepney", "tricycle" to "Tricycle").forEach { (key, label) ->
+                // Strictly Jeepney, Tricycle, or Ferry mode selector
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(
+                        listOf("jeepney" to "Jeepney", "tricycle" to "Tricycle", "ferry" to "Ferry"),
+                        key = { it.first }
+                    ) { (key, label) ->
                         FilterChip(
                             selected = vehicleType == key,
                             onClick = { vehicleType = key },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = if (key == "tricycle") Icons.Default.TwoWheeler else Icons.Default.Commute,
+                                    imageVector = when (key) {
+                                        "tricycle" -> Icons.Default.TwoWheeler
+                                        "ferry" -> Icons.Default.DirectionsBoat
+                                        else -> Icons.Default.Commute
+                                    },
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )

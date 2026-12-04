@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +61,7 @@ fun MoreScreen(
     uiState: MoryonUiState,
     onUpdatePreferences: ((UserPreferences) -> UserPreferences) -> Unit,
     onSignOut: () -> Unit,
+    onOpenLiveDashboard: () -> Unit = {},
     onOpenDriverPortal: () -> Unit,
     onOpenFareGuide: () -> Unit,
     onOpenReportRide: () -> Unit,
@@ -312,7 +315,7 @@ fun MoreScreen(
                                 text = if (driver != null) {
                                     "Active #${driver.bodyNumber} · ${driver.municipality} · Publish & manage official fares"
                                 } else {
-                                    "Jeepney & Tricycle drivers only — register to publish official fares"
+                                    "Jeepney, Tricycle & Ferry operators — register to publish official fares"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -322,6 +325,60 @@ fun MoreScreen(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = "Open Driver Portal",
                             tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            item(key = "live_dashboard_card") {
+                val stats = uiState.dashboardStats
+                Surface(
+                    onClick = onOpenLiveDashboard,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.5.dp, androidx.compose.ui.graphics.Color(0xFF0D9488).copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("more_live_dashboard")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = androidx.compose.ui.graphics.Color(0xFF0D9488).copy(alpha = 0.14f),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Sensors,
+                                    contentDescription = null,
+                                    tint = androidx.compose.ui.graphics.Color(0xFF0D9488),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Live Transport Dashboard",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${stats.activeVehicles} live GPS units · ${stats.completedTripsCount} GPS trips · " +
+                                    if (uiState.isTransportAdmin) "Admin Route & Terminal Manager" else "Live Fleet & Trip Monitor",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open Live Transport Dashboard",
+                            tint = androidx.compose.ui.graphics.Color(0xFF0D9488)
                         )
                     }
                 }

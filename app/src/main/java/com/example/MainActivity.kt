@@ -67,6 +67,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.data.GeoPoint
 import com.example.data.MoryonCloudRepository
 import com.example.data.MoryonRepository
 import com.example.data.Stop
@@ -78,6 +79,7 @@ import com.example.ui.map.MapScreen
 import com.example.ui.more.DriverPortalScreen
 import com.example.ui.more.FareGuideScreen
 import com.example.ui.more.InfoPageScreen
+import com.example.ui.more.LiveGpsMonitorScreen
 import com.example.ui.more.MoreScreen
 import com.example.ui.more.ReportIssueScreen
 import com.example.ui.more.ReportRideScreen
@@ -100,6 +102,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object CommunityDest
 @Serializable data object SavedDest
 @Serializable data object MoreDest
+@Serializable data object LiveGpsMonitorDest
 @Serializable data object DriverPortalDest
 @Serializable data object FareGuideDest
 @Serializable data object SaniDest
@@ -161,6 +164,7 @@ fun MoryonGoRoot(auth: FirebaseAuth = Firebase.auth) {
                         }
                         val databaseId = app.getString(R.string.firestore_database_id)
                         MoryonViewModel(
+                            appContext = app,
                             localRepository = MoryonRepository(app),
                             cloudRepositoryFactory = {
                                 MoryonCloudRepository(FirebaseFirestore.getInstance(databaseId))
@@ -233,6 +237,7 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
             }
         }
         var pendingPinTarget by remember { mutableStateOf<String?>(null) }
+        var openMeterSetupOnMap by remember { mutableStateOf(false) }
         val isOnMapTab = currentDestination == null || currentDestination.hasRoute<MapDest>()
         LaunchedEffect(isOnMapTab) {
             if (!isOnMapTab && isMapFullscreen) {
@@ -388,7 +393,15 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                 onOpenReportRide = { navController.navigate(ReportRideDest) },
                                 onOpenSani = { navController.navigate(SaniDest) },
                                 onOpenProfile = { navigateTopTab(MoreDest) },
-                                onShowToast = viewModel::showToast
+                                onShowToast = viewModel::showToast,
+                                onStartLiveMeter = viewModel::startLiveMeter,
+                                onPauseLiveMeter = viewModel::pauseLiveMeter,
+                                onResumeLiveMeter = viewModel::resumeLiveMeter,
+                                onStopLiveMeter = { viewModel.stopLiveMeter(saveToCloud = true) },
+                                onDismissCompletedMeter = viewModel::dismissCompletedMeterDialog,
+                                onClearReplayedTrip = { viewModel.replayGpsTripOnMap(null) },
+                                openMeterSetupImmediately = openMeterSetupOnMap,
+                                onConsumeOpenMeterSetup = { openMeterSetupOnMap = false }
                             )
                         }
 
@@ -398,6 +411,26 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                             onToggleSaveRoute = viewModel::toggleSaveRoute,
                             onViewRouteOnMap = { routeId ->
                                 viewModel.highlightRouteOnMap(routeId)
+                                navigateTopTab(MapDest)
+                            },
+                            onShowTerminalOnMap = { term ->
+                                viewModel.selectStop(
+                                    Stop(
+                                        id = term.id,
+                                        name = term.terminalName,
+                                        lat = term.lat,
+                                        lng = term.lng,
+                                        barangay = listOf(term.barangay, term.municipality).filter { it.isNotBlank() }.joinToString(", "),
+                                        kind = if (term.terminalType == "ferry_port") "port" else "terminal"
+                                    )
+                                )
+                                navigateTopTab(MapDest)
+                            },
+                            onDirectionsToTerminal = { term ->
+                                viewModel.planTrip(
+                                    uiState.originPoint,
+                                    GeoPoint(term.terminalName, term.lat, term.lng)
+                                )
                                 navigateTopTab(MapDest)
                             }
                         )
@@ -459,12 +492,37 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                     scope = lifecycleScope
                                 )
                             },
+                            onOpenLiveDashboard = { navController.navigate(LiveGpsMonitorDest) },
                             onOpenDriverPortal = { navController.navigate(DriverPortalDest) },
                             onOpenFareGuide = { navController.navigate(FareGuideDest) },
                             onOpenReportRide = { navController.navigate(ReportRideDest) },
                             onOpenReportIssue = { navController.navigate(ReportIssueDest) },
                             onOpenSani = { navController.navigate(SaniDest) },
                             onOpenInfo = { topic -> navController.navigate(InfoDest(topic)) }
+                        )
+                    }
+
+                    composable<LiveGpsMonitorDest> {
+                        LiveGpsMonitorScreen(
+                            uiState = uiState,
+                            onBack = { navController.popBackStack() },
+                            onFocusVehicleOnMap = { vehicle ->
+                                viewModel.focusVehicleOnMap(vehicle)
+                                navigateTopTab(MapDest)
+                            },
+                            onViewTripTrailOnMap = { trip ->
+                                viewModel.replayGpsTripOnMap(trip)
+                                navigateTopTab(MapDest)
+                            },
+                            onDeleteRecordedTrip = viewModel::deleteRecordedGpsTrip,
+                            onOpenMapLiveMeter = {
+                                openMeterSetupOnMap = true
+                                navigateTopTab(MapDest)
+                            },
+                            onSaveAdminRoute = viewModel::saveAdminTransportRoute,
+                            onUpdateAdminRouteStatus = viewModel::updateAdminRouteVerification,
+                            onSaveAdminTerminal = viewModel::saveAdminTransportTerminal,
+                            onDeleteAdminTerminal = viewModel::deleteAdminTransportTerminal
                         )
                     }
 

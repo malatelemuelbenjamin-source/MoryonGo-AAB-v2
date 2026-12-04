@@ -337,7 +337,7 @@ class MoryonCloudRepository(
             val lang = if (prefs.language in setOf("en", "fil")) prefs.language else "en"
             val fare = if (prefs.fareType in setOf("regular", "discounted")) prefs.fareType else "regular"
             val text = if (prefs.textSize in setOf("normal", "large", "xlarge")) prefs.textSize else "normal"
-            val mapStyle = if (prefs.mapStyle in setOf("parchment", "osm", "night")) prefs.mapStyle else "osm"
+            val mapStyle = if (prefs.mapStyle in setOf("parchment", "osm", "satellite", "night")) prefs.mapStyle else "osm"
 
             db.collection("users").document(userId).update(
                 mapOf(
@@ -669,7 +669,7 @@ class MoryonCloudRepository(
                             DriverProfile(
                                 userId = doc.userId,
                                 driverName = doc.driverName,
-                                vehicleType = if (doc.vehicleType in setOf("jeepney", "tricycle")) doc.vehicleType else "jeepney",
+                                vehicleType = if (doc.vehicleType in TransportMode.allowedKeys) doc.vehicleType else "jeepney",
                                 bodyNumber = doc.bodyNumber,
                                 plateNumber = doc.plateNumber,
                                 municipality = doc.municipality,
@@ -699,8 +699,8 @@ class MoryonCloudRepository(
         return try {
             val uid = requireUserId()
             check(uid == userId) { "Signed-in user mismatch." }
-            val safeVehicle = if (vehicleType in setOf("jeepney", "tricycle")) vehicleType else {
-                throw IllegalArgumentException("Only Jeepney and Tricycle drivers can register.")
+            val safeVehicle = if (vehicleType in TransportMode.allowedKeys) vehicleType else {
+                throw IllegalArgumentException("Only Jeepney, Tricycle, and Ferry operators can register.")
             }
             val safeMuni = if (municipality in setOf("Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos")) {
                 municipality
@@ -786,7 +786,7 @@ class MoryonCloudRepository(
                                 routeId = doc.routeId,
                                 routeCode = doc.routeCode,
                                 routeName = doc.routeName,
-                                vehicleType = if (doc.vehicleType in setOf("jeepney", "tricycle")) doc.vehicleType else "jeepney",
+                                vehicleType = if (doc.vehicleType in TransportMode.allowedKeys) doc.vehicleType else "jeepney",
                                 driverBodyNumber = doc.driverBodyNumber,
                                 fareRegular = doc.fareRegular,
                                 note = doc.note,
@@ -852,8 +852,8 @@ class MoryonCloudRepository(
         var docPath = "fare_reports"
         return try {
             val uid = requireUserId()
-            val safeVehicle = if (vehicleType in setOf("jeepney", "tricycle")) vehicleType else {
-                throw IllegalArgumentException("Only Jeepney and Tricycle fares are supported.")
+            val safeVehicle = if (vehicleType in TransportMode.allowedKeys) vehicleType else {
+                throw IllegalArgumentException("Only Jeepney, Tricycle, and Ferry fares are supported.")
             }
             val cleanBody = driverBodyNumber.trim().take(40)
             require(cleanBody.isNotEmpty()) { "Driver body / TODA number is required." }
@@ -896,6 +896,614 @@ class MoryonCloudRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // PHASE 2: REAL-TIME GPS VEHICLE BEACONS & RECORDED DIGITAL METER TRIPS
+    // =========================================================================
+
+    fun observeActiveGpsVehicles(): Flow<List<GpsVehicleBeacon>> = flow {
+        val uid = requireUserId()
+        val path = "gps_vehicles"
+        emitAll(
+            db.collection(path)
+                .whereIn("status", listOf("active", "paused"))
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        FirestoreGpsVehicle::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .filter { it.vehicleType in TransportMode.allowedKeys }
+                        .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
+                        .map { doc ->
+                            GpsVehicleBeacon(
+                                userId = doc.userId.ifBlank { doc.id },
+                                displayName = doc.displayName,
+                                vehicleType = doc.vehicleType,
+                                bodyNumber = doc.bodyNumber,
+                                routeCode = doc.routeCode,
+                                routeName = doc.routeName,
+                                municipality = doc.municipality,
+                                lat = doc.lat,
+                                lng = doc.lng,
+                                speedKmh = doc.speedKmh,
+                                accuracyM = doc.accuracyM,
+                                heading = doc.heading,
+                                tripId = doc.tripId,
+                                status = doc.status,
+                                updatedAtMs = (doc.updatedAt ?: Timestamp.now()).toDate().time
+                            )
+                        }
+                }
+                .catch { error ->
+                    logStreamErrorIfSignedIn(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun upsertLiveGpsBeacon(
+        userId: String,
+        displayName: String,
+        vehicleType: String,
+        bodyNumber: String,
+        routeCode: String,
+        routeName: String,
+        municipality: String,
+        lat: Double,
+        lng: Double,
+        speedKmh: Double,
+        accuracyM: Double,
+        heading: Double,
+        tripId: String,
+        status: String
+    ): Result<Unit> {
+        val docPath = "gps_vehicles/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Cannot update another user's GPS beacon." }
+            val safeMode = if (vehicleType in TransportMode.allowedKeys) vehicleType else "jeepney"
+            val safeMuni = if (municipality in setOf("Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos")) {
+                municipality
+            } else "Boac"
+            val safeStatus = if (status in setOf("active", "paused", "stopped")) status else "active"
+            val ref = db.collection("gps_vehicles").document(userId)
+            val existing = ref.get().await()
+            val fields = mutableMapOf<String, Any>(
+                "displayName" to displayName.trim().ifBlank { "Marinduque Unit" }.take(80),
+                "vehicleType" to safeMode,
+                "bodyNumber" to bodyNumber.trim().ifBlank { "MRQ-UNIT" }.take(40),
+                "routeCode" to routeCode.trim().take(32),
+                "routeName" to routeName.trim().take(120),
+                "municipality" to safeMuni,
+                "lat" to lat.coerceIn(-90.0, 90.0),
+                "lng" to lng.coerceIn(-180.0, 180.0),
+                "speedKmh" to speedKmh.coerceIn(0.0, 250.0),
+                "accuracyM" to accuracyM.coerceIn(0.0, 5000.0),
+                "heading" to heading.coerceIn(0.0, 360.0),
+                "tripId" to tripId.trim().take(64),
+                "status" to safeStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!existing.exists()) {
+                fields["userId"] = userId
+                fields["createdAt"] = FieldValue.serverTimestamp()
+                ref.set(fields).await()
+            } else {
+                ref.update(fields).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearLiveGpsBeacon(userId: String): Result<Unit> {
+        val docPath = "gps_vehicles/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            db.collection("gps_vehicles").document(userId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeGpsTrips(userId: String): Flow<List<GpsRecordedTrip>> = flow {
+        val uid = requireUserId()
+        check(uid == userId)
+        val path = "users/$userId/gps_trips"
+        emitAll(
+            db.collection("users").document(userId).collection("gps_trips")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        FirestoreGpsTrip::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        .map { doc ->
+                            GpsRecordedTrip(
+                                id = doc.id,
+                                tripCode = doc.tripCode,
+                                vehicleType = if (doc.vehicleType in TransportMode.allowedKeys) doc.vehicleType else "jeepney",
+                                originName = doc.originName,
+                                destinationName = doc.destinationName,
+                                municipality = doc.municipality,
+                                distanceKm = doc.distanceKm,
+                                durationSeconds = doc.durationSeconds,
+                                calculatedFare = doc.calculatedFare,
+                                fareType = doc.fareType,
+                                pointCount = doc.pointCount.toInt(),
+                                trailPoints = GpsTrailCodec.decode(doc.trailEncoded),
+                                status = doc.status,
+                                createdAt = (doc.createdAt ?: Timestamp.now()).toDate().toInstant().toString()
+                            )
+                        }
+                }
+                .catch { error ->
+                    logStreamErrorIfSignedIn(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveRecordedGpsTrip(
+        userId: String,
+        tripCode: String,
+        vehicleType: String,
+        originName: String,
+        destinationName: String,
+        municipality: String,
+        distanceKm: Double,
+        durationSeconds: Long,
+        calculatedFare: Double,
+        fareType: String,
+        trailPoints: List<LiveGpsPoint>,
+        status: String = "completed"
+    ): Result<Unit> {
+        var docPath = "users/$userId/gps_trips"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val safeMode = if (vehicleType in TransportMode.allowedKeys) vehicleType else "jeepney"
+            val safeFareType = if (fareType in setOf("regular", "discounted")) fareType else "regular"
+            val safeStatus = if (status in setOf("completed", "cancelled")) status else "completed"
+            val docRef = db.collection("users").document(userId).collection("gps_trips").document()
+            docPath = docRef.path
+            docRef.set(
+                mapOf(
+                    "tripCode" to tripCode.trim().ifBlank { "GPS-TRIP" }.take(40),
+                    "vehicleType" to safeMode,
+                    "originName" to originName.trim().ifBlank { "Origin" }.take(100),
+                    "destinationName" to destinationName.trim().ifBlank { "Destination" }.take(100),
+                    "municipality" to municipality.trim().ifBlank { "Boac" }.take(40),
+                    "distanceKm" to distanceKm.coerceIn(0.0, 2000.0),
+                    "durationSeconds" to durationSeconds.coerceIn(0L, 86400L),
+                    "calculatedFare" to calculatedFare.coerceIn(0.0, 20000.0),
+                    "fareType" to safeFareType,
+                    "pointCount" to trailPoints.size.coerceIn(0, 50000).toLong(),
+                    "trailEncoded" to GpsTrailCodec.encode(trailPoints),
+                    "status" to safeStatus,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteGpsTrip(userId: String, tripId: String): Result<Unit> {
+        val docPath = "users/$userId/gps_trips/$tripId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            require(tripId.isNotBlank())
+            db.collection("users").document(userId).collection("gps_trips").document(tripId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // PHASE 3 & 4: TRANSPORT ADMIN, ROUTES, TERMINALS & IMMUTABLE AUDIT LOGS
+    // =========================================================================
+
+    suspend fun checkIsTransportAdmin(userId: String, email: String): Boolean {
+        return try {
+            val uid = requireUserId()
+            if (uid != userId) return false
+            if (email.equals("lemuelbenjamin.malate@gmail.com", ignoreCase = true) &&
+                auth.currentUser?.isEmailVerified == true
+            ) {
+                return true
+            }
+            val snap = db.collection("transport_admins").document(userId).get().await()
+            if (!snap.exists()) return false
+            val doc = snap.toObject(FirestoreTransportAdmin::class.java)
+            doc?.status == "active" && doc.role == "admin"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun observeTransportRoutes(isAdmin: Boolean): Flow<List<TransportRouteRecord>> = flow {
+        val uid = requireUserId()
+        val path = "transport_routes"
+        val query = if (isAdmin) {
+            db.collection(path)
+        } else {
+            db.collection(path).whereEqualTo("verificationStatus", "verified")
+        }
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        FirestoreTransportRoute::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .filter { it.transportType in TransportMode.allowedKeys }
+                        .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
+                        .map { doc ->
+                            TransportRouteRecord(
+                                id = doc.id,
+                                routeCode = doc.routeCode,
+                                routeName = doc.routeName,
+                                transportType = doc.transportType,
+                                municipality = doc.municipality,
+                                originLocation = doc.originLocation,
+                                destinationLocation = doc.destinationLocation,
+                                stopSequence = doc.stopSequence,
+                                estimatedDistanceKm = doc.estimatedDistanceKm,
+                                estimatedDurationMin = doc.estimatedDurationMin.toInt(),
+                                operatingSchedule = doc.operatingSchedule,
+                                operatingStatus = doc.operatingStatus,
+                                verificationStatus = doc.verificationStatus,
+                                sourceDocumentation = doc.sourceDocumentation,
+                                colorHex = doc.colorHex.ifBlank { TransportMode.fromKey(doc.transportType).defaultColorHex },
+                                lastVerifiedAt = doc.lastVerifiedAt?.toDate()?.toInstant()?.toString(),
+                                createdBy = doc.createdBy,
+                                updatedAt = (doc.updatedAt ?: Timestamp.now()).toDate().toInstant().toString()
+                            )
+                        }
+                }
+                .catch { error ->
+                    logStreamErrorIfSignedIn(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveTransportRoute(
+        existingId: String?,
+        routeCode: String,
+        routeName: String,
+        transportType: String,
+        municipality: String,
+        originLocation: String,
+        destinationLocation: String,
+        stopSequence: List<String>,
+        estimatedDistanceKm: Double,
+        estimatedDurationMin: Int,
+        operatingSchedule: String,
+        operatingStatus: String,
+        verificationStatus: String,
+        sourceDocumentation: String,
+        actorName: String
+    ): Result<String> {
+        var docPath = "transport_routes"
+        return try {
+            val uid = requireUserId()
+            val safeMode = if (transportType in TransportMode.allowedKeys) transportType else {
+                throw IllegalArgumentException("Only Jeepney, Tricycle, and Ferry routes are permitted.")
+            }
+            val safeMuni = if (municipality in setOf("Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos", "Province-wide")) {
+                municipality
+            } else "Boac"
+            val safeOp = if (operatingStatus in setOf("active", "seasonal", "suspended", "inactive")) operatingStatus else "active"
+            val safeVer = if (verificationStatus in VerificationWorkflowStatus.entries.map { it.key }) verificationStatus else "draft"
+            val cleanCode = routeCode.trim().uppercase().take(24)
+            val cleanName = routeName.trim().take(140)
+            require(cleanCode.isNotEmpty() && cleanName.length >= 3) { "Route code and name (min 3 chars) are required." }
+
+            val col = db.collection("transport_routes")
+            val docRef = if (existingId.isNullOrBlank()) col.document() else col.document(existingId)
+            docPath = docRef.path
+
+            val payload = mutableMapOf<String, Any>(
+                "routeCode" to cleanCode,
+                "routeName" to cleanName,
+                "transportType" to safeMode,
+                "municipality" to safeMuni,
+                "originLocation" to originLocation.trim().ifBlank { safeMuni }.take(100),
+                "destinationLocation" to destinationLocation.trim().ifBlank { safeMuni }.take(100),
+                "stopSequence" to stopSequence.map { it.trim() }.filter { it.isNotEmpty() }.take(60),
+                "estimatedDistanceKm" to estimatedDistanceKm.coerceIn(0.0, 500.0),
+                "estimatedDurationMin" to estimatedDurationMin.coerceIn(0, 1440).toLong(),
+                "operatingSchedule" to operatingSchedule.trim().take(240),
+                "operatingStatus" to safeOp,
+                "verificationStatus" to safeVer,
+                "sourceDocumentation" to sourceDocumentation.trim().take(300),
+                "colorHex" to TransportMode.fromKey(safeMode).defaultColorHex,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (safeVer == "verified") {
+                payload["lastVerifiedAt"] = FieldValue.serverTimestamp()
+            }
+
+            val isCreate = existingId.isNullOrBlank() || !docRef.get().await().exists()
+            if (isCreate) {
+                payload["createdBy"] = uid
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+            } else {
+                docRef.update(payload).await()
+            }
+
+            appendTransportAuditLog(
+                action = if (isCreate) "create" else if (safeVer == "verified") "verify" else "update",
+                entityType = "route",
+                entityId = docRef.id,
+                summary = "${if (isCreate) "Created" else "Updated"} $safeMode route $cleanCode ($cleanName) [${safeVer}]",
+                actorName = actorName
+            )
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTransportRouteStatus(
+        routeId: String,
+        routeCode: String,
+        verificationStatus: String,
+        operatingStatus: String,
+        sourceDocumentation: String,
+        actorName: String
+    ): Result<Unit> {
+        val docPath = "transport_routes/$routeId"
+        return try {
+            requireUserId()
+            val safeVer = if (verificationStatus in VerificationWorkflowStatus.entries.map { it.key }) verificationStatus else "draft"
+            val safeOp = if (operatingStatus in setOf("active", "seasonal", "suspended", "inactive")) operatingStatus else "active"
+            val updates = mutableMapOf<String, Any>(
+                "verificationStatus" to safeVer,
+                "operatingStatus" to safeOp,
+                "sourceDocumentation" to sourceDocumentation.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (safeVer == "verified") {
+                updates["lastVerifiedAt"] = FieldValue.serverTimestamp()
+            }
+            db.collection("transport_routes").document(routeId).update(updates).await()
+            appendTransportAuditLog(
+                action = if (safeVer == "verified") "verify" else "status_change",
+                entityType = "verification",
+                entityId = routeId,
+                summary = "Route $routeCode set to $safeVer ($safeOp)",
+                actorName = actorName
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeTransportTerminals(isAdmin: Boolean): Flow<List<TransportTerminalRecord>> = flow {
+        val uid = requireUserId()
+        val path = "transport_terminals"
+        val query = if (isAdmin) {
+            db.collection(path)
+        } else {
+            db.collection(path).whereEqualTo("verificationStatus", "verified")
+        }
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        FirestoreTransportTerminal::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
+                        .map { doc ->
+                            TransportTerminalRecord(
+                                id = doc.id,
+                                terminalName = doc.terminalName,
+                                terminalType = doc.terminalType,
+                                municipality = doc.municipality,
+                                barangay = doc.barangay,
+                                lat = doc.lat,
+                                lng = doc.lng,
+                                description = doc.description,
+                                operatingHours = doc.operatingHours,
+                                verificationStatus = doc.verificationStatus,
+                                sourceDocumentation = doc.sourceDocumentation,
+                                lastVerifiedAt = doc.lastVerifiedAt?.toDate()?.toInstant()?.toString(),
+                                createdBy = doc.createdBy,
+                                updatedAt = (doc.updatedAt ?: Timestamp.now()).toDate().toInstant().toString(),
+                                isBundledBaseline = false
+                            )
+                        }
+                }
+                .catch { error ->
+                    logStreamErrorIfSignedIn(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveTransportTerminal(
+        existingId: String?,
+        terminalName: String,
+        terminalType: String,
+        municipality: String,
+        barangay: String,
+        lat: Double,
+        lng: Double,
+        description: String,
+        operatingHours: String,
+        verificationStatus: String,
+        sourceDocumentation: String,
+        actorName: String
+    ): Result<String> {
+        var docPath = "transport_terminals"
+        return try {
+            val uid = requireUserId()
+            val safeType = if (terminalType in TerminalType.entries.map { it.key }) terminalType else "jeepney_terminal"
+            val safeMuni = if (municipality in setOf("Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos")) {
+                municipality
+            } else "Boac"
+            val safeVer = if (verificationStatus in VerificationWorkflowStatus.entries.map { it.key }) verificationStatus else "draft"
+            val cleanName = terminalName.trim().take(120)
+            require(cleanName.length >= 2) { "Terminal name is required." }
+
+            val col = db.collection("transport_terminals")
+            val docRef = if (existingId.isNullOrBlank()) col.document() else col.document(existingId)
+            docPath = docRef.path
+
+            val payload = mutableMapOf<String, Any>(
+                "terminalName" to cleanName,
+                "terminalType" to safeType,
+                "municipality" to safeMuni,
+                "barangay" to barangay.trim().take(80),
+                "lat" to lat.coerceIn(-90.0, 90.0),
+                "lng" to lng.coerceIn(-180.0, 180.0),
+                "description" to description.trim().take(400),
+                "operatingHours" to operatingHours.trim().take(140),
+                "verificationStatus" to safeVer,
+                "sourceDocumentation" to sourceDocumentation.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (safeVer == "verified") {
+                payload["lastVerifiedAt"] = FieldValue.serverTimestamp()
+            }
+
+            val isCreate = existingId.isNullOrBlank() || !docRef.get().await().exists()
+            if (isCreate) {
+                payload["createdBy"] = uid
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+            } else {
+                docRef.update(payload).await()
+            }
+
+            appendTransportAuditLog(
+                action = if (isCreate) "create" else "update",
+                entityType = "terminal",
+                entityId = docRef.id,
+                summary = "${if (isCreate) "Added" else "Updated"} ${TerminalType.fromKey(safeType).label}: $cleanName ($safeMuni) [$safeVer]",
+                actorName = actorName
+            )
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteTransportTerminal(terminalId: String, terminalName: String, actorName: String): Result<Unit> {
+        val docPath = "transport_terminals/$terminalId"
+        return try {
+            requireUserId()
+            require(terminalId.isNotBlank())
+            db.collection("transport_terminals").document(terminalId).delete().await()
+            appendTransportAuditLog(
+                action = "delete",
+                entityType = "terminal",
+                entityId = terminalId,
+                summary = "Removed terminal record: $terminalName",
+                actorName = actorName
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeTransportAuditLogs(): Flow<List<TransportAuditLog>> = flow {
+        val uid = requireUserId()
+        val path = "transport_audit_logs"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        FirestoreTransportAuditLog::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        .take(80)
+                        .map { doc ->
+                            TransportAuditLog(
+                                id = doc.id,
+                                action = doc.action,
+                                entityType = doc.entityType,
+                                entityId = doc.entityId,
+                                summary = doc.summary,
+                                actorId = doc.actorId,
+                                actorName = doc.actorName,
+                                createdAt = (doc.createdAt ?: Timestamp.now()).toDate().toInstant().toString()
+                            )
+                        }
+                }
+                .catch { error ->
+                    logStreamErrorIfSignedIn(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    private suspend fun appendTransportAuditLog(
+        action: String,
+        entityType: String,
+        entityId: String,
+        summary: String,
+        actorName: String
+    ) {
+        runCatching {
+            val uid = requireUserId()
+            db.collection("transport_audit_logs").document().set(
+                mapOf(
+                    "action" to action,
+                    "entityType" to entityType,
+                    "entityId" to entityId.take(128),
+                    "summary" to summary.take(400),
+                    "actorId" to uid,
+                    "actorName" to actorName.trim().ifBlank { "MoryonGo Admin" }.take(80),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
         }
     }
 
