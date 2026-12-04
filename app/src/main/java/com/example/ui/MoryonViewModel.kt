@@ -17,8 +17,14 @@ import com.example.data.GpsTrackingStatus
 import com.example.data.GpsVehicleBeacon
 import com.example.data.LiveFareRateConfig
 import com.example.data.LiveMeterState
+import com.example.data.MapBaseStyle
+import com.example.data.MapLayerId
+import com.example.data.MapLayerManager
+import com.example.data.MapLayerPrefsStore
 import com.example.data.MarinduqueDirectory
 import com.example.data.MarinduqueMunicipalityCenters
+import com.example.data.MunicipalityBoundaryPolygon
+import com.example.data.MunicipalityBoundaryRepository
 import com.example.data.MoryonCloudRepository
 import com.example.data.MoryonRepository
 import com.example.data.MultiStopJourneyPlan
@@ -85,6 +91,10 @@ data class MoryonUiState(
     val recentSearches: List<GeoPoint> = emptyList(),
     val showAllStops: Boolean = true,
     val showJeepneyRoutes: Boolean = true,
+    val mapLayers: Map<MapLayerId, Boolean> = MapLayerManager.defaultVisibility(),
+    val satelliteLabelsEnabled: Boolean = true,
+    val municipalityBoundaries: List<MunicipalityBoundaryPolygon> = MapLayerManager.baselineMunicipalities(),
+    val isLoadingMunicipalityBoundaries: Boolean = false,
     // Phase 2: Real-Time GPS Location Tracking & Digital Fare Meter
     val liveMeter: LiveMeterState = LiveMeterState(),
     val liveGpsVehicles: List<GpsVehicleBeacon> = emptyList(),
@@ -181,6 +191,8 @@ class MoryonViewModel(
 
     private val syncJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+    private val mapLayerPrefsStore = MapLayerPrefsStore(appContext.applicationContext)
+
     private val offlineMapManager = OfflineMapManager(
         context = appContext.applicationContext,
         scope = viewModelScope
@@ -193,6 +205,20 @@ class MoryonViewModel(
     )
 
     init {
+        val persistedLayers = mapLayerPrefsStore.loadVisibility()
+        val persistedSatLabels = mapLayerPrefsStore.loadSatelliteLabels()
+        _uiState.update {
+            it.copy(
+                mapLayers = persistedLayers,
+                showAllStops = MapLayerManager.isEnabled(persistedLayers, MapLayerId.ALL_STOPS),
+                showJeepneyRoutes = MapLayerManager.isEnabled(persistedLayers, MapLayerId.JEEPNEY_ROUTES),
+                satelliteLabelsEnabled = persistedSatLabels,
+                municipalityBoundaries = MunicipalityBoundaryRepository.getCachedOrBaseline()
+            )
+        }
+        if (MapLayerManager.isEnabled(persistedLayers, MapLayerId.MUNICIPALITY_BOUNDARIES)) {
+            loadMunicipalityBoundaries()
+        }
         viewModelScope.launch {
             offlineMapManager.state.collect { off ->
                 _uiState.update { it.copy(offlineMaps = off) }
@@ -748,11 +774,75 @@ class MoryonViewModel(
     }
 
     fun toggleShowAllStops(show: Boolean) {
-        _uiState.update { it.copy(showAllStops = show) }
+        toggleMapLayer(MapLayerId.ALL_STOPS, show)
     }
 
     fun toggleShowJeepneyRoutes(show: Boolean) {
-        _uiState.update { it.copy(showJeepneyRoutes = show) }
+        toggleMapLayer(MapLayerId.JEEPNEY_ROUTES, show)
+    }
+
+    fun toggleMapLayer(layerId: MapLayerId, enabled: Boolean) {
+        _uiState.update { cur ->
+            val nextLayers = MapLayerManager.toggleLayer(cur.mapLayers, layerId, enabled)
+            mapLayerPrefsStore.saveVisibility(nextLayers)
+            cur.copy(
+                mapLayers = nextLayers,
+                showAllStops = MapLayerManager.isEnabled(nextLayers, MapLayerId.ALL_STOPS),
+                showJeepneyRoutes = MapLayerManager.isEnabled(nextLayers, MapLayerId.JEEPNEY_ROUTES)
+            )
+        }
+        if (layerId == MapLayerId.MUNICIPALITY_BOUNDARIES && enabled) {
+            loadMunicipalityBoundaries()
+        }
+    }
+
+    fun toggleSatelliteLabels(enabled: Boolean) {
+        mapLayerPrefsStore.saveSatelliteLabels(enabled)
+        _uiState.update { it.copy(satelliteLabelsEnabled = enabled) }
+    }
+
+    fun clearOptionalMapLayers() {
+        _uiState.update { cur ->
+            val nextLayers = MapLayerManager.clearOptionalLayers(cur.mapLayers)
+            mapLayerPrefsStore.saveVisibility(nextLayers)
+            cur.copy(
+                mapLayers = nextLayers,
+                showAllStops = MapLayerManager.isEnabled(nextLayers, MapLayerId.ALL_STOPS),
+                showJeepneyRoutes = MapLayerManager.isEnabled(nextLayers, MapLayerId.JEEPNEY_ROUTES)
+            )
+        }
+        showToast("Cleared optional map layers")
+    }
+
+    fun restoreDefaultMapSettings() {
+        val (defaultStyle, defaultLayers) = MapLayerManager.restoreDefaultStyleAndLayers()
+        mapLayerPrefsStore.saveVisibility(defaultLayers)
+        mapLayerPrefsStore.saveSatelliteLabels(true)
+        _uiState.update { cur ->
+            cur.copy(
+                mapLayers = defaultLayers,
+                showAllStops = MapLayerManager.isEnabled(defaultLayers, MapLayerId.ALL_STOPS),
+                showJeepneyRoutes = MapLayerManager.isEnabled(defaultLayers, MapLayerId.JEEPNEY_ROUTES),
+                satelliteLabelsEnabled = true
+            )
+        }
+        updatePreferences { it.copy(mapStyle = defaultStyle.id) }
+        showToast("Restored default Street Map & layers")
+    }
+
+    fun loadMunicipalityBoundaries() {
+        if (_uiState.value.isLoadingMunicipalityBoundaries) return
+        if (_uiState.value.municipalityBoundaries.any { it.isVerifiedPolygonLoaded }) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMunicipalityBoundaries = true) }
+            val res = MunicipalityBoundaryRepository.fetchVerifiedBoundaries()
+            _uiState.update { cur ->
+                cur.copy(
+                    isLoadingMunicipalityBoundaries = false,
+                    municipalityBoundaries = res.getOrElse { cur.municipalityBoundaries }
+                )
+            }
+        }
     }
 
     fun saveCustomPlace(label: String, name: String, lat: Double, lng: Double) {

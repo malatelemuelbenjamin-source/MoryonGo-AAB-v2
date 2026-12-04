@@ -367,6 +367,11 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                 onRemoveRecentSearch = viewModel::removeRecentSearch,
                                 onToggleShowAllStops = viewModel::toggleShowAllStops,
                                 onToggleShowJeepneyRoutes = viewModel::toggleShowJeepneyRoutes,
+                                onToggleMapLayer = viewModel::toggleMapLayer,
+                                onToggleSatelliteLabels = viewModel::toggleSatelliteLabels,
+                                onClearOptionalLayers = viewModel::clearOptionalMapLayers,
+                                onRestoreDefaultMapSettings = viewModel::restoreDefaultMapSettings,
+                                onHighlightRoute = viewModel::highlightRouteOnMap,
                                 pendingPinTarget = pendingPinTarget,
                                 onConsumePendingPinTarget = { pendingPinTarget = null },
                                 onUpdateLocation = viewModel::updateUserLocation,
@@ -383,10 +388,10 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                     viewModel.updatePreferences { it.copy(mapStyle = style) }
                                     viewModel.showToast(
                                         when (style) {
-                                            "osm" -> "Street map layer"
-                                            "satellite" -> "Satellite imagery layer"
-                                            "night" -> "Night commute map"
-                                            else -> "Offline Island map"
+                                            "osm" -> "Street Map active"
+                                            "satellite" -> "Satellite aerial imagery active"
+                                            "night" -> "Night Mode dark map active"
+                                            else -> "Island Map active"
                                         }
                                     )
                                 },

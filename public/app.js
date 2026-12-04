@@ -16,8 +16,85 @@
     savedRouteAliases: "moryongo.routeAliases.v2",
     recentDestinations: "moryongo.recentDests.v2",
     offlineDirectory: "moryongo.offlineDir.v1",
-    offlineRegions: "moryongo.offlineRegions.v1"
+    offlineRegions: "moryongo.offlineRegions.v1",
+    mapLayers: "moryongo.mapLayers.v1"
   };
+
+  const MAP_BASE_STYLES = [
+    {
+      id: "osm",
+      tag: "STREET",
+      titleEn: "Street Map",
+      titleFil: "Kalsada (Default)",
+      subEn: "Clear roads, landmarks & 3D ready",
+      subFil: "Malinaw na kalsada at 3D",
+      icon: "🗺️",
+      swatch: "linear-gradient(135deg,#F3EBD6,#AAD3DF)",
+      attribution: "© Esri · © OpenStreetMap contributors",
+      supports3D: true,
+      usesNetworkTiles: true
+    },
+    {
+      id: "satellite",
+      tag: "SAT",
+      titleEn: "Satellite",
+      titleFil: "Satellite",
+      subEn: "Aerial imagery + optional labels",
+      subFil: "Kuha sa himpapawid + pangalan",
+      icon: "🛰️",
+      swatch: "linear-gradient(135deg,#1F4E3D,#0E3249)",
+      attribution: "© Esri World Imagery · Maxar / Earthstar",
+      supports3D: true,
+      usesNetworkTiles: true
+    },
+    {
+      id: "night",
+      tag: "NIGHT",
+      titleEn: "Night Mode",
+      titleFil: "Gabi (Night Mode)",
+      subEn: "Dark low-glare tiles for night travel",
+      subFil: "Madilim na mapa para sa gabi",
+      icon: "🌙",
+      swatch: "linear-gradient(135deg,#1A1F28,#0B111A)",
+      attribution: "© CARTO · © OpenStreetMap contributors",
+      supports3D: true,
+      usesNetworkTiles: true
+    },
+    {
+      id: "parchment",
+      tag: "ISLAND",
+      titleEn: "Island Map",
+      titleFil: "Mapa ng Isla",
+      subEn: "Lightweight Marinduque vector view",
+      subFil: "Magaang vector map ng Marinduque",
+      icon: "🏝️",
+      swatch: "linear-gradient(135deg,#F4EBD8,#C5DDD9)",
+      attribution: "MoryonGo Vector · © OpenStreetMap data",
+      supports3D: false,
+      usesNetworkTiles: false
+    }
+  ];
+
+  const MAP_LAYER_DEFS = [
+    { id: "municipality_boundaries", zOrder: 10, defaultOn: false, optional: true, icon: "🧭", titleEn: "Municipality Boundaries", titleFil: "Hangganan ng Bayan", subEn: "6 Marinduque towns (OSM boundary + centers)", subFil: "6 bayan ng Marinduque" },
+    { id: "jeepney_routes", zOrder: 20, defaultOn: true, optional: false, icon: "🚌", titleEn: "Jeepney Routes", titleFil: "Mga Ruta ng Jeepney", subEn: "Color-coded OSRM highway routes (tap to inspect)", subFil: "Mga ruta ng jeepney sa isla" },
+    { id: "barangay_info", zOrder: 30, defaultOn: false, optional: true, icon: "🏘️", titleEn: "Barangay Information", titleFil: "Impormasyon ng Barangay", subEn: "218 PSGC barangay labels & quick search", subFil: "218 PSGC barangay at paghahanap" },
+    { id: "all_stops", zOrder: 40, defaultOn: true, optional: false, icon: "📍", titleEn: "All Stops", titleFil: "Lahat ng Sakayan", subEn: "Clustered stops, terminals & barangay points", subFil: "Mga sakayan at terminal" },
+    { id: "ports_terminals", zOrder: 50, defaultOn: false, optional: true, icon: "⚓", titleEn: "Ports & Terminals", titleFil: "Pantalan at Terminal", subEn: "Verified seaports (P), jeepney (J) & tricycle (T) hubs", subFil: "Mga pantalan at TODA terminal" },
+    { id: "active_journey", zOrder: 60, defaultOn: true, optional: false, icon: "🧭", titleEn: "Active Journey", titleFil: "Kasalukuyang Biyahe", subEn: "Planned route A→B & live GPS travel trail", subFil: "Plano ng biyahe at live GPS trail" },
+    { id: "saved_places", zOrder: 70, defaultOn: false, optional: true, icon: "★", titleEn: "Saved Places", titleFil: "Mga Naka-save na Lugar", subEn: "Home (H), Work (W) & bookmarked destinations", subFil: "Bahay, Trabaho at naka-save" },
+    { id: "live_shared_locations", zOrder: 80, defaultOn: false, optional: true, icon: "📡", titleEn: "Live Shared Locations", titleFil: "Live na Lokasyon", subEn: "Authorized consenting GPS beacons only", subFil: "Mga pinahintulutang GPS beacon lang" }
+  ];
+
+  function defaultMapLayersState() {
+    const m = {};
+    for (const def of MAP_LAYER_DEFS) m[def.id] = def.defaultOn;
+    return m;
+  }
+
+  function getMapBaseStyleDef(id) {
+    return MAP_BASE_STYLES.find((s) => s.id === id) || MAP_BASE_STYLES[0];
+  }
 
   const OFFLINE_TILE_CACHE_NAME = "moryongo-offline-tiles-v1";
   const OFFLINE_REGIONS_DEF = [
@@ -124,6 +201,14 @@
     pinPickTarget: null, // null | "destination" | "Home" | "Work"
     showAllStops: true,
     showJeepneyRoutes: true,
+    mapLayers: defaultMapLayersState(),
+    satelliteLabelsEnabled: true,
+    municipalityBoundaries: [],
+    isLoadingMunicipalityBoundaries: false,
+    municipalityBoundariesAttempted: false,
+    tileHealth: { status: "idle", loaded: 0, failed: 0, pending: 0, style: "osm" },
+    layerBrgySearch: "",
+    showLayerLegend: false,
     isNavigatingTrip: false,
     navStepIndex: 0,
     is3DMode: false,
@@ -254,6 +339,235 @@
     state.auditLogs = readJson(KEYS.auditLogs, []) || [];
     if (!["all", "jeepney", "tricycle", "ferry"].includes(state.prefs.preferredMode)) state.prefs.preferredMode = "all";
     if (!Array.isArray(state.prefs.favoriteMunicipalities)) state.prefs.favoriteMunicipalities = [];
+    const savedLayerCfg = readJson(KEYS.mapLayers, null);
+    if (savedLayerCfg && typeof savedLayerCfg === "object") {
+      state.mapLayers = { ...defaultMapLayersState(), ...(savedLayerCfg.layers || {}) };
+      if (typeof savedLayerCfg.satelliteLabelsEnabled === "boolean") {
+        state.satelliteLabelsEnabled = savedLayerCfg.satelliteLabelsEnabled;
+      }
+    } else {
+      state.mapLayers = defaultMapLayersState();
+    }
+    state.showAllStops = !!state.mapLayers.all_stops;
+    state.showJeepneyRoutes = !!state.mapLayers.jeepney_routes;
+  }
+
+  function persistMapLayerPrefs() {
+    state.showAllStops = !!state.mapLayers.all_stops;
+    state.showJeepneyRoutes = !!state.mapLayers.jeepney_routes;
+    writeJson(KEYS.mapLayers, {
+      layers: state.mapLayers,
+      satelliteLabelsEnabled: state.satelliteLabelsEnabled
+    });
+  }
+
+  function setMapLayerEnabled(layerId, enabled) {
+    state.mapLayers[layerId] = !!enabled;
+    persistMapLayerPrefs();
+    if (layerId === "municipality_boundaries" && enabled && !state.municipalityBoundariesAttempted && !state.isLoadingMunicipalityBoundaries) {
+      loadMunicipalityBoundaries();
+    }
+  }
+
+  function clearOptionalMapLayers() {
+    for (const def of MAP_LAYER_DEFS) {
+      if (def.optional) state.mapLayers[def.id] = false;
+    }
+    persistMapLayerPrefs();
+  }
+
+  function restoreDefaultMapSettings() {
+    state.prefs.mapStyle = "osm";
+    state.satelliteLabelsEnabled = true;
+    state.mapLayers = defaultMapLayersState();
+    writeJson(KEYS.prefs, state.prefs);
+    persistMapLayerPrefs();
+  }
+
+  function getOfflineAvailabilityInfo(fil) {
+    const regions = Object.values(state.offlineRegionState || {});
+    const readyRegions = regions.filter((r) => r && r.status === "ready" && (r.tilesDownloaded || 0) > 0);
+    const totalTiles = readyRegions.reduce((acc, r) => acc + (r.tilesDownloaded || 0), 0);
+    const hasDir = !!state.offlineDirectoryMeta;
+    if (readyRegions.length > 0) {
+      return {
+        hasOfflineTiles: true,
+        headline: fil
+          ? `${readyRegions.length} offline na rehiyon · ${totalTiles} naka-cache na tile`
+          : `${readyRegions.length} offline region${readyRegions.length === 1 ? "" : "s"} · ${totalTiles} cached tiles`,
+        detail: fil
+          ? "Gumagana ang vector map at mga na-download na tile kahit walang internet."
+          : "Vector coastline plus downloaded regional tiles are ready for low-signal travel."
+      };
+    }
+    return {
+      hasOfflineTiles: false,
+      headline: fil
+        ? "Vector outline lang · Wala pang naka-download na tile"
+        : "Vector outline only · No offline map tiles downloaded yet",
+      detail: hasDir
+        ? (fil
+            ? "Naka-cache ang direktoryo ng ruta at barangay; mag-download ng rehiyon sa Offline Maps para sa detalyadong mapa."
+            : "Transit routes & barangay directory are cached locally; download a region in Offline Maps for offline street tiles.")
+        : (fil
+            ? "Magaang offline vector view ng 6 bayan. Mag-download ng rehiyon sa Offline Maps para sa detalyadong kalsada."
+            : "Lightweight Marinduque vector view of 6 towns. Download regions in Offline Maps for offline road tiles.")
+    };
+  }
+
+  async function loadMunicipalityBoundaries() {
+    if (state.isLoadingMunicipalityBoundaries) return;
+    state.isLoadingMunicipalityBoundaries = true;
+    state.municipalityBoundariesAttempted = true;
+    const query = `[out:json][timeout:14];area["name"="Marinduque"]["admin_level"="4"]->.p;(relation["boundary"="administrative"]["admin_level"="6"](area.p););out geom;`;
+    for (const ep of OVERPASS_ENDPOINTS) {
+      try {
+        const res = await fetch(ep, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: "data=" + encodeURIComponent(query)
+        });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const parsed = [];
+        for (const el of (json.elements || [])) {
+          const name = el?.tags?.name;
+          if (!name) continue;
+          const rings = [];
+          for (const m of (el.members || [])) {
+            if (m.role === "outer" && Array.isArray(m.geometry) && m.geometry.length >= 3) {
+              rings.push(m.geometry.map((pt) => [pt.lon, pt.lat]));
+            }
+          }
+          if (rings.length) {
+            parsed.push({ name, rings });
+          }
+        }
+        if (parsed.length) {
+          state.municipalityBoundaries = parsed;
+          break;
+        }
+      } catch (_) {}
+    }
+    state.isLoadingMunicipalityBoundaries = false;
+    if (state.tab === "map" && !state.subScreen) drawMapCanvas();
+  }
+
+  function classifyStopHub(stop) {
+    const nm = (stop.name || "").toLowerCase();
+    const kd = (stop.kind || "").toLowerCase();
+    if (kd === "port" || nm.includes("port") || nm.includes("pier") || nm.includes("wharf")) return "seaport";
+    if (kd === "tricycle" || nm.includes("toda") || nm.includes("tricycle")) return "tricycle";
+    if (kd === "terminal" || nm.includes("terminal") || nm.includes("public market")) return "jeepney";
+    return null;
+  }
+
+  function collectVerifiedHubs() {
+    const out = [];
+    const seen = new Set();
+    for (const s of (state.stops || [])) {
+      const cat = classifyStopHub(s);
+      if (!cat) continue;
+      const key = `${cat}:${(s.name || "").toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ id: s.id, name: s.name, municipality: s.municipality || "", category: cat, lat: s.lat, lng: s.lng, stop: s });
+    }
+    for (const t of (state.adminTerminals || [])) {
+      if (!isAllowedMode(t.mode || "jeepney")) continue;
+      const cat = t.mode === "ferry" ? "seaport" : (t.mode === "tricycle" ? "tricycle" : "jeepney");
+      const key = `${cat}:${(t.name || "").toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ id: t.id, name: t.name, municipality: t.municipality || "", category: cat, lat: t.lat, lng: t.lng, stop: null });
+    }
+    return out;
+  }
+
+  function clusterStopsForZoom(stops, zoom, selectedStopId) {
+    if (zoom >= 12.2 || !stops || stops.length <= 4) {
+      return { singles: stops || [], clusters: [] };
+    }
+    const thresholdDeg = zoom < 10.6 ? 0.045 : 0.025;
+    const used = new Set();
+    const singles = [];
+    const clusters = [];
+    for (let i = 0; i < stops.length; i++) {
+      const s = stops[i];
+      if (used.has(s.id)) continue;
+      if (selectedStopId && s.id === selectedStopId) {
+        used.add(s.id);
+        singles.push(s);
+        continue;
+      }
+      const group = [s];
+      used.add(s.id);
+      for (let j = i + 1; j < stops.length; j++) {
+        const o = stops[j];
+        if (used.has(o.id) || (selectedStopId && o.id === selectedStopId)) continue;
+        if (Math.hypot(s.lat - o.lat, s.lng - o.lng) <= thresholdDeg) {
+          group.push(o);
+          used.add(o.id);
+        }
+      }
+      if (group.length === 1) {
+        singles.push(s);
+      } else {
+        const lat = group.reduce((a, b) => a + b.lat, 0) / group.length;
+        const lng = group.reduce((a, b) => a + b.lng, 0) / group.length;
+        clusters.push({ lat, lng, count: group.length, stops: group });
+      }
+    }
+    return { singles, clusters };
+  }
+
+  function distPointToSegPx(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const l2 = dx * dx + dy * dy;
+    if (l2 === 0) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l2));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function updateTileStatusBannerDom() {
+    const host = document.getElementById("mapTileStatusWrap");
+    if (!host) return;
+    const th = state.tileHealth || {};
+    const styleDef = getMapBaseStyleDef(state.prefs.mapStyle);
+    if (!styleDef.usesNetworkTiles) {
+      host.innerHTML = "";
+      return;
+    }
+    if (th.failed >= 2 && th.loaded === 0) {
+      const fb = state.prefs.mapStyle === "satellite" ? "osm" : "parchment";
+      const fbLabel = fb === "osm" ? "Switch to Street" : "Use Island Map";
+      host.innerHTML = `
+        <div class="tile-status-pill error">
+          <span>⚠️ Map tiles unavailable</span>
+          <button type="button" class="tile-status-btn" id="retryTilesBtn">Retry</button>
+          <button type="button" class="tile-status-btn primary" id="fallbackStyleBtn">${fbLabel}</button>
+        </div>
+      `;
+      const rb = document.getElementById("retryTilesBtn");
+      if (rb) rb.onclick = () => {
+        for (const k of Array.from(tileCache.keys())) {
+          if (k.startsWith(`${state.prefs.mapStyle}/`) || k.startsWith("satellite_labels/")) tileCache.delete(k);
+        }
+        state.tileHealth = { status: "loading", loaded: 0, failed: 0, pending: 0, style: state.prefs.mapStyle };
+        drawMapCanvas();
+      };
+      const fbBtn = document.getElementById("fallbackStyleBtn");
+      if (fbBtn) fbBtn.onclick = () => {
+        state.prefs.mapStyle = fb;
+        writeJson(KEYS.prefs, state.prefs);
+        render();
+      };
+    } else if (th.pending > 0 && th.loaded === 0) {
+      host.innerHTML = `<div class="tile-status-pill loading"><span>⏳ Loading ${esc(styleDef.titleEn)} tiles…</span></div>`;
+    } else {
+      host.innerHTML = "";
+    }
   }
 
   // Phase 6: Public Offline Commuter Directory Cache (strictly public transit data only — never admin audit logs or PII)
@@ -1364,18 +1678,58 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const { lat, lng, zoom } = state.camera;
     const style = state.prefs.mapStyle || "osm";
-    const isNight = style === "night" || (style === "parchment" && document.documentElement.getAttribute("data-theme") === "dark");
+    const isNight = style === "night";
+    const isIsland = style === "parchment";
+    const isDarkSurface = style === "night" || style === "satellite";
 
     const cx = lngToWorldX(lng, zoom);
     const cy = latToWorldY(lat, zoom);
     const toScreen = (lo, la) => [w / 2 + (lngToWorldX(lo, zoom) - cx), h / 2 + (latToWorldY(la, zoom) - cy)];
 
     // Backdrop ocean
-    ctx.fillStyle = style === "satellite" ? "#0B2336" : (style === "osm" ? "#AAD3DF" : (isNight ? "#0E1A22" : "#CBE0DC"));
+    ctx.fillStyle = style === "satellite" ? "#0B2336"
+      : (style === "osm" ? "#AAD3DF"
+      : (style === "night" ? "#0C1520" : "#C9E0DC"));
     ctx.fillRect(0, 0, w, h);
 
-    if (style === "osm" || style === "satellite") {
-      // 100% free, zero-API-key public basemap CDN (Street z9..17, Satellite z9..18)
+    // Draw vector island underlay for Island Map AND as instant base for Night Mode while dark tiles load
+    const drawIslandVectorBase = (darkMode) => {
+      const drawPoly = (pts, fill, stroke, lw = 2.2) => {
+        ctx.beginPath();
+        pts.forEach(([lo, la], i) => {
+          const [x, y] = toScreen(lo, la);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lw;
+        ctx.stroke();
+      };
+      const landFill = darkMode ? "#17202A" : "#EFE6D1";
+      const landStroke = darkMode ? "#2E4052" : "#B8A27A";
+      drawPoly(MARINDUQUE_COASTLINE, landFill, landStroke, darkMode ? 1.8 : 2.6);
+      drawPoly(MANIWAYA_ISLAND, landFill, landStroke, 1.8);
+      TRES_REYES.forEach(([lo, la]) => {
+        const [x, y] = toScreen(lo, la);
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = landFill;
+        ctx.fill();
+        ctx.strokeStyle = landStroke;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      });
+    };
+
+    if (isNight || isIsland) {
+      drawIslandVectorBase(isNight);
+    }
+
+    if (style === "osm" || style === "satellite" || style === "night") {
+      // Zero-API-key basemap tiles: Street (Esri World_Street_Map), Satellite (Esri World_Imagery + optional Boundaries_and_Places), Night (CARTO Dark Matter + Esri World_Dark_Gray_Base fallback)
       const maxTz = style === "satellite" ? 18 : 17;
       const tz = Math.max(9, Math.min(maxTz, Math.round(zoom)));
       const scale = Math.pow(2, zoom - tz);
@@ -1388,103 +1742,243 @@
       const startY = Math.floor(centerTileY - h / (2 * tileSize) - 1);
       const endY = Math.ceil(centerTileY + h / (2 * tileSize) + 1);
 
-      for (let tx = startX; tx <= endX; tx++) {
-        for (let ty = startY; ty <= endY; ty++) {
-          if (tx < 0 || ty < 0 || tx >= n || ty >= n) continue;
-          const key = `${style}/${tz}/${tx}/${ty}`;
-          const sx = w / 2 + (tx - centerTileX) * tileSize;
-          const sy = h / 2 + (ty - centerTileY) * tileSize;
-          const cached = tileCache.get(key);
-          if (cached && cached.complete && cached.naturalWidth > 0) {
-            ctx.drawImage(cached, sx, sy, tileSize + 0.6, tileSize + 0.6);
-          } else if (!cached) {
-            const img = new Image();
-            img._fallbackStep = 0;
-            img.onload = () => { if (state.tab === "map" && !state.subScreen) drawMapCanvas(); };
-            img.onerror = () => {
-              img._fallbackStep += 1;
-              if (style === "satellite") {
-                if (img._fallbackStep === 1) {
-                  img.src = `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${tz}/${ty}/${tx}`;
+      let loadedCount = 0;
+      let failedCount = 0;
+      let pendingCount = 0;
+
+      const drawTileLayer = (layerPrefix, urlBuilder, trackHealth) => {
+        for (let tx = startX; tx <= endX; tx++) {
+          for (let ty = startY; ty <= endY; ty++) {
+            if (tx < 0 || ty < 0 || tx >= n || ty >= n) continue;
+            const key = `${layerPrefix}/${tz}/${tx}/${ty}`;
+            const sx = w / 2 + (tx - centerTileX) * tileSize;
+            const sy = h / 2 + (ty - centerTileY) * tileSize;
+            const cached = tileCache.get(key);
+            if (cached && cached._failed) {
+              if (trackHealth) failedCount += 1;
+              continue;
+            }
+            if (cached && cached.complete && cached.naturalWidth > 0) {
+              ctx.drawImage(cached, sx, sy, tileSize + 0.6, tileSize + 0.6);
+              if (trackHealth) loadedCount += 1;
+            } else if (!cached) {
+              if (trackHealth) pendingCount += 1;
+              const img = new Image();
+              img._fallbackStep = 0;
+              img._failed = false;
+              img.onload = () => { if (state.tab === "map" && !state.subScreen) drawMapCanvas(); };
+              img.onerror = () => {
+                img._fallbackStep += 1;
+                const nextUrl = urlBuilder(tz, tx, ty, img._fallbackStep);
+                if (nextUrl) {
+                  img.src = nextUrl;
                 } else {
-                  tileCache.delete(key);
+                  img._failed = true;
+                  if (state.tab === "map" && !state.subScreen) drawMapCanvas();
                 }
-              } else {
-                if (img._fallbackStep === 1) {
-                  img.src = `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${tz}/${ty}/${tx}`;
-                } else if (img._fallbackStep === 2) {
-                  img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${tz}/${ty}/${tx}`;
-                } else {
-                  tileCache.delete(key);
-                }
-              }
-            };
-            img.src = style === "satellite"
-              ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${tz}/${ty}/${tx}`
-              : `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${tz}/${ty}/${tx}`;
-            tileCache.set(key, img);
+              };
+              img.src = urlBuilder(tz, tx, ty, 0);
+              tileCache.set(key, img);
+            } else {
+              if (trackHealth) pendingCount += 1;
+            }
           }
         }
-      }
-    } else {
-      // Parchment / Night illustrated island map matching MarinduqueMapCanvas.kt
-      const drawPoly = (pts, fill, stroke) => {
-        ctx.beginPath();
-        pts.forEach(([lo, la], i) => {
-          const [x, y] = toScreen(lo, la);
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        });
-        ctx.closePath();
-        ctx.fillStyle = fill;
-        ctx.fill();
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = 2;
-        ctx.stroke();
       };
-      const landFill = isNight ? "#1E251F" : "#EFE6D1";
-      const landStroke = isNight ? "#3A493B" : "#C5B492";
-      drawPoly(MARINDUQUE_COASTLINE, landFill, landStroke);
-      drawPoly(MANIWAYA_ISLAND, landFill, landStroke);
-      TRES_REYES.forEach(([lo, la]) => {
-        const [x, y] = toScreen(lo, la);
+
+      drawTileLayer(style, (z, x, y, step) => {
+        if (style === "satellite") {
+          if (step === 0) return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+          if (step === 1) return `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+          return null;
+        }
+        if (style === "night") {
+          if (step === 0) return `https://a.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
+          if (step === 1) return `https://b.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
+          if (step === 2) return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
+          return null;
+        }
+        if (step === 0) return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+        if (step === 1) return `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+        if (step === 2) return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`;
+        return null;
+      }, true);
+
+      if (style === "satellite" && state.satelliteLabelsEnabled) {
+        drawTileLayer("satellite_labels", (z, x, y, step) => {
+          if (step === 0) return `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`;
+          if (step === 1) return `https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`;
+          return null;
+        }, false);
+      }
+
+      state.tileHealth = {
+        status: failedCount >= 2 && loadedCount === 0 ? "error" : (pendingCount > 0 && loadedCount === 0 ? "loading" : "ready"),
+        loaded: loadedCount,
+        failed: failedCount,
+        pending: pendingCount,
+        style
+      };
+      updateTileStatusBannerDom();
+    } else {
+      state.tileHealth = { status: "ready", loaded: 0, failed: 0, pending: 0, style };
+      updateTileStatusBannerDom();
+      // Island Map subtle municipality labels for orientation
+      ctx.save();
+      ctx.font = "700 11px -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      for (const [mName, mLat, mLng] of MUNI_CENTERS) {
+        const [mx, my] = toScreen(mLng, mLat);
+        ctx.strokeStyle = "rgba(246,239,225,0.92)";
+        ctx.lineWidth = 3;
+        ctx.strokeText(mName.toUpperCase(), mx, my - 10);
+        ctx.fillStyle = "#5F4A32";
+        ctx.fillText(mName.toUpperCase(), mx, my - 10);
+      }
+      ctx.restore();
+    }
+
+    const layers = state.mapLayers || defaultMapLayersState();
+    const showRoutesLayer = !!layers.jeepney_routes;
+    const showStopsLayer = !!layers.all_stops;
+    const showMuniBoundaries = !!layers.municipality_boundaries;
+    const showBrgyInfo = !!layers.barangay_info;
+    const showPortsTerminals = !!layers.ports_terminals;
+    const showActiveJourney = !!layers.active_journey;
+    const showSavedPlaces = !!layers.saved_places;
+    const showLiveShared = !!layers.live_shared_locations;
+
+    // LAYER 1 (zOrder 10): Municipality Boundaries (real OSM polygons if fetched + verified municipality centers)
+    const muniHits = [];
+    if (showMuniBoundaries) {
+      const palette = ["#B3122C", "#1E6B52", "#2563EB", "#B45309", "#7C3AED", "#0F766E"];
+      state.municipalityBoundaries.forEach((mb, idx) => {
+        const col = palette[idx % palette.length];
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.fillStyle = col;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+        for (const ring of (mb.rings || [])) {
+          if (ring.length < 3) continue;
+          ctx.beginPath();
+          ring.forEach(([lo, la], i) => {
+            const [x, y] = toScreen(lo, la);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.closePath();
+          ctx.globalAlpha = 0.09;
+          ctx.fill();
+          ctx.globalAlpha = 0.85;
+          ctx.stroke();
+        }
+        ctx.restore();
+      });
+
+      MUNI_CENTERS.forEach(([mName, mLat, mLng], idx) => {
+        const [mx, my] = toScreen(mLng, mLat);
+        if (mx < -40 || mx > w + 40 || my < -40 || my > h + 40) return;
+        const col = palette[idx % palette.length];
+        const mRec = (state.municipalities || []).find((m) => m.name === mName);
+        const brgyCount = mRec?.barangays?.length || 0;
+        const badgeTxt = brgyCount ? `${mName} (${brgyCount})` : mName;
+        ctx.save();
+        ctx.font = "700 10.5px -apple-system, sans-serif";
+        const tw = ctx.measureText(badgeTxt).width + 14;
+        ctx.fillStyle = isDarkSurface ? "rgba(15,23,34,0.88)" : "rgba(255,250,240,0.92)";
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = landFill;
+        ctx.roundRect(mx - tw / 2, my - 22, tw, 20, 10);
         ctx.fill();
-        ctx.strokeStyle = landStroke;
-        ctx.lineWidth = 1.4;
         ctx.stroke();
+        ctx.fillStyle = isDarkSurface ? "#F4EDE0" : col;
+        ctx.textAlign = "center";
+        ctx.fillText(badgeTxt, mx, my - 8);
+        ctx.restore();
+        muniHits.push({ name: mName, lat: mLat, lng: mLng, x: mx, y: my - 12 });
       });
     }
 
-    // Draw all 9 Jeepney routes (OSRM geometry)
-    const activeIds = state.activePlan ? new Set(state.activePlan.legs.filter((l) => l.routeId).map((l) => l.routeId)) : null;
+    // LAYER 2 (zOrder 20): Jeepney Routes (OSRM geometry with casing, route code badges, and tap hit-testing)
+    const activeIds = (showActiveJourney && state.activePlan)
+      ? new Set(state.activePlan.legs.filter((l) => l.routeId).map((l) => l.routeId))
+      : null;
+    const routeHits = [];
     for (const r of state.routes) {
-      if (!state.showJeepneyRoutes && r.id !== state.highlightedRouteId && !(activeIds && activeIds.has(r.id))) continue;
+      const isFocusedActive = activeIds && activeIds.has(r.id);
+      if (!showRoutesLayer && r.id !== state.highlightedRouteId && !isFocusedActive) continue;
       if (!r.coords || r.coords.length < 2) continue;
-      const focused =
-        (state.highlightedRouteId && state.highlightedRouteId === r.id) ||
-        (activeIds && activeIds.has(r.id));
+      const focused = (state.highlightedRouteId && state.highlightedRouteId === r.id) || isFocusedActive;
       const dimmed = (state.highlightedRouteId && state.highlightedRouteId !== r.id) || (activeIds && !activeIds.has(r.id));
-      ctx.beginPath();
-      r.coords.forEach(([lo, la], idx) => {
-        const [x, y] = toScreen(lo, la);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.strokeStyle = r.color || "#B3122C";
-      ctx.globalAlpha = dimmed ? 0.18 : (focused ? 1.0 : 0.82);
-      ctx.lineWidth = focused ? 4.8 : 2.6;
+      const pts = r.coords.map(([lo, la]) => toScreen(lo, la));
+
+      ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
+      ctx.beginPath();
+      pts.forEach(([x, y], idx) => { if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      // Contrast casing so routes pop on Satellite, Night, Street & Island styles
+      ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.85)" : "rgba(255,255,255,0.88)";
+      ctx.globalAlpha = dimmed ? 0.16 : (focused ? 0.96 : 0.72);
+      ctx.lineWidth = focused ? 8.2 : 5.2;
       ctx.stroke();
+
+      ctx.strokeStyle = r.color || "#B3122C";
+      ctx.globalAlpha = dimmed ? 0.22 : (focused ? 1.0 : 0.9);
+      ctx.lineWidth = focused ? 4.8 : 2.8;
+      ctx.stroke();
+
+      // Route code pill near midpoint
+      if (!dimmed && (focused || zoom >= 10.9)) {
+        const mid = pts[Math.floor(pts.length / 2)];
+        if (mid && mid[0] > 16 && mid[0] < w - 16 && mid[1] > 16 && mid[1] < h - 16) {
+          const code = r.code || r.id;
+          ctx.globalAlpha = 1;
+          ctx.font = "800 9.5px -apple-system, sans-serif";
+          const pw = ctx.measureText(code).width + 10;
+          ctx.fillStyle = r.color || "#B3122C";
+          ctx.beginPath();
+          ctx.roundRect(mid[0] - pw / 2, mid[1] - 9, pw, 17, 6);
+          ctx.fill();
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.fillStyle = "#FFFFFF";
+          ctx.textAlign = "center";
+          ctx.fillText(code, mid[0], mid[1] + 3);
+        }
+      }
+      ctx.restore();
+      routeHits.push({ route: r, pts });
     }
     ctx.globalAlpha = 1;
 
-    // Draw 3D extruded OpenStreetMap buildings, businesses & houses when 3D mode is active
+    // LAYER 3 (zOrder 30): Barangay Information (verified stop barangay labels + municipality totals; no fabricated barangay polygons)
+    if (showBrgyInfo) {
+      ctx.save();
+      const placed = [];
+      ctx.font = "600 10px -apple-system, sans-serif";
+      for (const s of (state.stops || [])) {
+        if (!s.barangay) continue;
+        const [bx, by] = toScreen(s.lng, s.lat);
+        if (bx < 10 || bx > w - 10 || by < 10 || by > h - 10) continue;
+        if (placed.some(([px, py]) => Math.hypot(px - bx, py - by) < 58)) continue;
+        placed.push([bx, by]);
+        const lbl = `Brgy. ${s.barangay}`;
+        ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,252,244,0.92)";
+        ctx.lineWidth = 3;
+        ctx.strokeText(lbl, bx + 9, by - 7);
+        ctx.fillStyle = isDarkSurface ? "#BFE3D2" : "#1F573D";
+        ctx.fillText(lbl, bx + 9, by - 7);
+      }
+      ctx.restore();
+    }
+
+    // Draw 3D extruded OpenStreetMap buildings when 3D mode is active on a 3D-capable style
     const buildingHits = [];
-    if (state.is3DMode && zoom >= 14.8) {
+    if (state.is3DMode && getMapBaseStyleDef(style).supports3D && zoom >= 14.8) {
       const bList = getFilteredBuildings();
       const metersPerPx = (156543.03392 * Math.cos(lat * Math.PI / 180)) / Math.pow(2, zoom);
       const pxPerMeter = 1 / metersPerPx;
@@ -1511,7 +2005,6 @@
         const wallLight = isNight ? "#3E352D" : "#F3E9D8";
         const wallDark = isNight ? "#27201B" : "#D2C0A4";
 
-        // 1. Cast shadow
         const sh = Math.max(3, Math.min(20, extrudePx * 0.36));
         ctx.beginPath();
         basePts.forEach(([x, y], i) => {
@@ -1522,7 +2015,6 @@
         ctx.fillStyle = isNight ? "rgba(0,0,0,0.36)" : "rgba(0,0,0,0.18)";
         ctx.fill();
 
-        // 2. Vertical 3D walls
         for (let i = 0; i < basePts.length; i++) {
           const p1 = basePts[i], p2 = basePts[(i + 1) % basePts.length];
           const r1 = roofPts[i], r2 = roofPts[(i + 1) % roofPts.length];
@@ -1540,7 +2032,6 @@
           ctx.stroke();
         }
 
-        // 3. Lifted 3D roof
         ctx.beginPath();
         roofPts.forEach(([x, y], i) => {
           if (i === 0) ctx.moveTo(x, y);
@@ -1553,7 +2044,6 @@
         ctx.lineWidth = isSel ? 2.4 : 1.0;
         ctx.stroke();
 
-        // Subtle gabled ridge line on houses & churches
         if (b.roofStyle === "gabled" && roofPts.length >= 3) {
           const rx = cxB, ry = cyB - extrudePx - Math.max(2, Math.min(8, extrudePx * 0.16));
           ctx.beginPath();
@@ -1565,16 +2055,14 @@
           ctx.stroke();
         }
 
-        // Label for named businesses/landmarks when zoomed in
-        const lightLabels = style === "satellite" || (isNight && style !== "osm");
         if ((b.hasOfficialName && zoom >= 16.2) || isSel) {
           const lbl = b.name.slice(0, 22);
           ctx.font = "700 10.5px -apple-system, sans-serif";
           ctx.textAlign = "center";
-          ctx.strokeStyle = lightLabels ? "rgba(18,13,10,0.88)" : "rgba(255,252,244,0.92)";
+          ctx.strokeStyle = isDarkSurface ? "rgba(18,13,10,0.88)" : "rgba(255,252,244,0.92)";
           ctx.lineWidth = 3;
           ctx.strokeText(lbl, cxB, cyB - extrudePx - 6);
-          ctx.fillStyle = lightLabels ? "#F7ECDB" : "#1D1611";
+          ctx.fillStyle = isDarkSurface ? "#F7ECDB" : "#1D1611";
           ctx.fillText(lbl, cxB, cyB - extrudePx - 6);
           ctx.textAlign = "left";
         }
@@ -1583,80 +2071,214 @@
       }
     }
 
-    // Draw stops
+    // LAYER 4 (zOrder 40): All Stops with spatial clustering at overview zoom
     const stopHits = [];
-    const lightStopLabels = style === "satellite" || (isNight && style !== "osm");
-    for (const s of state.stops) {
+    const clusterHits = [];
+    const visibleStops = (state.stops || []).filter((s) => {
       const isSelected = state.selectedStop && state.selectedStop.id === s.id;
-      const isMajor = s.kind === "terminal" || s.kind === "port" || s.id === "boac" || s.id === "gasan" || s.id === "santacruz" || s.id === "torrijos" || s.id === "buenavista" || s.id === "mogpog";
-      if (!state.showAllStops && !isSelected && !isMajor) continue;
+      const isMajor = s.kind === "terminal" || s.kind === "port" || ["boac", "gasan", "santacruz", "torrijos", "buenavista", "mogpog"].includes(s.id);
+      return showStopsLayer || isSelected || (isMajor && showRoutesLayer);
+    });
+    const { singles, clusters } = showStopsLayer
+      ? clusterStopsForZoom(visibleStops, zoom, state.selectedStop?.id)
+      : { singles: visibleStops, clusters: [] };
+
+    for (const cl of clusters) {
+      const [x, y] = toScreen(cl.lng, cl.lat);
+      if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, 13, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(179,18,44,0.22)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x, y, 9.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#B3122C";
+      ctx.fill();
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.font = "800 10px -apple-system, sans-serif";
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textAlign = "center";
+      ctx.fillText(String(cl.count), x, y + 3.5);
+      ctx.restore();
+      clusterHits.push({ cluster: cl, x, y });
+    }
+
+    for (const s of singles) {
+      const isSelected = state.selectedStop && state.selectedStop.id === s.id;
+      const isMajor = s.kind === "terminal" || s.kind === "port" || ["boac", "gasan", "santacruz", "torrijos", "buenavista", "mogpog"].includes(s.id);
       const [x, y] = toScreen(s.lng, s.lat);
       if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
-      const rad = isSelected ? 7.5 : (isMajor ? 5.2 : 3.6);
+      const rad = isSelected ? 7.8 : (isMajor ? 5.4 : 4.0);
       ctx.beginPath();
       ctx.arc(x, y, rad, 0, Math.PI * 2);
       ctx.fillStyle = isSelected ? "#B3122C" : (isMajor ? "#C9962E" : "#2F6F4E");
       ctx.fill();
       ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.9;
       ctx.stroke();
 
       if (isSelected || isMajor || zoom >= 11.7) {
         const lbl = s.name.replace(" Town Center", "");
         ctx.font = isSelected ? "700 12px -apple-system, sans-serif" : "600 11px -apple-system, sans-serif";
-        ctx.fillStyle = lightStopLabels ? "#F7ECDB" : "#1D1611";
-        ctx.strokeStyle = lightStopLabels ? "rgba(18,13,10,0.88)" : "rgba(255,252,244,0.9)";
+        ctx.fillStyle = isDarkSurface ? "#F7ECDB" : "#1D1611";
+        ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,252,244,0.92)";
         ctx.lineWidth = 3;
-        ctx.strokeText(lbl, x + 8, y + 4);
-        ctx.fillText(lbl, x + 8, y + 4);
+        ctx.strokeText(lbl, x + 9, y + 4);
+        ctx.fillText(lbl, x + 9, y + 4);
       }
       stopHits.push({ stop: s, x, y });
     }
 
-    // Phase 2: Draw recorded / live GPS trail in distinct teal (#0D9488) separate from planned routes
-    const replayedTrip = state.replayedTripId
-      ? state.recordedGpsTrips.find((t) => t.id === state.replayedTripId)
-      : null;
-    const trailPts = state.liveMeter.points.length >= 2
-      ? state.liveMeter.points
-      : (replayedTrip && replayedTrip.points?.length >= 2 ? replayedTrip.points : []);
-    if (trailPts.length >= 2) {
+    // LAYER 5 (zOrder 50): Dedicated Verified Ports & Terminals (P = Seaport, J = Jeepney Terminal, T = Tricycle TODA)
+    if (showPortsTerminals) {
+      const hubs = collectVerifiedHubs();
+      for (const h of hubs) {
+        const [hx, hy] = toScreen(h.lng, h.lat);
+        if (hx < -30 || hx > w + 30 || hy < -30 || hy > h + 30) continue;
+        const bg = h.category === "seaport" ? "#0369A1" : (h.category === "tricycle" ? "#B45309" : "#2F6F4E");
+        const glyph = h.category === "seaport" ? "P" : (h.category === "tricycle" ? "T" : "J");
+        ctx.save();
+        ctx.fillStyle = bg;
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(hx - 10, hy - 10, 20, 20, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = "800 11px -apple-system, sans-serif";
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "center";
+        ctx.fillText(glyph, hx, hy + 4);
+        ctx.restore();
+        if (h.stop) stopHits.push({ stop: h.stop, x: hx, y: hy });
+      }
+    }
+
+    // LAYER 6 (zOrder 60): Active Journey (Origin A -> Destination B markers + GPS trail)
+    if (showActiveJourney) {
+      if (state.activePlan && state.originPoint && state.destinationPoint) {
+        const drawPinBadge = (pt, glyph, bg) => {
+          const [px, py] = toScreen(pt.lng, pt.lat);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(px, py, 10.5, 0, Math.PI * 2);
+          ctx.fillStyle = bg;
+          ctx.fill();
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+          ctx.font = "800 11px -apple-system, sans-serif";
+          ctx.fillStyle = "#FFFFFF";
+          ctx.textAlign = "center";
+          ctx.fillText(glyph, px, py + 4);
+          ctx.restore();
+        };
+        drawPinBadge(state.originPoint, "A", "#2F6F4E");
+        drawPinBadge(state.destinationPoint, "B", "#B3122C");
+      }
+
+      const replayedTrip = state.replayedTripId
+        ? state.recordedGpsTrips.find((t) => t.id === state.replayedTripId)
+        : null;
+      const trailPts = state.liveMeter.points.length >= 2
+        ? state.liveMeter.points
+        : (replayedTrip && replayedTrip.points?.length >= 2 ? replayedTrip.points : []);
+      if (trailPts.length >= 2) {
+        ctx.save();
+        ctx.beginPath();
+        trailPts.forEach((pt, idx) => {
+          const [tx, ty] = toScreen(pt.lng, pt.lat);
+          if (idx === 0) ctx.moveTo(tx, ty);
+          else ctx.lineTo(tx, ty);
+        });
+        ctx.strokeStyle = "rgba(255,255,255,0.92)";
+        ctx.lineWidth = 7.5;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke();
+
+        ctx.strokeStyle = "#0D9488";
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+
+        const first = trailPts[0];
+        const last = trailPts[trailPts.length - 1];
+        const [sx, sy] = toScreen(first.lng, first.lat);
+        const [ex, ey] = toScreen(last.lng, last.lat);
+        ctx.beginPath();
+        ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+        ctx.fillStyle = "#0F766E";
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(ex, ey, 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#14B8A6";
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // LAYER 7 (zOrder 70): Saved Places (Home H, Work W, Bookmarked ★)
+    const savedHits = [];
+    if (showSavedPlaces && (state.savedPlaces || []).length) {
+      for (const pl of state.savedPlaces) {
+        if (typeof pl.lat !== "number" || typeof pl.lng !== "number") continue;
+        const [px, py] = toScreen(pl.lng, pl.lat);
+        if (px < -30 || px > w + 30 || py < -30 || py > h + 30) continue;
+        const low = (pl.label || "").toLowerCase();
+        const glyph = low === "home" ? "H" : (low === "work" ? "W" : "★");
+        const bg = low === "home" ? "#2F6F4E" : (low === "work" ? "#1D4ED8" : "#C9962E");
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(px, py, 10, 0, Math.PI * 2);
+        ctx.fillStyle = bg;
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.font = "800 10.5px -apple-system, sans-serif";
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "center";
+        ctx.fillText(glyph, px, py + 3.8);
+        ctx.restore();
+        savedHits.push({ place: pl, x: px, y: py });
+      }
+    }
+
+    // LAYER 8 (zOrder 80): Live Shared Locations (strictly authorized consenting GPS beacons only)
+    if (showLiveShared && state.liveMeter.shareBeacon && state.liveMeter.points.length) {
+      const lastPt = state.liveMeter.points[state.liveMeter.points.length - 1];
+      const [bx, by] = toScreen(lastPt.lng, lastPt.lat);
+      const ageSec = state.liveMeter.lastFixMs ? Math.max(0, Math.round((Date.now() - state.liveMeter.lastFixMs) / 1000)) : 0;
+      const isStale = ageSec > 45;
       ctx.save();
       ctx.beginPath();
-      trailPts.forEach((pt, idx) => {
-        const [tx, ty] = toScreen(pt.lng, pt.lat);
-        if (idx === 0) ctx.moveTo(tx, ty);
-        else ctx.lineTo(tx, ty);
-      });
-      ctx.strokeStyle = "rgba(255,255,255,0.92)";
-      ctx.lineWidth = 7.5;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.stroke();
-
-      ctx.strokeStyle = "#0D9488";
-      ctx.lineWidth = 4.5;
-      ctx.stroke();
-
-      const first = trailPts[0];
-      const last = trailPts[trailPts.length - 1];
-      const [sx, sy] = toScreen(first.lng, first.lat);
-      const [ex, ey] = toScreen(last.lng, last.lat);
+      ctx.arc(bx, by, 15, 0, Math.PI * 2);
+      ctx.fillStyle = isStale ? "rgba(217,119,6,0.22)" : "rgba(13,148,136,0.25)";
+      ctx.fill();
       ctx.beginPath();
-      ctx.arc(sx, sy, 6, 0, Math.PI * 2);
-      ctx.fillStyle = "#0F766E";
+      ctx.arc(bx, by, 8, 0, Math.PI * 2);
+      ctx.fillStyle = isStale ? "#D97706" : "#0D9488";
       ctx.fill();
       ctx.strokeStyle = "#FFFFFF";
       ctx.lineWidth = 2;
       ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(ex, ey, 7.5, 0, Math.PI * 2);
-      ctx.fillStyle = "#14B8A6";
-      ctx.fill();
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
+      const bLbl = isStale ? `Beacon · ${ageSec}s (Stale)` : `Shared Beacon · Live`;
+      ctx.font = "700 10px -apple-system, sans-serif";
+      ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,255,255,0.94)";
+      ctx.lineWidth = 3;
+      ctx.strokeText(bLbl, bx + 11, by + 4);
+      ctx.fillStyle = isStale ? "#B45309" : "#0F766E";
+      ctx.fillText(bLbl, bx + 11, by + 4);
       ctx.restore();
     }
 
@@ -1695,6 +2317,31 @@
           const r = canvas.getBoundingClientRect();
           const tx = e.clientX - r.left;
           const ty = e.clientY - r.top;
+
+          // 1. Saved Place pin tap
+          for (const sh of canvas._savedHits || []) {
+            if (Math.hypot(sh.x - tx, sh.y - ty) < 18) {
+              state.camera.lat = sh.place.lat;
+              state.camera.lng = sh.place.lng;
+              state.camera.zoom = Math.max(state.camera.zoom, 13.5);
+              showToast(`${sh.place.label || sh.place.name}`);
+              drawMapCanvas();
+              return;
+            }
+          }
+
+          // 2. Cluster marker tap -> zoom in to expand cluster
+          for (const ch of canvas._clusterHits || []) {
+            if (Math.hypot(ch.x - tx, ch.y - ty) < 20) {
+              state.camera.lat = ch.cluster.lat;
+              state.camera.lng = ch.cluster.lng;
+              state.camera.zoom = Math.min(14.5, Math.max(state.camera.zoom + 1.8, 12.6));
+              drawMapCanvas();
+              return;
+            }
+          }
+
+          // 3. Individual stop / port / terminal tap
           let hit = null, best = 24;
           for (const item of canvas._stopHits || []) {
             const d = Math.hypot(item.x - tx, item.y - ty);
@@ -1707,7 +2354,20 @@
             render();
             return;
           }
-          // Check 3D buildings front-to-back
+
+          // 4. Municipality boundary label tap
+          for (const mh of canvas._muniHits || []) {
+            if (Math.hypot(mh.x - tx, mh.y - ty) < 34) {
+              state.camera.lat = mh.lat;
+              state.camera.lng = mh.lng;
+              state.camera.zoom = Math.max(state.camera.zoom, 12.4);
+              showToast(`Centered on ${mh.name}, Marinduque`);
+              drawMapCanvas();
+              return;
+            }
+          }
+
+          // 5. 3D buildings tap
           if (state.is3DMode && state.camera.zoom >= 14.8 && (canvas._buildingHits || []).length) {
             const bHits = canvas._buildingHits;
             for (let i = bHits.length - 1; i >= 0; i--) {
@@ -1721,7 +2381,6 @@
                 return;
               }
             }
-            // Generous centroid fallback within 22px
             let nearB = null, nearD = 22;
             for (let i = bHits.length - 1; i >= 0; i--) {
               const bh = bHits[i];
@@ -1737,6 +2396,26 @@
               return;
             }
           }
+
+          // 6. Jeepney route polyline tap -> select & inspect route
+          let bestRoute = null, bestRouteDist = 14;
+          for (const rh of canvas._routeHits || []) {
+            const pts = rh.pts;
+            for (let i = 0; i < pts.length - 1; i++) {
+              const d = distPointToSegPx(tx, ty, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+              if (d < bestRouteDist) {
+                bestRouteDist = d;
+                bestRoute = rh.route;
+              }
+            }
+          }
+          if (bestRoute) {
+            state.selectedStop = null;
+            state.selectedBuilding = null;
+            state.highlightedRouteId = bestRoute.id;
+            render();
+            return;
+          }
         } else if (state.is3DMode) {
           scheduleFetch3DBuildings(false);
         }
@@ -1749,6 +2428,10 @@
       }, { passive: false });
     }
     canvas._stopHits = stopHits;
+    canvas._clusterHits = clusterHits;
+    canvas._savedHits = savedHits;
+    canvas._muniHits = muniHits;
+    canvas._routeHits = routeHits;
     canvas._buildingHits = buildingHits;
   }
 
@@ -2136,7 +2819,18 @@
               </div>
             ` : "";
           })() : "")}
-          ${(state.prefs.mapStyle === "osm" || state.prefs.mapStyle === "satellite") ? `<div style="margin-bottom:6px"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="display:inline-block;background:color-mix(in srgb,var(--surface) 88%,transparent);border:1px solid var(--line);border-radius:8px;padding:2px 7px;font-size:0.68rem;font-weight:600;color:var(--ink-soft);text-decoration:none">© Esri · © OpenStreetMap</a></div>` : ""}
+          <div id="mapTileStatusWrap" style="margin-bottom:6px"></div>
+          ${(() => {
+            const stDef = getMapBaseStyleDef(state.prefs.mapStyle);
+            const attrTxt = state.prefs.mapStyle === "satellite" && state.satelliteLabelsEnabled
+              ? `${stDef.attribution} · Labels © Esri`
+              : stDef.attribution;
+            const activeOptCount = MAP_LAYER_DEFS.filter((d) => d.optional && state.mapLayers?.[d.id]).length;
+            return `<div class="row" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
+              <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" class="map-attr-pill">${esc(attrTxt)}</a>
+              ${activeOptCount > 0 ? `<button type="button" class="map-attr-pill active" id="quickOpenLayersAttrBtn">+${activeOptCount} layer${activeOptCount === 1 ? "" : "s"}</button>` : ""}
+            </div>`;
+          })()}
           ${bottomCard}
         </div>
       </div>
@@ -3483,34 +4177,185 @@
 
   function openLayerPickerModal() {
     const fil = state.prefs.language === "fil";
-    const opts = [
-      ["osm", fil ? "Kalsada (Default)" : "Street Map", fil ? "Mga kalsada at 3D" : "Roads & 3D ready", "🗺️", "linear-gradient(135deg,#F3EBD6,#AAD3DF)"],
-      ["satellite", "Satellite", fil ? "Kuha mula sa himpapawid" : "Real aerial imagery", "🛰️", "linear-gradient(135deg,#1F4E3D,#0E3249)"],
-      ["night", fil ? "Gabi" : "Night Mode", fil ? "Para sa biyaheng gabi" : "Low-glare night map", "🌙", "linear-gradient(135deg,#1A1612,#0D1721)"],
-      ["parchment", fil ? "Isla (Offline)" : "Island Map", fil ? "Offline vector map" : "Lightweight offline", "🏝️", "linear-gradient(135deg,#F4EBD8,#D2E5E4)"]
-    ];
+    const curStyle = getMapBaseStyleDef(state.prefs.mapStyle);
+    const offlineInfo = getOfflineAvailabilityInfo(fil);
+    const hubsCount = collectVerifiedHubs().length;
+    const savedCount = (state.savedPlaces || []).length;
+    const beaconCount = state.liveMeter.shareBeacon && state.liveMeter.points.length ? 1 : 0;
+    const brgyQ = (state.layerBrgySearch || "").trim().toLowerCase();
+    const brgyMatches = brgyQ
+      ? (state.municipalities || []).flatMap((m) =>
+          (m.barangays || [])
+            .filter((b) => b.toLowerCase().includes(brgyQ) || m.name.toLowerCase().includes(brgyQ))
+            .map((b) => ({ barangay: b, municipality: m.name }))
+        ).slice(0, 6)
+      : [];
+
+    const layerBadge = (id) => {
+      if (id === "municipality_boundaries") return state.municipalityBoundaries.length ? `${state.municipalityBoundaries.length} polygons` : "6 towns";
+      if (id === "jeepney_routes") return `${state.routes.length} routes`;
+      if (id === "barangay_info") return `${state.allBarangays.length || 218} PSGC`;
+      if (id === "all_stops") return `${state.stops.length} stops`;
+      if (id === "ports_terminals") return `${hubsCount} hubs`;
+      if (id === "active_journey") return state.activePlan || state.liveMeter.points.length >= 2 ? "Active" : "Standby";
+      if (id === "saved_places") return `${savedCount} saved`;
+      if (id === "live_shared_locations") return beaconCount ? `${beaconCount} live` : "0 beacons";
+      return "";
+    };
+
+    const contextualStyleCard = (() => {
+      if (curStyle.id === "satellite") {
+        return `
+          <div class="moryon-card pad-12 row-between" style="background:var(--surface-2)">
+            <div>
+              <div class="title-sm">${fil ? "Mga Pangalan ng Kalsada at Lugar" : "Road & Place Reference Labels"}</div>
+              <div class="body-sm">${fil ? "Ipatong ang pangalan ng bayan at kalsada sa satellite" : "Overlay Esri place & road names above aerial imagery"}</div>
+            </div>
+            <input id="toggleSatLabels" type="checkbox" ${state.satelliteLabelsEnabled ? "checked" : ""} style="width:20px;height:20px;accent-color:var(--primary)" />
+          </div>
+        `;
+      }
+      if (curStyle.id === "parchment") {
+        return `
+          <div class="moryon-card pad-12 stack-8" style="background:${offlineInfo.hasOfflineTiles ? "var(--leaf-soft)" : "var(--surface-2)"}">
+            <div class="row-between">
+              <div class="title-sm" style="color:${offlineInfo.hasOfflineTiles ? "var(--leaf)" : "var(--ink)"}">${esc(offlineInfo.headline)}</div>
+              <span class="status-pill ${offlineInfo.hasOfflineTiles ? "verified" : "draft"}">${offlineInfo.hasOfflineTiles ? "OFFLINE READY" : "VECTOR ONLY"}</span>
+            </div>
+            <div class="body-sm">${esc(offlineInfo.detail)}</div>
+            <button type="button" class="outline-btn" id="openOfflineMgrFromLayer" style="min-height:36px">${fil ? "Buksan ang Offline Maps" : "Manage Offline Map Regions"}</button>
+          </div>
+        `;
+      }
+      if (curStyle.id === "night") {
+        return `
+          <div class="moryon-card pad-12" style="background:var(--surface-2)">
+            <div class="title-sm">${fil ? "Low-Glare Night Tiles" : "Dedicated Low-Glare Night Basemap"}</div>
+            <div class="body-sm">${fil ? "Gumagamit ng madilim na tile para sa biyaheng gabi kahit light mode ang app." : "Uses dedicated dark CARTO tiles with high-contrast route casings, independent of your app UI theme."}</div>
+          </div>
+        `;
+      }
+      return `
+        <div class="moryon-card pad-12" style="background:var(--surface-2)">
+          <div class="title-sm">${fil ? "Enhanced Street Navigation" : "Enhanced Street Navigation"}</div>
+          <div class="body-sm">${fil ? "Malinaw na kalsada, sakayan, at 3D na gusali kapag naka-zoom in (z ≥ 14.8)." : "Clear road hierarchy, clustered stops, and OSM 3D buildings when zoomed in (z ≥ 14.8)."}</div>
+        </div>
+      `;
+    })();
+
     openModal(`
-      <div class="row-between"><div class="title-md">${fil ? "Uri ng Mapa" : "Map type & layers"}</div><button class="back-btn" id="mClose" type="button">✕</button></div>
-      <div class="layer-grid">
-        ${opts.map(([id, title, sub, icon, bg]) => `
-          <button class="layer-card ${state.prefs.mapStyle === id ? "active" : ""}" data-pick-layer="${id}" type="button">
-            <div class="layer-swatch" style="background:${bg}">${icon}</div>
-            <div class="title-sm">${esc(title)}</div>
-            <div class="body-sm">${esc(sub)}</div>
-          </button>
-        `).join("")}
+      <div class="row-between">
+        <div>
+          <div class="title-md">${fil ? "Uri ng Mapa at Mga Layer" : "Map Type & Layers"}</div>
+          <div class="body-sm">${esc(curStyle.attribution)}</div>
+        </div>
+        <button class="back-btn" id="mClose" type="button" aria-label="Close">✕</button>
       </div>
-      <div class="h-divider"></div>
-      <div class="stack-8">
-        <div class="label-xs">${fil ? "MGA OVERLAY SA MAPA" : "MAP OVERLAYS"}</div>
-        <label class="row-between" style="cursor:pointer;padding:4px 0">
-          <div><div class="title-sm">${fil ? "Ipakita lahat ng sakayan" : "Show all stops"}</div><div class="body-sm">Terminals, ports & barangay stops</div></div>
-          <input id="toggleStopsOverlay" type="checkbox" ${state.showAllStops ? "checked" : ""} style="width:20px;height:20px;accent-color:var(--primary)" />
-        </label>
-        <label class="row-between" style="cursor:pointer;padding:4px 0">
-          <div><div class="title-sm">${fil ? "Ipakita ang mga ruta ng jeepney" : "Show jeepney routes"}</div><div class="body-sm">Color-coded island highway routes</div></div>
-          <input id="toggleRoutesOverlay" type="checkbox" ${state.showJeepneyRoutes ? "checked" : ""} style="width:20px;height:20px;accent-color:var(--primary)" />
-        </label>
+
+      <div class="layer-modal-scroll stack-12">
+        <div class="stack-8">
+          <div class="label-xs">${fil ? "URI NG MAPA (BASE STYLE)" : "MAP STYLE"}</div>
+          <div class="layer-grid">
+            ${MAP_BASE_STYLES.map((st) => {
+              const active = state.prefs.mapStyle === st.id;
+              return `
+                <button class="layer-card ${active ? "active" : ""}" data-pick-layer="${st.id}" type="button">
+                  <div class="layer-swatch" style="background:${st.swatch}">
+                    <span>${st.icon}</span>
+                    ${active ? `<span class="layer-active-pill">✓ Active</span>` : ""}
+                  </div>
+                  <div class="title-sm">${esc(fil ? st.titleFil : st.titleEn)}</div>
+                  <div class="body-sm">${esc(fil ? st.subFil : st.subEn)}</div>
+                </button>
+              `;
+            }).join("")}
+          </div>
+          ${contextualStyleCard}
+        </div>
+
+        <div class="h-divider"></div>
+
+        <div class="stack-8">
+          <div class="row-between">
+            <div class="label-xs">${fil ? "MGA COMMUTER LAYER" : "COMMUTER LAYERS"}</div>
+            <span class="body-sm">${MAP_LAYER_DEFS.filter((d) => state.mapLayers?.[d.id]).length}/${MAP_LAYER_DEFS.length} on</span>
+          </div>
+          ${MAP_LAYER_DEFS.map((def) => {
+            const on = !!state.mapLayers?.[def.id];
+            return `
+              <label class="layer-toggle-row ${on ? "on" : ""}">
+                <span class="layer-toggle-icon">${def.icon}</span>
+                <div class="grow">
+                  <div class="row" style="gap:6px;flex-wrap:wrap">
+                    <span class="title-sm">${esc(fil ? def.titleFil : def.titleEn)}</span>
+                    <span class="layer-count-pill">${esc(layerBadge(def.id))}</span>
+                  </div>
+                  <div class="body-sm">${esc(fil ? def.subFil : def.subEn)}</div>
+                </div>
+                <input class="layer-chk" data-layer-id="${def.id}" type="checkbox" ${on ? "checked" : ""} />
+              </label>
+            `;
+          }).join("")}
+
+          ${state.mapLayers?.municipality_boundaries ? `
+            <div class="moryon-card pad-12 stack-8" style="background:var(--surface-2)">
+              <div class="label-xs">${fil ? "MABILIS NA ZOOM SA BAYAN" : "QUICK ZOOM TO MUNICIPALITY"}</div>
+              <div class="chip-wrap">
+                ${MUNI_CENTERS.map(([mName, mLat, mLng]) => `
+                  <button type="button" class="filter-chip" data-zoom-muni="${esc(mName)}" data-lat="${mLat}" data-lng="${mLng}">${esc(mName)}</button>
+                `).join("")}
+              </div>
+              <div class="body-sm">${state.isLoadingMunicipalityBoundaries ? "Loading OSM administrative boundaries…" : (state.municipalityBoundaries.length ? `Loaded ${state.municipalityBoundaries.length} OSM boundary polygons.` : "Showing verified municipality centers & PSGC counts (OSM boundary polygons load when online).")}</div>
+            </div>
+          ` : ""}
+
+          ${state.mapLayers?.barangay_info ? `
+            <div class="moryon-card pad-12 stack-8" style="background:var(--surface-2)">
+              <div class="label-xs">${fil ? "HANAPIN ANG BARANGAY (218 PSGC)" : "SEARCH 218 PSGC BARANGAYS"}</div>
+              <input id="layerBrgySearchInput" class="field-input" type="search" placeholder="${fil ? "Mag-type ng barangay o bayan..." : "Type a barangay or municipality..."}" value="${esc(state.layerBrgySearch || "")}" />
+              ${brgyMatches.length ? `
+                <div class="stack-8">
+                  ${brgyMatches.map((m) => `
+                    <button type="button" class="search-hit" data-brgy-zoom-muni="${esc(m.municipality)}" data-brgy-name="${esc(m.barangay)}" style="border-radius:10px;border:1px solid var(--line);background:var(--surface)">
+                      <span>🏘️</span>
+                      <div class="grow">
+                        <div class="title-sm">${esc(m.barangay)}</div>
+                        <div class="body-sm">${esc(m.municipality)}, Marinduque</div>
+                      </div>
+                    </button>
+                  `).join("")}
+                </div>
+              ` : `<div class="body-sm">Barangay polygons are not fabricated; selecting a barangay centers on its verified municipality or nearest stop.</div>`}
+            </div>
+          ` : ""}
+        </div>
+
+        <div class="h-divider"></div>
+
+        <div class="stack-8">
+          <button type="button" class="outline-btn" id="toggleLegendBtn" style="min-height:38px">
+            ${state.showLayerLegend ? "▾ Hide Map Legend" : "▸ Show Map Legend"}
+          </button>
+          ${state.showLayerLegend ? `
+            <div class="moryon-card pad-12 stack-8" style="background:var(--surface-2)">
+              <div class="legend-grid">
+                <div class="legend-item"><span class="legend-dot" style="background:#B3122C"></span><span>Jeepney Route / Cluster</span></div>
+                <div class="legend-item"><span class="legend-dot" style="background:#C9962E"></span><span>Major Town / Terminal Stop</span></div>
+                <div class="legend-item"><span class="legend-dot" style="background:#2F6F4E"></span><span>Barangay Stop / Origin A</span></div>
+                <div class="legend-item"><span class="legend-sq" style="background:#0369A1">P</span><span>Verified Seaport / Pier</span></div>
+                <div class="legend-item"><span class="legend-sq" style="background:#2F6F4E">J</span><span>Jeepney Terminal</span></div>
+                <div class="legend-item"><span class="legend-sq" style="background:#B45309">T</span><span>Tricycle TODA Hub</span></div>
+                <div class="legend-item"><span class="legend-dot" style="background:#1D4ED8"></span><span>Saved Places (H / W / ★)</span></div>
+                <div class="legend-item"><span class="legend-dot" style="background:#0D9488"></span><span>Live GPS Trail &amp; Beacon</span></div>
+              </div>
+            </div>
+          ` : ""}
+        </div>
+
+        <div class="row" style="gap:8px">
+          <button type="button" class="outline-btn" id="clearOptionalLayersBtn" style="min-height:40px">${fil ? "Alisin ang Optional" : "Clear Optional"}</button>
+          <button type="button" class="crimson-btn" id="restoreDefaultLayersBtn" style="min-height:40px">${fil ? "Ibalik sa Default" : "Restore Defaults"}</button>
+        </div>
       </div>
     `, () => {
       document.getElementById("mClose").onclick = closeModal;
@@ -3518,14 +4363,89 @@
         btn.onclick = () => {
           state.prefs.mapStyle = btn.dataset.pickLayer;
           writeJson(KEYS.prefs, state.prefs);
-          closeModal();
           render();
+          openLayerPickerModal();
         };
       });
-      const stChk = document.getElementById("toggleStopsOverlay");
-      if (stChk) stChk.onchange = () => { state.showAllStops = stChk.checked; drawMapCanvas(); };
-      const rtChk = document.getElementById("toggleRoutesOverlay");
-      if (rtChk) rtChk.onchange = () => { state.showJeepneyRoutes = rtChk.checked; drawMapCanvas(); };
+      const satLbl = document.getElementById("toggleSatLabels");
+      if (satLbl) satLbl.onchange = () => {
+        state.satelliteLabelsEnabled = satLbl.checked;
+        persistMapLayerPrefs();
+        render();
+      };
+      const offBtn = document.getElementById("openOfflineMgrFromLayer");
+      if (offBtn) offBtn.onclick = () => {
+        closeModal();
+        state.tab = "more";
+        state.subScreen = "offline_maps";
+        render();
+      };
+      document.querySelectorAll(".layer-chk").forEach((chk) => {
+        chk.onchange = () => {
+          setMapLayerEnabled(chk.dataset.layerId, chk.checked);
+          render();
+          openLayerPickerModal();
+        };
+      });
+      document.querySelectorAll("[data-zoom-muni]").forEach((b) => {
+        b.onclick = () => {
+          state.camera.lat = Number(b.dataset.lat);
+          state.camera.lng = Number(b.dataset.lng);
+          state.camera.zoom = 12.6;
+          closeModal();
+          drawMapCanvas();
+          showToast(`Centered on ${b.dataset.zoomMuni}`);
+        };
+      });
+      const brgyInput = document.getElementById("layerBrgySearchInput");
+      if (brgyInput) {
+        brgyInput.oninput = () => {
+          state.layerBrgySearch = brgyInput.value;
+          openLayerPickerModal();
+          const nextIn = document.getElementById("layerBrgySearchInput");
+          if (nextIn) { nextIn.focus(); nextIn.setSelectionRange(nextIn.value.length, nextIn.value.length); }
+        };
+      }
+      document.querySelectorAll("[data-brgy-zoom-muni]").forEach((b) => {
+        b.onclick = () => {
+          const bName = b.dataset.brgyName;
+          const mName = b.dataset.brgyZoomMuni;
+          const matchedStop = (state.stops || []).find((s) => (s.barangay || "").toLowerCase() === bName.toLowerCase());
+          const muni = MUNI_CENTERS.find(([nm]) => nm === mName);
+          if (matchedStop) {
+            state.camera.lat = matchedStop.lat;
+            state.camera.lng = matchedStop.lng;
+            state.camera.zoom = 14.2;
+            state.selectedStop = matchedStop;
+          } else if (muni) {
+            state.camera.lat = muni[1];
+            state.camera.lng = muni[2];
+            state.camera.zoom = 13.0;
+          }
+          closeModal();
+          render();
+          showToast(`Brgy. ${bName}, ${mName}`);
+        };
+      });
+      const legBtn = document.getElementById("toggleLegendBtn");
+      if (legBtn) legBtn.onclick = () => {
+        state.showLayerLegend = !state.showLayerLegend;
+        openLayerPickerModal();
+      };
+      const clrBtn = document.getElementById("clearOptionalLayersBtn");
+      if (clrBtn) clrBtn.onclick = () => {
+        clearOptionalMapLayers();
+        render();
+        openLayerPickerModal();
+        showToast(fil ? "Inalis ang optional layers" : "Cleared optional layers");
+      };
+      const rstBtn = document.getElementById("restoreDefaultLayersBtn");
+      if (rstBtn) rstBtn.onclick = () => {
+        restoreDefaultMapSettings();
+        render();
+        openLayerPickerModal();
+        showToast(fil ? "Ibinalik sa default" : "Restored default map & layers");
+      };
     });
   }
 
@@ -4282,6 +5202,8 @@
     if (weatherBtn) weatherBtn.onclick = openWeatherModal;
     const layerBtn = document.getElementById("mapLayerBtn");
     if (layerBtn) layerBtn.onclick = openLayerPickerModal;
+    const quickLayerAttrBtn = document.getElementById("quickOpenLayersAttrBtn");
+    if (quickLayerAttrBtn) quickLayerAttrBtn.onclick = openLayerPickerModal;
     const profBtn = document.getElementById("mapProfileBtn");
     if (profBtn) profBtn.onclick = () => { state.tab = "more"; state.subScreen = null; render(); };
 

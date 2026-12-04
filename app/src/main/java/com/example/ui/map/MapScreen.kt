@@ -87,6 +87,10 @@ import com.example.data.BuildingCategory
 import com.example.data.CommuterConnectionState
 import com.example.data.GeoPoint
 import com.example.data.LiveFareRateConfig
+import com.example.data.MapBaseStyle
+import com.example.data.MapLayerId
+import com.example.data.MapLayerManager
+import com.example.data.MapTileHealth
 import com.example.data.MarinduqueMunicipalityCenters
 import com.example.data.OsmBuilding
 import com.example.data.OsmBuildingRepository
@@ -126,6 +130,11 @@ fun MapScreen(
     onRemoveRecentSearch: (String) -> Unit = {},
     onToggleShowAllStops: (Boolean) -> Unit = {},
     onToggleShowJeepneyRoutes: (Boolean) -> Unit = {},
+    onToggleMapLayer: (MapLayerId, Boolean) -> Unit = { _, _ -> },
+    onToggleSatelliteLabels: (Boolean) -> Unit = {},
+    onClearOptionalLayers: () -> Unit = {},
+    onRestoreDefaultMapSettings: () -> Unit = {},
+    onHighlightRoute: (String) -> Unit = {},
     pendingPinTarget: String? = null,
     onConsumePendingPinTarget: () -> Unit = {},
     onUpdateLocation: (Double, Double, String) -> Unit,
@@ -172,6 +181,9 @@ fun MapScreen(
     var showArrivalDialog by remember { mutableStateOf(false) }
     var showLiveMeterSetup by remember { mutableStateOf(false) }
     var pendingMeterConfig by remember { mutableStateOf<LiveFareRateConfig?>(null) }
+    var tileHealth by remember { mutableStateOf(MapTileHealth(styleId = uiState.userState.preferences.mapStyle)) }
+    var tileRetryTick by remember { mutableStateOf(0) }
+    var focusedBarangayLabel by remember { mutableStateOf<Pair<String, GeoPoint>?>(null) }
 
     LaunchedEffect(openMeterSetupImmediately) {
         if (openMeterSetupImmediately) {
@@ -386,6 +398,14 @@ fun MapScreen(
             is3DMode = is3DMode,
             showAllStops = uiState.showAllStops,
             showJeepneyRoutes = uiState.showJeepneyRoutes,
+            layerVisibility = uiState.mapLayers,
+            satelliteLabelsEnabled = uiState.satelliteLabelsEnabled,
+            municipalityBoundaries = uiState.municipalityBoundaries,
+            transportTerminals = uiState.transportTerminals,
+            savedPlaces = uiState.userState.savedPlaces,
+            focusedBarangayLabel = focusedBarangayLabel,
+            hasOfflineDownloadedTiles = uiState.offlineMaps.hasAnyDownloadedMap,
+            tileRetryTick = tileRetryTick,
             liveVehicles = uiState.liveGpsVehicles,
             liveTrailPoints = uiState.liveMeter.trailPoints,
             replayedTrailPoints = uiState.replayedGpsTrip?.trailPoints.orEmpty(),
@@ -398,11 +418,43 @@ fun MapScreen(
                 selectedBuilding = null
                 onSelectStop(stop)
             },
+            onClusterTap = { cluster ->
+                centerLat = cluster.lat
+                centerLng = cluster.lng
+                zoomLevel = (zoomLevel + 1.6f).coerceIn(12.4f, 16.5f)
+                onShowToast("${cluster.count} stops in this area — zoomed in")
+            },
+            onRouteTap = { route ->
+                selectedBuilding = null
+                onHighlightRoute(route.id)
+            },
+            onSavedPlaceTap = { place ->
+                centerLat = place.lat
+                centerLng = place.lng
+                if (zoomLevel < 13.0f) zoomLevel = 13.4f
+                onSelectStop(
+                    Stop(
+                        id = "saved_${place.id}",
+                        name = place.label.ifBlank { place.name },
+                        lat = place.lat,
+                        lng = place.lng,
+                        barangay = place.name.ifBlank { "Saved Place" },
+                        kind = "saved"
+                    )
+                )
+            },
+            onMunicipalityTap = { muni ->
+                centerLat = muni.centerLat
+                centerLng = muni.centerLng
+                zoomLevel = 12.2f
+                onShowToast("${muni.name} · ${muni.barangayCount} PSGC barangays")
+            },
             onBuildingTap = { b ->
                 onSelectStop(null)
                 selectedBuilding = b
                 showBuildingViewer = true
             },
+            onTileHealthChanged = { health -> tileHealth = health },
             modifier = Modifier.fillMaxSize()
         )
 
@@ -1303,6 +1355,20 @@ fun MapScreen(
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
             }
+            MapStyleReliabilityBanner(
+                activeStyle = MapBaseStyle.fromId(uiState.userState.preferences.mapStyle),
+                tileHealth = tileHealth,
+                isFil = isFil,
+                onRetry = { tileRetryTick++ },
+                onFallbackToStreetOrIsland = {
+                    val fb = MapLayerManager.resolveFallbackStyle(
+                        failedStyleId = uiState.userState.preferences.mapStyle,
+                        hasOfflineTiles = uiState.offlineMaps.hasAnyDownloadedMap
+                    )
+                    onSetMapStyle(fb.id)
+                },
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
             when {
                 uiState.activePlan != null && isNavigatingTrip -> {
                     ActiveJourneyNavigationCard(
@@ -1544,25 +1610,76 @@ fun MapScreen(
         }
     }
 
-    // Map Layer Picker Modal Sheet (Street, Satellite, Night, Island Parchment + Overlays)
+    // Upgraded Map Type & Commuter Layers Modal Sheet
     if (showLayerSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val verifiedHubsCount = remember(uiState.stops, uiState.transportTerminals) {
+            MapLayerManager.collectVerifiedHubs(uiState.stops, uiState.transportTerminals).size
+        }
         ModalBottomSheet(
             onDismissRequest = { showLayerSheet = false },
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface
         ) {
-            MapLayerPickerSheetContent(
-                currentStyle = uiState.userState.preferences.mapStyle,
+            UpgradedMapLayersSheetContent(
+                currentStyleId = uiState.userState.preferences.mapStyle,
                 isFil = isFil,
-                showAllStops = uiState.showAllStops,
-                showJeepneyRoutes = uiState.showJeepneyRoutes,
-                onToggleStops = onToggleShowAllStops,
-                onToggleRoutes = onToggleShowJeepneyRoutes,
+                layerVisibility = uiState.mapLayers,
+                satelliteLabelsEnabled = uiState.satelliteLabelsEnabled,
+                tileHealth = tileHealth,
+                offlineMaps = uiState.offlineMaps,
+                stopsCount = uiState.stops.size,
+                routes = uiState.routes,
+                verifiedHubsCount = verifiedHubsCount,
+                savedPlacesCount = uiState.userState.savedPlaces.size,
+                liveBeaconsCount = uiState.liveGpsVehicles.size,
+                hasActiveJourney = uiState.activePlan != null || uiState.liveMeter.isRunning,
+                municipalityBoundaries = uiState.municipalityBoundaries,
+                isLoadingBoundaries = uiState.isLoadingMunicipalityBoundaries,
+                stops = uiState.stops,
                 onSelectStyle = { style ->
-                    showLayerSheet = false
                     onSetMapStyle(style)
-                }
+                    if (!MapBaseStyle.fromId(style).supports3DBuildings && is3DMode) {
+                        is3DMode = false
+                    }
+                },
+                onToggleSatelliteLabels = onToggleSatelliteLabels,
+                onToggleLayer = onToggleMapLayer,
+                onClearOptionalLayers = onClearOptionalLayers,
+                onRestoreDefaults = onRestoreDefaultMapSettings,
+                onZoomToBarangay = { brgy ->
+                    val matchedStop = uiState.stops.firstOrNull {
+                        it.barangay.contains(brgy.name, ignoreCase = true) ||
+                            it.name.contains(brgy.name, ignoreCase = true)
+                    }
+                    val target = if (matchedStop != null) {
+                        GeoPoint("${brgy.name}, ${brgy.municipality}", matchedStop.lat, matchedStop.lng)
+                    } else {
+                        val center = MarinduqueMunicipalityCenters.centers[brgy.municipality] ?: (13.395 to 121.955)
+                        GeoPoint("${brgy.name} (${brgy.municipality} area)", center.first, center.second)
+                    }
+                    focusedBarangayLabel = target.name to target
+                    centerLat = target.lat
+                    centerLng = target.lng
+                    zoomLevel = if (matchedStop != null) 14.0f else 12.2f
+                    showLayerSheet = false
+                    onShowToast(
+                        if (matchedStop != null) "Centered on Brgy. ${brgy.name}, ${brgy.municipality}"
+                        else "Brgy. ${brgy.name} · showing ${brgy.municipality} center (boundary polygon not yet in dataset)"
+                    )
+                },
+                onZoomToMunicipality = { muni ->
+                    centerLat = muni.centerLat
+                    centerLng = muni.centerLng
+                    zoomLevel = 12.2f
+                    showLayerSheet = false
+                    onShowToast("${muni.name} · ${muni.barangayCount} PSGC barangays")
+                },
+                onOpenOfflineMaps = {
+                    showLayerSheet = false
+                    onOpenOfflineMaps()
+                },
+                onRetryTiles = { tileRetryTick++ }
             )
         }
     }
