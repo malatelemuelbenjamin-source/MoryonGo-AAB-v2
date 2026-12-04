@@ -68,6 +68,22 @@ service cloud.firestore {
              data.mapStyle in ['parchment', 'osm', 'satellite', 'night'] &&
              data.savedRouteIds is list && data.savedRouteIds.size() <= 50 &&
              (data.savedRouteIds.size() == 0 || data.savedRouteIds[0] is string) &&
+             (!('savedRouteAliases' in data) || (data.savedRouteAliases is map && data.savedRouteAliases.size() <= 50)) &&
+             (!('preferredMode' in data) || data.preferredMode in ['all', 'jeepney', 'tricycle', 'ferry']) &&
+             (!('routePreference' in data) || data.routePreference in ['fastest', 'cheapest', 'fewer_transfers', 'least_walking']) &&
+             (!('maxWalkKm' in data) || (data.maxWalkKm is number && data.maxWalkKm >= 0.2 && data.maxWalkKm <= 5.0)) &&
+             (!('favoriteMunicipalities' in data) || (data.favoriteMunicipalities is list && data.favoriteMunicipalities.size() <= 6)) &&
+             (!('recordRecentDestinations' in data) || data.recordRecentDestinations is bool) &&
+             (!('gpsBatteryProfile' in data) || data.gpsBatteryProfile in ['balanced', 'high_accuracy', 'battery_saver']) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRecentDestination(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.barangay is string && data.barangay.size() <= 100 &&
+             data.lat is number && data.lat >= -90.0 && data.lat <= 90.0 &&
+             data.lng is number && data.lng >= -180.0 && data.lng <= 180.0 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -260,7 +276,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'email', 'themeMode', 'language', 'fareType', 'textSize', 'highContrast', 'mapStyle', 'savedRouteIds', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'themeMode', 'language', 'fareType', 'textSize', 'highContrast', 'mapStyle', 'savedRouteIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'themeMode', 'language', 'fareType', 'textSize', 'highContrast', 'mapStyle', 'savedRouteIds', 'savedRouteAliases', 'preferredMode', 'routePreference', 'maxWalkKm', 'favoriteMunicipalities', 'recordRecentDestinations', 'gpsBatteryProfile', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isOwner(userId) &&
@@ -268,7 +284,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'themeMode', 'language', 'fareType', 'textSize', 'highContrast', 'mapStyle', 'savedRouteIds', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'themeMode', 'language', 'fareType', 'textSize', 'highContrast', 'mapStyle', 'savedRouteIds', 'savedRouteAliases', 'preferredMode', 'routePreference', 'maxWalkKm', 'favoriteMunicipalities', 'recordRecentDestinations', 'gpsBatteryProfile', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -301,7 +317,11 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['title', 'fromName', 'fromLat', 'fromLng', 'toName', 'toLat', 'toLng', 'totalMinutes', 'observedFare', 'hasUnverifiedFare', 'transfers', 'fareType', 'createdAt']) &&
                          isValidSavedTrip(incoming());
 
-        allow update: if false;
+        allow update: if isOwner(userId) &&
+                         isValidId(tripId) &&
+                         isValidSavedTrip(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title']);
         allow delete: if isOwner(userId) && isValidId(tripId);
       }
 
@@ -345,6 +365,25 @@ service cloud.firestore {
 
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(tripId);
+      }
+
+      match /recent_destinations/{destId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(destId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(destId) &&
+                         incoming().keys().hasAll(['name', 'barangay', 'lat', 'lng', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'barangay', 'lat', 'lng', 'createdAt', 'updatedAt']) &&
+                         isValidRecentDestination(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(destId) &&
+                         isValidRecentDestination(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'barangay', 'lat', 'lng', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(destId);
       }
     }
 

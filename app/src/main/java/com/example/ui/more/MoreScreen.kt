@@ -19,11 +19,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
@@ -50,18 +54,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.CommuterConnectionState
+import com.example.data.RegionDownloadStatus
 import com.example.data.UserPreferences
 import com.example.ui.MoryonUiState
 import com.example.ui.auth.GoogleGEmblem
 import com.example.ui.components.MoryonCard
 import com.example.ui.theme.LocalMoryonColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MoreScreen(
     uiState: MoryonUiState,
     onUpdatePreferences: ((UserPreferences) -> UserPreferences) -> Unit,
     onSignOut: () -> Unit,
     onOpenLiveDashboard: () -> Unit = {},
+    onOpenOfflineMaps: () -> Unit = {},
     onOpenDriverPortal: () -> Unit,
     onOpenFareGuide: () -> Unit,
     onOpenReportRide: () -> Unit,
@@ -261,6 +269,132 @@ fun MoreScreen(
                                 modifier = Modifier.testTag("high_contrast_switch")
                             )
                         }
+
+                        HorizontalDivider(color = extra.line)
+
+                        Text(
+                            text = "COMMUTER NAVIGATION & GPS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        PrefPillGroup(
+                            label = "PREFERRED MODE",
+                            options = listOf(
+                                "all" to "All",
+                                "jeepney" to "Jeepney",
+                                "tricycle" to "Tricycle",
+                                "ferry" to "Ferry"
+                            ),
+                            selected = prefs.preferredMode,
+                            onSelect = { mode -> onUpdatePreferences { it.copy(preferredMode = mode) } }
+                        )
+
+                        PrefPillGroup(
+                            label = "ROUTE PRIORITY",
+                            options = listOf(
+                                "fastest" to "Fastest",
+                                "cheapest" to "Lowest Fare",
+                                "fewer_transfers" to "Direct",
+                                "least_walking" to "Less Walk"
+                            ),
+                            selected = prefs.routePreference,
+                            onSelect = { rp -> onUpdatePreferences { it.copy(routePreference = rp) } }
+                        )
+
+                        PrefPillGroup(
+                            label = "MAX WALKING DISTANCE",
+                            options = listOf(
+                                "0.8" to "0.8 km",
+                                "1.5" to "1.5 km",
+                                "2.8" to "2.8 km"
+                            ),
+                            selected = when {
+                                prefs.maxWalkKm <= 1.0 -> "0.8"
+                                prefs.maxWalkKm <= 2.0 -> "1.5"
+                                else -> "2.8"
+                            },
+                            onSelect = { kmStr ->
+                                val km = kmStr.toDoubleOrNull() ?: 1.5
+                                onUpdatePreferences { it.copy(maxWalkKm = km) }
+                            }
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "FAVORITE MUNICIPALITIES",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val allMunis = listOf("Boac", "Mogpog", "Gasan", "Buenavista", "Santa Cruz", "Torrijos")
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                allMunis.forEach { muni ->
+                                    val selectedMuni = muni in prefs.favoriteMunicipalities
+                                    Surface(
+                                        onClick = {
+                                            onUpdatePreferences { current ->
+                                                val next = if (muni in current.favoriteMunicipalities) {
+                                                    current.favoriteMunicipalities - muni
+                                                } else {
+                                                    (current.favoriteMunicipalities + muni).distinct()
+                                                }
+                                                current.copy(favoriteMunicipalities = next)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (selectedMuni) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selectedMuni) MaterialTheme.colorScheme.primary else extra.line
+                                        ),
+                                        modifier = Modifier.testTag("pref_muni_${muni.lowercase().replace(" ", "_")}")
+                                    ) {
+                                        Text(
+                                            text = muni,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selectedMuni) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        PrefPillGroup(
+                            label = "GPS BATTERY PROFILE",
+                            options = listOf(
+                                "high_accuracy" to "High",
+                                "balanced" to "Balanced",
+                                "battery_saver" to "Saver"
+                            ),
+                            selected = prefs.gpsBatteryProfile,
+                            onSelect = { prof -> onUpdatePreferences { it.copy(gpsBatteryProfile = prof) } }
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Record recent destinations", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Planned trips only — never passive GPS",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = prefs.recordRecentDestinations,
+                                onCheckedChange = { checked ->
+                                    onUpdatePreferences { it.copy(recordRecentDestinations = checked) }
+                                },
+                                modifier = Modifier.testTag("record_recents_switch")
+                            )
+                        }
                     }
                 }
             }
@@ -379,6 +513,72 @@ fun MoreScreen(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = "Open Live Transport Dashboard",
                             tint = androidx.compose.ui.graphics.Color(0xFF0D9488)
+                        )
+                    }
+                }
+            }
+
+            item(key = "offline_maps_card") {
+                val off = uiState.offlineMaps
+                val downloadedCount = off.regions.count { it.status == RegionDownloadStatus.DOWNLOADED }
+                val storageMb = off.totalStorageBytes / (1024.0 * 1024.0)
+                val statusLabel = when (uiState.connectionState) {
+                    CommuterConnectionState.ONLINE -> "Online"
+                    CommuterConnectionState.OFFLINE -> "Offline"
+                    CommuterConnectionState.RECONNECTING -> "Reconnecting"
+                    CommuterConnectionState.SYNCHRONIZING -> "Syncing"
+                }
+                Surface(
+                    onClick = onOpenOfflineMaps,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.5.dp, extra.leaf.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("more_offline_maps")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = extra.leafSoft,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (uiState.connectionState == CommuterConnectionState.OFFLINE) {
+                                        Icons.Default.CloudOff
+                                    } else {
+                                        Icons.Default.DownloadForOffline
+                                    },
+                                    contentDescription = null,
+                                    tint = extra.leaf,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Offline Maps & Sync",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "$statusLabel · $downloadedCount/${off.regions.size} regions · %.1f MB cached".format(storageMb) +
+                                    if (off.pendingSyncCount > 0) " · ${off.pendingSyncCount} pending" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open Offline Maps & Sync",
+                            tint = extra.leaf
                         )
                     }
                 }

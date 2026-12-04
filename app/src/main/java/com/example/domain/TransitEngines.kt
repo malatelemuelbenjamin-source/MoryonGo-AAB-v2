@@ -1,11 +1,15 @@
 package com.example.domain
 
+import com.example.data.BilingualNavInstruction
 import com.example.data.GeoPoint
+import com.example.data.MultiStopJourneyPlan
+import com.example.data.MultiStopLegSegment
 import com.example.data.SavedPlace
 import com.example.data.Stop
 import com.example.data.TransitRoute
 import com.example.data.TripLeg
 import com.example.data.TripPlan
+import com.example.data.UserPreferences
 import java.util.PriorityQueue
 import kotlin.math.PI
 import kotlin.math.abs
@@ -78,7 +82,10 @@ data class PlanResult(
 data class TripPlanOption(
     val tag: String,
     val filTag: String,
-    val plan: TripPlan
+    val plan: TripPlan,
+    val isDirect: Boolean = plan.transfers == 0,
+    val recommendationReasonEn: String = "",
+    val recommendationReasonFil: String = ""
 )
 
 object TripPlannerEngine {
@@ -140,9 +147,12 @@ object TripPlannerEngine {
         to: GeoPoint,
         routes: List<TransitRoute>,
         stops: List<Stop>,
-        fareType: String = "regular"
+        fareType: String = "regular",
+        prefs: UserPreferences = UserPreferences()
     ): Pair<List<TripPlanOption>, String?> {
-        val fastest = planTrip(from, to, routes, stops, fareType)
+        val walkCap = prefs.maxWalkKm.coerceIn(0.8, 3.5)
+        val effectiveWalkCap = max(walkCap, MAX_WALK_KM)
+        val fastest = planTrip(from, to, routes, stops, fareType, maxWalkKm = effectiveWalkCap)
         val primary = fastest.plan ?: return emptyList<TripPlanOption>() to fastest.message
 
         val results = mutableListOf<TripPlanOption>()
@@ -151,38 +161,300 @@ object TripPlannerEngine {
         fun sig(p: TripPlan): String =
             p.legs.joinToString("|") { "${it.type}:${it.routeId ?: ""}:${it.fromName}->${it.toName}" }
 
-        results += TripPlanOption("Fastest", "Pinakamabilis", primary)
-        seenKeys += sig(primary)
-
-        // Option 2: Fewer transfers (heavier transfer penalty)
-        val fewerTransferRes = planTrip(from, to, routes, stops, fareType, transferWaitMin = 35.0)
-        fewerTransferRes.plan?.let { alt ->
-            if (seenKeys.add(sig(alt))) {
-                results += TripPlanOption("Fewer transfers", "Mas kaunting lipat", alt)
+        fun addIfUnique(tagEn: String, tagFil: String, reasonEn: String, reasonFil: String, plan: TripPlan) {
+            if (seenKeys.add(sig(plan))) {
+                results += TripPlanOption(
+                    tag = tagEn,
+                    filTag = tagFil,
+                    plan = plan,
+                    isDirect = plan.transfers == 0,
+                    recommendationReasonEn = reasonEn,
+                    recommendationReasonFil = reasonFil
+                )
             }
         }
 
-        // Option 3: Least walking (heavier walk penalty)
-        val leastWalkRes = planTrip(from, to, routes, stops, fareType, walkMultiplier = 3.2)
-        leastWalkRes.plan?.let { alt ->
-            if (seenKeys.add(sig(alt))) {
-                results += TripPlanOption("Least walking", "Kaunting lakad", alt)
-            }
-        }
+        addIfUnique(
+            tagEn = if (primary.transfers == 0) "Fastest · Direct" else "Fastest",
+            tagFil = if (primary.transfers == 0) "Pinakamabilis · Diretso" else "Pinakamabilis",
+            reasonEn = "Shortest estimated road & transfer time using verified Marinduque corridors.",
+            reasonFil = "Pinakamabilis na tinatayang biyahe gamit ang beripikadong ruta sa Marinduque.",
+            plan = primary
+        )
 
-        // Option 4: Alternate jeepney corridor (excluding primary's first route)
-        val primaryRouteId = primary.legs.firstOrNull { it.type == "ride" }?.routeId
-        if (primaryRouteId != null && results.size < 3) {
-            val altRoutes = routes.filter { it.id != primaryRouteId }
-            val altRes = planTrip(from, to, altRoutes, stops, fareType)
-            altRes.plan?.let { alt ->
-                if (alt.totalMinutes <= primary.totalMinutes * 1.9 && seenKeys.add(sig(alt))) {
-                    results += TripPlanOption("Alternate route", "Ibang ruta", alt)
+        // Option 2: Preferred transport mode (Jeepney, Tricycle, or Ferry ONLY — never fabricated)
+        if (prefs.preferredMode in setOf("jeepney", "tricycle", "ferry")) {
+            val modeFiltered = routes.filter { it.mode.equals(prefs.preferredMode, ignoreCase = true) }
+            if (modeFiltered.isNotEmpty()) {
+                val modeRes = planTrip(from, to, modeFiltered, stops, fareType, maxWalkKm = effectiveWalkCap)
+                modeRes.plan?.let { alt ->
+                    val modeLabel = prefs.preferredMode.replaceFirstChar { it.uppercase() }
+                    addIfUnique(
+                        tagEn = "$modeLabel preferred",
+                        tagFil = "Paboritong $modeLabel",
+                        reasonEn = "Matches your preferred $modeLabel transport mode.",
+                        reasonFil = "Tugma sa napili mong $modeLabel na sakayan.",
+                        plan = alt
+                    )
                 }
             }
         }
 
-        return results to null
+        // Option 3: Fewer transfers (heavier transfer penalty, favors direct routes)
+        val fewerTransferRes = planTrip(
+            from, to, routes, stops, fareType,
+            transferWaitMin = 35.0,
+            maxWalkKm = effectiveWalkCap
+        )
+        fewerTransferRes.plan?.let { alt ->
+            addIfUnique(
+                tagEn = if (alt.transfers == 0) "Direct route" else "Fewest transfers",
+                tagFil = if (alt.transfers == 0) "Diretsong ruta" else "Pinakakaunting lipat",
+                reasonEn = if (alt.transfers == 0) "Single verified ride with zero transfers." else "Reduces transfers between stops.",
+                reasonFil = if (alt.transfers == 0) "Isang sakay lamang na walang lipat." else "Binabawasan ang paglipat ng sakayan.",
+                plan = alt
+            )
+        }
+
+        // Option 4: Shortest walking connection
+        val leastWalkRes = planTrip(
+            from, to, routes, stops, fareType,
+            walkMultiplier = 3.6,
+            maxWalkKm = walkCap
+        )
+        leastWalkRes.plan?.let { alt ->
+            addIfUnique(
+                tagEn = "Shortest walk",
+                tagFil = "Pinakamaikling lakad",
+                reasonEn = "Minimizes walking distance to boarding and drop-off stops.",
+                reasonFil = "Pinapaliit ang lalakarin papunta sa sakayan at babaan.",
+                plan = alt
+            )
+        }
+
+        // Option 5: Lowest verified fare (ONLY from routes with real driver-published/verified fares)
+        val verifiedFareRoutes = routes.filter { it.fareRegular != null && it.fareRegular > 0.0 }
+        if (verifiedFareRoutes.isNotEmpty()) {
+            val verifiedRes = planTrip(
+                from, to, verifiedFareRoutes, stops, fareType,
+                maxWalkKm = effectiveWalkCap
+            )
+            verifiedRes.plan?.let { candidate ->
+                if (!candidate.hasUnverifiedFare && candidate.totalFare != null) {
+                    addIfUnique(
+                        tagEn = "Lowest verified fare",
+                        tagFil = "Pinakamurang beripikadong pamasahe",
+                        reasonEn = "Uses only routes with documented fares (${GeoMath.formatPeso(candidate.totalFare)}).",
+                        reasonFil = "Gumagamit ng mga rutang may dokumentadong pamasahe (${GeoMath.formatPeso(candidate.totalFare)}).",
+                        plan = candidate
+                    )
+                }
+            }
+        }
+
+        // Option 6: Alternate corridor if fewer than 3 options found
+        val primaryRouteId = primary.legs.firstOrNull { it.type == "ride" }?.routeId
+        if (primaryRouteId != null && results.size < 3) {
+            val altRoutes = routes.filter { it.id != primaryRouteId }
+            val altRes = planTrip(from, to, altRoutes, stops, fareType, maxWalkKm = effectiveWalkCap)
+            altRes.plan?.let { alt ->
+                if (alt.totalMinutes <= primary.totalMinutes * 1.9) {
+                    addIfUnique(
+                        tagEn = "Alternate corridor",
+                        tagFil = "Alternatibong ruta",
+                        reasonEn = "Secondary verified corridor across Marinduque.",
+                        reasonFil = "Alternatibong beripikadong daan sa Marinduque.",
+                        plan = alt
+                    )
+                }
+            }
+        }
+
+        // Promote lowest verified fare badge cleanly if any existing option has a real verified fare
+        val cheapestVerified = results
+            .filter { !it.plan.hasUnverifiedFare && it.plan.totalFare != null }
+            .minByOrNull { it.plan.totalFare ?: Double.MAX_VALUE }
+
+        // Sort strictly according to commuter route preference without hiding alternatives
+        val ordered = when (prefs.routePreference) {
+            "cheapest" -> results.sortedWith(
+                compareBy<TripPlanOption> { it.plan.hasUnverifiedFare || it.plan.totalFare == null }
+                    .thenBy { it.plan.totalFare ?: Double.MAX_VALUE }
+                    .thenBy { it.plan.totalMinutes }
+            )
+            "fewer_transfers" -> results.sortedWith(
+                compareBy<TripPlanOption> { it.plan.transfers }
+                    .thenBy { it.plan.totalMinutes }
+            )
+            "least_walking" -> results.sortedWith(
+                compareBy<TripPlanOption> { it.plan.walkDistanceKm }
+                    .thenBy { it.plan.totalMinutes }
+            )
+            else -> results.sortedBy { it.plan.totalMinutes }
+        }.map { opt ->
+            if (cheapestVerified != null && opt === cheapestVerified && !opt.tag.contains("fare", ignoreCase = true) && results.size > 1) {
+                opt.copy(
+                    tag = "${opt.tag} · Lowest fare",
+                    filTag = "${opt.filTag} · Pinakamura"
+                )
+            } else opt
+        }
+
+        return ordered to null
+    }
+
+    /**
+     * Phase 5 Module B: Multi-Stop Journey Planner.
+     * Plans sequential legs across origin, intermediate stops, and final destination using verified transit data.
+     * Never invents unverified public transit connections: unconnected legs are flagged honestly.
+     */
+    fun planMultiStopJourney(
+        waypoints: List<GeoPoint>,
+        routes: List<TransitRoute>,
+        stops: List<Stop>,
+        prefs: UserPreferences = UserPreferences()
+    ): MultiStopJourneyPlan {
+        if (waypoints.size < 2) return MultiStopJourneyPlan(waypoints = waypoints)
+
+        val segments = mutableListOf<MultiStopLegSegment>()
+        var totalMin = 0.0
+        var totalKm = 0.0
+        var totalWalk = 0.0
+        var totalTransfers = 0
+        var fareSubtotal = 0.0
+        var anyUnverified = false
+        var anyUnconnected = false
+        val combinedGeom = mutableListOf<List<Double>>()
+
+        for (i in 0 until waypoints.size - 1) {
+            val from = waypoints[i]
+            val to = waypoints[i + 1]
+            val (options, errorMsg) = planTripOptions(
+                from = from,
+                to = to,
+                routes = routes,
+                stops = stops,
+                fareType = prefs.fareType,
+                prefs = prefs
+            )
+            val chosen = options.firstOrNull()?.plan
+            if (chosen != null) {
+                segments += MultiStopLegSegment(
+                    index = i,
+                    from = from,
+                    to = to,
+                    plan = chosen,
+                    isConnected = true
+                )
+                totalMin += chosen.totalMinutes
+                totalKm += chosen.totalDistanceKm
+                totalWalk += chosen.walkDistanceKm
+                totalTransfers += chosen.transfers
+                if (chosen.totalFare != null && !chosen.hasUnverifiedFare) {
+                    fareSubtotal += chosen.totalFare
+                } else {
+                    fareSubtotal += chosen.observedFareSubtotal
+                    anyUnverified = true
+                }
+                combinedGeom.addAll(chosen.geometry)
+            } else {
+                anyUnconnected = true
+                anyUnverified = true
+                segments += MultiStopLegSegment(
+                    index = i,
+                    from = from,
+                    to = to,
+                    plan = null,
+                    isConnected = false,
+                    unavailableReason = errorMsg ?: "No verified public transit connection on file for this segment."
+                )
+            }
+        }
+
+        return MultiStopJourneyPlan(
+            waypoints = waypoints,
+            segments = segments,
+            totalMinutes = totalMin,
+            totalDistanceKm = totalKm,
+            totalWalkKm = totalWalk,
+            totalTransfers = totalTransfers,
+            verifiedFareSubtotal = fareSubtotal,
+            hasUnverifiedFare = anyUnverified,
+            hasUnconnectedSegment = anyUnconnected,
+            combinedGeometry = combinedGeom
+        )
+    }
+
+    /**
+     * Phase 5 Module C: Clear Bilingual (English & Filipino) Navigation Step Instructions.
+     * Explicitly separates Road/Walk steps from Public Transport (Jeepney/Tricycle/Ferry) instructions
+     * without making false claims about voice turn-by-turn guidance.
+     */
+    fun buildBilingualInstruction(
+        leg: TripLeg,
+        legIndex: Int,
+        totalLegs: Int,
+        hasNextRide: Boolean
+    ): BilingualNavInstruction {
+        val isLast = legIndex == totalLegs - 1
+        return if (leg.type == "walk") {
+            val meters = (leg.distanceKm * 1000.0).roundToInt().coerceAtLeast(10)
+            val minLabel = GeoMath.formatMinutes(leg.minutes)
+            if (isLast) {
+                BilingualNavInstruction(
+                    titleEn = "Walk $meters m to final destination: ${leg.toName}",
+                    titleFil = "Maglakad ng $meters m papunta sa destinasyon: ${leg.toName}",
+                    detailEn = "Approx. $minLabel on foot from drop-off point (${leg.fromName}).",
+                    detailFil = "Tinatayang $minLabel na lakad mula sa babaan (${leg.fromName}).",
+                    categoryBadgeEn = "Road / Walking Leg",
+                    categoryBadgeFil = "Lakad / Kalsada",
+                    instructionType = "walk_road"
+                )
+            } else {
+                BilingualNavInstruction(
+                    titleEn = "Walk $meters m to boarding stop: ${leg.toName}",
+                    titleFil = "Maglakad ng $meters m papunta sa sakayan: ${leg.toName}",
+                    detailEn = "Start from ${leg.fromName} (~$minLabel walk to catch your ride).",
+                    detailFil = "Magsimula sa ${leg.fromName} (~$minLabel lakad patungong sakayan).",
+                    categoryBadgeEn = "Road / Walking Leg",
+                    categoryBadgeFil = "Lakad / Kalsada",
+                    instructionType = "walk_road"
+                )
+            }
+        } else {
+            val modeEn = when (leg.mode?.lowercase()) {
+                "tricycle" -> "Tricycle"
+                "ferry" -> "Ferry"
+                else -> "Jeepney"
+            }
+            val modeFil = when (leg.mode?.lowercase()) {
+                "tricycle" -> "Traysikel"
+                "ferry" -> "Ferry / Barko"
+                else -> "Jeepney"
+            }
+            val code = leg.routeCode ?: modeEn.uppercase()
+            val fareEn = leg.fare?.let { "Verified fare: ${GeoMath.formatPeso(it)}" } ?: "Fare: Ask driver / operator"
+            val fareFil = leg.fare?.let { "Beripikadong pamasahe: ${GeoMath.formatPeso(it)}" } ?: "Pamasahe: Magtanong sa drayber"
+            val dropEn = if (hasNextRide) "Drop off & transfer at ${leg.toName}" else "Drop off at ${leg.toName}"
+            val dropFil = if (hasNextRide) "Bumaba at lumipat sa ${leg.toName}" else "Bumaba sa ${leg.toName}"
+            BilingualNavInstruction(
+                titleEn = "Board $modeEn ($code) at ${leg.fromName}",
+                titleFil = "Sumakay ng $modeFil ($code) sa ${leg.fromName}",
+                detailEn = "$dropEn · %.1f km · %s · %s".format(
+                    leg.distanceKm,
+                    GeoMath.formatMinutes(leg.minutes),
+                    fareEn
+                ),
+                detailFil = "$dropFil · %.1f km · %s · %s".format(
+                    leg.distanceKm,
+                    GeoMath.formatMinutes(leg.minutes),
+                    fareFil
+                ),
+                categoryBadgeEn = "Public Transport · $modeEn",
+                categoryBadgeFil = "Pampublikong Sakayan · $modeFil",
+                instructionType = "public_transit"
+            )
+        }
     }
 
     fun formatShareableTripSteps(plan: TripPlan, isFil: Boolean = false): String {
@@ -213,7 +485,8 @@ object TripPlannerEngine {
         stops: List<Stop>,
         fareType: String = "regular",
         transferWaitMin: Double = TRANSFER_WAIT_MIN,
-        walkMultiplier: Double = 1.0
+        walkMultiplier: Double = 1.0,
+        maxWalkKm: Double = MAX_WALK_KM
     ): PlanResult {
         val stopMap = stops.associateBy { it.id }
         val directedRoutes = mutableListOf<DirectedRoute>()
@@ -261,8 +534,8 @@ object TripPlannerEngine {
         }
 
         val networkStops = stops.filter { stopRoutes.containsKey(it.id) }
-        val startCandidates = nearestStops(from, networkStops, 8).filter { it.second <= MAX_WALK_KM }
-        val endCandidates = nearestStops(to, networkStops, 8).filter { it.second <= MAX_WALK_KM }
+        val startCandidates = nearestStops(from, networkStops, 8).filter { it.second <= maxWalkKm }
+        val endCandidates = nearestStops(to, networkStops, 8).filter { it.second <= maxWalkKm }
 
         if (startCandidates.isEmpty()) {
             val closest = nearestStops(from, networkStops, 1).firstOrNull()
@@ -490,7 +763,9 @@ object TripPlannerEngine {
                 fareSource = fareSource,
                 fareNote = fareNote,
                 routeNote = r.baseRoute.notes.ifBlank { null },
-                stopNames = r.visitedStops.map { it.name }
+                stopNames = r.visitedStops.map { it.name },
+                instructionType = "public_transit",
+                verified = r.baseRoute.verified
             )
             activeRide = null
         }
@@ -532,7 +807,8 @@ object TripPlannerEngine {
                         toLat = wTo.lat,
                         toLng = wTo.lng,
                         distanceKm = d,
-                        minutes = (d / WALK_SPEED_KMH) * 60.0
+                        minutes = (d / WALK_SPEED_KMH) * 60.0,
+                        instructionType = "walk_road"
                     )
                     geometry += listOf(wFrom.lng, wFrom.lat)
                     geometry += listOf(wTo.lng, wTo.lat)
@@ -557,7 +833,8 @@ object TripPlannerEngine {
                     toLat = to.lat,
                     toLng = to.lng,
                     distanceKm = endWalkKm,
-                    minutes = (endWalkKm / WALK_SPEED_KMH) * 60.0
+                    minutes = (endWalkKm / WALK_SPEED_KMH) * 60.0,
+                    instructionType = "walk_road"
                 )
             }
         }
@@ -568,6 +845,7 @@ object TripPlannerEngine {
         }
 
         val rideLegs = legs.filter { it.type == "ride" }
+        val walkKm = legs.filter { it.type == "walk" }.sumOf { it.distanceKm }
         val totalMinutes = legs.sumOf { it.minutes }
         val totalKm = legs.sumOf { it.distanceKm }
         val hasUnverified = rideLegs.any { it.fare == null }
@@ -578,6 +856,11 @@ object TripPlannerEngine {
             observedSubtotal > 0.0 -> "partial"
             else -> "unverified"
         }
+        val verSummary = when {
+            rideLegs.isNotEmpty() && rideLegs.all { it.verified } -> "verified"
+            rideLegs.any { it.verified } -> "partial"
+            else -> "unverified"
+        }
 
         return PlanResult(
             plan = TripPlan(
@@ -586,12 +869,14 @@ object TripPlannerEngine {
                 legs = legs,
                 totalMinutes = totalMinutes,
                 totalDistanceKm = totalKm,
+                walkDistanceKm = walkKm,
                 totalFare = totalFare,
                 observedFareSubtotal = observedSubtotal,
                 hasUnverifiedFare = hasUnverified,
                 transfers = max(0, rideLegs.size - 1),
                 fareType = fareType,
                 fareSource = overallSource,
+                verificationSummary = verSummary,
                 geometry = geometry
             )
         )

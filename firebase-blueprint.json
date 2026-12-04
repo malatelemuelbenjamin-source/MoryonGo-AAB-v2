@@ -15,6 +15,13 @@
         "highContrast": { "type": "boolean" },
         "mapStyle": { "type": "string", "enum": ["parchment", "osm", "satellite", "night"] },
         "savedRouteIds": { "type": "array", "description": "Bookmarked Marinduque route IDs (max 50)." },
+        "savedRouteAliases": { "type": "object", "description": "Optional custom user labels for saved routes (max 50 keys)." },
+        "preferredMode": { "type": "string", "enum": ["all", "jeepney", "tricycle", "ferry"] },
+        "routePreference": { "type": "string", "enum": ["fastest", "cheapest", "fewer_transfers", "least_walking"] },
+        "maxWalkKm": { "type": "number", "description": "Preferred max walking connection in km (0.2 to 5.0)." },
+        "favoriteMunicipalities": { "type": "array", "description": "Optional preferred Marinduque municipalities (max 6)." },
+        "recordRecentDestinations": { "type": "boolean", "description": "Privacy switch for recording user-selected destinations." },
+        "gpsBatteryProfile": { "type": "string", "enum": ["balanced", "high_accuracy", "battery_saver"] },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
       },
@@ -269,6 +276,20 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["action", "entityType", "entityId", "summary", "actorId", "actorName", "createdAt"]
+    },
+    "RecentDestination": {
+      "title": "RecentDestination",
+      "description": "Owner-only user-selected recent Marinduque destination (never passive GPS tracking).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "barangay": { "type": "string" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "barangay", "lat", "lng", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -299,6 +320,10 @@
     "/users/{userId}/gps_trips/{tripId}": {
       "schema": { "$ref": "#/entities/GpsTrip" },
       "description": "Owner-only recorded real-time GPS distance and digital fare meter trips."
+    },
+    "/users/{userId}/recent_destinations/{destId}": {
+      "schema": { "$ref": "#/entities/RecentDestination" },
+      "description": "Owner-only user-selected recent destinations with privacy controls."
     },
     "/gps_vehicles/{userId}": {
       "schema": { "$ref": "#/entities/GpsVehicle" },

@@ -10,6 +10,7 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.example.data.GpsBatteryProfile
 import com.example.data.GpsTrackingStatus
 import com.example.data.LiveFareRateConfig
 import com.example.data.LiveGpsPoint
@@ -50,6 +51,8 @@ class LiveGpsTrackerEngine(
     private var timerJob: Job? = null
     private var lastBeaconSyncMs = 0L
     private var activeListener: LocationListener? = null
+    private var activeBatteryProfile: GpsBatteryProfile = GpsBatteryProfile.BALANCED
+    private var consecutiveStationaryFixes = 0
 
     fun hasLocationPermission(): Boolean {
         val fine = ContextCompat.checkSelfPermission(
@@ -64,7 +67,13 @@ class LiveGpsTrackerEngine(
     }
 
     @SuppressLint("MissingPermission")
-    fun startTracking(config: LiveFareRateConfig, originLabel: String): Boolean {
+    fun startTracking(
+        config: LiveFareRateConfig,
+        originLabel: String,
+        batteryProfile: GpsBatteryProfile = GpsBatteryProfile.BALANCED
+    ): Boolean {
+        activeBatteryProfile = batteryProfile
+        consecutiveStationaryFixes = 0
         if (!hasLocationPermission()) {
             _state.update {
                 it.copy(
@@ -100,7 +109,7 @@ class LiveGpsTrackerEngine(
             calculatedFarePhp = initialFare,
             lastFixTimestampMs = now,
             startedAtMs = now,
-            statusMessage = "Acquiring live GPS fix..."
+            statusMessage = "Acquiring live GPS fix (${batteryProfile.labelEn})..."
         )
 
         val listener = object : LocationListener {
@@ -128,7 +137,13 @@ class LiveGpsTrackerEngine(
         for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
             runCatching {
                 if (lm.isProviderEnabled(provider)) {
-                    lm.requestLocationUpdates(provider, 2000L, 3f, listener, Looper.getMainLooper())
+                    lm.requestLocationUpdates(
+                        provider,
+                        batteryProfile.minTimeMs,
+                        batteryProfile.minDistanceM,
+                        listener,
+                        Looper.getMainLooper()
+                    )
                     registeredAny = true
                 }
             }
@@ -264,8 +279,20 @@ class LiveGpsTrackerEngine(
         )
         _state.value = updated
 
-        // Throttle Firestore live beacon updates to every >= 5 seconds
-        if (updated.config.broadcastBeacon && (now - lastBeaconSyncMs >= 5000L)) {
+        // Track stationary state to reduce redundant beacon writes when vehicle is stopped
+        if (speedKmh < 1.5 && addedKm == 0.0) {
+            consecutiveStationaryFixes = (consecutiveStationaryFixes + 1).coerceAtMost(20)
+        } else {
+            consecutiveStationaryFixes = 0
+        }
+        val effectiveThrottleMs = if (consecutiveStationaryFixes >= 3) {
+            max(activeBatteryProfile.beaconThrottleMs * 2L, 20_000L)
+        } else {
+            activeBatteryProfile.beaconThrottleMs
+        }
+
+        // Adaptive Firestore live beacon throttling based on battery profile and movement
+        if (updated.config.broadcastBeacon && (now - lastBeaconSyncMs >= effectiveThrottleMs)) {
             lastBeaconSyncMs = now
             onBeaconPulse(updated)
         }

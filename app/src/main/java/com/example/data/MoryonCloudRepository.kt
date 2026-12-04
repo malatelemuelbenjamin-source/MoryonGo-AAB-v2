@@ -338,6 +338,12 @@ class MoryonCloudRepository(
             val fare = if (prefs.fareType in setOf("regular", "discounted")) prefs.fareType else "regular"
             val text = if (prefs.textSize in setOf("normal", "large", "xlarge")) prefs.textSize else "normal"
             val mapStyle = if (prefs.mapStyle in setOf("parchment", "osm", "satellite", "night")) prefs.mapStyle else "osm"
+            val prefMode = if (prefs.preferredMode in setOf("all", "jeepney", "tricycle", "ferry")) prefs.preferredMode else "all"
+            val routePref = if (prefs.routePreference in setOf("fastest", "cheapest", "fewer_transfers", "least_walking")) prefs.routePreference else "fastest"
+            val maxWalk = prefs.maxWalkKm.coerceIn(0.2, 5.0)
+            val allowedMunis = setOf("Boac", "Buenavista", "Gasan", "Mogpog", "Santa Cruz", "Torrijos")
+            val favMunis = prefs.favoriteMunicipalities.filter { it in allowedMunis }.distinct().take(6)
+            val batteryProf = if (prefs.gpsBatteryProfile in setOf("balanced", "high_accuracy", "battery_saver")) prefs.gpsBatteryProfile else "balanced"
 
             db.collection("users").document(userId).update(
                 mapOf(
@@ -347,6 +353,12 @@ class MoryonCloudRepository(
                     "textSize" to text,
                     "highContrast" to prefs.highContrast,
                     "mapStyle" to mapStyle,
+                    "preferredMode" to prefMode,
+                    "routePreference" to routePref,
+                    "maxWalkKm" to maxWalk,
+                    "favoriteMunicipalities" to favMunis,
+                    "recordRecentDestinations" to prefs.recordRecentDestinations,
+                    "gpsBatteryProfile" to batteryProf,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -367,6 +379,34 @@ class MoryonCloudRepository(
             db.collection("users").document(userId).update(
                 mapOf(
                     "savedRouteIds" to savedRouteIds.distinct().take(50),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSavedRouteAliases(userId: String, aliases: Map<String, String>): Result<Unit> {
+        val docPath = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val sanitized = aliases.entries
+                .take(50)
+                .mapNotNull { (k, v) ->
+                    val cleanKey = k.trim().take(64)
+                    val cleanVal = v.trim().take(80)
+                    if (cleanKey.isNotEmpty() && cleanVal.isNotEmpty()) cleanKey to cleanVal else null
+                }
+                .toMap()
+            db.collection("users").document(userId).update(
+                mapOf(
+                    "savedRouteAliases" to sanitized,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -469,6 +509,25 @@ class MoryonCloudRepository(
         }
     }
 
+    suspend fun renameSavedTrip(userId: String, tripId: String, newTitle: String): Result<Unit> {
+        val docPath = "users/$userId/saved_trips/$tripId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val clean = newTitle.trim().take(140)
+            require(tripId.isNotBlank() && clean.isNotEmpty())
+            db.collection("users").document(userId).collection("saved_trips").document(tripId)
+                .update(mapOf("title" to clean))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteSavedTrip(userId: String, tripId: String): Result<Unit> {
         val docPath = "users/$userId/saved_trips/$tripId"
         return try {
@@ -483,6 +542,127 @@ class MoryonCloudRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // PHASE 5: OWNER-ONLY RECENT DESTINATIONS (USER-SELECTED ONLY)
+    // =========================================================================
+
+    fun observeRecentDestinations(userId: String): Flow<List<RecentDestination>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user recent destinations observation." }
+        val path = "users/$userId/recent_destinations"
+        emitAll(
+            db.collection("users").document(userId).collection("recent_destinations")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        FirestoreRecentDestination::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                        .take(15)
+                        .map { doc ->
+                            RecentDestination(
+                                id = doc.id,
+                                name = doc.name,
+                                barangay = doc.barangay,
+                                lat = doc.lat,
+                                lng = doc.lng,
+                                updatedAt = (doc.updatedAt ?: doc.createdAt ?: Timestamp.now()).toDate().toInstant().toString()
+                            )
+                        }
+                }
+                .catch { error ->
+                    logStreamErrorIfSignedIn(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun upsertRecentDestination(
+        userId: String,
+        name: String,
+        barangay: String,
+        lat: Double,
+        lng: Double
+    ): Result<Unit> {
+        val cleanName = name.trim().take(100)
+        if (cleanName.isEmpty()) return Result.success(Unit)
+        val docId = "dest_" + cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(50).ifEmpty { "item" }
+        val docPath = "users/$userId/recent_destinations/$docId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val ref = db.collection("users").document(userId).collection("recent_destinations").document(docId)
+            val existing = ref.get().await()
+            val safeLat = lat.coerceIn(-90.0, 90.0)
+            val safeLng = lng.coerceIn(-180.0, 180.0)
+            val safeBrgy = barangay.trim().take(100)
+            if (!existing.exists()) {
+                ref.set(
+                    mapOf(
+                        "name" to cleanName,
+                        "barangay" to safeBrgy,
+                        "lat" to safeLat,
+                        "lng" to safeLng,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "name" to cleanName,
+                        "barangay" to safeBrgy,
+                        "lat" to safeLat,
+                        "lng" to safeLng,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteRecentDestination(userId: String, destId: String): Result<Unit> {
+        val docPath = "users/$userId/recent_destinations/$destId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            require(destId.isNotBlank())
+            db.collection("users").document(userId).collection("recent_destinations").document(destId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAllRecentDestinations(userId: String): Result<Unit> {
+        val path = "users/$userId/recent_destinations"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val snap = db.collection("users").document(userId).collection("recent_destinations").get().await()
+            for (doc in snap.documents) {
+                doc.reference.delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

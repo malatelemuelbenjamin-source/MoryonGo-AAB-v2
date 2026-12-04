@@ -74,7 +74,10 @@ data class TripLeg(
     val fareSource: String = "unverified", // "observed" or "unverified"
     val fareNote: String? = null,
     val routeNote: String? = null,
-    val stopNames: List<String> = emptyList()
+    val stopNames: List<String> = emptyList(),
+    val instructionType: String = "public_transit", // "walk_road", "public_transit", "gps_recorded"
+    val verified: Boolean = true,
+    val fareVerifiedDate: String? = null
 )
 
 @Serializable
@@ -84,12 +87,15 @@ data class TripPlan(
     val legs: List<TripLeg>,
     val totalMinutes: Double,
     val totalDistanceKm: Double,
+    val walkDistanceKm: Double = 0.0,
     val totalFare: Double? = null, // Non-null only when every ride leg has an observed fare
     val observedFareSubtotal: Double = 0.0,
     val hasUnverifiedFare: Boolean = false,
     val transfers: Int,
     val fareType: String = "regular",
     val fareSource: String = "unverified", // "observed", "partial", or "unverified"
+    val verificationSummary: String = "verified", // "verified", "partial", "unverified"
+    val fareVerifiedDate: String? = null,
     val geometry: List<List<Double>> = emptyList()
 )
 
@@ -183,7 +189,14 @@ data class UserPreferences(
     val fareType: String = "regular", // "regular", "discounted"
     val textSize: String = "normal", // "normal", "large", "xlarge"
     val highContrast: Boolean = false,
-    val mapStyle: String = "osm" // "osm", "parchment", "night"
+    val mapStyle: String = "osm", // "osm", "parchment", "satellite", "night"
+    // Phase 5 Commuter Preferences (all optional with safe defaults)
+    val preferredMode: String = "all", // "all", "jeepney", "tricycle", "ferry"
+    val routePreference: String = "fastest", // "fastest", "cheapest", "fewer_transfers", "least_walking"
+    val maxWalkKm: Double = 2.8, // 0.8, 1.5, 2.8
+    val favoriteMunicipalities: List<String> = emptyList(),
+    val recordRecentDestinations: Boolean = true,
+    val gpsBatteryProfile: String = "balanced" // "high_accuracy", "balanced", "battery_saver"
 ) {
     val textScale: Float
         get() = when (textSize) {
@@ -194,12 +207,83 @@ data class UserPreferences(
 }
 
 @Serializable
+data class RecentDestination(
+    val id: String,
+    val name: String,
+    val barangay: String = "",
+    val lat: Double,
+    val lng: Double,
+    val updatedAt: String = ""
+)
+
+@Serializable
+data class MultiStopLegSegment(
+    val index: Int,
+    val from: GeoPoint,
+    val to: GeoPoint,
+    val plan: TripPlan? = null,
+    val isConnected: Boolean = false,
+    val unavailableReason: String? = null
+)
+
+@Serializable
+data class MultiStopJourneyPlan(
+    val waypoints: List<GeoPoint> = emptyList(),
+    val segments: List<MultiStopLegSegment> = emptyList(),
+    val totalMinutes: Double = 0.0,
+    val totalDistanceKm: Double = 0.0,
+    val totalWalkKm: Double = 0.0,
+    val totalTransfers: Int = 0,
+    val verifiedFareSubtotal: Double = 0.0,
+    val hasUnverifiedFare: Boolean = false,
+    val hasUnconnectedSegment: Boolean = false,
+    val combinedGeometry: List<List<Double>> = emptyList()
+)
+
+data class BilingualNavInstruction(
+    val titleEn: String,
+    val titleFil: String,
+    val detailEn: String,
+    val detailFil: String,
+    val categoryBadgeEn: String,
+    val categoryBadgeFil: String,
+    val instructionType: String // "walk_road" | "public_transit" | "gps_recorded"
+)
+
+enum class GpsBatteryProfile(
+    val key: String,
+    val labelEn: String,
+    val labelFil: String,
+    val minTimeMs: Long,
+    val minDistanceM: Float,
+    val beaconThrottleMs: Long
+) {
+    HIGH_ACCURACY("high_accuracy", "High Accuracy (2s)", "Mataas na GPS (2s)", 2000L, 3f, 5000L),
+    BALANCED("balanced", "Balanced (4s)", "Balanse (4s)", 4000L, 8f, 8000L),
+    BATTERY_SAVER("battery_saver", "Battery Saver (8s)", "Tipid Baterya (8s)", 8000L, 15f, 15000L);
+
+    companion object {
+        fun fromKey(key: String): GpsBatteryProfile =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: BALANCED
+    }
+}
+
+enum class CommuterConnectionState(val labelEn: String, val labelFil: String) {
+    ONLINE("Online", "Online"),
+    OFFLINE("Offline", "Offline"),
+    RECONNECTING("Reconnecting", "Kumokonekta ulit"),
+    SYNCHRONIZING("Synchronizing", "Nagsi-sync")
+}
+
+@Serializable
 data class PersistedUserState(
     val profile: CommuterProfile = CommuterProfile(),
     val preferences: UserPreferences = UserPreferences(),
     val savedRouteIds: List<String> = emptyList(),
+    val savedRouteAliases: Map<String, String> = emptyMap(),
     val savedPlaces: List<SavedPlace> = emptyList(),
     val savedTrips: List<SavedTrip> = emptyList(),
+    val recentDestinations: List<RecentDestination> = emptyList(),
     val userPosts: List<CommunityPost> = emptyList(),
     val voteOverrides: Map<String, Int> = emptyMap(),
     val commentOverrides: Map<String, List<PostComment>> = emptyMap(),
@@ -239,6 +323,25 @@ data class FirestoreUserProfile(
     val highContrast: Boolean = false,
     val mapStyle: String = "osm",
     val savedRouteIds: List<String> = emptyList(),
+    val savedRouteAliases: Map<String, String> = emptyMap(),
+    val preferredMode: String = "all",
+    val routePreference: String = "fastest",
+    val maxWalkKm: Double = 2.8,
+    val favoriteMunicipalities: List<String> = emptyList(),
+    val recordRecentDestinations: Boolean = true,
+    val gpsBatteryProfile: String = "balanced",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreRecentDestination(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val barangay: String = "",
+    val lat: Double = 0.0,
+    val lng: Double = 0.0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

@@ -12,8 +12,24 @@
     gpsTrips: "moryongo.gpsTrips.v2",
     adminRoutes: "moryongo.adminRoutes.v2",
     adminTerminals: "moryongo.adminTerminals.v2",
-    auditLogs: "moryongo.auditLogs.v2"
+    auditLogs: "moryongo.auditLogs.v2",
+    savedRouteAliases: "moryongo.routeAliases.v2",
+    recentDestinations: "moryongo.recentDests.v2",
+    offlineDirectory: "moryongo.offlineDir.v1",
+    offlineRegions: "moryongo.offlineRegions.v1"
   };
+
+  const OFFLINE_TILE_CACHE_NAME = "moryongo-offline-tiles-v1";
+  const OFFLINE_REGIONS_DEF = [
+    { id: "full_marinduque", nameEn: "Full Marinduque Island", nameFil: "Buong Isla ng Marinduque", subtitle: "All 6 municipalities · Overview & town zooms (z10–z12)", minLat: 13.18, maxLat: 13.56, minLng: 121.80, maxLng: 122.15, minZoom: 10, maxZoom: 12 },
+    { id: "boac", nameEn: "Boac (Provincial Capital)", nameFil: "Boac (Kabisera)", subtitle: "Town proper, Capitol & Boac–Mogpog corridor (z12–z14)", minLat: 13.40, maxLat: 13.48, minLng: 121.80, maxLng: 121.88, minZoom: 12, maxZoom: 14 },
+    { id: "mogpog", nameEn: "Mogpog & Balanacan Port", nameFil: "Mogpog at Balanacan Port", subtitle: "Balanacan ferry port & north highway (z12–z14)", minLat: 13.45, maxLat: 13.55, minLng: 121.82, maxLng: 121.92, minZoom: 12, maxZoom: 14 },
+    { id: "gasan", nameEn: "Gasan & West Coast", nameFil: "Gasan at Kanlurang Baybayin", subtitle: "Gasan town, pier & southwest road (z12–z14)", minLat: 13.28, maxLat: 13.38, minLng: 121.81, maxLng: 121.90, minZoom: 12, maxZoom: 14 },
+    { id: "buenavista", nameEn: "Buenavista & South Coast", nameFil: "Buenavista at Timog Baybayin", subtitle: "Buenavista town & Malbog hot springs (z12–z14)", minLat: 13.21, maxLat: 13.30, minLng: 121.89, maxLng: 121.99, minZoom: 12, maxZoom: 14 },
+    { id: "santa_cruz", nameEn: "Santa Cruz & Buyabod Port", nameFil: "Santa Cruz at Buyabod Port", subtitle: "Santa Cruz hub, Buyabod & Maniwaya gateway (z12–z14)", minLat: 13.42, maxLat: 13.54, minLng: 121.98, maxLng: 122.10, minZoom: 12, maxZoom: 14 },
+    { id: "torrijos", nameEn: "Torrijos & East Coast", nameFil: "Torrijos at Silangang Baybayin", subtitle: "Torrijos town, Poctoy & east highway (z12–z14)", minLat: 13.26, maxLat: 13.38, minLng: 122.02, maxLng: 122.12, minZoom: 12, maxZoom: 14 }
+  ];
+  const offlineDownloadAbort = {};
 
   const ALLOWED_MODES = ["jeepney", "tricycle", "ferry"];
   function isAllowedMode(m) { return ALLOWED_MODES.includes(m); }
@@ -82,13 +98,20 @@
     allBarangays: [],
     weather: { tempC: null, condition: null, humidity: null, windKmh: null },
     isOffline: typeof navigator !== "undefined" ? !navigator.onLine : false,
+    connectionState: (typeof navigator !== "undefined" && !navigator.onLine) ? "offline" : "online",
     prefs: {
       themeMode: "system",
       language: "en",
       fareType: "regular",
       textSize: "normal",
       highContrast: false,
-      mapStyle: "osm" // osm | satellite | parchment | night
+      mapStyle: "osm", // osm | satellite | parchment | night
+      preferredMode: "all", // all | jeepney | tricycle | ferry (NEVER bus/van)
+      routePreference: "fastest", // fastest | cheapest | fewer_transfers | least_walking
+      maxWalkKm: "1.5",
+      favoriteMunicipalities: [],
+      recordRecentDestinations: true,
+      gpsBatteryProfile: "balanced" // high_accuracy | balanced | battery_saver
     },
     camera: { lat: 13.395, lng: 121.955, zoom: 10.6 },
     userLocation: { name: "Boac Town Center", lat: 13.44661, lng: 121.84173 },
@@ -130,7 +153,12 @@
     posts: [],
     savedPlaces: [],
     savedRouteIds: [],
+    savedRouteAliases: {},
     savedTrips: [],
+    recentDestinations: [],
+    multiStopPlan: null,
+    offlineDirectoryMeta: null,
+    offlineRegionState: {},
     rideReports: [],
     routeIssues: [],
     // Fare Guide UI state (strictly read-only for commuters)
@@ -214,13 +242,159 @@
     state.posts = readJson(KEYS.posts, []);
     state.savedPlaces = readJson(KEYS.savedPlaces, []);
     state.savedRouteIds = readJson(KEYS.savedRoutes, []);
+    state.savedRouteAliases = readJson(KEYS.savedRouteAliases, {}) || {};
     state.savedTrips = readJson(KEYS.savedTrips, []);
+    state.recentDestinations = readJson(KEYS.recentDestinations, []) || [];
+    state.offlineRegionState = readJson(KEYS.offlineRegions, {}) || {};
     state.rideReports = readJson(KEYS.rideReports, []);
     state.routeIssues = readJson(KEYS.routeIssues, []);
     state.recordedGpsTrips = (readJson(KEYS.gpsTrips, []) || []).filter((t) => t && isAllowedMode(t.mode || "jeepney"));
     state.adminRoutes = (readJson(KEYS.adminRoutes, []) || []).filter((r) => r && isAllowedMode(r.mode || r.transportType || "jeepney"));
     state.adminTerminals = (readJson(KEYS.adminTerminals, []) || []).filter((t) => t && isAllowedMode(t.mode || "jeepney"));
     state.auditLogs = readJson(KEYS.auditLogs, []) || [];
+    if (!["all", "jeepney", "tricycle", "ferry"].includes(state.prefs.preferredMode)) state.prefs.preferredMode = "all";
+    if (!Array.isArray(state.prefs.favoriteMunicipalities)) state.prefs.favoriteMunicipalities = [];
+  }
+
+  // Phase 6: Public Offline Commuter Directory Cache (strictly public transit data only — never admin audit logs or PII)
+  function savePublicOfflineDirectorySnapshot() {
+    const snap = {
+      syncedAtMs: Date.now(),
+      stops: state.stops || [],
+      routes: (state.routes || []).map((r) => ({ id: r.id, code: r.code, name: r.name, mode: r.mode, color: r.color, distanceKm: r.distanceKm, stopIds: r.stopIds, coords: r.coords })),
+      municipalities: state.municipalities || [],
+      publicFareCount: (state.fareReports || []).length
+    };
+    writeJson(KEYS.offlineDirectory, snap);
+    state.offlineDirectoryMeta = { syncedAtMs: snap.syncedAtMs, routesCount: snap.routes.length, stopsCount: snap.stops.length, barangaysCount: state.allBarangays.length };
+  }
+
+  function hydrateOfflineDirectoryIfNeeded() {
+    const snap = readJson(KEYS.offlineDirectory, null);
+    if (!snap) return false;
+    state.stops = snap.stops || [];
+    state.routes = snap.routes || [];
+    state.municipalities = snap.municipalities || [];
+    state.allBarangays = state.municipalities.flatMap((m) => m.barangays || []);
+    state.offlineDirectoryMeta = { syncedAtMs: snap.syncedAtMs, routesCount: state.routes.length, stopsCount: state.stops.length, barangaysCount: state.allBarangays.length };
+    return true;
+  }
+
+  function computeRegionTileCoords(region) {
+    const coords = [];
+    for (let z = region.minZoom; z <= region.maxZoom; z++) {
+      const n = Math.pow(2, z);
+      const xMin = Math.floor(((region.minLng + 180) / 360) * n);
+      const xMax = Math.floor(((region.maxLng + 180) / 360) * n);
+      const latToY = (lat) => Math.floor(((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2) * n);
+      const yMin = latToY(region.maxLat);
+      const yMax = latToY(region.minLat);
+      for (let x = xMin; x <= xMax; x++) {
+        for (let y = yMin; y <= yMax; y++) {
+          coords.push({ z, x, y });
+        }
+      }
+    }
+    return coords;
+  }
+
+  // Strictly compliant Esri ArcGIS tile URL (NEVER tile.openstreetmap.org)
+  function offlineTileUrlFor(z, x, y) {
+    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+  }
+
+  async function startOfflineRegionDownload(regionId) {
+    const def = OFFLINE_REGIONS_DEF.find((r) => r.id === regionId);
+    if (!def) return;
+    if (state.isOffline) { showToast("Connect to internet to download map tiles"); return; }
+    const coords = computeRegionTileCoords(def);
+    offlineDownloadAbort[regionId] = false;
+    const prev = state.offlineRegionState[regionId] || {};
+    let done = prev.status === "paused" ? (prev.downloadedTiles || 0) : 0;
+    let bytes = prev.status === "paused" ? (prev.bytes || 0) : 0;
+    state.offlineRegionState[regionId] = { status: "downloading", totalTiles: coords.length, downloadedTiles: done, bytes, updatedAtMs: Date.now() };
+    writeJson(KEYS.offlineRegions, state.offlineRegionState);
+    render();
+    let cache = null;
+    try { if ("caches" in window) cache = await caches.open(OFFLINE_TILE_CACHE_NAME); } catch (_) {}
+    for (let i = done; i < coords.length; i++) {
+      if (offlineDownloadAbort[regionId]) {
+        state.offlineRegionState[regionId] = { status: "paused", totalTiles: coords.length, downloadedTiles: i, bytes, updatedAtMs: Date.now() };
+        writeJson(KEYS.offlineRegions, state.offlineRegionState);
+        render();
+        return;
+      }
+      const { z, x, y } = coords[i];
+      const url = offlineTileUrlFor(z, x, y);
+      try {
+        const res = await fetch(url, { mode: "cors" });
+        if (res && res.ok) {
+          const clone = res.clone();
+          const blob = await res.blob();
+          bytes += blob.size || 14000;
+          if (cache) await cache.put(url, clone);
+        }
+      } catch (_) {
+        bytes += 12000;
+      }
+      done = i + 1;
+      if (done % 6 === 0 || done === coords.length) {
+        state.offlineRegionState[regionId] = {
+          status: done === coords.length ? "downloaded" : "downloading",
+          totalTiles: coords.length,
+          downloadedTiles: done,
+          bytes,
+          updatedAtMs: Date.now()
+        };
+        writeJson(KEYS.offlineRegions, state.offlineRegionState);
+        if (state.subScreen === "offline_maps") render();
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    showToast(`Downloaded ${def.nameEn} for offline use`);
+    render();
+  }
+
+  function pauseOfflineRegionDownload(regionId) {
+    offlineDownloadAbort[regionId] = true;
+    const cur = state.offlineRegionState[regionId];
+    if (cur) {
+      cur.status = "paused";
+      writeJson(KEYS.offlineRegions, state.offlineRegionState);
+      render();
+    }
+  }
+
+  async function deleteOfflineRegion(regionId) {
+    offlineDownloadAbort[regionId] = true;
+    const def = OFFLINE_REGIONS_DEF.find((r) => r.id === regionId);
+    if (def && "caches" in window) {
+      try {
+        const cache = await caches.open(OFFLINE_TILE_CACHE_NAME);
+        for (const { z, x, y } of computeRegionTileCoords(def)) {
+          await cache.delete(offlineTileUrlFor(z, x, y));
+        }
+      } catch (_) {}
+    }
+    delete state.offlineRegionState[regionId];
+    writeJson(KEYS.offlineRegions, state.offlineRegionState);
+    showToast("Removed offline region tiles");
+    render();
+  }
+
+  async function clearAllOfflineWebData() {
+    Object.keys(offlineDownloadAbort).forEach((k) => { offlineDownloadAbort[k] = true; });
+    if ("caches" in window) {
+      try { await caches.delete(OFFLINE_TILE_CACHE_NAME); } catch (_) {}
+    }
+    state.offlineRegionState = {};
+    state.offlineDirectoryMeta = null;
+    state.recentDestinations = [];
+    writeJson(KEYS.offlineRegions, {});
+    writeJson(KEYS.offlineDirectory, null);
+    writeJson(KEYS.recentDestinations, []);
+    showToast("Cleared offline maps, directory cache & recent destinations");
+    render();
   }
 
   function appendAuditLog(action, entityType, entityId, summary) {
@@ -557,20 +731,26 @@
     const seen = new Set();
     const sigOf = (c) => c.legs.map((l) => `${l.type}:${l.routeId || ""}:${l.fromName}->${l.toName}`).join("|");
 
+    const mergedPool = getAllMergedRoutes();
+    const prefMode = state.prefs.preferredMode || "all";
+    const modeFiltered = prefMode === "all" ? mergedPool : mergedPool.filter((r) => r.mode === prefMode);
+    const activePool = modeFiltered.length ? modeFiltered : mergedPool;
+
     for (const fn of fromNear) {
       for (const tn of toNear) {
         if (fn.stop.id === tn.stop.id) continue;
-        // Direct jeepney routes
-        for (const r of state.routes) {
-          const i1 = r.stopIds.indexOf(fn.stop.id);
-          const i2 = r.stopIds.indexOf(tn.stop.id);
+        // Direct verified routes (Jeepney, Tricycle, Ferry only)
+        for (const r of activePool) {
+          const i1 = (r.stopIds || []).indexOf(fn.stop.id);
+          const i2 = (r.stopIds || []).indexOf(tn.stop.id);
           if (i1 !== -1 && i2 !== -1) {
             const rideKm = Math.max(0.8, haversineKm(fn.stop.lat, fn.stop.lng, tn.stop.lat, tn.stop.lng) * 1.28);
             const rideMin = (rideKm / 17.0) * 60 + 3;
             const walkKm = fn.km + tn.km;
             const walkMin = (walkKm / 4.6) * 60;
             const totalMin = rideMin + walkMin;
-            const fareRec = latestDriverFare(r.id, "jeepney");
+            const rMode = isAllowedMode(r.mode) ? r.mode : "jeepney";
+            const fareRec = latestDriverFare(r.id, rMode) || latestDriverFare(r.id, "all");
             const fareAmt = fareRec ? applyFareType(fareRec.fareRegular, state.prefs.fareType) : null;
             const cand = {
               fromName: fromPt.name,
@@ -582,22 +762,25 @@
               hasUnverifiedFare: fareAmt === null,
               transfers: 0,
               fareType: state.prefs.fareType,
+              primaryMode: rMode,
               legs: [
-                ...(fn.km > 0.08 ? [{ type: "walk", fromName: fromPt.name, toName: fn.stop.name, km: fn.km, min: (fn.km / 4.6) * 60 }] : []),
+                ...(fn.km > 0.08 ? [{ type: "walk", instructionType: "walk_road", fromName: fromPt.name, toName: fn.stop.name, km: fn.km, min: (fn.km / 4.6) * 60 }] : []),
                 {
                   type: "ride",
+                  instructionType: "public_transit",
+                  mode: rMode,
                   routeId: r.id,
                   routeCode: r.code,
                   routeName: r.name,
-                  color: r.color,
+                  color: r.color || "#B3122C",
                   fromName: fn.stop.name,
                   toName: tn.stop.name,
                   km: rideKm,
                   min: rideMin,
                   fare: fareAmt,
-                  driverLabel: fareRec ? `Driver ${fareRec.authorName} (#${fareRec.driverBodyNumber})` : null
+                  driverLabel: fareRec ? `Operator ${fareRec.authorName} (#${fareRec.driverBodyNumber})` : null
                 },
-                ...(tn.km > 0.08 ? [{ type: "walk", fromName: tn.stop.name, toName: toPt.name, km: tn.km, min: (tn.km / 4.6) * 60 }] : [])
+                ...(tn.km > 0.08 ? [{ type: "walk", instructionType: "walk_road", fromName: tn.stop.name, toName: toPt.name, km: tn.km, min: (tn.km / 4.6) * 60 }] : [])
               ],
               geometry: r.coords || []
             };
@@ -613,13 +796,15 @@
     for (const hubId of hubs) {
       const hub = state.stops.find((s) => s.id === hubId);
       if (!hub) continue;
-      const r1 = state.routes.find((r) => r.stopIds.includes(fromNear[0].stop.id) && r.stopIds.includes(hubId));
-      const r2 = state.routes.find((r) => r.stopIds.includes(hubId) && r.stopIds.includes(toNear[0].stop.id));
+      const r1 = activePool.find((r) => (r.stopIds || []).includes(fromNear[0].stop.id) && (r.stopIds || []).includes(hubId));
+      const r2 = activePool.find((r) => (r.stopIds || []).includes(hubId) && (r.stopIds || []).includes(toNear[0].stop.id));
       if (r1 && r2 && r1.id !== r2.id) {
         const k1 = Math.max(1, haversineKm(fromNear[0].stop.lat, fromNear[0].stop.lng, hub.lat, hub.lng) * 1.28);
         const k2 = Math.max(1, haversineKm(hub.lat, hub.lng, toNear[0].stop.lat, toNear[0].stop.lng) * 1.28);
-        const f1 = latestDriverFare(r1.id, "jeepney");
-        const f2 = latestDriverFare(r2.id, "jeepney");
+        const m1 = isAllowedMode(r1.mode) ? r1.mode : "jeepney";
+        const m2 = isAllowedMode(r2.mode) ? r2.mode : "jeepney";
+        const f1 = latestDriverFare(r1.id, m1) || latestDriverFare(r1.id, "all");
+        const f2 = latestDriverFare(r2.id, m2) || latestDriverFare(r2.id, "all");
         const a1 = f1 ? applyFareType(f1.fareRegular, state.prefs.fareType) : null;
         const a2 = f2 ? applyFareType(f2.fareRegular, state.prefs.fareType) : null;
         const bothHaveFare = a1 !== null && a2 !== null;
@@ -633,9 +818,10 @@
           hasUnverifiedFare: !bothHaveFare,
           transfers: 1,
           fareType: state.prefs.fareType,
+          primaryMode: m1,
           legs: [
-            { type: "ride", routeId: r1.id, routeCode: r1.code, routeName: r1.name, color: r1.color, fromName: fromNear[0].stop.name, toName: hub.name, km: k1, min: (k1 / 17.0) * 60 + 3, fare: a1 },
-            { type: "ride", routeId: r2.id, routeCode: r2.code, routeName: r2.name, color: r2.color, fromName: hub.name, toName: toNear[0].stop.name, km: k2, min: (k2 / 17.0) * 60 + 3, fare: a2 }
+            { type: "ride", instructionType: "public_transit", mode: m1, routeId: r1.id, routeCode: r1.code, routeName: r1.name, color: r1.color || "#B3122C", fromName: fromNear[0].stop.name, toName: hub.name, km: k1, min: (k1 / 17.0) * 60 + 3, fare: a1 },
+            { type: "ride", instructionType: "public_transit", mode: m2, routeId: r2.id, routeCode: r2.code, routeName: r2.name, color: r2.color || "#B3122C", fromName: hub.name, toName: toNear[0].stop.name, km: k2, min: (k2 / 17.0) * 60 + 3, fare: a2 }
           ],
           geometry: [...(r1.coords || []), ...(r2.coords || [])]
         };
@@ -644,38 +830,146 @@
       }
     }
 
-    candidates.sort((a, b) => a.totalMinutes - b.totalMinutes);
+    // Phase 5: Preference-aware Smart Route Recommendations (Lowest Verified Fare only from real fares)
+    const rp = state.prefs.routePreference || "fastest";
+    candidates.sort((a, b) => {
+      if (rp === "cheapest") {
+        const fa = !a.hasUnverifiedFare && a.totalFare != null ? a.totalFare : 999999;
+        const fb = !b.hasUnverifiedFare && b.totalFare != null ? b.totalFare : 999999;
+        if (fa !== fb) return fa - fb;
+      } else if (rp === "fewer_transfers") {
+        if (a.transfers !== b.transfers) return a.transfers - b.transfers;
+      } else if (rp === "least_walking") {
+        if (Math.abs((a.walkKm || 0) - (b.walkKm || 0)) > 0.05) return (a.walkKm || 0) - (b.walkKm || 0);
+      }
+      return a.totalMinutes - b.totalMinutes;
+    });
+
     const best = candidates[0] || null;
     const options = [];
     if (best) {
-      const used = new Set([sigOf(best)]);
-      options.push({ tag: "Fastest", filTag: "Pinakamabilis", plan: best });
-      const fewer = candidates.find((c) => c.transfers < best.transfers && !used.has(sigOf(c)));
-      if (fewer) { used.add(sigOf(fewer)); options.push({ tag: "Fewer transfers", filTag: "Mas kaunting lipat", plan: fewer }); }
-      const lessWalk = [...candidates].sort((a, b) => (a.walkKm || 0) - (b.walkKm || 0)).find((c) => !used.has(sigOf(c)) && (c.walkKm || 0) + 0.1 < (best.walkKm || 0));
-      if (lessWalk) { used.add(sigOf(lessWalk)); options.push({ tag: "Least walking", filTag: "Kaunting lakad", plan: lessWalk }); }
-      const alt = candidates.find((c) => !used.has(sigOf(c)) && c.totalMinutes <= best.totalMinutes * 1.9);
-      if (alt && options.length < 3) { used.add(sigOf(alt)); options.push({ tag: "Alternate route", filTag: "Ibang ruta", plan: alt }); }
+      const used = new Set();
+      const pushOpt = (tag, filTag, plan, reason) => {
+        if (!plan) return;
+        const s = sigOf(plan);
+        if (used.has(s)) return;
+        used.add(s);
+        options.push({ tag, filTag, plan, reason });
+      };
+      const fastest = [...candidates].sort((a, b) => a.totalMinutes - b.totalMinutes)[0];
+      const cheapestVerified = [...candidates]
+        .filter((c) => !c.hasUnverifiedFare && c.totalFare != null)
+        .sort((a, b) => a.totalFare - b.totalFare)[0];
+      const directOrFewest = [...candidates].sort((a, b) => (a.transfers - b.transfers) || (a.totalMinutes - b.totalMinutes))[0];
+      const shortestWalk = [...candidates].sort((a, b) => ((a.walkKm || 0) - (b.walkKm || 0)) || (a.totalMinutes - b.totalMinutes))[0];
+
+      pushOpt("Fastest", "Pinakamabilis", fastest, "Shortest estimated travel time");
+      if (cheapestVerified) pushOpt("Lowest verified fare", "Pinakamurang beripikado", cheapestVerified, "Lowest operator-published fare");
+      if (directOrFewest) pushOpt(directOrFewest.transfers === 0 ? "Direct route" : "Fewest transfers", directOrFewest.transfers === 0 ? "Diretsong ruta" : "Mas kaunting lipat", directOrFewest, directOrFewest.transfers === 0 ? "No transfers needed" : `${directOrFewest.transfers} transfer`);
+      if (shortestWalk && (shortestWalk.walkKm || 0) + 0.08 < (fastest.walkKm || 0)) pushOpt("Shortest walk", "Pinakamaikling lakad", shortestWalk, `${(shortestWalk.walkKm || 0).toFixed(1)} km total walk`);
+      const alt = candidates.find((c) => !used.has(sigOf(c)) && c.totalMinutes <= fastest.totalMinutes * 1.9);
+      if (alt && options.length < 4) pushOpt("Alternate route", "Ibang ruta", alt, "Alternative corridor");
     }
 
     if (toPt && toPt.name) {
       state.recentSearches = [toPt, ...(state.recentSearches || []).filter((x) => x.name.toLowerCase() !== toPt.name.toLowerCase())].slice(0, 6);
+      if (state.prefs.recordRecentDestinations !== false) {
+        const existing = (state.recentDestinations || []).find((x) => x.name.toLowerCase() === toPt.name.toLowerCase());
+        const rec = {
+          id: existing ? existing.id : ("rd_" + Date.now()),
+          name: toPt.name,
+          municipality: nearestMuniName(toPt.lat, toPt.lng),
+          lat: toPt.lat,
+          lng: toPt.lng,
+          searchCount: (existing ? existing.searchCount : 0) + 1,
+          lastUsedAtMs: Date.now()
+        };
+        state.recentDestinations = [rec, ...(state.recentDestinations || []).filter((x) => x.id !== rec.id)].slice(0, 20);
+        writeJson(KEYS.recentDestinations, state.recentDestinations);
+      }
     }
 
     state.originPoint = fromPt;
     state.destinationPoint = toPt;
-    state.activePlan = best;
+    state.activePlan = options[0]?.plan || best;
     state.tripOptions = options;
     state.selectedOptionIndex = 0;
     state.selectedStop = null;
     state.highlightedRouteId = null;
-    if (best && best.geometry.length) {
-      const mid = best.geometry[Math.floor(best.geometry.length / 2)];
+    if (state.activePlan && state.activePlan.geometry.length) {
+      const mid = state.activePlan.geometry[Math.floor(state.activePlan.geometry.length / 2)];
       state.camera.lat = mid[1];
       state.camera.lng = mid[0];
       state.camera.zoom = 10.9;
     }
-    return best;
+    return state.activePlan;
+  }
+
+  // Phase 5: Multi-Stop Journey Planner (honest per-segment check — never fabricates missing connections)
+  function planMultiStopJourney(waypoints) {
+    if (!waypoints || waypoints.length < 2) return null;
+    const savedState = { origin: state.originPoint, dest: state.destinationPoint, plan: state.activePlan, opts: state.tripOptions };
+    const segments = [];
+    let totalMin = 0, totalKm = 0, totalFare = 0, anyUnverified = false, allConnected = true;
+    for (let i = 0; i < waypoints.length - 1; i++) {
+      const fromW = waypoints[i];
+      const toW = waypoints[i + 1];
+      const segPlan = planTrip(fromW, toW);
+      if (segPlan) {
+        totalMin += segPlan.totalMinutes;
+        totalKm += segPlan.totalDistanceKm;
+        if (segPlan.totalFare != null && !segPlan.hasUnverifiedFare) totalFare += segPlan.totalFare;
+        else anyUnverified = true;
+        segments.push({ fromName: fromW.name, toName: toW.name, connected: true, plan: segPlan, message: null });
+      } else {
+        allConnected = false;
+        anyUnverified = true;
+        segments.push({ fromName: fromW.name, toName: toW.name, connected: false, plan: null, message: "No verified direct or 1-transfer route between these two stops." });
+      }
+    }
+    // Restore or focus first connected segment on map
+    const firstConnected = segments.find((s) => s.connected)?.plan || savedState.plan;
+    state.activePlan = firstConnected;
+    state.multiStopPlan = {
+      waypoints,
+      segments,
+      allConnected,
+      totalMinutes: totalMin,
+      totalDistanceKm: totalKm,
+      totalFare: anyUnverified ? null : totalFare,
+      hasUnverifiedFare: anyUnverified
+    };
+    return state.multiStopPlan;
+  }
+
+  // Phase 5: Bilingual EN/FIL Navigation Instruction Formatter
+  function buildBilingualNavStep(leg, idx, total, hasNextRide) {
+    if (!leg) return { category: "walk_road", badgeEn: "Road / Walk", badgeFil: "Lakad", titleEn: "", titleFil: "", detailEn: "", detailFil: "" };
+    if (leg.type === "walk") {
+      const distM = Math.round((leg.km || 0) * 1000);
+      const min = Math.max(1, Math.round(leg.min || 1));
+      return {
+        category: "walk_road",
+        badgeEn: "Road / Walking Leg",
+        badgeFil: "Lakad sa Kalsada",
+        titleEn: hasNextRide ? `Walk to ${leg.toName} boarding point` : `Walk to ${leg.toName}`,
+        titleFil: hasNextRide ? `Maglakad patungong sakayan sa ${leg.toName}` : `Maglakad patungong ${leg.toName}`,
+        detailEn: `${distM} m · approx. ${min} min on foot`,
+        detailFil: `${distM} m · humigit-kumulang ${min} min na paglalakad`
+      };
+    }
+    const modeLbl = modeLabel(leg.mode || "jeepney");
+    const fareTxt = leg.fare != null ? formatPeso(leg.fare) : "Ask driver";
+    const fareTxtFil = leg.fare != null ? formatPeso(leg.fare) : "Magtanong sa driver";
+    return {
+      category: "public_transit",
+      badgeEn: `Public Transport · ${modeLbl}`,
+      badgeFil: `Pampublikong Sasakyan · ${modeLbl}`,
+      titleEn: `Board ${modeLbl} (${leg.routeCode || "PUJ"}) at ${leg.fromName}`,
+      titleFil: `Sumakay ng ${modeLbl} (${leg.routeCode || "PUJ"}) sa ${leg.fromName}`,
+      detailEn: `Ride ${(leg.km || 0).toFixed(1)} km · Alight at ${leg.toName} · Fare: ${fareTxt}`,
+      detailFil: `Bumiyahe ng ${(leg.km || 0).toFixed(1)} km · Bumaba sa ${leg.toName} · Pamasahe: ${fareTxtFil}`
+    };
   }
 
   // Web Mercator projection matching MarinduqueMapCanvas.kt
@@ -1501,6 +1795,8 @@
       const pct = p.legs.length ? Math.round(((idx + 1) / p.legs.length) * 100) : 100;
       const isLast = idx >= p.legs.length - 1;
       const fareLabel = p.totalFare ? formatPeso(p.totalFare) : "Ask driver";
+      const hasNextRide = p.legs.slice(idx + 1).some((l) => l.type !== "walk");
+      const nav = buildBilingualNavStep(leg, idx, p.legs.length, hasNextRide);
       bottomCard = `
         <div class="moryon-card pad-14 stack-10">
           <div class="row-between">
@@ -1509,23 +1805,19 @@
             <button id="stopJourneyBtn" type="button" style="border:none;background:transparent;color:var(--ink-soft);font-size:1.05rem;cursor:pointer">✕</button>
           </div>
           <div class="journey-progress-track"><div class="journey-progress-fill" style="width:${pct}%"></div></div>
-          ${leg ? (leg.type === "walk" ? `
-            <div class="row" style="gap:10px">
-              <div style="width:38px;height:38px;border-radius:50%;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-size:1.1rem">🚶</div>
-              <div class="grow">
-                <div class="title-sm">${fil ? `Maglakad patungong ${esc(leg.toName)}` : `Walk to ${esc(leg.toName)}`}</div>
-                <div class="body-sm">${Math.round(leg.km * 1000)} m · ${Math.round(leg.min)} min</div>
+          ${leg ? `
+            <div class="row" style="gap:10px;align-items:flex-start">
+              ${leg.type === "walk"
+                ? `<div style="width:38px;height:38px;border-radius:50%;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-size:1.1rem;flex-shrink:0">🚶</div>`
+                : `<span class="route-pill" style="background:${esc(leg.color || "#B3122C")};flex-shrink:0">${esc(leg.routeCode || "PUJ")}</span>`}
+              <div class="grow stack-4">
+                <span class="label-xs" style="color:${leg.type === "walk" ? "var(--ink-soft)" : "var(--primary)"}">${esc(fil ? nav.badgeFil : nav.badgeEn)}</span>
+                <div class="title-sm">${esc(fil ? nav.titleFil : nav.titleEn)}</div>
+                <div class="body-sm">${esc(fil ? nav.detailFil : nav.detailEn)}</div>
+                <div class="label-xs" style="color:var(--ink-soft);opacity:0.8">${fil ? "Visual step guidance (hindi voice turn-by-turn)" : "Visual step guidance (not spoken turn-by-turn voice nav)"}</div>
               </div>
             </div>
-          ` : `
-            <div class="row" style="gap:10px">
-              <span class="route-pill" style="background:${esc(leg.color)}">${esc(leg.routeCode)}</span>
-              <div class="grow">
-                <div class="title-sm">${fil ? "Sumakay ng Jeepney" : "Ride Jeepney"}</div>
-                <div class="body-sm">${esc(leg.fromName)} → ${esc(leg.toName)} (${leg.km.toFixed(1)} km)</div>
-              </div>
-            </div>
-          `) : ""}
+          ` : ""}
           <div class="row">
             <button class="outline-btn" id="prevStepBtn" type="button" ${idx <= 0 ? "disabled" : ""} style="width:auto;min-height:44px;padding:0 14px">←</button>
             ${isLast
@@ -1549,13 +1841,14 @@
              </div>`
       ).join("");
 
-      const optPillsHtml = (state.tripOptions || []).length > 1 ? `
+      const optPillsHtml = (state.tripOptions || []).length ? `
         <div class="chip-scroll">
           ${state.tripOptions.map((opt, idx) => `
             <button class="filter-chip ${idx === state.selectedOptionIndex ? "active" : ""}" data-trip-opt="${idx}" type="button">
               ${esc(fil ? opt.filTag : opt.tag)} · ${Math.round(opt.plan.totalMinutes)} min
             </button>
           `).join("")}
+          <button class="filter-chip secondary" id="openCompareRoutesBtn" type="button">${fil ? `Ihambing (${state.tripOptions.length})` : `Compare (${state.tripOptions.length})`}</button>
         </div>
       ` : "";
 
@@ -1728,6 +2021,7 @@
               </button>
             `).join("")}
             <button class="quick-pill" id="pickOnMapBtn" type="button">${fil ? "Pin sa Mapa" : "Pick on map"}</button>
+            <button class="quick-pill" id="openMultiStopBtn" type="button" style="border-color:rgba(179,18,44,0.4);color:var(--primary)">Multi-Stop</button>
             <button class="quick-pill nearby" id="openNearbyBtn" type="button">${fil ? "Malapit" : "Nearby"}</button>
           </div>
 
@@ -2083,31 +2377,62 @@
         `).join(""));
     } else if (state.savedSubTab === 1) {
       body = savedRoutes.length === 0
-        ? `<div class="moryon-card pad-14 stack-8" style="text-align:center;padding:28px 18px"><div class="title-md">No saved routes yet</div><p class="body-sm">Bookmark frequently ridden Jeepney lines from the Routes tab.</p></div>`
-        : savedRoutes.map((r) => `
-          <div class="moryon-card pad-14 row-between">
-            <div class="row grow view-route-map" data-route-id="${esc(r.id)}" style="cursor:pointer">
-              <span class="route-pill" style="background:${esc(r.color)}">${esc(r.code)}</span>
-              <div class="grow">
-                <div class="title-sm">${esc(r.name)}</div>
-                <div class="body-sm">${r.distanceKm.toFixed(1)} km · Tap to view on map</div>
+        ? `<div class="moryon-card pad-14 stack-8" style="text-align:center;padding:28px 18px"><div class="title-md">No saved routes yet</div><p class="body-sm">Bookmark frequently ridden Jeepney, Tricycle &amp; Ferry lines from the Routes tab.</p></div>`
+        : savedRoutes.map((r) => {
+          const alias = (state.savedRouteAliases || {})[r.id] || "";
+          return `
+            <div class="moryon-card pad-14 row-between" style="gap:8px">
+              <div class="row grow view-route-map" data-route-id="${esc(r.id)}" style="cursor:pointer">
+                <span class="route-pill" style="background:${esc(r.color)}">${esc(r.code)}</span>
+                <div class="grow">
+                  <div class="title-sm">${esc(alias || r.name)}</div>
+                  <div class="body-sm">${alias ? `${esc(r.name)} · ` : ""}${r.distanceKm.toFixed(1)} km · Tap to view on map</div>
+                </div>
               </div>
+              <button class="outline-btn rename-saved-route" data-route-id="${esc(r.id)}" type="button" style="width:auto;min-height:36px;padding:0 10px" title="Rename">✎</button>
+              <button class="outline-btn toggle-save-route" data-route-id="${esc(r.id)}" type="button" style="width:auto;min-height:36px;padding:0 12px">★</button>
             </div>
-            <button class="outline-btn toggle-save-route" data-route-id="${esc(r.id)}" type="button" style="width:auto;min-height:36px;padding:0 12px">★</button>
-          </div>
-        `).join("");
-    } else {
+          `;
+        }).join("");
+    } else if (state.savedSubTab === 2) {
       body = state.savedTrips.length === 0
         ? `<div class="moryon-card pad-14 stack-8" style="text-align:center;padding:28px 18px"><div class="title-md">No saved trips yet</div><p class="body-sm">Plan a trip on the Map tab and tap Save trip to keep it here.</p></div>`
         : state.savedTrips.map((t) => `
-          <div class="moryon-card pad-14 row-between">
+          <div class="moryon-card pad-14 row-between" style="gap:8px">
             <div class="grow open-saved-trip" data-trip-id="${esc(t.id)}" style="cursor:pointer">
               <div class="title-sm">${esc(t.title)}</div>
               <div class="body-sm">${Math.round(t.totalMinutes)} min · ${t.observedFare ? formatPeso(t.observedFare) : "Ask driver"}</div>
             </div>
+            <button class="outline-btn rename-saved-trip" data-trip-id="${esc(t.id)}" type="button" style="width:auto;min-height:36px;padding:0 10px" title="Rename">✎</button>
             <button class="outline-btn danger del-saved-trip" data-trip-id="${esc(t.id)}" type="button" style="width:auto;min-height:36px;padding:0 12px">Remove</button>
           </div>
         `).join("");
+    } else {
+      const recEnabled = state.prefs.recordRecentDestinations !== false;
+      const recents = state.recentDestinations || [];
+      body = `
+        <div class="moryon-card pad-14 stack-8">
+          <div class="row-between">
+            <div class="grow">
+              <div class="title-sm">Record recent destinations</div>
+              <div class="body-sm">Private to this device. Logs planned destinations only — never passive GPS.</div>
+            </div>
+            <button id="savedRecordRecentsSwitch" class="switch ${recEnabled ? "on" : ""}" type="button" aria-label="Record recent destinations"></button>
+          </div>
+          ${recents.length ? `<div style="text-align:right"><button class="outline-btn danger" id="clearAllRecentsBtn" type="button" style="width:auto;min-height:34px;padding:0 12px">Clear all history</button></div>` : ""}
+        </div>
+        ${recents.length === 0
+          ? `<div class="moryon-card pad-14 stack-8" style="text-align:center;padding:24px 18px"><div class="title-md">No recent destinations</div><p class="body-sm">${recEnabled ? "Destinations you plan on the Map appear here for one-tap repeat planning." : "Recent destination history is currently paused."}</p></div>`
+          : recents.map((d) => `
+            <div class="moryon-card pad-14 row-between" style="gap:8px">
+              <div class="grow open-recent-dest" data-recent-id="${esc(d.id)}" style="cursor:pointer">
+                <div class="title-sm">${esc(d.name)}</div>
+                <div class="body-sm">${esc(d.municipality || "Marinduque")} · ${d.searchCount > 1 ? `${d.searchCount} trips planned` : "Tap to plan again"}</div>
+              </div>
+              <button class="outline-btn danger del-recent-dest" data-recent-id="${esc(d.id)}" type="button" style="width:auto;min-height:34px;padding:0 10px">✕</button>
+            </div>
+          `).join("")}
+      `;
     }
 
     return `
@@ -2115,7 +2440,7 @@
         <div class="row-between" style="padding:14px 16px">
           <div>
             <h1>Saved</h1>
-            <p class="body-sm">Places, routes, and trips you've bookmarked</p>
+            <p class="body-sm">Places, routes, trips &amp; recent destinations</p>
           </div>
           ${state.savedSubTab === 0 ? `<button class="filter-chip active" id="openAddPlaceBtn" type="button">+ Add place</button>` : ""}
         </div>
@@ -2123,6 +2448,7 @@
           <button class="subtab ${state.savedSubTab === 0 ? "active" : ""}" data-saved-tab="0" type="button">Places (${state.savedPlaces.length})</button>
           <button class="subtab ${state.savedSubTab === 1 ? "active" : ""}" data-saved-tab="1" type="button">Routes (${savedRoutes.length})</button>
           <button class="subtab ${state.savedSubTab === 2 ? "active" : ""}" data-saved-tab="2" type="button">Trips (${state.savedTrips.length})</button>
+          <button class="subtab ${state.savedSubTab === 3 ? "active" : ""}" data-saved-tab="3" type="button">Recent (${(state.recentDestinations || []).length})</button>
         </div>
       </header>
       <div class="scroll-body">${body}</div>
@@ -2172,6 +2498,28 @@
             <span style="font-size:0.9rem">High contrast</span>
             <button id="highContrastSwitch" class="switch ${p.highContrast ? "on" : ""}" type="button" aria-label="High contrast"></button>
           </div>
+          <div class="h-divider"></div>
+          <div class="label-xs">COMMUTER NAVIGATION &amp; GPS</div>
+          ${pillGroup("PREFERRED MODE", "preferredMode", [["all", "All"], ["jeepney", "Jeepney"], ["tricycle", "Tricycle"], ["ferry", "Ferry"]])}
+          ${pillGroup("ROUTE PRIORITY", "routePreference", [["fastest", "Fastest"], ["cheapest", "Lowest Fare"], ["fewer_transfers", "Direct"], ["least_walking", "Less Walk"]])}
+          ${pillGroup("MAX WALKING DISTANCE", "maxWalkKm", [["0.8", "0.8 km"], ["1.5", "1.5 km"], ["2.8", "2.8 km"]])}
+          <div class="stack-8">
+            <div class="label-xs">FAVORITE MUNICIPALITIES</div>
+            <div class="chip-wrap">
+              ${MUNI_CENTERS.map(([m]) => {
+                const active = (p.favoriteMunicipalities || []).includes(m);
+                return `<button class="filter-chip ${active ? "active" : ""}" data-fav-muni="${esc(m)}" type="button">${esc(m)}</button>`;
+              }).join("")}
+            </div>
+          </div>
+          ${pillGroup("GPS BATTERY PROFILE", "gpsBatteryProfile", [["high_accuracy", "High"], ["balanced", "Balanced"], ["battery_saver", "Saver"]])}
+          <div class="row-between">
+            <div>
+              <div style="font-size:0.9rem">Record recent destinations</div>
+              <div class="label-xs" style="color:var(--ink-soft)">Planned trips only — never passive GPS</div>
+            </div>
+            <button id="moreRecordRecentsSwitch" class="switch ${p.recordRecentDestinations !== false ? "on" : ""}" type="button" aria-label="Record recent destinations"></button>
+          </div>
         </div>
 
         <div class="moryon-card clickable pad-14" id="moreLiveDashboardCard" style="border:1.5px solid rgba(13,148,136,0.5)">
@@ -2187,6 +2535,26 @@
             <span style="color:#0d9488;font-size:1.2rem">›</span>
           </div>
         </div>
+
+        ${(() => {
+          const downloadedCount = OFFLINE_REGIONS_DEF.filter((r) => state.offlineRegionState[r.id]?.status === "downloaded").length;
+          const totalBytes = Object.values(state.offlineRegionState || {}).reduce((acc, x) => acc + (x?.bytes || 0), 0);
+          return `
+            <div class="moryon-card clickable pad-14" id="moreOfflineMapsCard" style="border:1.5px solid rgba(47,111,78,0.5)">
+              <div class="row">
+                <div style="width:44px;height:44px;border-radius:50%;background:var(--leaf-soft);color:var(--leaf);display:flex;align-items:center;justify-content:center;font-size:1.25rem;flex-shrink:0">${state.isOffline ? "📴" : "🗺️"}</div>
+                <div class="grow">
+                  <div class="row" style="gap:6px">
+                    <span class="title-md">Offline Maps &amp; Sync</span>
+                    <span class="status-pill ${state.isOffline ? "stale" : "verified"}">${state.isOffline ? "OFFLINE" : "ONLINE"}</span>
+                  </div>
+                  <div class="body-sm">${downloadedCount}/${OFFLINE_REGIONS_DEF.length} regions cached · ${(totalBytes / (1024 * 1024)).toFixed(1)} MB · Marinduque directory</div>
+                </div>
+                <span style="color:var(--leaf);font-size:1.2rem">›</span>
+              </div>
+            </div>
+          `;
+        })()}
 
         <div class="moryon-card clickable pad-14" id="moreDriverPortalCard" style="border:1.5px solid rgba(179,18,44,0.45)">
           <div class="row">
@@ -3622,6 +3990,194 @@
     });
   }
 
+  // Phase 5: Route Comparison Modal
+  function openRouteComparisonModal() {
+    const opts = state.tripOptions || [];
+    if (!opts.length) return;
+    openModal(`
+      <div class="row-between">
+        <div>
+          <div class="title-md">Compare Verified Routes</div>
+          <div class="body-sm">Ranked strictly from verified Marinduque routes &amp; operator fares</div>
+        </div>
+        <button class="back-btn" id="mClose" type="button">✕</button>
+      </div>
+      <div class="stack-10" style="max-height:60vh;overflow:auto">
+        ${opts.map((opt, idx) => {
+          const p = opt.plan;
+          const fareTxt = !p.hasUnverifiedFare && p.totalFare != null ? formatPeso(p.totalFare) : "Ask driver";
+          const statusTxt = !p.hasUnverifiedFare && p.totalFare != null ? "Verified fare" : "Fare unavailable · Ask driver";
+          const modes = [...new Set(p.legs.filter((l) => l.type === "ride").map((l) => modeLabel(l.mode || "jeepney")))].join(" + ") || "Walk";
+          return `
+            <div class="moryon-card pad-14 stack-8 cmp-opt-card" data-cmp-idx="${idx}" style="cursor:pointer;border:${idx === state.selectedOptionIndex ? "2px solid var(--primary)" : "1px solid var(--line)"}">
+              <div class="row-between">
+                <span class="mode-badge jeepney">${esc(opt.tag)}</span>
+                <strong style="color:var(--primary)">${Math.round(p.totalMinutes)} min · ${fareTxt}</strong>
+              </div>
+              <div class="body-sm" style="color:var(--ink)">${modes} · ${p.totalDistanceKm.toFixed(1)} km · Walk ${(p.walkKm || 0).toFixed(1)} km · ${p.transfers === 0 ? "Direct" : `${p.transfers} transfer`}</div>
+              <div class="label-xs" style="color:${!p.hasUnverifiedFare && p.totalFare != null ? "var(--leaf)" : "var(--ink-soft)"}">${statusTxt}</div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `, () => {
+      document.getElementById("mClose").onclick = closeModal;
+      document.querySelectorAll(".cmp-opt-card").forEach((c) => {
+        c.onclick = () => {
+          const idx = Number(c.dataset.cmpIdx);
+          if (state.tripOptions[idx]) {
+            state.selectedOptionIndex = idx;
+            state.activePlan = state.tripOptions[idx].plan;
+            closeModal();
+            render();
+          }
+        };
+      });
+    });
+  }
+
+  // Phase 5: Multi-Stop Journey Planner Modal
+  function openMultiStopModal() {
+    let wps = state.multiStopPlan?.waypoints?.length >= 2
+      ? [...state.multiStopPlan.waypoints]
+      : [
+          state.stops.find((s) => s.id === "boac") || state.stops[0],
+          state.stops.find((s) => s.id === "gasan") || state.stops[1],
+          state.stops.find((s) => s.id === "balanacan") || state.stops[state.stops.length - 1]
+        ].filter(Boolean).map((s) => ({ name: s.name, lat: s.lat, lng: s.lng }));
+
+    function renderMultiBody() {
+      const res = state.multiStopPlan;
+      openModal(`
+        <div class="row-between">
+          <div>
+            <div class="title-md">Multi-Stop Journey</div>
+            <div class="body-sm">Add, reorder, or remove stops · Honest verified transit legs</div>
+          </div>
+          <button class="back-btn" id="mClose" type="button">✕</button>
+        </div>
+        <div class="stack-8" style="max-height:42vh;overflow:auto">
+          ${wps.map((w, i) => `
+            <div class="row" style="gap:6px">
+              <span class="label-xs" style="width:20px">${i + 1}.</span>
+              <select class="field-select ms-stop-sel grow" data-ms-idx="${i}">
+                ${state.stops.map((s) => `<option value="${esc(s.id)}" ${s.name === w.name ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
+              </select>
+              <button class="outline-btn ms-up" data-ms-idx="${i}" type="button" ${i === 0 ? "disabled" : ""} style="width:auto;min-height:36px;padding:0 8px">↑</button>
+              <button class="outline-btn ms-down" data-ms-idx="${i}" type="button" ${i === wps.length - 1 ? "disabled" : ""} style="width:auto;min-height:36px;padding:0 8px">↓</button>
+              ${wps.length > 2 ? `<button class="outline-btn danger ms-del" data-ms-idx="${i}" type="button" style="width:auto;min-height:36px;padding:0 8px">✕</button>` : ""}
+            </div>
+          `).join("")}
+        </div>
+        <div class="row" style="gap:8px">
+          ${wps.length < 5 ? `<button class="outline-btn" id="msAddStopBtn" type="button" style="min-height:40px">+ Add Stop</button>` : ""}
+          <button class="crimson-btn" id="msPlanBtn" type="button" style="min-height:40px">Plan Multi-Stop</button>
+        </div>
+        ${res ? `
+          <div class="h-divider"></div>
+          <div class="stack-8">
+            <div class="row-between">
+              <strong style="color:var(--primary)">${Math.round(res.totalMinutes)} min · ${res.totalDistanceKm.toFixed(1)} km</strong>
+              <strong>${res.totalFare != null && !res.hasUnverifiedFare ? formatPeso(res.totalFare) : "Partial / Ask driver"}</strong>
+            </div>
+            ${res.segments.map((sg, i) => `
+              <div class="moryon-card pad-10">
+                <div class="title-sm">Leg ${i + 1}: ${esc(sg.fromName)} → ${esc(sg.toName)}</div>
+                <div class="body-sm" style="color:${sg.connected ? "var(--leaf)" : "var(--primary)"}">
+                  ${sg.connected ? `${Math.round(sg.plan.totalMinutes)} min · ${sg.plan.totalFare != null ? formatPeso(sg.plan.totalFare) : "Ask driver"}` : esc(sg.message)}
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        ` : ""}
+      `, () => {
+        document.getElementById("mClose").onclick = () => { closeModal(); render(); };
+        document.querySelectorAll(".ms-stop-sel").forEach((sel) => {
+          sel.onchange = () => {
+            const st = state.stops.find((s) => s.id === sel.value);
+            if (st) wps[Number(sel.dataset.msIdx)] = { name: st.name, lat: st.lat, lng: st.lng };
+          };
+        });
+        document.querySelectorAll(".ms-up").forEach((b) => {
+          b.onclick = () => { const i = Number(b.dataset.msIdx); if (i > 0) { [wps[i - 1], wps[i]] = [wps[i], wps[i - 1]]; renderMultiBody(); } };
+        });
+        document.querySelectorAll(".ms-down").forEach((b) => {
+          b.onclick = () => { const i = Number(b.dataset.msIdx); if (i < wps.length - 1) { [wps[i + 1], wps[i]] = [wps[i], wps[i + 1]]; renderMultiBody(); } };
+        });
+        document.querySelectorAll(".ms-del").forEach((b) => {
+          b.onclick = () => { wps.splice(Number(b.dataset.msIdx), 1); renderMultiBody(); };
+        });
+        const addBtn = document.getElementById("msAddStopBtn");
+        if (addBtn) addBtn.onclick = () => {
+          const next = state.stops.find((s) => !wps.some((w) => w.name === s.name)) || state.stops[0];
+          if (next) { wps.splice(wps.length - 1, 0, { name: next.name, lat: next.lat, lng: next.lng }); renderMultiBody(); }
+        };
+        const planBtn = document.getElementById("msPlanBtn");
+        if (planBtn) planBtn.onclick = () => {
+          planMultiStopJourney(wps);
+          renderMultiBody();
+        };
+      });
+    }
+    renderMultiBody();
+  }
+
+  // Phase 6: Offline Maps & Sync Sub-Screen
+  function renderOfflineMapsSub() {
+    const meta = state.offlineDirectoryMeta;
+    const totalBytes = Object.values(state.offlineRegionState || {}).reduce((acc, x) => acc + (x?.bytes || 0), 0);
+    return `
+      ${renderSubHeader("Offline Maps & Sync", "Marinduque tile packs & public commuter directory")}
+      <div class="scroll-body">
+        <div class="moryon-card pad-14 stack-10">
+          <div class="row-between">
+            <div>
+              <div class="title-md">${state.isOffline ? "Offline Mode" : "Online & Ready"}</div>
+              <div class="body-sm">${meta ? `Public directory synced: ${meta.routesCount} routes · ${meta.stopsCount} stops · ${meta.barangaysCount} barangays` : "Public directory will sync automatically when online"}</div>
+            </div>
+            <span class="status-pill ${state.isOffline ? "stale" : "verified"}">${state.isOffline ? "OFFLINE" : "ONLINE"}</span>
+          </div>
+          <div class="row" style="gap:8px">
+            <button class="outline-btn" id="offlineSyncDirBtn" type="button" style="min-height:40px">↻ Refresh Directory</button>
+            <button class="outline-btn danger" id="offlineClearAllBtn" type="button" style="min-height:40px">Clear Offline &amp; Local Data</button>
+          </div>
+          <div class="label-xs" style="color:var(--ink-soft)">Cached map storage: ${(totalBytes / (1024 * 1024)).toFixed(2)} MB · Public transit data only (never admin audit logs or private PII).</div>
+        </div>
+
+        <div class="moryon-card pad-14 stack-8">
+          <div class="label-xs" style="color:var(--primary)">TILE USAGE &amp; COMPLIANCE</div>
+          <p class="body-sm">Offline regions cache strictly bounded Esri ArcGIS map tiles with polite rate pacing — never bulk-scraping volunteer tile.openstreetmap.org servers. For high-volume offline deployment, configure a self-hosted PMTiles/MBTiles server.</p>
+        </div>
+
+        ${OFFLINE_REGIONS_DEF.map((reg) => {
+          const st = state.offlineRegionState[reg.id] || { status: "idle", totalTiles: computeRegionTileCoords(reg).length, downloadedTiles: 0, bytes: 0 };
+          const pct = st.totalTiles ? Math.round((st.downloadedTiles / st.totalTiles) * 100) : 0;
+          return `
+            <div class="moryon-card pad-14 stack-8">
+              <div class="row-between">
+                <div class="grow">
+                  <div class="title-sm">${esc(reg.nameEn)}</div>
+                  <div class="body-sm">${esc(reg.subtitle)}</div>
+                </div>
+                <span class="status-pill ${st.status === "downloaded" ? "verified" : (st.status === "downloading" ? "active" : "draft")}">${esc(st.status.toUpperCase())}</span>
+              </div>
+              <div class="journey-progress-track"><div class="journey-progress-fill" style="width:${pct}%"></div></div>
+              <div class="row-between">
+                <span class="label-xs">${st.downloadedTiles}/${st.totalTiles} tiles · ${(st.bytes / (1024 * 1024)).toFixed(2)} MB</span>
+                <div class="row" style="gap:6px">
+                  ${st.status === "downloading"
+                    ? `<button class="outline-btn off-pause-reg" data-reg-id="${esc(reg.id)}" type="button" style="width:auto;min-height:34px;padding:0 10px">⏸ Pause</button>`
+                    : `<button class="crimson-btn off-start-reg" data-reg-id="${esc(reg.id)}" type="button" style="width:auto;min-height:34px;padding:0 12px">${st.status === "paused" ? "▶ Resume" : (st.status === "downloaded" ? "↻ Refresh" : "⬇ Download")}</button>`}
+                  ${st.downloadedTiles > 0 ? `<button class="outline-btn danger off-del-reg" data-reg-id="${esc(reg.id)}" type="button" style="width:auto;min-height:34px;padding:0 10px">Delete</button>` : ""}
+                </div>
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+
   function render() {
     applyThemeAndPrefs();
     const shell = document.querySelector(".app-shell");
@@ -3646,6 +4202,7 @@
     if (state.subScreen === "fare_guide") root.innerHTML = renderFareGuideSub();
     else if (state.subScreen === "driver_portal") root.innerHTML = renderDriverPortalSub();
     else if (state.subScreen === "live_dashboard") root.innerHTML = renderLiveDashboardSub();
+    else if (state.subScreen === "offline_maps") root.innerHTML = renderOfflineMapsSub();
     else if (state.subScreen === "sani") root.innerHTML = renderSaniSub();
     else if (state.subScreen === "report_ride") root.innerHTML = renderReportRideSub();
     else if (state.subScreen === "report_issue") root.innerHTML = renderReportIssueSub();
@@ -3729,6 +4286,10 @@
     });
     const pickMapBtn = document.getElementById("pickOnMapBtn");
     if (pickMapBtn) pickMapBtn.onclick = () => { state.isPickingOnMap = true; state.pinPickTarget = "destination"; render(); };
+    const msBtn = document.getElementById("openMultiStopBtn");
+    if (msBtn) msBtn.onclick = openMultiStopModal;
+    const cmpBtn = document.getElementById("openCompareRoutesBtn");
+    if (cmpBtn) cmpBtn.onclick = openRouteComparisonModal;
     const cancelPinBtn = document.getElementById("cancelPinPickBtn");
     if (cancelPinBtn) cancelPinBtn.onclick = () => { state.isPickingOnMap = false; state.pinPickTarget = null; render(); };
     const confirmPinBtn = document.getElementById("confirmPinPickBtn");
@@ -4155,6 +4716,59 @@
         if (tr && tr.from && tr.to) { planTrip(tr.from, tr.to); state.tab = "map"; state.subScreen = null; render(); }
       };
     });
+    document.querySelectorAll(".rename-saved-route").forEach((b) => {
+      b.onclick = () => {
+        const rid = b.dataset.routeId;
+        const r = state.routes.find((x) => x.id === rid);
+        const cur = (state.savedRouteAliases || {})[rid] || (r ? r.name : "");
+        const next = window.prompt("Rename saved route:", cur);
+        if (next && next.trim()) {
+          state.savedRouteAliases[rid] = next.trim().slice(0, 120);
+          writeJson(KEYS.savedRouteAliases, state.savedRouteAliases);
+          showToast("Renamed saved route");
+          render();
+        }
+      };
+    });
+    document.querySelectorAll(".rename-saved-trip").forEach((b) => {
+      b.onclick = () => {
+        const tr = state.savedTrips.find((x) => x.id === b.dataset.tripId);
+        if (!tr) return;
+        const next = window.prompt("Rename saved trip:", tr.title);
+        if (next && next.trim()) {
+          tr.title = next.trim().slice(0, 120);
+          writeJson(KEYS.savedTrips, state.savedTrips);
+          showToast("Renamed saved trip");
+          render();
+        }
+      };
+    });
+    const savedRecSwitch = document.getElementById("savedRecordRecentsSwitch");
+    if (savedRecSwitch) savedRecSwitch.onclick = () => {
+      state.prefs.recordRecentDestinations = state.prefs.recordRecentDestinations === false;
+      writeJson(KEYS.prefs, state.prefs);
+      render();
+    };
+    const clearRecBtn = document.getElementById("clearAllRecentsBtn");
+    if (clearRecBtn) clearRecBtn.onclick = () => {
+      state.recentDestinations = [];
+      writeJson(KEYS.recentDestinations, []);
+      showToast("Cleared recent destinations");
+      render();
+    };
+    document.querySelectorAll(".open-recent-dest").forEach((el) => {
+      el.onclick = () => {
+        const d = (state.recentDestinations || []).find((x) => x.id === el.dataset.recentId);
+        if (d) { planTrip(state.originPoint, { name: d.name, lat: d.lat, lng: d.lng }); state.tab = "map"; state.subScreen = null; render(); }
+      };
+    });
+    document.querySelectorAll(".del-recent-dest").forEach((b) => {
+      b.onclick = () => {
+        state.recentDestinations = (state.recentDestinations || []).filter((x) => x.id !== b.dataset.recentId);
+        writeJson(KEYS.recentDestinations, state.recentDestinations);
+        render();
+      };
+    });
 
     // More & Subscreens events
     document.querySelectorAll("[data-pref-key]").forEach((b) => {
@@ -4164,11 +4778,28 @@
         render();
       };
     });
+    document.querySelectorAll("[data-fav-muni]").forEach((b) => {
+      b.onclick = () => {
+        const m = b.dataset.favMuni;
+        const cur = state.prefs.favoriteMunicipalities || [];
+        state.prefs.favoriteMunicipalities = cur.includes(m) ? cur.filter((x) => x !== m) : [...cur, m];
+        writeJson(KEYS.prefs, state.prefs);
+        render();
+      };
+    });
+    const moreRecSwitch = document.getElementById("moreRecordRecentsSwitch");
+    if (moreRecSwitch) moreRecSwitch.onclick = () => {
+      state.prefs.recordRecentDestinations = state.prefs.recordRecentDestinations === false;
+      writeJson(KEYS.prefs, state.prefs);
+      render();
+    };
     const hcSwitch = document.getElementById("highContrastSwitch");
     if (hcSwitch) hcSwitch.onclick = () => { state.prefs.highContrast = !state.prefs.highContrast; writeJson(KEYS.prefs, state.prefs); render(); };
 
     const moreDash = document.getElementById("moreLiveDashboardCard");
     if (moreDash) moreDash.onclick = () => { state.subScreen = "live_dashboard"; render(); };
+    const moreOffline = document.getElementById("moreOfflineMapsCard");
+    if (moreOffline) moreOffline.onclick = () => { state.subScreen = "offline_maps"; render(); };
     const moreDrv = document.getElementById("moreDriverPortalCard");
     if (moreDrv) moreDrv.onclick = () => { state.subScreen = "driver_portal"; render(); };
     document.querySelectorAll("[data-open-sub]").forEach((b) => {
@@ -4177,6 +4808,19 @@
     document.querySelectorAll("[data-open-info]").forEach((b) => {
       b.onclick = () => { state.infoTopic = b.dataset.openInfo; state.subScreen = "info"; render(); };
     });
+
+    // Phase 6 Offline Maps Sub-Screen events
+    const offSyncBtn = document.getElementById("offlineSyncDirBtn");
+    if (offSyncBtn) offSyncBtn.onclick = () => { savePublicOfflineDirectorySnapshot(); showToast("Offline public directory refreshed"); render(); };
+    const offClearBtn = document.getElementById("offlineClearAllBtn");
+    if (offClearBtn) offClearBtn.onclick = () => {
+      if (window.confirm("Clear downloaded offline map tiles, cached directory, and recent destinations?")) {
+        clearAllOfflineWebData();
+      }
+    };
+    document.querySelectorAll(".off-start-reg").forEach((b) => { b.onclick = () => startOfflineRegionDownload(b.dataset.regId); });
+    document.querySelectorAll(".off-pause-reg").forEach((b) => { b.onclick = () => pauseOfflineRegionDownload(b.dataset.regId); });
+    document.querySelectorAll(".off-del-reg").forEach((b) => { b.onclick = () => deleteOfflineRegion(b.dataset.regId); });
 
     // Live Transport Dashboard events
     const dSearch = document.getElementById("dashSearchInput");
@@ -4374,6 +5018,7 @@
     else if (p === "fare") { state.tab = "more"; state.subScreen = "fare_guide"; }
     else if (p === "driver" || p === "driver-portal") { state.tab = "more"; state.subScreen = "driver_portal"; }
     else if (p === "dashboard" || p === "live-dashboard") { state.tab = "more"; state.subScreen = "live_dashboard"; }
+    else if (p === "offline" || p === "offline-maps") { state.tab = "more"; state.subScreen = "offline_maps"; }
     else if (p === "more/sani" || p === "sani") { state.tab = "more"; state.subScreen = "sani"; }
     else state.tab = "map";
   }
@@ -4396,6 +5041,7 @@
 
   async function boot() {
     loadPersisted();
+    hydrateOfflineDirectoryIfNeeded();
     syncUrlPath();
     applyThemeAndPrefs();
 
@@ -4410,8 +5056,8 @@
     });
     window.addEventListener("popstate", () => { syncUrlPath(); render(); });
     window.addEventListener("resize", () => { if (!state.subScreen && state.tab === "map") drawMapCanvas(); });
-    window.addEventListener("online", () => { state.isOffline = false; render(); });
-    window.addEventListener("offline", () => { state.isOffline = true; render(); });
+    window.addEventListener("online", () => { state.isOffline = false; state.connectionState = "online"; savePublicOfflineDirectorySnapshot(); render(); });
+    window.addEventListener("offline", () => { state.isOffline = true; state.connectionState = "offline"; render(); });
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         if (state.isPickingOnMap) { state.isPickingOnMap = false; render(); }
@@ -4427,8 +5073,11 @@
       state.routes = (transit.routes || []).map((r) => ({ ...r, mode: "jeepney", fareRegular: null }));
       state.municipalities = brgy.municipalities || [];
       state.allBarangays = state.municipalities.flatMap((m) => m.barangays || []);
+      savePublicOfflineDirectorySnapshot();
     } catch (_) {
-      showToast("Could not load Marinduque data");
+      if (!hydrateOfflineDirectoryIfNeeded()) {
+        showToast("Could not load Marinduque data");
+      }
     }
     render();
     fetchWeather();

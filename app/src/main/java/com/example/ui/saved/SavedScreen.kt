@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Route
@@ -34,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -48,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.RecentDestination
 import com.example.data.SavedPlace
 import com.example.data.SavedTrip
 import com.example.data.Stop
@@ -68,19 +72,30 @@ fun SavedScreen(
     onViewRouteOnMap: (String) -> Unit,
     onRemoveSavedRoute: (String) -> Unit,
     onOpenTripOnMap: (SavedTrip) -> Unit,
-    onDeleteTrip: (String) -> Unit
+    onDeleteTrip: (String) -> Unit,
+    onRenameRoute: (String, String) -> Unit = { _, _ -> },
+    onRenameTrip: (String, String) -> Unit = { _, _ -> },
+    onOpenRecentDestination: (RecentDestination) -> Unit = {},
+    onDeleteRecentDestination: (String) -> Unit = {},
+    onClearAllRecentDestinations: () -> Unit = {},
+    onToggleRecordRecents: (Boolean) -> Unit = {}
 ) {
     val extra = LocalMoryonColors.current
     val isFil = uiState.userState.preferences.language == "fil"
     var activeTab by remember { mutableIntStateOf(0) }
     var showAddPlaceDialog by remember { mutableStateOf(false) }
+    var renamingRoute by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var renamingTrip by remember { mutableStateOf<SavedTrip?>(null) }
 
     val savedPlaces = uiState.userState.savedPlaces
     val savedRoutes = remember(uiState.routes, uiState.userState.savedRouteIds) {
         val ids = uiState.userState.savedRouteIds.toSet()
         uiState.routes.filter { it.id in ids }
     }
+    val savedRouteAliases = uiState.userState.savedRouteAliases
     val savedTrips = uiState.userState.savedTrips
+    val recentDestinations = uiState.userState.recentDestinations
+    val recordRecents = uiState.userState.preferences.recordRecentDestinations
 
     Column(
         modifier = Modifier
@@ -147,20 +162,26 @@ fun SavedScreen(
                     Tab(
                         selected = activeTab == 0,
                         onClick = { activeTab = 0 },
-                        text = { Text("Places (${savedPlaces.size})") },
+                        text = { Text("Places (${savedPlaces.size})", maxLines = 1) },
                         modifier = Modifier.testTag("saved_tab_places")
                     )
                     Tab(
                         selected = activeTab == 1,
                         onClick = { activeTab = 1 },
-                        text = { Text("Routes (${savedRoutes.size})") },
+                        text = { Text("Routes (${savedRoutes.size})", maxLines = 1) },
                         modifier = Modifier.testTag("saved_tab_routes")
                     )
                     Tab(
                         selected = activeTab == 2,
                         onClick = { activeTab = 2 },
-                        text = { Text("Trips (${savedTrips.size})") },
+                        text = { Text("Trips (${savedTrips.size})", maxLines = 1) },
                         modifier = Modifier.testTag("saved_tab_trips")
+                    )
+                    Tab(
+                        selected = activeTab == 3,
+                        onClick = { activeTab = 3 },
+                        text = { Text("Recent (${recentDestinations.size})", maxLines = 1) },
+                        modifier = Modifier.testTag("saved_tab_recent")
                     )
                 }
             }
@@ -305,6 +326,7 @@ fun SavedScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(savedRoutes, key = { it.id }) { route ->
+                            val alias = savedRouteAliases[route.id].orEmpty()
                             MoryonCard(
                                 onClick = { onViewRouteOnMap(route.id) },
                                 modifier = Modifier.fillMaxWidth()
@@ -318,11 +340,28 @@ fun SavedScreen(
                                     RouteCodePill(code = route.code, hexColor = route.color)
                                     Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(route.name, style = MaterialTheme.typography.titleMedium)
                                         Text(
-                                            "%.1f km · Tap to view on map".format(route.distanceKm),
+                                            text = alias.ifBlank { route.name },
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            text = if (alias.isNotBlank()) {
+                                                "${route.name} · %.1f km".format(route.distanceKm)
+                                            } else {
+                                                "%.1f km · Tap to view on map".format(route.distanceKm)
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { renamingRoute = route.id to alias.ifBlank { route.name } },
+                                        modifier = Modifier.testTag("rename_route_${route.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Rename saved route",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     IconButton(onClick = { onRemoveSavedRoute(route.id) }) {
@@ -339,7 +378,7 @@ fun SavedScreen(
                 }
             }
 
-            else -> {
+            2 -> {
                 if (savedTrips.isEmpty()) {
                     EmptySavedBox(
                         icon = Icons.Default.DirectionsBus,
@@ -370,10 +409,142 @@ fun SavedScreen(
                                             color = if (!trip.hasUnverifiedFare && trip.observedFare != null) extra.leaf else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                    IconButton(
+                                        onClick = { renamingTrip = trip },
+                                        modifier = Modifier.testTag("rename_trip_${trip.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Rename saved trip",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     IconButton(onClick = { onDeleteTrip(trip.id) }) {
                                         Icon(
                                             Icons.Default.DeleteOutline,
                                             contentDescription = "Delete saved trip",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "recent_privacy_controls") {
+                        MoryonCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isFil) "I-save ang mga kamakailang destinasyon" else "Record recent destinations",
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = if (isFil) {
+                                                "Private sa account mo. Mga pinlanong destinasyon lang (hindi passive GPS)."
+                                            } else {
+                                                "Private to your account. Logs planned destinations only — never passive GPS."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = recordRecents,
+                                        onCheckedChange = onToggleRecordRecents,
+                                        modifier = Modifier.testTag("saved_record_recents_switch")
+                                    )
+                                }
+                                if (recentDestinations.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        TextButton(
+                                            onClick = onClearAllRecentDestinations,
+                                            modifier = Modifier.testTag("clear_all_recents_button")
+                                        ) {
+                                            Text(if (isFil) "Burahin lahat ng history" else "Clear all history")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (recentDestinations.isEmpty()) {
+                        item(key = "empty_recents") {
+                            EmptySavedBox(
+                                icon = Icons.Default.History,
+                                title = if (isFil) "Walang kamakailang destinasyon" else "No recent destinations",
+                                subtitle = if (recordRecents) {
+                                    if (isFil) "Lilitaw dito ang mga destinasyong pinlano mo sa Mapa para sa mabilisang biyahe."
+                                    else "Destinations you plan on the Map appear here for one-tap repeat planning."
+                                } else {
+                                    if (isFil) "Naka-pause ang pag-record ng recent destinations."
+                                    else "Recent destination history is currently paused."
+                                }
+                            )
+                        }
+                    } else {
+                        items(recentDestinations, key = { it.id }) { dest ->
+                            MoryonCard(
+                                onClick = { onOpenRecentDestination(dest) },
+                                modifier = Modifier.fillMaxWidth().testTag("recent_dest_${dest.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Default.History,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(dest.name, style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            text = buildString {
+                                                if (dest.barangay.isNotBlank()) append("${dest.barangay} · ")
+                                                append(if (isFil) "Pindutin para magplano ulit" else "Tap to plan again")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteRecentDestination(dest.id) },
+                                        modifier = Modifier.testTag("delete_recent_${dest.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "Remove recent destination",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -396,6 +567,67 @@ fun SavedScreen(
             }
         )
     }
+
+    renamingRoute?.let { (routeId, currentLabel) ->
+        RenameItemDialog(
+            title = if (isFil) "Palitan ang pangalan ng ruta" else "Rename saved route",
+            initialValue = currentLabel,
+            placeholder = "e.g. Morning Boac–Mogpog Jeep",
+            onDismiss = { renamingRoute = null },
+            onSave = { newLabel ->
+                renamingRoute = null
+                onRenameRoute(routeId, newLabel)
+            }
+        )
+    }
+
+    renamingTrip?.let { trip ->
+        RenameItemDialog(
+            title = if (isFil) "Palitan ang pangalan ng biyahe" else "Rename saved trip",
+            initialValue = trip.title,
+            placeholder = "e.g. Daily Commute to Capitol",
+            onDismiss = { renamingTrip = null },
+            onSave = { newTitle ->
+                renamingTrip = null
+                onRenameTrip(trip.id, newTitle)
+            }
+        )
+    }
+}
+
+@Composable
+private fun RenameItemDialog(
+    title: String,
+    initialValue: String,
+    placeholder: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var text by remember(initialValue) { mutableStateOf(initialValue) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { if (it.length <= 120) text = it },
+                label = { Text(placeholder) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("rename_item_input")
+            )
+        },
+        confirmButton = {
+            CrimsonGradientButton(
+                text = "Save",
+                enabled = text.trim().isNotEmpty(),
+                onClick = { onSave(text.trim()) },
+                modifier = Modifier.width(100.dp).testTag("rename_item_confirm")
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

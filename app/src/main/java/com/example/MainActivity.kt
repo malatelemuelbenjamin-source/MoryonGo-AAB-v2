@@ -81,6 +81,7 @@ import com.example.ui.more.FareGuideScreen
 import com.example.ui.more.InfoPageScreen
 import com.example.ui.more.LiveGpsMonitorScreen
 import com.example.ui.more.MoreScreen
+import com.example.ui.more.OfflineMapsScreen
 import com.example.ui.more.ReportIssueScreen
 import com.example.ui.more.ReportRideScreen
 import com.example.ui.more.SaniScreen
@@ -103,6 +104,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object SavedDest
 @Serializable data object MoreDest
 @Serializable data object LiveGpsMonitorDest
+@Serializable data object OfflineMapsDest
 @Serializable data object DriverPortalDest
 @Serializable data object FareGuideDest
 @Serializable data object SaniDest
@@ -235,6 +237,9 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
             onDispose {
                 runCatching { cm?.unregisterNetworkCallback(callback) }
             }
+        }
+        LaunchedEffect(isOffline) {
+            viewModel.setNetworkOnline(!isOffline)
         }
         var pendingPinTarget by remember { mutableStateOf<String?>(null) }
         var openMeterSetupOnMap by remember { mutableStateOf(false) }
@@ -401,7 +406,9 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                 onDismissCompletedMeter = viewModel::dismissCompletedMeterDialog,
                                 onClearReplayedTrip = { viewModel.replayGpsTripOnMap(null) },
                                 openMeterSetupImmediately = openMeterSetupOnMap,
-                                onConsumeOpenMeterSetup = { openMeterSetupOnMap = false }
+                                onConsumeOpenMeterSetup = { openMeterSetupOnMap = false },
+                                onPlanMultiStop = viewModel::planMultiStopJourney,
+                                onOpenOfflineMaps = { navController.navigate(OfflineMapsDest) }
                             )
                         }
 
@@ -478,7 +485,21 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                 viewModel.openSavedTripOnMap(savedTrip)
                                 navigateTopTab(MapDest)
                             },
-                            onDeleteTrip = viewModel::deleteSavedTrip
+                            onDeleteTrip = viewModel::deleteSavedTrip,
+                            onRenameRoute = viewModel::renameSavedRoute,
+                            onRenameTrip = viewModel::renameSavedTrip,
+                            onOpenRecentDestination = { dest ->
+                                viewModel.planTrip(
+                                    uiState.originPoint,
+                                    GeoPoint(dest.name, dest.lat, dest.lng)
+                                )
+                                navigateTopTab(MapDest)
+                            },
+                            onDeleteRecentDestination = viewModel::deleteRecentDestination,
+                            onClearAllRecentDestinations = viewModel::clearAllRecentDestinations,
+                            onToggleRecordRecents = { enabled ->
+                                viewModel.updatePreferences { it.copy(recordRecentDestinations = enabled) }
+                            }
                         )
                     }
 
@@ -493,12 +514,26 @@ fun MoryonGoApp(viewModel: MoryonViewModel) {
                                 )
                             },
                             onOpenLiveDashboard = { navController.navigate(LiveGpsMonitorDest) },
+                            onOpenOfflineMaps = { navController.navigate(OfflineMapsDest) },
                             onOpenDriverPortal = { navController.navigate(DriverPortalDest) },
                             onOpenFareGuide = { navController.navigate(FareGuideDest) },
                             onOpenReportRide = { navController.navigate(ReportRideDest) },
                             onOpenReportIssue = { navController.navigate(ReportIssueDest) },
                             onOpenSani = { navController.navigate(SaniDest) },
                             onOpenInfo = { topic -> navController.navigate(InfoDest(topic)) }
+                        )
+                    }
+
+                    composable<OfflineMapsDest> {
+                        OfflineMapsScreen(
+                            uiState = uiState,
+                            onBack = { navController.popBackStack() },
+                            onStartOrResumeRegion = viewModel::startOfflineRegionDownload,
+                            onPauseRegion = viewModel::pauseOfflineRegionDownload,
+                            onCancelRegion = viewModel::cancelOfflineRegionDownload,
+                            onDeleteRegion = viewModel::deleteOfflineRegion,
+                            onSyncDirectoryNow = viewModel::syncOfflineDirectoryNow,
+                            onClearAllOfflineData = viewModel::clearAllLocalOfflineData
                         )
                     }
 

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.TripPlan
 import com.example.data.WeatherInfo
 import com.example.domain.GeoMath
+import com.example.domain.TripPlannerEngine
 import com.example.ui.components.CrimsonGradientButton
 import com.example.ui.components.MoryonCard
 import com.example.ui.components.RouteCodePill
@@ -454,6 +455,18 @@ fun ActiveJourneyNavigationCard(
             Spacer(Modifier.height(10.dp))
 
             if (leg != null) {
+                val hasNextRide = plan.legs.drop(safeIndex + 1).any { it.type != "walk" }
+                val nav = TripPlannerEngine.buildBilingualInstruction(
+                    leg = leg,
+                    legIndex = safeIndex,
+                    totalLegs = plan.legs.size,
+                    hasNextRide = hasNextRide
+                )
+                val categoryColor = if (nav.instructionType == "walk_road") {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    parseHexColor(leg.color ?: "#b3122c")
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -475,38 +488,47 @@ fun ActiveJourneyNavigationCard(
                             modifier = Modifier.size(21.dp)
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        if (leg.type == "walk") {
-                            Text(
-                                text = if (isFil) "Maglakad patungong ${leg.toName}" else "Walk to ${leg.toName}",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "${(leg.distanceKm * 1000).roundToInt()} m · ${GeoMath.formatMinutes(leg.minutes)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (leg.type != "walk") {
                                 RouteCodePill(code = leg.routeCode ?: "PUJ", hexColor = leg.color ?: "#b3122c")
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = categoryColor.copy(alpha = 0.14f)
+                            ) {
                                 Text(
-                                    text = if (isFil) "Sumakay ng Jeepney" else "Ride Jeepney",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                    text = if (isFil) nav.categoryBadgeFil else nav.categoryBadgeEn,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = categoryColor,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
-                            Text(
-                                text = "${leg.fromName} → ${leg.toName} (%.1f km · %s)".format(
-                                    leg.distanceKm,
-                                    GeoMath.formatMinutes(leg.minutes)
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
+                        Text(
+                            text = if (isFil) nav.titleFil else nav.titleEn,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isFil) nav.detailFil else nav.detailEn,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (isFil) {
+                                "Visual step guidance (hindi voice turn-by-turn)"
+                            } else {
+                                "Visual step guidance (not spoken turn-by-turn voice nav)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                        )
                     }
                 }
             }

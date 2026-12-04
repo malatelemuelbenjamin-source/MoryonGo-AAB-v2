@@ -5,11 +5,13 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CommunityPost
+import com.example.data.CommuterConnectionState
 import com.example.data.CommuterFareReport
 import com.example.data.CommuterProfile
 import com.example.data.DashboardLiveStats
 import com.example.data.DriverProfile
 import com.example.data.GeoPoint
+import com.example.data.GpsBatteryProfile
 import com.example.data.GpsRecordedTrip
 import com.example.data.GpsTrackingStatus
 import com.example.data.GpsVehicleBeacon
@@ -19,8 +21,13 @@ import com.example.data.MarinduqueDirectory
 import com.example.data.MarinduqueMunicipalityCenters
 import com.example.data.MoryonCloudRepository
 import com.example.data.MoryonRepository
+import com.example.data.MultiStopJourneyPlan
+import com.example.data.OfflineMapManager
+import com.example.data.OfflineMapsUiState
+import com.example.data.OfflineSyncAction
 import com.example.data.PersistedUserState
 import com.example.data.PostComment
+import com.example.data.RecentDestination
 import com.example.data.RideReport
 import com.example.data.RouteIssueReport
 import com.example.data.SaniMessage
@@ -36,6 +43,8 @@ import com.example.data.TransportTerminalRecord
 import com.example.data.TripPlan
 import com.example.data.UserPreferences
 import com.example.data.WeatherInfo
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.example.domain.LiveGpsTrackerEngine
 import com.example.domain.SaniAssistantEngine
 import com.example.domain.TripPlanOption
@@ -88,6 +97,10 @@ data class MoryonUiState(
     val transportRoutes: List<TransportRouteRecord> = emptyList(),
     val transportTerminals: List<TransportTerminalRecord> = emptyList(),
     val transportAuditLogs: List<TransportAuditLog> = emptyList(),
+    // Phase 5 & 6: Multi-Stop Journey, Connection/Sync & Offline Maps
+    val multiStopJourney: MultiStopJourneyPlan? = null,
+    val connectionState: CommuterConnectionState = CommuterConnectionState.ONLINE,
+    val offlineMaps: OfflineMapsUiState = OfflineMapsUiState(),
     // SANI assistant state
     val saniMessages: List<SaniMessage> = emptyList(),
     // Snackbar feedback
@@ -166,6 +179,13 @@ class MoryonViewModel(
     private val cloudCommentsByPost = mutableMapOf<String, List<PostComment>>()
     private val localVoteState = mutableMapOf<String, Int>()
 
+    private val syncJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private val offlineMapManager = OfflineMapManager(
+        context = appContext.applicationContext,
+        scope = viewModelScope
+    )
+
     private val liveGpsEngine = LiveGpsTrackerEngine(
         context = appContext.applicationContext,
         scope = viewModelScope,
@@ -173,6 +193,12 @@ class MoryonViewModel(
     )
 
     init {
+        viewModelScope.launch {
+            offlineMapManager.state.collect { off ->
+                _uiState.update { it.copy(offlineMaps = off) }
+            }
+        }
+
         viewModelScope.launch {
             liveGpsEngine.state.collect { meter ->
                 _uiState.update { cur ->
@@ -193,6 +219,13 @@ class MoryonViewModel(
             // Guarantee zero hardcoded/fake fares in bundled routes
             baseRoutes = seed.routes.map { it.copy(fareRegular = null) }
             baseStops = seed.stops
+            // Hydrate last-known public offline directory cache immediately for fast offline startup
+            val cachedDir = offlineMapManager.loadDirectorySnapshotAsync()
+            if (cachedDir.lastSyncedAtMs > 0L) {
+                cloudFareReports = cachedDir.driverFareReports
+                cloudTransportRoutes = cachedDir.verifiedRoutes
+                cloudTransportTerminals = cachedDir.verifiedTerminals
+            }
             val greeting = SaniAssistantEngine.greeting(_uiState.value.userState.preferences.language)
 
             _uiState.update {
@@ -248,7 +281,13 @@ class MoryonViewModel(
                             fareType = doc.fareType,
                             textSize = doc.textSize,
                             highContrast = doc.highContrast,
-                            mapStyle = doc.mapStyle
+                            mapStyle = doc.mapStyle,
+                            preferredMode = doc.preferredMode.ifBlank { "all" },
+                            routePreference = doc.routePreference.ifBlank { "fastest" },
+                            maxWalkKm = doc.maxWalkKm.coerceIn(0.2, 5.0),
+                            favoriteMunicipalities = doc.favoriteMunicipalities,
+                            recordRecentDestinations = doc.recordRecentDestinations,
+                            gpsBatteryProfile = doc.gpsBatteryProfile.ifBlank { "balanced" }
                         )
                         val oldFareType = _uiState.value.userState.preferences.fareType
                         _uiState.update { cur ->
@@ -262,7 +301,8 @@ class MoryonViewModel(
                                         email = doc.email.ifBlank { cur.userState.profile.email }
                                     ),
                                     preferences = nextPrefs,
-                                    savedRouteIds = doc.savedRouteIds
+                                    savedRouteIds = doc.savedRouteIds,
+                                    savedRouteAliases = doc.savedRouteAliases
                                 )
                             )
                         }
@@ -369,6 +409,7 @@ class MoryonViewModel(
                     if (cur.activePlan != null && dest != null) {
                         planTrip(cur.originPoint, dest)
                     }
+                    refreshPublicOfflineDirectorySnapshot()
                 }
         }
 
@@ -401,6 +442,7 @@ class MoryonViewModel(
                             routes = buildEnrichedRoutes()
                         )
                     }
+                    refreshPublicOfflineDirectorySnapshot()
                 }
         }
 
@@ -415,6 +457,7 @@ class MoryonViewModel(
                             transportTerminals = buildMergedTerminals()
                         )
                     }
+                    refreshPublicOfflineDirectorySnapshot()
                 }
         }
 
@@ -427,6 +470,30 @@ class MoryonViewModel(
                     }
             }
         }
+
+        // Phase 5: Owner-only recent destinations listener
+        viewModelScope.launch {
+            cloudRepository.observeRecentDestinations(currentUserId)
+                .catch { error -> handleStreamError("recent_destinations", error) }
+                .collect { recents ->
+                    _uiState.update { cur ->
+                        cur.copy(
+                            userState = cur.userState.copy(recentDestinations = recents),
+                            recentSearches = recents.take(6).map { GeoPoint(it.name, it.lat, it.lng) }
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun refreshPublicOfflineDirectorySnapshot() {
+        offlineMapManager.saveDirectorySnapshot(
+            verifiedRoutes = cloudTransportRoutes,
+            verifiedTerminals = cloudTransportTerminals,
+            driverFareReports = cloudFareReports,
+            seedRouteCount = baseRoutes.size,
+            seedStopCount = baseStops.size
+        )
     }
 
     private fun buildMergedStops(): List<Stop> {
@@ -613,14 +680,16 @@ class MoryonViewModel(
 
     fun planTrip(from: GeoPoint, to: GeoPoint) {
         val current = _uiState.value
+        val prefs = current.userState.preferences
         val (options, message) = TripPlannerEngine.planTripOptions(
             from = from,
             to = to,
             routes = current.routes,
             stops = current.stops,
-            fareType = current.userState.preferences.fareType
+            fareType = prefs.fareType,
+            prefs = prefs
         )
-        val updatedRecents = if (to.name.isNotBlank()) {
+        val updatedRecents = if (prefs.recordRecentDestinations && to.name.isNotBlank()) {
             (listOf(to) + current.recentSearches.filterNot { it.name.equals(to.name, ignoreCase = true) }).take(6)
         } else current.recentSearches
         _uiState.update {
@@ -630,11 +699,26 @@ class MoryonViewModel(
                 activePlan = options.firstOrNull()?.plan,
                 tripOptions = options,
                 selectedOptionIndex = 0,
+                multiStopJourney = null,
                 planMessage = message,
                 recentSearches = updatedRecents,
                 selectedStop = null,
                 highlightedRouteId = null
             )
+        }
+        // Persist user-selected destination ONLY when privacy toggle is enabled
+        if (prefs.recordRecentDestinations && to.name.isNotBlank()) {
+            val matchedBrgy = current.stops.firstOrNull { it.name.equals(to.name, ignoreCase = true) }?.barangay
+                ?: MarinduqueMunicipalityCenters.nearestMunicipality(to.lat, to.lng)
+            viewModelScope.launch {
+                getCloudRepository().upsertRecentDestination(
+                    userId = currentUserId,
+                    name = to.name,
+                    barangay = matchedBrgy,
+                    lat = to.lat,
+                    lng = to.lng
+                )
+            }
         }
     }
 
@@ -1013,7 +1097,17 @@ class MoryonViewModel(
             planTrip(cur.originPoint, dest)
         }
         viewModelScope.launch {
-            getCloudRepository().updatePreferences(currentUserId, nextPrefs)
+            val res = getCloudRepository().updatePreferences(currentUserId, nextPrefs)
+            if (res.isFailure) {
+                offlineMapManager.enqueueSyncAction(
+                    OfflineSyncAction(
+                        dedupKey = "prefs_$currentUserId",
+                        actionType = "update_prefs",
+                        payloadJson = syncJson.encodeToString(nextPrefs),
+                        queuedAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
         }
     }
 
@@ -1023,10 +1117,11 @@ class MoryonViewModel(
 
     fun startLiveMeter(config: LiveFareRateConfig) {
         val origin = _uiState.value.userLocation.name.ifBlank { "${config.municipality} Starting Point" }
-        val started = liveGpsEngine.startTracking(config, origin)
+        val profile = GpsBatteryProfile.fromKey(_uiState.value.userState.preferences.gpsBatteryProfile)
+        val started = liveGpsEngine.startTracking(config, origin, profile)
         if (started) {
             _uiState.update { it.copy(replayedGpsTrip = null, lastCompletedMeterSnapshot = null) }
-            showToast("Live GPS Digital Meter started (${TransportMode.fromKey(config.vehicleType).label})")
+            showToast("Live GPS Meter started (${TransportMode.fromKey(config.vehicleType).label} · ${profile.labelEn})")
         } else {
             showToast("Location permission required for live GPS tracking")
         }
@@ -1283,6 +1378,213 @@ class MoryonViewModel(
             val res = getCloudRepository().deleteTransportTerminal(terminalId, terminalName, actorName)
             showToast(if (res.isSuccess) "Removed terminal $terminalName" else "Could not remove terminal")
         }
+    }
+
+    // =========================================================================
+    // PHASE 5 & 6: MULTI-STOP, RENAME, RECENT DESTINATIONS, OFFLINE MAPS & SYNC
+    // =========================================================================
+
+    fun planMultiStopJourney(waypoints: List<GeoPoint>) {
+        if (waypoints.size < 2) {
+            showToast("Select at least an origin and final destination")
+            return
+        }
+        val cur = _uiState.value
+        val journey = TripPlannerEngine.planMultiStopJourney(
+            waypoints = waypoints,
+            routes = cur.routes,
+            stops = cur.stops,
+            prefs = cur.userState.preferences
+        )
+        // Build combined TripPlan for map polyline preview from connected legs
+        val connectedLegs = journey.segments.mapNotNull { it.plan }.flatMap { it.legs }
+        val previewPlan = if (connectedLegs.isNotEmpty()) {
+            TripPlan(
+                fromName = waypoints.first().name,
+                toName = waypoints.last().name,
+                legs = connectedLegs,
+                totalMinutes = journey.totalMinutes,
+                totalDistanceKm = journey.totalDistanceKm,
+                walkDistanceKm = journey.totalWalkKm,
+                totalFare = if (!journey.hasUnverifiedFare) journey.verifiedFareSubtotal else null,
+                observedFareSubtotal = journey.verifiedFareSubtotal,
+                hasUnverifiedFare = journey.hasUnverifiedFare,
+                transfers = journey.totalTransfers,
+                fareType = cur.userState.preferences.fareType,
+                fareSource = if (!journey.hasUnverifiedFare) "observed" else if (journey.verifiedFareSubtotal > 0) "partial" else "unverified",
+                geometry = journey.combinedGeometry
+            )
+        } else null
+
+        _uiState.update {
+            it.copy(
+                multiStopJourney = journey,
+                originPoint = waypoints.first(),
+                destinationPoint = waypoints.last(),
+                activePlan = previewPlan,
+                tripOptions = if (previewPlan != null) listOf(TripPlanOption("Multi-stop", "Maraming hintuan", previewPlan)) else emptyList(),
+                selectedOptionIndex = 0,
+                selectedStop = null,
+                highlightedRouteId = null
+            )
+        }
+        if (journey.hasUnconnectedSegment) {
+            showToast("Some segments have no verified public transit link on file")
+        } else {
+            showToast("Planned ${waypoints.size}-stop Marinduque journey")
+        }
+    }
+
+    fun clearMultiStopJourney() {
+        _uiState.update { it.copy(multiStopJourney = null) }
+    }
+
+    fun renameSavedTrip(tripId: String, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { cur ->
+            cur.copy(
+                userState = cur.userState.copy(
+                    savedTrips = cur.userState.savedTrips.map {
+                        if (it.id == tripId) it.copy(title = clean) else it
+                    }
+                )
+            )
+        }
+        viewModelScope.launch {
+            val res = getCloudRepository().renameSavedTrip(currentUserId, tripId, clean)
+            if (res.isSuccess) {
+                showToast("Renamed saved journey")
+            } else {
+                offlineMapManager.enqueueSyncAction(
+                    OfflineSyncAction(
+                        dedupKey = "rename_trip_$tripId",
+                        actionType = "rename_trip",
+                        payloadJson = "$tripId|$clean",
+                        queuedAtMs = System.currentTimeMillis()
+                    )
+                )
+                showToast("Rename queued for sync when online")
+            }
+        }
+    }
+
+    fun renameSavedRoute(routeId: String, newAlias: String) {
+        val clean = newAlias.trim()
+        val updatedAliases = _uiState.value.userState.savedRouteAliases.toMutableMap()
+        if (clean.isEmpty()) {
+            updatedAliases.remove(routeId)
+        } else {
+            updatedAliases[routeId] = clean
+        }
+        _uiState.update { cur ->
+            cur.copy(userState = cur.userState.copy(savedRouteAliases = updatedAliases))
+        }
+        viewModelScope.launch {
+            val res = getCloudRepository().updateSavedRouteAliases(currentUserId, updatedAliases)
+            showToast(if (res.isSuccess) "Updated saved route label" else "Saved label locally (sync pending)")
+        }
+    }
+
+    fun deleteRecentDestination(destId: String) {
+        _uiState.update { cur ->
+            val next = cur.userState.recentDestinations.filterNot { it.id == destId }
+            cur.copy(
+                userState = cur.userState.copy(recentDestinations = next),
+                recentSearches = next.take(6).map { GeoPoint(it.name, it.lat, it.lng) }
+            )
+        }
+        viewModelScope.launch {
+            getCloudRepository().deleteRecentDestination(currentUserId, destId)
+        }
+    }
+
+    fun clearAllRecentDestinations() {
+        _uiState.update { cur ->
+            cur.copy(
+                userState = cur.userState.copy(recentDestinations = emptyList()),
+                recentSearches = emptyList()
+            )
+        }
+        viewModelScope.launch {
+            val res = getCloudRepository().clearAllRecentDestinations(currentUserId)
+            showToast(if (res.isSuccess) "Cleared recent destination history" else "Cleared local recent history")
+        }
+    }
+
+    fun setNetworkOnline(isOnline: Boolean) {
+        val prev = _uiState.value.connectionState
+        if (!isOnline) {
+            _uiState.update { it.copy(connectionState = CommuterConnectionState.OFFLINE) }
+            return
+        }
+        if (prev == CommuterConnectionState.OFFLINE) {
+            _uiState.update { it.copy(connectionState = CommuterConnectionState.RECONNECTING) }
+            flushOfflineSyncQueue()
+        } else {
+            _uiState.update { it.copy(connectionState = CommuterConnectionState.ONLINE) }
+        }
+    }
+
+    fun syncOfflineDirectoryNow() {
+        refreshPublicOfflineDirectorySnapshot()
+        flushOfflineSyncQueue()
+        showToast("Offline Marinduque commuter directory updated")
+    }
+
+    private fun flushOfflineSyncQueue() {
+        viewModelScope.launch {
+            val pending = offlineMapManager.readPendingSyncActions()
+            if (pending.isNotEmpty()) {
+                _uiState.update { it.copy(connectionState = CommuterConnectionState.SYNCHRONIZING) }
+                val cloud = getCloudRepository()
+                for (action in pending) {
+                    val result = when (action.actionType) {
+                        "update_prefs" -> runCatching {
+                            val prefs = syncJson.decodeFromString<UserPreferences>(action.payloadJson)
+                            cloud.updatePreferences(currentUserId, prefs)
+                        }.getOrElse { Result.failure(it) }
+                        "rename_trip" -> {
+                            val idx = action.payloadJson.indexOf('|')
+                            if (idx > 0) {
+                                val tripId = action.payloadJson.substring(0, idx)
+                                val title = action.payloadJson.substring(idx + 1)
+                                cloud.renameSavedTrip(currentUserId, tripId, title)
+                            } else Result.success(Unit)
+                        }
+                        else -> Result.success(Unit)
+                    }
+                    if (result.isSuccess) {
+                        offlineMapManager.removeSyncAction(action.dedupKey)
+                    }
+                }
+            }
+            refreshPublicOfflineDirectorySnapshot()
+            _uiState.update { it.copy(connectionState = CommuterConnectionState.ONLINE) }
+        }
+    }
+
+    fun startOfflineRegionDownload(regionId: String) {
+        offlineMapManager.startOrResumeDownload(regionId)
+    }
+
+    fun pauseOfflineRegionDownload(regionId: String) {
+        offlineMapManager.pauseDownload(regionId)
+    }
+
+    fun cancelOfflineRegionDownload(regionId: String) {
+        offlineMapManager.cancelDownload(regionId)
+    }
+
+    fun deleteOfflineRegion(regionId: String) {
+        offlineMapManager.deleteRegion(regionId)
+        showToast("Deleted offline map region")
+    }
+
+    fun clearAllLocalOfflineData() {
+        offlineMapManager.clearAllOfflineData()
+        clearAllRecentDestinations()
+        showToast("Cleared offline maps, cached directory & local history")
     }
 
     override fun onCleared() {

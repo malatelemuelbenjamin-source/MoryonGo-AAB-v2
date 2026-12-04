@@ -37,6 +37,8 @@ import com.example.data.GeoPoint
 import com.example.data.GpsTrackingStatus
 import com.example.data.GpsVehicleBeacon
 import com.example.data.LiveGpsPoint
+import com.example.data.OfflineTileDiskBridge
+import com.example.data.OfflineTileMath
 import com.example.data.OsmBuilding
 import com.example.data.Stop
 import com.example.data.TransitRoute
@@ -114,21 +116,36 @@ private object OsmTileCache {
         }
         return try {
             withContext(Dispatchers.IO) {
-                // 100% free, zero-API-key public basemap CDN (never returns osm.wiki/Blocked or API key required)
-                val mirrors = if (style == "satellite") {
-                    listOf(
-                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x",
-                        "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
-                    )
-                } else {
-                    listOf(
-                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
-                        "https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
-                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/$z/$y/$x"
-                    )
+                // Phase 6: Check persistent offline disk cache FIRST before hitting network
+                val diskBytes = OfflineTileDiskBridge.readTileBytes(style, z, x, y)
+                if (diskBytes != null) {
+                    val decoded = runCatching {
+                        BitmapFactory.decodeByteArray(diskBytes, 0, diskBytes.size)?.asImageBitmap()
+                    }.getOrNull()
+                    if (decoded != null) {
+                        cache.put(key, decoded)
+                        return@withContext decoded
+                    }
+                }
+
+                // 100% free, zero-API-key public basemap CDN or configured offline tile provider
+                // (never uses tile.openstreetmap.org)
+                val custom = OfflineTileMath.customOfflineTileUrlTemplate
+                val mirrors = buildList {
+                    if (!custom.isNullOrBlank()) {
+                        add(OfflineTileMath.tileUrlFor(style, z, x, y))
+                    }
+                    if (style == "satellite") {
+                        add("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x")
+                        add("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x")
+                    } else {
+                        add("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x")
+                        add("https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x")
+                        add("https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/$z/$y/$x")
+                    }
                 }
                 for (tileUrl in mirrors) {
-                    val bmp = runCatching {
+                    val bytes = runCatching {
                         val conn = (URL(tileUrl).openConnection() as HttpURLConnection).apply {
                             connectTimeout = 5000
                             readTimeout = 5000
@@ -137,15 +154,21 @@ private object OsmTileCache {
                         }
                         try {
                             if (conn.responseCode == 200) {
-                                conn.inputStream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+                                conn.inputStream.use { it.readBytes() }.takeIf { it.size > 64 }
                             } else null
                         } finally {
                             conn.disconnect()
                         }
                     }.getOrNull()
-                    if (bmp != null) {
-                        cache.put(key, bmp)
-                        return@withContext bmp
+                    if (bytes != null) {
+                        val bmp = runCatching {
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        }.getOrNull()
+                        if (bmp != null) {
+                            OfflineTileDiskBridge.writeTileBytes(style, z, x, y, bytes)
+                            cache.put(key, bmp)
+                            return@withContext bmp
+                        }
                     }
                 }
                 null
@@ -560,19 +583,27 @@ fun MarinduqueMapCanvas(
                 center = userPos
             )
 
-            // 6. Draw Marinduque stop & landmark pins (all stops or major terminals only when toggled)
+            // 6. Draw Marinduque stop & landmark pins with zoomed-out density clustering for smooth rendering
+            val drawnSecondaryPositions = mutableListOf<Offset>()
             for (stop in stops) {
                 val isSelected = selectedStop?.id == stop.id
-                if (!showAllStops && !isSelected && stop.kind != "terminal") continue
+                val isTerminal = stop.kind == "terminal"
+                if (!showAllStops && !isSelected && !isTerminal) continue
                 val pos = toScreen(stop.lat, stop.lng)
                 if (pos.x < -80 || pos.x > size.width + 80 || pos.y < -80 || pos.y > size.height + 80) continue
+                // Cluster overlapping secondary stops when zoomed out to prevent clutter and save draw calls
+                if (!isSelected && !isTerminal && zoomLevel < 11.2f) {
+                    val tooClose = drawnSecondaryPositions.any { hypot(it.x - pos.x, it.y - pos.y) < 34f }
+                    if (tooClose) continue
+                    drawnSecondaryPositions += pos
+                }
                 val pinColor = when {
                     isSelected -> Color(0xFFB3122C)
-                    stop.kind == "terminal" -> Color(0xFFB3122C)
+                    isTerminal -> Color(0xFFB3122C)
                     stop.kind == "stop" -> Color(0xFFC9962E)
                     else -> Color(0xFF2F6F4E)
                 }
-                val outerR = if (isSelected) 18f else if (stop.kind == "terminal") 13.5f else 10.5f
+                val outerR = if (isSelected) 18f else if (isTerminal) 13.5f else 10.5f
 
                 if (isSelected) {
                     drawCircle(
@@ -585,7 +616,7 @@ fun MarinduqueMapCanvas(
                 drawCircle(color = pinColor, radius = outerR - 3.5f, center = pos)
 
                 // Show labels for terminals always, and landmarks/stops when zoomed in or selected
-                val showLabel = isSelected || stop.kind == "terminal" || stop.kind == "stop" || zoomLevel >= 11.2f
+                val showLabel = isSelected || isTerminal || (stop.kind == "stop" && zoomLevel >= 10.8f) || zoomLevel >= 11.6f
                 if (showLabel) {
                     val shortLabel = stop.name.replace(" Town Center", "")
                     val tx = pos.x + outerR + 8f

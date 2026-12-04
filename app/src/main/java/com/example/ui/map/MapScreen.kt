@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.BuildingCategory
+import com.example.data.CommuterConnectionState
 import com.example.data.GeoPoint
 import com.example.data.LiveFareRateConfig
 import com.example.data.MarinduqueMunicipalityCenters
@@ -144,7 +145,9 @@ fun MapScreen(
     onDismissCompletedMeter: () -> Unit = {},
     onClearReplayedTrip: () -> Unit = {},
     openMeterSetupImmediately: Boolean = false,
-    onConsumeOpenMeterSetup: () -> Unit = {}
+    onConsumeOpenMeterSetup: () -> Unit = {},
+    onPlanMultiStop: (List<GeoPoint>) -> Unit = {},
+    onOpenOfflineMaps: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val extra = LocalMoryonColors.current
@@ -157,6 +160,8 @@ fun MapScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var showTripSheet by remember { mutableStateOf(false) }
+    var showComparisonSheet by remember { mutableStateOf(false) }
+    var showMultiStopSheet by remember { mutableStateOf(false) }
     var showNearbySheet by remember { mutableStateOf(false) }
     var showLayerSheet by remember { mutableStateOf(false) }
     var showWeatherSheet by remember { mutableStateOf(false) }
@@ -835,6 +840,48 @@ fun MapScreen(
                         )
                     }
                 }
+                item(key = "multi_stop_pill") {
+                    Surface(
+                        onClick = { showMultiStopSheet = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("multi_stop_pill_button")
+                    ) {
+                        Text(
+                            text = if (isFil) "Multi-Stop" else "Multi-Stop",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                if (uiState.connectionState != CommuterConnectionState.ONLINE) {
+                    item(key = "offline_status_pill") {
+                        val connLabel = when (uiState.connectionState) {
+                            CommuterConnectionState.OFFLINE -> if (isFil) "Offline · Mapa" else "Offline · Maps"
+                            CommuterConnectionState.RECONNECTING -> "Reconnecting..."
+                            CommuterConnectionState.SYNCHRONIZING -> "Syncing..."
+                            CommuterConnectionState.ONLINE -> "Online"
+                        }
+                        Surface(
+                            onClick = onOpenOfflineMaps,
+                            shape = RoundedCornerShape(999.dp),
+                            color = extra.leafSoft,
+                            border = BorderStroke(1.dp, extra.leaf.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("map_offline_status_pill")
+                        ) {
+                            Text(
+                                text = connLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = extra.leaf,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
                 item(key = "nearby_pill") {
                     Surface(
                         onClick = { showNearbySheet = true },
@@ -1280,6 +1327,7 @@ fun MapScreen(
                         selectedOptionIndex = uiState.selectedOptionIndex,
                         isFil = isFil,
                         onSelectOption = onSelectTripOption,
+                        onCompareOptions = { showComparisonSheet = true },
                         onStartTrip = {
                             navStepIndex = 0
                             isNavigatingTrip = true
@@ -1444,10 +1492,54 @@ fun MapScreen(
                     showTripSheet = false
                     pinPickTarget = "destination"
                 },
+                onOpenMultiStop = {
+                    showTripSheet = false
+                    showMultiStopSheet = true
+                },
                 onPlan = { from, to ->
                     showTripSheet = false
                     onPlanTrip(from, to)
                 }
+            )
+        }
+    }
+
+    // Phase 5: Alternative Route Comparison Sheet
+    if (showComparisonSheet && uiState.tripOptions.isNotEmpty()) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showComparisonSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            RouteComparisonSheetContent(
+                options = uiState.tripOptions,
+                selectedIndex = uiState.selectedOptionIndex,
+                isFil = isFil,
+                onSelectOption = { idx ->
+                    onSelectTripOption(idx)
+                    showComparisonSheet = false
+                },
+                onClose = { showComparisonSheet = false }
+            )
+        }
+    }
+
+    // Phase 5: Multi-Stop Journey Planner Sheet
+    if (showMultiStopSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showMultiStopSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            MultiStopJourneyPlannerSheet(
+                stops = uiState.stops,
+                initialOrigin = uiState.originPoint,
+                activeJourney = uiState.multiStopJourney,
+                isFil = isFil,
+                onPlanMultiStop = onPlanMultiStop,
+                onClose = { showMultiStopSheet = false }
             )
         }
     }
@@ -1835,6 +1927,7 @@ private fun ActiveTripPlanCard(
     selectedOptionIndex: Int = 0,
     isFil: Boolean = false,
     onSelectOption: (Int) -> Unit = {},
+    onCompareOptions: () -> Unit = {},
     onStartTrip: () -> Unit = {},
     onShare: () -> Unit = {},
     onSwap: () -> Unit,
@@ -1893,8 +1986,8 @@ private fun ActiveTripPlanCard(
                 }
             }
 
-            // DavaoGo-style Route Option Comparison Pills (Fastest / Fewer transfers / Least walking / Alternate)
-            if (options.size > 1) {
+            // Smart Route Option Pills + Compare Sheet Trigger
+            if (options.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(options.indices.toList(), key = { "opt_$it" }) { idx ->
@@ -1912,6 +2005,23 @@ private fun ActiveTripPlanCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                    item(key = "compare_routes_pill") {
+                        Surface(
+                            onClick = onCompareOptions,
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier.testTag("compare_routes_button")
+                        ) {
+                            Text(
+                                text = if (isFil) "Ihambing (${options.size})" else "Compare (${options.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -2040,6 +2150,7 @@ private fun TripPlannerSheetContent(
     onSelectRecent: (GeoPoint) -> Unit = {},
     onRemoveRecent: (String) -> Unit = {},
     onPickOnMap: () -> Unit = {},
+    onOpenMultiStop: () -> Unit = {},
     onPlan: (GeoPoint, GeoPoint) -> Unit
 ) {
     val extra = LocalMoryonColors.current
@@ -2057,15 +2168,38 @@ private fun TripPlannerSheetContent(
             .padding(horizontal = 16.dp)
             .padding(bottom = 28.dp)
     ) {
-        Text(
-            text = if (isFil) "Magplano ng biyahe sa Marinduque" else "Plan a Marinduque trip",
-            style = MaterialTheme.typography.headlineSmall
-        )
-        Text(
-            text = if (isFil) "Pumili ng sakayan at destinasyon" else "Choose your origin and destination stop or landmark",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isFil) "Magplano ng biyahe sa Marinduque" else "Plan a Marinduque trip",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Text(
+                    text = if (isFil) "Pumili ng sakayan at destinasyon" else "Choose your origin and destination stop or landmark",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Surface(
+                onClick = onOpenMultiStop,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.testTag("trip_sheet_multi_stop_button")
+            ) {
+                Text(
+                    text = "Multi-Stop",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
 
         if (recentSearches.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))

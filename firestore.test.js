@@ -818,4 +818,108 @@ test("Phase 3 & 4 Transport DB: commuter blocked from admin writes & self-promot
   await assertFails(adminDb.collection("transport_audit_logs").doc("log_1").delete());
 });
 
+// 8. Phase 5: Commuter Preferences, Saved Trip Rename, Route Aliases & Private Recent Destinations
+test("Phase 5 Personalization: preferences, saved trip rename, and private recent destinations enforce owner isolation and valid modes", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(8000);
+
+  // Create Alice's profile
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Commuter",
+      email: "alice@example.com",
+      themeMode: "system",
+      language: "en",
+      fareType: "regular",
+      textSize: "normal",
+      highContrast: false,
+      mapStyle: "osm",
+      savedRouteIds: ["mrq-j01"],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Valid Phase 5 commuter preferences & saved route aliases update succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      preferredMode: "jeepney",
+      routePreference: "cheapest",
+      maxWalkKm: 1.5,
+      favoriteMunicipalities: ["Boac", "Mogpog"],
+      recordRecentDestinations: true,
+      gpsBatteryProfile: "battery_saver",
+      savedRouteAliases: { "mrq-j01": "Morning Port Jeep" },
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Invalid preferredMode ("bus") fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      preferredMode: "bus",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Create saved trip, then owner renames title (allowed), cannot tamper totalMinutes
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("saved_trips").doc("trip_rename_1").set({
+      title: "Boac → Balanacan Port",
+      fromName: "Boac Town Center",
+      fromLat: 13.4466,
+      fromLng: 121.8417,
+      toName: "Balanacan Port",
+      toLat: 13.5293,
+      toLng: 121.8606,
+      totalMinutes: 45.0,
+      observedFare: 50.0,
+      hasUnverifiedFare: false,
+      transfers: 0,
+      fareType: "regular",
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("saved_trips").doc("trip_rename_1").update({
+      title: "Daily Pier Commute",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("saved_trips").doc("trip_rename_1").update({
+      title: "Tampered",
+      totalMinutes: 5.0,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("saved_trips").doc("trip_rename_1").update({
+      title: "Bob Hijack",
+    })
+  );
+
+  // Recent destinations: owner CRUD succeeds, cross-user blocked
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recent_destinations").doc("dest_1").set({
+      name: "Balanacan Port",
+      barangay: "Balanacan, Mogpog",
+      lat: 13.5293,
+      lng: 121.8606,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recent_destinations").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("recent_destinations").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recent_destinations").doc("dest_1").delete()
+  );
+});
+
+
 
