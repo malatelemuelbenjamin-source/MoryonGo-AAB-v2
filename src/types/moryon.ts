@@ -553,8 +553,37 @@ export interface SaniMessage {
   suggestions?: string[];
 }
 
+export type SettlementKind =
+  | "town"
+  | "barangay"
+  | "subdivision"
+  | "sitio"
+  | "purok"
+  | "neighborhood";
+
+export interface IslandSettlement {
+  id: string;
+  name: string;
+  kind: SettlementKind;
+  municipality: string;
+  barangay?: string;
+  lat: number;
+  lng: number;
+  polygon?: [number, number][];
+  source: string;
+}
+
+export interface MapStreetLabel {
+  id: string;
+  name: string;
+  highway: string;
+  coords: [number, number][];
+  midLat: number;
+  midLng: number;
+}
+
 export interface SearchHit {
-  kind: "category" | "place" | "stop" | "municipality" | "barangay" | "building" | "feature";
+  kind: "category" | "place" | "stop" | "municipality" | "barangay" | "building" | "feature" | "subdivision" | "street";
   id: string;
   title: string;
   subtitle: string;
@@ -567,5 +596,7 @@ export interface SearchHit {
   municipality?: string;
   barangay?: string;
   building?: OsmBuilding;
+  settlement?: IslandSettlement;
   score: number;
 }
+

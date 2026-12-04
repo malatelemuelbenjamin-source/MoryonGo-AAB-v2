@@ -15,10 +15,13 @@ import {
   downloadOfflineRegion,
   removeOfflineRegionTiles
 } from "../services/offlineService";
+import { buildMergedIslandSettlements } from "../data/marinduqueSettlements";
 import {
   collectNearbyCachedBuildings,
+  collectNearbyCachedCellData,
   collectVerifiedHubs,
   fetchBuildingCell,
+  fetchIslandSettlements,
   fetchMunicipalityBoundaries,
   fetchOsmEnvLayer,
   fetchOsmPlaces,
@@ -39,10 +42,12 @@ import type {
   FareReport,
   GeoPoint,
   InfoTopic,
+  IslandSettlement,
   LiveMeterState,
   LiveMonitorSession,
   LiveSessionCheckpoint,
   MainTab,
+  MapStreetLabel,
   MarinduquePlace,
   MonitorRole,
   MultiStopPlan,
@@ -286,6 +291,9 @@ interface MoryonContextValue {
   loadOsmPlaces: (centerLat: number, centerLng: number, fullIsland?: boolean) => Promise<void>;
   envFeatures: Record<string, EnvFeature[]>;
   envLoading: Record<string, boolean>;
+  settlements: IslandSettlement[];
+  cellStreets: MapStreetLabel[];
+  isLoadingSettlements: boolean;
 
   // Trip Planning & Active Navigation
   originPoint: GeoPoint;
@@ -498,6 +506,12 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [envFeatures, setEnvFeatures] = useState<Record<string, EnvFeature[]>>({});
   const [envLoading, setEnvLoading] = useState<Record<string, boolean>>({});
   const envLoadingRef = useRef<Record<string, boolean>>({});
+  const [osmSettlements, setOsmSettlements] = useState<IslandSettlement[]>(() =>
+    readJson<IslandSettlement[]>(STORAGE_KEYS.osmSettlements, []) || []
+  );
+  const [cellSettlements, setCellSettlements] = useState<IslandSettlement[]>([]);
+  const [cellStreets, setCellStreets] = useState<MapStreetLabel[]>([]);
+  const [isLoadingSettlements, setIsLoadingSettlements] = useState(false);
 
   // Persisted Transit / Social / Tracking state
   const [driverProfile, setDriverProfile] = useState<DriverProfile | null>(() => {
@@ -686,6 +700,17 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [stops, adminTerminals]
   );
 
+  const settlements = useMemo<IslandSettlement[]>(
+    () =>
+      buildMergedIslandSettlements({
+        osmSettlements,
+        cellSettlements,
+        municipalities,
+        stops
+      }),
+    [osmSettlements, cellSettlements, municipalities, stops]
+  );
+
   const filteredBuildings = useMemo(() => {
     const safeList = (buildings || []).map(sanitizeBuildingPrivacy);
     if (buildingFilter === "business") return safeList.filter((b) => b.category === "business");
@@ -871,6 +896,30 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const w = await fetchMarinduqueWeather();
       if (active && w) setWeather(w);
+
+      // Background hydrate live island-wide OSM barangays, subdivisions, sitios, puroks & places
+      if (active) {
+        setIsLoadingSettlements(true);
+        fetchIslandSettlements()
+          .then((list) => {
+            if (!active || !list.length) return;
+            setOsmSettlements(list);
+            writeJson(STORAGE_KEYS.osmSettlements, list);
+          })
+          .finally(() => {
+            if (active) setIsLoadingSettlements(false);
+          });
+
+        fetchOsmPlaces(13.395, 121.955, true).then((res) => {
+          if (!active || !res.ok || !res.places.length) return;
+          setOsmPlaces((prev) => {
+            const byId = new Map(prev.map((p) => [p.id, p]));
+            for (const p of res.places) byId.set(p.id, p);
+            return Array.from(byId.values());
+          });
+          setPlacesLoadedOnce(true);
+        });
+      }
     })();
 
     return () => {
@@ -986,15 +1035,20 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setIsLoadingPlaces(false);
   }, []);
 
-  // 3D Buildings Loader
+  // Houses, Buildings, Subdivisions & Street Labels Loader
   const scheduleFetchBuildings = useCallback(
     (immediate = false, overrideCam?: CameraState, override3D?: boolean) => {
       if (buildingFetchTimerRef.current) window.clearTimeout(buildingFetchTimerRef.current);
       const cam = overrideCam || camera;
       const mode3d = override3D !== undefined ? override3D : is3DMode;
-      const wants2D = !!(mapLayers.residential_buildings || mapLayers.commercial_buildings);
-      const minZoom = mode3d ? 14.8 : 14.5;
-      if ((!mode3d && !wants2D) || cam.zoom < minZoom) {
+      const wantsDetailed = !!(
+        mapLayers.residential_buildings ||
+        mapLayers.commercial_buildings ||
+        mapLayers.subdivisions_sitios ||
+        mapLayers.roads_streets
+      );
+      const minZoom = mode3d ? 14.2 : 13.8;
+      if ((!mode3d && !wantsDetailed) || cam.zoom < minZoom) {
         setIsLoadingBuildings(false);
         return;
       }
@@ -1003,7 +1057,16 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const cellLat = Math.floor(cLat / OSM_CELL_SIZE);
       const cellLng = Math.floor(cLng / OSM_CELL_SIZE);
       if (getCachedBuildingTile(cellLat, cellLng)) {
-        setBuildings(collectNearbyCachedBuildings(cellLat, cellLng));
+        const cached = collectNearbyCachedCellData(cellLat, cellLng);
+        setBuildings(cached.buildings.length ? cached.buildings : collectNearbyCachedBuildings(cellLat, cellLng));
+        if (cached.settlements.length) {
+          setCellSettlements((prev) => {
+            const m = new Map(prev.map((s) => [s.id, s]));
+            for (const s of cached.settlements) m.set(s.id, s);
+            return Array.from(m.values()).slice(-600);
+          });
+        }
+        setCellStreets(cached.streets);
         setIsLoadingBuildings(false);
         setBuildingError(null);
         return;
@@ -1016,19 +1079,44 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const result = await fetchBuildingCell(cellLat, cellLng);
           if (seq !== buildingFetchSeqRef.current) return;
           setBuildings(result.buildings);
+          if (result.settlements.length) {
+            setCellSettlements((prev) => {
+              const m = new Map(prev.map((s) => [s.id, s]));
+              for (const s of result.settlements) m.set(s.id, s);
+              return Array.from(m.values()).slice(-600);
+            });
+          }
+          setCellStreets(result.streets);
           setBuildingError(result.error);
           setIsLoadingBuildings(false);
         },
-        immediate ? 40 : 220
+        immediate ? 40 : 200
       );
     },
-    [camera, is3DMode, mapLayers.residential_buildings, mapLayers.commercial_buildings]
+    [
+      camera,
+      is3DMode,
+      mapLayers.residential_buildings,
+      mapLayers.commercial_buildings,
+      mapLayers.subdivisions_sitios,
+      mapLayers.roads_streets
+    ]
   );
 
-  // Trigger building fetch automatically when camera pans/zooms while 3D or 2D building layers active
+  // Trigger building/house/street fetch automatically when camera pans/zooms
   useEffect(() => {
     scheduleFetchBuildings(false);
-  }, [camera.lat, camera.lng, camera.zoom, is3DMode, mapLayers.residential_buildings, mapLayers.commercial_buildings, scheduleFetchBuildings]);
+  }, [
+    camera.lat,
+    camera.lng,
+    camera.zoom,
+    is3DMode,
+    mapLayers.residential_buildings,
+    mapLayers.commercial_buildings,
+    mapLayers.subdivisions_sitios,
+    mapLayers.roads_streets,
+    scheduleFetchBuildings
+  ]);
 
   const toggle3DMode = useCallback(() => {
     setIs3DMode((prev) => {
@@ -2531,6 +2619,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     loadOsmPlaces,
     envFeatures,
     envLoading,
+    settlements,
+    cellStreets,
+    isLoadingSettlements,
     originPoint,
     setOriginPoint,
     destinationPoint,

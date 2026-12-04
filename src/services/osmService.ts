@@ -8,9 +8,12 @@ import {
 import type {
   AdminTerminal,
   EnvFeature,
+  IslandSettlement,
+  MapStreetLabel,
   MarinduquePlace,
   MunicipalityBoundary,
   OsmBuilding,
+  SettlementKind,
   StopData
 } from "../types/moryon";
 import { haversineKm, nearestMunicipalityName, pointInGeoPoly, sanitizeBuildingPrivacy } from "../utils/geoMath";
@@ -29,6 +32,12 @@ interface OverpassElement {
 
 interface OverpassResponse {
   elements?: OverpassElement[];
+}
+
+export interface OsmCellData {
+  buildings: OsmBuilding[];
+  settlements: IslandSettlement[];
+  streets: MapStreetLabel[];
 }
 
 function prettyOsmTag(raw: string): string {
@@ -66,6 +75,23 @@ function nearestMuniFast(lat: number, lng: number): string {
   return best;
 }
 
+function classifySettlementKind(tags: Record<string, string>, rawName: string): SettlementKind {
+  const pl = (tags.place || "").toLowerCase();
+  const lu = (tags.landuse || "").toLowerCase();
+  const nm = rawName.toLowerCase();
+
+  if (nm.includes("subd") || nm.includes("subdivision") || nm.includes("village") || nm.includes("homes") || nm.includes("heights") || nm.includes("estate") || nm.includes("phase ") || nm.includes("compound") || lu === "residential") {
+    return "subdivision";
+  }
+  if (nm.includes("sitio ")) return "sitio";
+  if (nm.includes("purok ") || /^prk\.?\s/i.test(nm)) return "purok";
+  if (pl === "town" || pl === "city") return "town";
+  if (pl === "suburb" || pl === "quarter") return "subdivision";
+  if (pl === "neighbourhood" || pl === "allotments") return "neighborhood";
+  if (pl === "hamlet" || pl === "isolated_dwelling") return "sitio";
+  return "barangay";
+}
+
 export function buildOsmBuildingObj(id: string, pts: [number, number][], tags: Record<string, string>): OsmBuilding {
   const cLat = pts.reduce((a, p) => a + p[0], 0) / pts.length;
   const cLng = pts.reduce((a, p) => a + p[1], 0) / pts.length;
@@ -87,10 +113,20 @@ export function buildOsmBuildingObj(id: string, pts: [number, number][], tags: R
   let category: OsmBuilding["category"] = "building";
   if (shop || office || bizTour.has(tourism) || bizAmen.has(amenity) || bizBldg.has(bType)) category = "business";
   else if (civicAmen.has(amenity) || civicBldg.has(bType)) category = "civic";
-  else if (houseBldg.has(bType) || (areaSqM >= 16 && areaSqM <= 185 && !shop && !amenity && !office)) category = "house";
+  else if (houseBldg.has(bType) || (areaSqM >= 14 && areaSqM <= 210 && !shop && !amenity && !office)) category = "house";
 
-  const official = tags.name || tags.brand || tags.operator || "";
-  const hasOfficialName = Boolean(official.trim());
+  const official =
+    tags.name ||
+    tags["addr:housename"] ||
+    tags.brand ||
+    tags.operator ||
+    "";
+  const houseNo = (tags["addr:housenumber"] || tags["addr:unit"] || "").trim();
+  const street = (tags["addr:street"] || "").trim();
+  const subdiv = (tags["addr:subdivision"] || tags["addr:neighbourhood"] || tags["addr:quarter"] || tags["addr:place"] || "").trim();
+  const brgy = (tags["addr:barangay"] || tags["addr:suburb"] || tags["addr:village"] || "").trim();
+
+  const hasOfficialName = Boolean(official.trim() || houseNo);
   const subType = shop
     ? `Shop · ${prettyOsmTag(shop)}`
     : amenity
@@ -110,15 +146,18 @@ export function buildOsmBuildingObj(id: string, pts: [number, number][], tags: R
                   : "Marinduque Structure";
 
   const nearest = nearestMuniFast(cLat, cLng);
-  const name = hasOfficialName
-    ? official.trim()
-    : category === "house"
-      ? `Residential House · ${nearest}`
-      : category === "business"
-        ? `${subType} · ${nearest}`
-        : category === "civic"
-          ? `${subType} · ${nearest}`
-          : `Building · ${nearest}`;
+  let name = "";
+  if (official.trim()) {
+    name = official.trim();
+  } else if (houseNo) {
+    name = street ? `#${houseNo} ${street}` : `House #${houseNo}`;
+  } else if (category === "house") {
+    name = street ? `House · ${street}` : subdiv ? `House · ${subdiv}` : brgy ? `House · Brgy. ${brgy}` : `House · ${nearest}`;
+  } else if (category === "business" || category === "civic") {
+    name = `${subType} · ${street || subdiv || brgy || nearest}`;
+  } else {
+    name = street ? `Building · ${street}` : `Building · ${nearest}`;
+  }
 
   const parsedLv = parseFloat(tags["building:levels"]);
   const defaultLv =
@@ -159,8 +198,10 @@ export function buildOsmBuildingObj(id: string, pts: [number, number][], tags: R
           : "flat";
 
   const addrParts = [
-    tags["addr:street"],
-    tags["addr:barangay"] || tags["addr:suburb"] || tags["addr:village"],
+    houseNo ? `#${houseNo}` : "",
+    street,
+    subdiv,
+    brgy ? `Brgy. ${brgy}` : "",
     `${tags["addr:city"] || tags["addr:municipality"] || nearest}, Marinduque`
   ].filter(Boolean);
 
@@ -182,41 +223,107 @@ export function buildOsmBuildingObj(id: string, pts: [number, number][], tags: R
   });
 }
 
-export function parseOverpassBuildingsResponse(data: OverpassResponse): OsmBuilding[] {
+export function parseOsmCellData(data: OverpassResponse): OsmCellData {
   const elements = data?.elements || [];
   const nodeMap = new Map<number, [number, number]>();
   const poiNodes: OverpassElement[] = [];
-  const ways: OverpassElement[] = [];
+  const buildingWays: OverpassElement[] = [];
+  const settlements: IslandSettlement[] = [];
+  const streets: MapStreetLabel[] = [];
 
   for (const el of elements) {
     if (el.type === "node" && typeof el.lat === "number" && isFinite(el.lat) && typeof el.lon === "number" && isFinite(el.lon)) {
       nodeMap.set(el.id, [el.lat, el.lon]);
-      if (el.tags && (el.tags.shop || el.tags.amenity || el.tags.tourism || el.tags.office)) {
+      const t = el.tags || {};
+      if (t.shop || t.amenity || t.tourism || t.office || t["addr:housename"] || t["addr:housenumber"] || t.building) {
         poiNodes.push(el);
       }
-    } else if (el.type === "way" && el.tags && el.tags.building) {
-      ways.push(el);
+      if (t.place && t.name) {
+        settlements.push({
+          id: `osm_node_${el.id}`,
+          name: t.name.trim(),
+          kind: classifySettlementKind(t, t.name),
+          municipality: t["addr:city"] || t["addr:municipality"] || nearestMuniFast(el.lat, el.lon),
+          barangay: t["addr:barangay"] || undefined,
+          lat: el.lat,
+          lng: el.lon,
+          source: "OpenStreetMap"
+        });
+      }
+    } else if (el.type === "way" && el.tags) {
+      if (el.tags.building) {
+        buildingWays.push(el);
+      } else if ((el.tags.place || el.tags.landuse === "residential") && el.tags.name) {
+        buildingWays.push(el); // collect geometry in pass below
+      } else if (el.tags.highway && el.tags.name) {
+        buildingWays.push(el);
+      }
     }
   }
 
   const parsed: OsmBuilding[] = [];
-  for (const w of ways) {
+  for (const w of buildingWays) {
+    const t = w.tags || {};
     const pts: [number, number][] = [];
     for (const nid of w.nodes || []) {
       const pt = nodeMap.get(nid);
       if (pt) pts.push(pt);
     }
-    if (pts.length >= 4 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) {
-      pts.pop();
+    if (!pts.length && Array.isArray(w.geometry)) {
+      for (const g of w.geometry) pts.push([g.lat, g.lon]);
     }
-    if (pts.length < 3) continue;
-    parsed.push(buildOsmBuildingObj(`way/${w.id}`, pts, w.tags || {}));
-    if (parsed.length >= 380) break;
+    if (pts.length < 2) continue;
+
+    if (t.highway && t.name && !t.building) {
+      const mid = pts[Math.floor(pts.length / 2)];
+      streets.push({
+        id: `str_${w.id}`,
+        name: t.name.trim(),
+        highway: t.highway,
+        coords: pts,
+        midLat: mid[0],
+        midLng: mid[1]
+      });
+      continue;
+    }
+
+    if ((t.place || t.landuse === "residential") && t.name && !t.building) {
+      const cleanPts = [...pts];
+      if (cleanPts.length >= 4 && cleanPts[0][0] === cleanPts[cleanPts.length - 1][0] && cleanPts[0][1] === cleanPts[cleanPts.length - 1][1]) {
+        cleanPts.pop();
+      }
+      if (cleanPts.length >= 3) {
+        const cLat = cleanPts.reduce((a, p) => a + p[0], 0) / cleanPts.length;
+        const cLng = cleanPts.reduce((a, p) => a + p[1], 0) / cleanPts.length;
+        settlements.push({
+          id: `osm_way_${w.id}`,
+          name: t.name.trim(),
+          kind: classifySettlementKind(t, t.name),
+          municipality: t["addr:city"] || t["addr:municipality"] || nearestMuniFast(cLat, cLng),
+          lat: cLat,
+          lng: cLng,
+          polygon: cleanPts,
+          source: "OpenStreetMap"
+        });
+      }
+      continue;
+    }
+
+    if (t.building) {
+      if (pts.length >= 4 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) {
+        pts.pop();
+      }
+      if (pts.length < 3) continue;
+      if (parsed.length < 1200) {
+        parsed.push(buildOsmBuildingObj(`way/${w.id}`, pts, t));
+      }
+    }
   }
 
   for (const poi of poiNodes) {
     const pTags = poi.tags || {};
-    if (!pTags.name || typeof poi.lat !== "number" || typeof poi.lon !== "number") continue;
+    if (!pTags.name && !pTags["addr:housename"] && !pTags["addr:housenumber"]) continue;
+    if (typeof poi.lat !== "number" || typeof poi.lon !== "number") continue;
     let attached = false;
     for (let i = 0; i < parsed.length; i++) {
       if (!parsed[i].hasOfficialName && pointInGeoPoly(poi.lat, poi.lon, parsed[i].polygon)) {
@@ -225,10 +332,10 @@ export function parseOverpassBuildingsResponse(data: OverpassResponse): OsmBuild
         break;
       }
     }
-    if (!attached && parsed.length < 420) {
+    if (!attached && parsed.length < 1300) {
       const pLat = poi.lat;
       const pLng = poi.lon;
-      const near = parsed.some((b) => Math.hypot((b.centerLat - pLat) * 111320, (b.centerLng - pLng) * 108200) < 10);
+      const near = parsed.some((b) => Math.hypot((b.centerLat - pLat) * 111320, (b.centerLng - pLng) * 108200) < 9);
       if (!near) {
         const dLat = 0.000048;
         const dLng = 0.000056;
@@ -238,37 +345,95 @@ export function parseOverpassBuildingsResponse(data: OverpassResponse): OsmBuild
           [pLat + dLat, pLng + dLng],
           [pLat + dLat, pLng - dLng]
         ];
-        parsed.push(buildOsmBuildingObj(`node/${poi.id}`, rect, pTags));
+        const synthTags = pTags.building ? pTags : { ...pTags, building: pTags["addr:housename"] || pTags["addr:housenumber"] ? "house" : "yes" };
+        parsed.push(buildOsmBuildingObj(`node/${poi.id}`, rect, synthTags));
       }
     }
   }
-  return parsed;
+
+  // Enrich unnamed houses with containing subdivision/neighborhood or nearest street from this cell
+  const subPolys = settlements.filter((s) => s.polygon && s.polygon.length >= 3);
+  for (let i = 0; i < parsed.length; i++) {
+    const b = parsed[i];
+    if (b.hasOfficialName) continue;
+    let contextLabel = "";
+    const inSub = subPolys.find((sp) => pointInGeoPoly(b.centerLat, b.centerLng, sp.polygon!));
+    if (inSub) {
+      contextLabel = inSub.name;
+    } else if (streets.length > 0) {
+      let bestStreet = "";
+      let bestDist = 0.0012; // ~130m
+      for (const st of streets) {
+        const d = Math.hypot(b.centerLat - st.midLat, b.centerLng - st.midLng);
+        if (d < bestDist) {
+          bestDist = d;
+          bestStreet = st.name;
+        }
+      }
+      if (bestStreet) contextLabel = bestStreet;
+    }
+    if (contextLabel) {
+      const prefix = b.category === "house" ? "House" : b.subType;
+      parsed[i] = {
+        ...b,
+        name: `${prefix} · ${contextLabel}`,
+        address: b.address.includes(contextLabel) ? b.address : `${contextLabel}, ${b.address}`
+      };
+    }
+  }
+
+  return { buildings: parsed, settlements, streets };
 }
 
-const buildingTileCache = new Map<string, OsmBuilding[]>();
+export function parseOverpassBuildingsResponse(data: OverpassResponse): OsmBuilding[] {
+  return parseOsmCellData(data).buildings;
+}
 
-export function collectNearbyCachedBuildings(cellLat: number, cellLng: number): OsmBuilding[] {
-  const merged = new Map<string, OsmBuilding>();
+const buildingTileCache = new Map<string, OsmCellData>();
+
+export function collectNearbyCachedCellData(cellLat: number, cellLng: number): OsmCellData {
+  const mergedBld = new Map<string, OsmBuilding>();
+  const mergedSet = new Map<string, IslandSettlement>();
+  const mergedStr = new Map<string, MapStreetLabel>();
+
   for (let dLa = -1; dLa <= 1; dLa++) {
     for (let dLo = -1; dLo <= 1; dLo++) {
-      const list = buildingTileCache.get(`${cellLat + dLa}:${cellLng + dLo}`);
-      if (!list) continue;
-      for (const b of list) {
-        if (!merged.has(b.id)) merged.set(b.id, sanitizeBuildingPrivacy(b));
+      const cell = buildingTileCache.get(`${cellLat + dLa}:${cellLng + dLo}`);
+      if (!cell) continue;
+      for (const b of cell.buildings) {
+        if (!mergedBld.has(b.id)) mergedBld.set(b.id, sanitizeBuildingPrivacy(b));
+      }
+      for (const st of cell.settlements) {
+        if (!mergedSet.has(st.id)) mergedSet.set(st.id, st);
+      }
+      for (const sr of cell.streets) {
+        if (!mergedStr.has(sr.id)) mergedStr.set(sr.id, sr);
       }
     }
   }
-  return Array.from(merged.values()).slice(0, 450);
+  return {
+    buildings: Array.from(mergedBld.values()).slice(0, 1500),
+    settlements: Array.from(mergedSet.values()),
+    streets: Array.from(mergedStr.values())
+  };
+}
+
+export function collectNearbyCachedBuildings(cellLat: number, cellLng: number): OsmBuilding[] {
+  return collectNearbyCachedCellData(cellLat, cellLng).buildings;
 }
 
 export function getCachedBuildingTile(cellLat: number, cellLng: number): OsmBuilding[] | undefined {
-  return buildingTileCache.get(`${cellLat}:${cellLng}`);
+  return buildingTileCache.get(`${cellLat}:${cellLng}`)?.buildings;
 }
 
-export async function fetchBuildingCell(cellLat: number, cellLng: number): Promise<{ buildings: OsmBuilding[]; error: string | null }> {
+export async function fetchBuildingCell(
+  cellLat: number,
+  cellLng: number
+): Promise<{ buildings: OsmBuilding[]; settlements: IslandSettlement[]; streets: MapStreetLabel[]; error: string | null }> {
   const key = `${cellLat}:${cellLng}`;
   if (buildingTileCache.has(key)) {
-    return { buildings: collectNearbyCachedBuildings(cellLat, cellLng), error: null };
+    const cached = collectNearbyCachedCellData(cellLat, cellLng);
+    return { ...cached, error: null };
   }
 
   const margin = 0.0006;
@@ -279,49 +444,47 @@ export async function fetchBuildingCell(cellLat: number, cellLng: number): Promi
 
   let ok = false;
 
+  const saveCell = (cellData: OsmCellData) => {
+    buildingTileCache.set(key, cellData);
+    if (buildingTileCache.size > 120) {
+      const oldest = buildingTileCache.keys().next().value;
+      if (oldest !== undefined) buildingTileCache.delete(oldest);
+    }
+  };
+
   // Primary: Official OpenStreetMap free REST API
   try {
     const ctrl = new AbortController();
-    const tId = setTimeout(() => ctrl.abort(), 8500);
+    const tId = setTimeout(() => ctrl.abort(), 9000);
     const osmUrl = `https://api.openstreetmap.org/api/0.6/map.json?bbox=${w},${s},${e},${n}`;
     const res = await fetch(osmUrl, { headers: { Accept: "application/json" }, signal: ctrl.signal });
     clearTimeout(tId);
     if (res.ok) {
       const json = (await res.json()) as OverpassResponse;
-      const list = parseOverpassBuildingsResponse(json);
-      buildingTileCache.set(key, list);
-      if (buildingTileCache.size > 64) {
-        const oldest = buildingTileCache.keys().next().value;
-        if (oldest !== undefined) buildingTileCache.delete(oldest);
-      }
+      saveCell(parseOsmCellData(json));
       ok = true;
     }
   } catch {
     // fallback to Overpass mirrors
   }
 
-  // Fallback: Overpass mirrors
+  // Fallback: Overpass mirrors (buildings + house address nodes + subdivisions + street names)
   if (!ok) {
-    const q = `[out:json][timeout:10];(way["building"](${s},${w},${n},${e});node["shop"](${s},${w},${n},${e});node["amenity"](${s},${w},${n},${e});node["tourism"](${s},${w},${n},${e}););out body;>;out skel qt;`;
+    const q = `[out:json][timeout:12];(way["building"](${s},${w},${n},${e});node["addr:housename"](${s},${w},${n},${e});node["addr:housenumber"](${s},${w},${n},${e});node["place"](${s},${w},${n},${e});way["place"](${s},${w},${n},${e});way["landuse"="residential"]["name"](${s},${w},${n},${e});way["highway"]["name"](${s},${w},${n},${e});node["shop"](${s},${w},${n},${e});node["amenity"](${s},${w},${n},${e});node["tourism"](${s},${w},${n},${e}););out body;>;out skel qt;`;
     for (const ep of OVERPASS_ENDPOINTS) {
       try {
         const ctrl = new AbortController();
-        const tId = setTimeout(() => ctrl.abort(), 8500);
+        const tId = setTimeout(() => ctrl.abort(), 9500);
         const res = await fetch(ep, {
           method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
           body: "data=" + encodeURIComponent(q),
           signal: ctrl.signal
         });
         clearTimeout(tId);
         if (!res.ok) continue;
         const json = (await res.json()) as OverpassResponse;
-        const list = parseOverpassBuildingsResponse(json);
-        buildingTileCache.set(key, list);
-        if (buildingTileCache.size > 64) {
-          const oldest = buildingTileCache.keys().next().value;
-          if (oldest !== undefined) buildingTileCache.delete(oldest);
-        }
+        saveCell(parseOsmCellData(json));
         ok = true;
         break;
       } catch {
@@ -330,11 +493,59 @@ export async function fetchBuildingCell(cellLat: number, cellLng: number): Promi
     }
   }
 
-  const nearby = collectNearbyCachedBuildings(cellLat, cellLng);
+  const nearby = collectNearbyCachedCellData(cellLat, cellLng);
   return {
-    buildings: nearby,
-    error: ok || nearby.length ? null : "OpenStreetMap busy"
+    ...nearby,
+    error: ok || nearby.buildings.length ? null : "OpenStreetMap busy"
   };
+}
+
+export async function fetchIslandSettlements(): Promise<IslandSettlement[]> {
+  const bbox = "13.18,121.79,13.56,122.16";
+  const query = `[out:json][timeout:18];(node["place"]["name"](${bbox});way["place"]["name"](${bbox});way["landuse"="residential"]["name"](${bbox});relation["place"]["name"](${bbox});relation["boundary"="administrative"]["admin_level"~"^(9|10)$"]["name"](${bbox}););out center geom 1500;`;
+  for (const ep of OVERPASS_ENDPOINTS) {
+    try {
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), 14000);
+      const res = await fetch(ep, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body: "data=" + encodeURIComponent(query),
+        signal: ctrl.signal
+      });
+      clearTimeout(tid);
+      if (!res.ok) continue;
+      const json = (await res.json()) as OverpassResponse;
+      const out: IslandSettlement[] = [];
+      for (const el of json.elements || []) {
+        const tags = el.tags || {};
+        const name = (tags.name || "").trim();
+        if (!name) continue;
+        const lat = typeof el.lat === "number" ? el.lat : el.center?.lat;
+        const lng = typeof el.lon === "number" ? el.lon : el.center?.lon;
+        if (typeof lat !== "number" || typeof lng !== "number") continue;
+        let poly: [number, number][] | undefined;
+        if (el.type === "way" && Array.isArray(el.geometry) && el.geometry.length >= 3) {
+          poly = el.geometry.map((g) => [g.lat, g.lon]);
+        }
+        out.push({
+          id: `osm_set_${el.type}_${el.id}`,
+          name,
+          kind: classifySettlementKind(tags, name),
+          municipality: tags["addr:city"] || tags["addr:municipality"] || nearestMunicipalityName(lat, lng),
+          barangay: tags["addr:barangay"] || undefined,
+          lat,
+          lng,
+          polygon: poly,
+          source: "OpenStreetMap"
+        });
+      }
+      if (out.length) return out;
+    } catch {
+      // try next endpoint
+    }
+  }
+  return [];
 }
 
 export function classifyOsmPlaceCategory(tags?: Record<string, string>): string | null {

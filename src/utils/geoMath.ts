@@ -1,7 +1,9 @@
 import { MUNI_CENTERS, getPlaceCategoryDef, placeStatusLabel, PLACE_CATEGORIES } from "../constants/marinduque";
 import type {
   EnvFeature,
+  IslandSettlement,
   LiveMonitorSession,
+  MapStreetLabel,
   MarinduquePlace,
   MunicipalityData,
   OsmBuilding,
@@ -111,14 +113,11 @@ export function getGreeting(language: "en" | "fil"): string {
   return fil ? "Magandang gabi" : "Good evening";
 }
 
-// Strict Residential Privacy Guard (strips homeowner names/PII from private houses)
+// Keep mapped house names, house numbers, and street context visible while hiding private contact PII on residences
 export function sanitizeBuildingPrivacy(b: OsmBuilding): OsmBuilding {
   if (b.category === "house") {
     return {
       ...b,
-      name: "Residential Building",
-      hasOfficialName: false,
-      owner: null,
       phone: null,
       email: null
     };
@@ -329,8 +328,10 @@ export function searchAllMarinduque(params: {
   municipalities: MunicipalityData[];
   buildings: OsmBuilding[];
   envFeatures: Record<string, EnvFeature[]>;
+  settlements?: IslandSettlement[];
+  streets?: MapStreetLabel[];
 }): SearchHit[] {
-  const { query, mergedPlaces, stops, municipalities, buildings, envFeatures } = params;
+  const { query, mergedPlaces, stops, municipalities, buildings, envFeatures, settlements = [], streets = [] } = params;
   const q = normalizeSearchToken(query);
   if (!q) return [];
   const results: SearchHit[] = [];
@@ -407,6 +408,41 @@ export function searchAllMarinduque(params: {
     }
   }
 
+  for (const st of settlements) {
+    if (!st.name) continue;
+    const sc = Math.max(
+      fuzzyScore(q, st.name),
+      fuzzyScore(q, `${st.name} ${st.municipality} ${st.barangay || ""}`) * 0.92
+    );
+    if (sc > 0) {
+      const kindLabel =
+        st.kind === "subdivision"
+          ? "Subdivision"
+          : st.kind === "sitio"
+            ? "Sitio"
+            : st.kind === "purok"
+              ? "Purok"
+              : st.kind === "neighborhood"
+                ? "Neighborhood"
+                : st.kind === "town"
+                  ? "Town Center"
+                  : "Barangay";
+      results.push({
+        kind: st.kind === "barangay" ? "barangay" : "subdivision",
+        id: "set_" + st.id,
+        title: st.kind === "barangay" && !st.name.toLowerCase().startsWith("brgy") ? `Brgy. ${st.name}` : st.name,
+        subtitle: `${st.municipality || "Marinduque"}, Marinduque · ${kindLabel}`,
+        icon: st.kind === "subdivision" || st.kind === "neighborhood" ? "🏡" : "🏘️",
+        lat: st.lat,
+        lng: st.lng,
+        municipality: st.municipality,
+        barangay: st.barangay || st.name,
+        settlement: st,
+        score: sc + (st.kind === "subdivision" ? 5 : 3)
+      });
+    }
+  }
+
   for (const m of municipalities) {
     const center = MUNI_CENTERS.find(([nm]) => nm === m.name);
     for (const bItem of m.barangays || []) {
@@ -414,6 +450,13 @@ export function searchAllMarinduque(params: {
       if (!bName) continue;
       const sc = fuzzyScore(q, `${bName} ${m.name}`);
       if (sc > 0) {
+        const matchedSettlement =
+          settlements.find(
+            (st) =>
+              st.kind === "barangay" &&
+              normalizeSearchToken(st.name) === normalizeSearchToken(bName) &&
+              (!st.municipality || st.municipality.toLowerCase() === m.name.toLowerCase())
+          ) || null;
         const matchedStop = stops.find((s) => (s.barangay || "").toLowerCase() === bName.toLowerCase()) || null;
         results.push({
           kind: "barangay",
@@ -421,32 +464,53 @@ export function searchAllMarinduque(params: {
           title: `Brgy. ${bName}`,
           subtitle: `${m.name}, Marinduque · PSGC Barangay`,
           icon: "🏘️",
-          lat: matchedStop ? matchedStop.lat : center ? center[1] : 13.4466,
-          lng: matchedStop ? matchedStop.lng : center ? center[2] : 121.8417,
+          lat: matchedSettlement ? matchedSettlement.lat : matchedStop ? matchedStop.lat : center ? center[1] : 13.4466,
+          lng: matchedSettlement ? matchedSettlement.lng : matchedStop ? matchedStop.lng : center ? center[2] : 121.8417,
           municipality: m.name,
           barangay: bName,
           stop: matchedStop,
+          settlement: matchedSettlement || undefined,
           score: sc
         });
       }
     }
   }
 
-  // Named public/commercial buildings ONLY (NEVER private houses!)
   for (const b of buildings) {
-    if (!b || b.category === "house" || !b.hasOfficialName) continue;
-    const sc = fuzzyScore(q, `${b.name} ${b.subType || ""}`);
+    if (!b || !b.name) continue;
+    if (!b.hasOfficialName && b.category === "house") continue;
+    const sc = Math.max(
+      fuzzyScore(q, `${b.name} ${b.address || ""}`),
+      fuzzyScore(q, `${b.name} ${b.subType || ""}`)
+    );
     if (sc > 0) {
       results.push({
         kind: "building",
         id: "bld_" + b.id,
         title: b.name,
-        subtitle: `${b.subType || "Public Building"} · Marinduque`,
-        icon: "🏢",
+        subtitle: `${b.subType || (b.category === "house" ? "House" : "Building")} · ${b.address || "Marinduque"}`,
+        icon: b.category === "house" ? "🏠" : b.category === "civic" ? "🏛️" : "🏢",
         lat: b.centerLat,
         lng: b.centerLng,
         building: b,
-        score: sc
+        score: sc + (b.hasOfficialName ? 2 : 0)
+      });
+    }
+  }
+
+  for (const str of streets) {
+    if (!str.name) continue;
+    const sc = fuzzyScore(q, str.name);
+    if (sc > 0) {
+      results.push({
+        kind: "street",
+        id: "str_" + str.id,
+        title: str.name,
+        subtitle: `Street / Road · ${nearestMunicipalityName(str.midLat, str.midLng)}, Marinduque`,
+        icon: "🛣️",
+        lat: str.midLat,
+        lng: str.midLng,
+        score: sc - 1
       });
     }
   }
@@ -475,10 +539,10 @@ export function searchAllMarinduque(params: {
   return results
     .sort((a, b) => b.score - a.score)
     .filter((r) => {
-      const key = `${r.kind}:${r.title.toLowerCase()}`;
+      const key = `${r.kind}:${r.title.toLowerCase()}:${r.municipality || ""}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     })
-    .slice(0, 10);
+    .slice(0, 14);
 }
