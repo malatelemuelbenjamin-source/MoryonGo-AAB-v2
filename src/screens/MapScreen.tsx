@@ -105,41 +105,52 @@ export const MapScreen: React.FC = () => {
   } = useMoryon();
 
   const fil = prefs.language === "fil";
-  const zoomRafRef = useRef<number | null>(null);
-  const camZoomRef = useRef(camera.zoom);
-  camZoomRef.current = camera.zoom;
+  const holdDelayRef = useRef<number | null>(null);
+  const holdIntervalRef = useRef<number | null>(null);
+  const didHoldZoomRef = useRef(false);
 
-  useEffect(() => {
-    return () => {
-      if (zoomRafRef.current) cancelAnimationFrame(zoomRafRef.current);
-    };
+  const clearZoomHold = useCallback(() => {
+    if (holdDelayRef.current !== null) {
+      window.clearTimeout(holdDelayRef.current);
+      holdDelayRef.current = null;
+    }
+    if (holdIntervalRef.current !== null) {
+      window.clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
   }, []);
 
-  const animateZoomBy = useCallback(
-    (delta: number) => {
-      if (zoomRafRef.current) {
-        cancelAnimationFrame(zoomRafRef.current);
-        zoomRafRef.current = null;
-      }
-      const startZoom = camZoomRef.current;
-      const targetZoom = Math.max(9.5, Math.min(18.2, startZoom + delta));
-      if (Math.abs(targetZoom - startZoom) < 0.005) return;
-      const startTime = performance.now();
-      const duration = 175;
-      const tick = (now: number) => {
-        const t = Math.min(1, (now - startTime) / duration);
-        const eased = 1 - Math.pow(1 - t, 3);
-        const nextZ = startZoom + (targetZoom - startZoom) * eased;
-        setCamera((c) => ({ ...c, zoom: nextZ }));
-        if (t < 1) {
-          zoomRafRef.current = requestAnimationFrame(tick);
-        } else {
-          zoomRafRef.current = null;
-        }
-      };
-      zoomRafRef.current = requestAnimationFrame(tick);
+  useEffect(() => clearZoomHold, [clearZoomHold]);
+
+  const dispatchSmoothZoom = useCallback((delta: number, continuous = false) => {
+    window.dispatchEvent(new CustomEvent("moryongo:zoom", { detail: { delta, continuous } }));
+  }, []);
+
+  const startZoomHold = useCallback(
+    (dir: 1 | -1) => {
+      clearZoomHold();
+      didHoldZoomRef.current = false;
+      holdDelayRef.current = window.setTimeout(() => {
+        didHoldZoomRef.current = true;
+        dispatchSmoothZoom(dir * 0.28, true);
+        holdIntervalRef.current = window.setInterval(() => {
+          dispatchSmoothZoom(dir * 0.28, true);
+        }, 85);
+      }, 240);
     },
-    [setCamera]
+    [clearZoomHold, dispatchSmoothZoom]
+  );
+
+  const handleZoomClick = useCallback(
+    (dir: 1 | -1) => {
+      clearZoomHold();
+      if (didHoldZoomRef.current) {
+        didHoldZoomRef.current = false;
+        return;
+      }
+      dispatchSmoothZoom(dir * 0.75, false);
+    },
+    [clearZoomHold, dispatchSmoothZoom]
   );
 
   const unifiedHits = useMemo(() => {
@@ -1142,7 +1153,14 @@ export const MapScreen: React.FC = () => {
             className="zoom-btn"
             type="button"
             aria-label="Zoom in"
-            onClick={() => animateZoomBy(0.7)}
+            title={fil ? "Mag-zoom in" : "Zoom in"}
+            onPointerDown={(e) => {
+              if (e.pointerType !== "mouse" || e.button === 0) startZoomHold(1);
+            }}
+            onPointerUp={clearZoomHold}
+            onPointerCancel={clearZoomHold}
+            onPointerLeave={clearZoomHold}
+            onClick={() => handleZoomClick(1)}
           >
             +
           </button>
@@ -1151,7 +1169,14 @@ export const MapScreen: React.FC = () => {
             className="zoom-btn"
             type="button"
             aria-label="Zoom out"
-            onClick={() => animateZoomBy(-0.7)}
+            title={fil ? "Mag-zoom out" : "Zoom out"}
+            onPointerDown={(e) => {
+              if (e.pointerType !== "mouse" || e.button === 0) startZoomHold(-1);
+            }}
+            onPointerUp={clearZoomHold}
+            onPointerCancel={clearZoomHold}
+            onPointerLeave={clearZoomHold}
+            onClick={() => handleZoomClick(-1)}
           >
             −
           </button>

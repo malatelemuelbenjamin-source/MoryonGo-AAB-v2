@@ -141,8 +141,32 @@ export const MarinduqueMapCanvas: React.FC = () => {
     lng: null,
     rafId: null
   });
+
+  // Render camera decoupled from React state during gestures/animations so zoom runs at 60fps without stutter
   const camRef = useRef(camera);
-  camRef.current = camera;
+  const lastPropCamRef = useRef(camera);
+  const lastCommittedCamRef = useRef<{ lat: number; lng: number; zoom: number } | null>(null);
+  const drawRafRef = useRef<number | null>(null);
+
+  const animRef = useRef<{
+    active: boolean;
+    targetZoom: number;
+    anchorX: number | null;
+    anchorY: number | null;
+    speed: number;
+    rafId: number | null;
+    lastTs: number;
+    lastSyncTs: number;
+  }>({
+    active: false,
+    targetZoom: camera.zoom,
+    anchorX: null,
+    anchorY: null,
+    speed: 0.22,
+    rafId: null,
+    lastTs: 0,
+    lastSyncTs: 0
+  });
 
   // Hit-test refs
   const stopHitsRef = useRef<HitStop[]>([]);
@@ -154,37 +178,43 @@ export const MarinduqueMapCanvas: React.FC = () => {
   const routeHitsRef = useRef<HitRoute[]>([]);
   const buildingHitsRef = useRef<HitBuilding[]>([]);
 
-  // Pointer pan + multi-touch pinch + soft wheel zoom refs (isolated from tap & app state)
-  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const gestureRef = useRef<{
-    mode: "none" | "pan" | "pinch";
-    moved: number;
+  // Touch multi-finger & Mouse drag refs (kept separate so touch capture quirks never break 2-finger pinch)
+  const touchRef = useRef<{
+    panning: boolean;
+    pinching: boolean;
     wasMultiTouch: boolean;
+    moved: number;
     lastX: number;
     lastY: number;
-    lastPinchDist: number;
+    startDist: number;
+    startZoom: number;
     lastMidX: number;
     lastMidY: number;
   }>({
-    mode: "none",
-    moved: 0,
+    panning: false,
+    pinching: false,
     wasMultiTouch: false,
+    moved: 0,
     lastX: 0,
     lastY: 0,
-    lastPinchDist: 0,
+    startDist: 100,
+    startZoom: camera.zoom,
     lastMidX: 0,
     lastMidY: 0
   });
-  const wheelAnimRef = useRef<{
-    targetZoom: number | null;
-    anchorX: number;
-    anchorY: number;
-    rafId: number | null;
+
+  const mouseDragRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    moved: number;
+    lastX: number;
+    lastY: number;
   }>({
-    targetZoom: null,
-    anchorX: 0,
-    anchorY: 0,
-    rafId: null
+    active: false,
+    pointerId: null,
+    moved: 0,
+    lastX: 0,
+    lastY: 0
   });
 
   useEffect(() => {
@@ -192,6 +222,33 @@ export const MarinduqueMapCanvas: React.FC = () => {
       tileCacheRef.current.clear();
     }
   }, [tileCacheClearTick]);
+
+  // Sync external camera updates (e.g. search, quick pill, Locate GPS) when they didn't originate from our throttled commit
+  useEffect(() => {
+    const prevProp = lastPropCamRef.current;
+    const changed =
+      prevProp.lat !== camera.lat || prevProp.lng !== camera.lng || prevProp.zoom !== camera.zoom;
+    lastPropCamRef.current = camera;
+    if (!changed) return;
+
+    const committed = lastCommittedCamRef.current;
+    if (
+      committed &&
+      Math.abs(committed.lat - camera.lat) < 1e-9 &&
+      Math.abs(committed.lng - camera.lng) < 1e-9 &&
+      Math.abs(committed.zoom - camera.zoom) < 1e-9
+    ) {
+      return;
+    }
+
+    if (animRef.current.rafId) {
+      cancelAnimationFrame(animRef.current.rafId);
+      animRef.current.rafId = null;
+    }
+    animRef.current.active = false;
+    animRef.current.targetZoom = camera.zoom;
+    camRef.current = { ...camera };
+  }, [camera]);
 
   const drawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
@@ -311,6 +368,46 @@ export const MarinduqueMapCanvas: React.FC = () => {
       let failedCount = 0;
       let pendingCount = 0;
 
+      const scheduleTileRedraw = () => {
+        if (!drawRafRef.current) {
+          drawRafRef.current = requestAnimationFrame(() => {
+            drawRafRef.current = null;
+            drawCanvas();
+          });
+        }
+      };
+
+      const drawParentTileFallback = (layerPrefix: string, sx: number, sy: number, tx: number, ty: number) => {
+        for (let dz = 1; dz <= 3; dz++) {
+          const pz = tz - dz;
+          if (pz < 9) break;
+          const factor = 1 << dz;
+          const ptx = Math.floor(tx / factor);
+          const pty = Math.floor(ty / factor);
+          const pKey = `${layerPrefix}/${pz}/${ptx}/${pty}`;
+          const pCached = tileCacheRef.current.get(pKey);
+          if (pCached && pCached.complete && pCached.naturalWidth > 0 && !pCached._failed) {
+            const subW = pCached.naturalWidth / factor;
+            const subH = pCached.naturalHeight / factor;
+            const sxIdx = ((tx % factor) + factor) % factor;
+            const syIdx = ((ty % factor) + factor) % factor;
+            ctx.drawImage(
+              pCached,
+              sxIdx * subW,
+              syIdx * subH,
+              subW,
+              subH,
+              sx,
+              sy,
+              tileSize + 0.6,
+              tileSize + 0.6
+            );
+            return true;
+          }
+        }
+        return false;
+      };
+
       const drawTileLayer = (
         layerPrefix: string,
         urlBuilder: (z: number, x: number, y: number, step: number) => string | null,
@@ -324,34 +421,38 @@ export const MarinduqueMapCanvas: React.FC = () => {
             const sy = h / 2 + (ty - centerTileY) * tileSize;
             const cached = tileCacheRef.current.get(key);
             if (cached && cached._failed) {
+              drawParentTileFallback(layerPrefix, sx, sy, tx, ty);
               if (trackHealth) failedCount += 1;
               continue;
             }
             if (cached && cached.complete && cached.naturalWidth > 0) {
               ctx.drawImage(cached, sx, sy, tileSize + 0.6, tileSize + 0.6);
               if (trackHealth) loadedCount += 1;
-            } else if (!cached) {
-              if (trackHealth) pendingCount += 1;
-              const img = new Image() as CachedTileImg;
-              img._fallbackStep = 0;
-              img._failed = false;
-              img.onload = () => requestAnimationFrame(drawCanvas);
-              img.onerror = () => {
-                img._fallbackStep += 1;
-                const nextUrl = urlBuilder(tz, tx, ty, img._fallbackStep);
-                if (nextUrl) {
-                  img.src = nextUrl;
-                } else {
-                  img._failed = true;
-                  requestAnimationFrame(drawCanvas);
-                }
-              };
-              const initialUrl = urlBuilder(tz, tx, ty, 0);
-              if (initialUrl) img.src = initialUrl;
-              else img._failed = true;
-              tileCacheRef.current.set(key, img);
             } else {
-              if (trackHealth) pendingCount += 1;
+              drawParentTileFallback(layerPrefix, sx, sy, tx, ty);
+              if (!cached) {
+                if (trackHealth) pendingCount += 1;
+                const img = new Image() as CachedTileImg;
+                img._fallbackStep = 0;
+                img._failed = false;
+                img.onload = scheduleTileRedraw;
+                img.onerror = () => {
+                  img._fallbackStep += 1;
+                  const nextUrl = urlBuilder(tz, tx, ty, img._fallbackStep);
+                  if (nextUrl) {
+                    img.src = nextUrl;
+                  } else {
+                    img._failed = true;
+                    scheduleTileRedraw();
+                  }
+                };
+                const initialUrl = urlBuilder(tz, tx, ty, 0);
+                if (initialUrl) img.src = initialUrl;
+                else img._failed = true;
+                tileCacheRef.current.set(key, img);
+              } else {
+                if (trackHealth) pendingCount += 1;
+              }
             }
           }
         }
@@ -1292,6 +1393,9 @@ export const MarinduqueMapCanvas: React.FC = () => {
     setTileHealth
   ]);
 
+  const drawCanvasRef = useRef(drawCanvas);
+  drawCanvasRef.current = drawCanvas;
+
   // Draw on state updates and parent resize
   useEffect(() => {
     const raf = requestAnimationFrame(drawCanvas);
@@ -1309,10 +1413,11 @@ export const MarinduqueMapCanvas: React.FC = () => {
 
   useEffect(() => {
     const su = smoothUserRef.current;
-    const wa = wheelAnimRef.current;
+    const anim = animRef.current;
     return () => {
       if (su.rafId) cancelAnimationFrame(su.rafId);
-      if (wa.rafId) cancelAnimationFrame(wa.rafId);
+      if (anim.rafId) cancelAnimationFrame(anim.rafId);
+      if (drawRafRef.current) cancelAnimationFrame(drawRafRef.current);
     };
   }, []);
 
@@ -1462,109 +1567,317 @@ export const MarinduqueMapCanvas: React.FC = () => {
     ]
   );
 
-  // Soft cursor-anchored wheel / trackpad zoom animation
+  const commitCamera = useCallback(
+    (next: { lat: number; lng: number; zoom: number }) => {
+      const snapped = { lat: next.lat, lng: next.lng, zoom: next.zoom };
+      lastCommittedCamRef.current = snapped;
+      setCamera(snapped);
+    },
+    [setCamera]
+  );
+
+  // Unified 60fps zoom/touch/wheel gesture engine directly updating camRef + drawCanvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const stepWheelAnim = () => {
-      const wa = wheelAnimRef.current;
-      if (wa.targetZoom === null) {
-        wa.rafId = null;
+    const clampLat = (la: number) => Math.max(13.05, Math.min(13.7, la));
+    const clampLng = (lo: number) => Math.max(121.6, Math.min(122.3, lo));
+    const clampZoom = (z: number) => Math.max(9.5, Math.min(18.2, z));
+
+    const zoomAroundPoint = (
+      cam: { lat: number; lng: number; zoom: number },
+      nextZ: number,
+      ax: number,
+      ay: number,
+      w: number,
+      h: number
+    ) => {
+      const clampedZ = clampZoom(nextZ);
+      const wxAtAnchor = lngToWorldX(cam.lng, cam.zoom) + (ax - w / 2);
+      const wyAtAnchor = latToWorldY(cam.lat, cam.zoom) + (ay - h / 2);
+      const scale = Math.pow(2, clampedZ - cam.zoom);
+      const nextWx = wxAtAnchor * scale - (ax - w / 2);
+      const nextWy = wyAtAnchor * scale - (ay - h / 2);
+      return {
+        zoom: clampedZ,
+        lng: clampLng(worldXToLng(nextWx, clampedZ)),
+        lat: clampLat(worldYToLat(nextWy, clampedZ))
+      };
+    };
+
+    const scheduleDirectDraw = () => {
+      if (!drawRafRef.current) {
+        drawRafRef.current = requestAnimationFrame(() => {
+          drawRafRef.current = null;
+          drawCanvasRef.current();
+        });
+      }
+    };
+
+    const stepAnim = (now: number) => {
+      const a = animRef.current;
+      if (!a.active) {
+        a.rafId = null;
         return;
       }
       const rect = canvas.getBoundingClientRect();
       const w = Math.max(1, rect.width);
       const h = Math.max(1, rect.height);
-      let done = false;
+      const ax = a.anchorX !== null ? a.anchorX : w / 2;
+      const ay = a.anchorY !== null ? a.anchorY : h / 2;
 
-      setCamera((c) => {
-        if (wa.targetZoom === null) return c;
-        const diff = wa.targetZoom - c.zoom;
-        if (Math.abs(diff) < 0.005) {
-          done = true;
-          const finalZoom = wa.targetZoom;
-          const wxAtCursor = lngToWorldX(c.lng, c.zoom) + (wa.anchorX - w / 2);
-          const wyAtCursor = latToWorldY(c.lat, c.zoom) + (wa.anchorY - h / 2);
-          const scale = Math.pow(2, finalZoom - c.zoom);
-          const nextWx = wxAtCursor * scale - (wa.anchorX - w / 2);
-          const nextWy = wyAtCursor * scale - (wa.anchorY - h / 2);
-          return {
-            zoom: finalZoom,
-            lng: Math.max(121.6, Math.min(122.3, worldXToLng(nextWx, finalZoom))),
-            lat: Math.max(13.05, Math.min(13.7, worldYToLat(nextWy, finalZoom)))
-          };
-        }
-        const nextZoom = Math.max(9.5, Math.min(18.2, c.zoom + diff * 0.24));
-        const wxAtCursor = lngToWorldX(c.lng, c.zoom) + (wa.anchorX - w / 2);
-        const wyAtCursor = latToWorldY(c.lat, c.zoom) + (wa.anchorY - h / 2);
-        const scale = Math.pow(2, nextZoom - c.zoom);
-        const nextWx = wxAtCursor * scale - (wa.anchorX - w / 2);
-        const nextWy = wyAtCursor * scale - (wa.anchorY - h / 2);
-        return {
-          zoom: nextZoom,
-          lng: Math.max(121.6, Math.min(122.3, worldXToLng(nextWx, nextZoom))),
-          lat: Math.max(13.05, Math.min(13.7, worldYToLat(nextWy, nextZoom)))
-        };
-      });
+      const dtMs = a.lastTs > 0 ? now - a.lastTs : 16.67;
+      a.lastTs = now;
+      const dtFrames = Math.max(0.4, Math.min(2.8, dtMs / 16.67));
+      const alpha = 1 - Math.pow(1 - a.speed, dtFrames);
 
-      if (done) {
-        wa.targetZoom = null;
-        wa.rafId = null;
-      } else {
-        wa.rafId = requestAnimationFrame(stepWheelAnim);
+      const cur = camRef.current;
+      const diff = a.targetZoom - cur.zoom;
+      if (Math.abs(diff) < 0.004) {
+        camRef.current = zoomAroundPoint(cur, a.targetZoom, ax, ay, w, h);
+        a.active = false;
+        a.rafId = null;
+        drawCanvasRef.current();
+        commitCamera(camRef.current);
+        return;
+      }
+
+      camRef.current = zoomAroundPoint(cur, cur.zoom + diff * alpha, ax, ay, w, h);
+      drawCanvasRef.current();
+
+      if (now - a.lastSyncTs >= 150) {
+        a.lastSyncTs = now;
+        commitCamera(camRef.current);
+      }
+
+      a.rafId = requestAnimationFrame(stepAnim);
+    };
+
+    const startAnim = () => {
+      const a = animRef.current;
+      a.active = true;
+      if (!a.rafId) {
+        a.lastTs = performance.now();
+        a.rafId = requestAnimationFrame(stepAnim);
       }
     };
 
+    // 1. Wheel / Trackpad pinch zoom
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const rect = canvas.getBoundingClientRect();
-      const wa = wheelAnimRef.current;
-      const baseZoom = wa.targetZoom !== null ? wa.targetZoom : camRef.current.zoom;
-      const delta = e.ctrlKey ? -e.deltaY * 0.015 : e.deltaY < 0 ? 0.55 : -0.55;
-      wa.targetZoom = Math.max(9.5, Math.min(18.2, baseZoom + delta));
-      wa.anchorX = e.clientX - rect.left;
-      wa.anchorY = e.clientY - rect.top;
-      if (!wa.rafId) {
-        wa.rafId = requestAnimationFrame(stepWheelAnim);
+      const a = animRef.current;
+      const baseZ = a.active ? a.targetZoom : camRef.current.zoom;
+      const delta = e.ctrlKey ? -e.deltaY * 0.016 : e.deltaY < 0 ? 0.58 : -0.58;
+      a.targetZoom = clampZoom(baseZ + delta);
+      a.anchorX = e.clientX - rect.left;
+      a.anchorY = e.clientY - rect.top;
+      a.speed = e.ctrlKey ? 0.34 : 0.22;
+      startAnim();
+    };
+
+    // 2. Unified + / - button smooth zoom event
+    const onButtonZoom = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ delta?: number; continuous?: boolean }>).detail;
+      if (!detail || typeof detail.delta !== "number") return;
+      const a = animRef.current;
+      const baseZ = a.active ? a.targetZoom : camRef.current.zoom;
+      a.targetZoom = clampZoom(baseZ + detail.delta);
+      a.anchorX = null;
+      a.anchorY = null;
+      a.speed = detail.continuous ? 0.34 : 0.22;
+      startAnim();
+    };
+
+    // 3. Native Touch Events (non-passive) for rock-solid two-finger hand pinch & 1-finger pan
+    let lastTouchSyncTs = 0;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      const ts = touchRef.current;
+      const rect = canvas.getBoundingClientRect();
+
+      if (e.touches.length >= 2) {
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const dist = Math.max(12, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+        const midX = (t1.clientX + t2.clientX) / 2 - rect.left;
+        const midY = (t1.clientY + t2.clientY) / 2 - rect.top;
+
+        ts.pinching = true;
+        ts.panning = false;
+        ts.wasMultiTouch = true;
+        ts.startDist = dist;
+        ts.startZoom = animRef.current.active ? animRef.current.targetZoom : camRef.current.zoom;
+        ts.lastMidX = midX;
+        ts.lastMidY = midY;
+      } else if (e.touches.length === 1) {
+        if (animRef.current.rafId) {
+          cancelAnimationFrame(animRef.current.rafId);
+          animRef.current.rafId = null;
+        }
+        animRef.current.active = false;
+        animRef.current.targetZoom = camRef.current.zoom;
+
+        const t = e.touches[0];
+        ts.panning = true;
+        ts.pinching = false;
+        ts.wasMultiTouch = false;
+        ts.moved = 0;
+        ts.lastX = t.clientX;
+        ts.lastY = t.clientY;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      const ts = touchRef.current;
+      const rect = canvas.getBoundingClientRect();
+
+      if (e.touches.length >= 2) {
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const dist = Math.max(12, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+        const midX = (t1.clientX + t2.clientX) / 2 - rect.left;
+        const midY = (t1.clientY + t2.clientY) / 2 - rect.top;
+
+        if (!ts.pinching) {
+          ts.pinching = true;
+          ts.panning = false;
+          ts.wasMultiTouch = true;
+          ts.startDist = dist;
+          ts.startZoom = animRef.current.active ? animRef.current.targetZoom : camRef.current.zoom;
+          ts.lastMidX = midX;
+          ts.lastMidY = midY;
+          return;
+        }
+
+        const dxMid = midX - ts.lastMidX;
+        const dyMid = midY - ts.lastMidY;
+        ts.lastMidX = midX;
+        ts.lastMidY = midY;
+
+        // Follow two-finger midpoint translation immediately so map tracks fingers naturally
+        const cur = camRef.current;
+        const newWx = lngToWorldX(cur.lng, cur.zoom) - dxMid;
+        const newWy = latToWorldY(cur.lat, cur.zoom) - dyMid;
+        camRef.current = {
+          zoom: cur.zoom,
+          lng: clampLng(worldXToLng(newWx, cur.zoom)),
+          lat: clampLat(worldYToLat(newWy, cur.zoom))
+        };
+
+        // Update soft spring target zoom from true geometric pinch ratio
+        const ratio = Math.max(0.18, dist / Math.max(12, ts.startDist));
+        animRef.current.targetZoom = clampZoom(ts.startZoom + Math.log2(ratio));
+        animRef.current.anchorX = midX;
+        animRef.current.anchorY = midY;
+        animRef.current.speed = 0.42;
+        startAnim();
+        return;
+      }
+
+      if (e.touches.length === 1 && ts.panning) {
+        const t = e.touches[0];
+        const dx = t.clientX - ts.lastX;
+        const dy = t.clientY - ts.lastY;
+        ts.moved += Math.hypot(dx, dy);
+        if (ts.moved > 6) {
+          setFollowUserLocation(false);
+        }
+        ts.lastX = t.clientX;
+        ts.lastY = t.clientY;
+
+        const cur = camRef.current;
+        const newWx = lngToWorldX(cur.lng, cur.zoom) - dx;
+        const newWy = latToWorldY(cur.lat, cur.zoom) - dy;
+        camRef.current = {
+          zoom: cur.zoom,
+          lng: clampLng(worldXToLng(newWx, cur.zoom)),
+          lat: clampLat(worldYToLat(newWy, cur.zoom))
+        };
+        scheduleDirectDraw();
+
+        const now = performance.now();
+        if (now - lastTouchSyncTs >= 140) {
+          lastTouchSyncTs = now;
+          commitCamera(camRef.current);
+        }
+      }
+    };
+
+    const onTouchEndOrCancel = (e: TouchEvent) => {
+      const ts = touchRef.current;
+      if (e.touches.length === 1) {
+        // Transition smoothly from 2 fingers back to 1 finger without jumping or triggering a tap
+        const t = e.touches[0];
+        ts.pinching = false;
+        ts.panning = true;
+        ts.wasMultiTouch = true;
+        ts.lastX = t.clientX;
+        ts.lastY = t.clientY;
+        commitCamera(camRef.current);
+        return;
+      }
+
+      if (e.touches.length === 0) {
+        const shouldTap = e.type === "touchend" && ts.panning && !ts.wasMultiTouch && ts.moved < 8;
+        const tapX = ts.lastX;
+        const tapY = ts.lastY;
+        ts.panning = false;
+        ts.pinching = false;
+        ts.wasMultiTouch = false;
+        ts.moved = 0;
+
+        if (!animRef.current.active) {
+          commitCamera(camRef.current);
+        }
+        if (shouldTap) {
+          const rect = canvas.getBoundingClientRect();
+          handleTap(tapX - rect.left, tapY - rect.top);
+        }
       }
     };
 
     canvas.addEventListener("wheel", onWheel, { passive: false });
-    return () => canvas.removeEventListener("wheel", onWheel);
-  }, [setCamera]);
+    canvas.addEventListener("touchstart", onTouchStart, { passive: false });
+    canvas.addEventListener("touchmove", onTouchMove, { passive: false });
+    canvas.addEventListener("touchend", onTouchEndOrCancel);
+    canvas.addEventListener("touchcancel", onTouchEndOrCancel);
+    window.addEventListener("moryongo:zoom", onButtonZoom);
 
-  const finishPointer = (e: React.PointerEvent<HTMLCanvasElement>, allowTap: boolean) => {
-    const pointers = pointersRef.current;
-    pointers.delete(e.pointerId);
+    return () => {
+      canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("touchstart", onTouchStart);
+      canvas.removeEventListener("touchmove", onTouchMove);
+      canvas.removeEventListener("touchend", onTouchEndOrCancel);
+      canvas.removeEventListener("touchcancel", onTouchEndOrCancel);
+      window.removeEventListener("moryongo:zoom", onButtonZoom);
+    };
+  }, [commitCamera, handleTap, setFollowUserLocation]);
+
+  const finishMousePointer = (e: React.PointerEvent<HTMLCanvasElement>, allowTap: boolean) => {
+    if (e.pointerType === "touch") return;
+    const md = mouseDragRef.current;
+    if (!md.active || md.pointerId !== e.pointerId) return;
+    md.active = false;
+    md.pointerId = null;
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
     } catch {
-      // Ignore release errors on detached pointers
+      // Ignore release errors
     }
 
-    const g = gestureRef.current;
-    if (pointers.size === 1) {
-      // Dropped from 2 fingers to 1 finger: smoothly transition to pan without jump or tap
-      const [rem] = Array.from(pointers.values());
-      g.mode = "pan";
-      g.wasMultiTouch = true;
-      g.lastX = rem.x;
-      g.lastY = rem.y;
-      return;
+    if (!animRef.current.active) {
+      commitCamera(camRef.current);
     }
 
-    if (pointers.size === 0) {
-      const shouldTap = allowTap && g.mode === "pan" && !g.wasMultiTouch && g.moved < 8;
-      g.mode = "none";
-      g.moved = 0;
-      g.wasMultiTouch = false;
-      if (shouldTap) {
-        const r = e.currentTarget.getBoundingClientRect();
-        handleTap(e.clientX - r.left, e.clientY - r.top);
-      }
+    if (allowTap && md.moved < 8) {
+      const r = e.currentTarget.getBoundingClientRect();
+      handleTap(e.clientX - r.left, e.clientY - r.top);
     }
   };
 
@@ -1573,117 +1886,55 @@ export const MarinduqueMapCanvas: React.FC = () => {
       id="marinduqueCanvas"
       ref={canvasRef}
       onPointerDown={(e) => {
-        const pointers = pointersRef.current;
-        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (e.pointerType === "touch") return;
+        if (animRef.current.rafId) {
+          cancelAnimationFrame(animRef.current.rafId);
+          animRef.current.rafId = null;
+        }
+        animRef.current.active = false;
+        animRef.current.targetZoom = camRef.current.zoom;
+        mouseDragRef.current = {
+          active: true,
+          pointerId: e.pointerId,
+          moved: 0,
+          lastX: e.clientX,
+          lastY: e.clientY
+        };
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
         } catch {
-          // Ignore capture errors on unsupported synthetic events
-        }
-
-        const g = gestureRef.current;
-        if (pointers.size === 1) {
-          g.mode = "pan";
-          g.moved = 0;
-          g.wasMultiTouch = false;
-          g.lastX = e.clientX;
-          g.lastY = e.clientY;
-        } else if (pointers.size >= 2) {
-          // Stop any pending wheel animation before two-finger pinch starts
-          if (wheelAnimRef.current.rafId) {
-            cancelAnimationFrame(wheelAnimRef.current.rafId);
-            wheelAnimRef.current.rafId = null;
-          }
-          wheelAnimRef.current.targetZoom = null;
-
-          const rect = e.currentTarget.getBoundingClientRect();
-          const pts = Array.from(pointers.values());
-          const p1 = pts[0];
-          const p2 = pts[1];
-          const dist = Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y));
-          const midX = (p1.x + p2.x) / 2 - rect.left;
-          const midY = (p1.y + p2.y) / 2 - rect.top;
-
-          g.mode = "pinch";
-          g.wasMultiTouch = true;
-          g.lastPinchDist = dist;
-          g.lastMidX = midX;
-          g.lastMidY = midY;
+          // Ignore capture errors
         }
       }}
       onPointerMove={(e) => {
-        const pointers = pointersRef.current;
-        if (!pointers.has(e.pointerId)) return;
-        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-        const g = gestureRef.current;
-        if (pointers.size >= 2 && g.mode === "pinch") {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const w = Math.max(1, rect.width);
-          const h = Math.max(1, rect.height);
-          const pts = Array.from(pointers.values());
-          const p1 = pts[0];
-          const p2 = pts[1];
-          const dist = Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y));
-          const midX = (p1.x + p2.x) / 2 - rect.left;
-          const midY = (p1.y + p2.y) / 2 - rect.top;
-
-          // Low-pass filter pinch distance & midpoint for soft, jitter-free hand zoom
-          const prevDist = Math.max(8, g.lastPinchDist);
-          const smoothDist = prevDist + (dist - prevDist) * 0.46;
-          const rawDelta = Math.log2(smoothDist / prevDist);
-          const zoomDelta = Math.max(-0.22, Math.min(0.22, rawDelta));
-          const prevMidX = g.lastMidX;
-          const prevMidY = g.lastMidY;
-          const smoothMidX = prevMidX + (midX - prevMidX) * 0.62;
-          const smoothMidY = prevMidY + (midY - prevMidY) * 0.62;
-
-          g.lastPinchDist = smoothDist;
-          g.lastMidX = smoothMidX;
-          g.lastMidY = smoothMidY;
-          g.moved += Math.hypot(smoothMidX - prevMidX, smoothMidY - prevMidY);
-
-          setCamera((c) => {
-            const prevZ = c.zoom;
-            const nextZ = Math.max(9.5, Math.min(18.2, prevZ + zoomDelta));
-            const wxAtPrevMid = lngToWorldX(c.lng, prevZ) + (prevMidX - w / 2);
-            const wyAtPrevMid = latToWorldY(c.lat, prevZ) + (prevMidY - h / 2);
-            const scale = Math.pow(2, nextZ - prevZ);
-            const nextWx = wxAtPrevMid * scale - (smoothMidX - w / 2);
-            const nextWy = wyAtPrevMid * scale - (smoothMidY - h / 2);
-            return {
-              zoom: nextZ,
-              lng: Math.max(121.6, Math.min(122.3, worldXToLng(nextWx, nextZ))),
-              lat: Math.max(13.05, Math.min(13.7, worldYToLat(nextWy, nextZ)))
-            };
-          });
-          return;
+        if (e.pointerType === "touch") return;
+        const md = mouseDragRef.current;
+        if (!md.active || md.pointerId !== e.pointerId) return;
+        const dx = e.clientX - md.lastX;
+        const dy = e.clientY - md.lastY;
+        md.moved += Math.hypot(dx, dy);
+        if (md.moved > 6 && (liveMeter.status !== "idle" || userLiveTelemetry.watching)) {
+          setFollowUserLocation(false);
         }
-
-        if (pointers.size === 1 && g.mode === "pan") {
-          const dx = e.clientX - g.lastX;
-          const dy = e.clientY - g.lastY;
-          g.moved += Math.hypot(dx, dy);
-          if (g.moved > 6 && (liveMeter.status !== "idle" || userLiveTelemetry.watching)) {
-            setFollowUserLocation(false);
-          }
-          g.lastX = e.clientX;
-          g.lastY = e.clientY;
-          setCamera((c) => {
-            const z = c.zoom;
-            const newWx = lngToWorldX(c.lng, z) - dx;
-            const newWy = latToWorldY(c.lat, z) - dy;
-            return {
-              zoom: z,
-              lng: Math.max(121.6, Math.min(122.3, worldXToLng(newWx, z))),
-              lat: Math.max(13.05, Math.min(13.7, worldYToLat(newWy, z)))
-            };
+        md.lastX = e.clientX;
+        md.lastY = e.clientY;
+        const cur = camRef.current;
+        const newWx = lngToWorldX(cur.lng, cur.zoom) - dx;
+        const newWy = latToWorldY(cur.lat, cur.zoom) - dy;
+        camRef.current = {
+          zoom: cur.zoom,
+          lng: Math.max(121.6, Math.min(122.3, worldXToLng(newWx, cur.zoom))),
+          lat: Math.max(13.05, Math.min(13.7, worldYToLat(newWy, cur.zoom)))
+        };
+        if (!drawRafRef.current) {
+          drawRafRef.current = requestAnimationFrame(() => {
+            drawRafRef.current = null;
+            drawCanvasRef.current();
           });
         }
       }}
-      onPointerUp={(e) => finishPointer(e, true)}
-      onPointerCancel={(e) => finishPointer(e, false)}
-      onLostPointerCapture={(e) => finishPointer(e, false)}
+      onPointerUp={(e) => finishMousePointer(e, true)}
+      onPointerCancel={(e) => finishMousePointer(e, false)}
     />
   );
 };
