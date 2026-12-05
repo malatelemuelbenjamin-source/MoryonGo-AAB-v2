@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MarinduqueMapCanvas } from "../components/map/MarinduqueMapCanvas";
+import { MapErrorBoundary } from "../components/map/MapErrorBoundary";
 import {
   MAP_LAYER_DEFS,
   MUNI_CENTERS,
@@ -25,6 +26,11 @@ import {
   parseCoordinateQuery,
   searchAllMarinduque
 } from "../utils/geoMath";
+import {
+  calculateLocationAccuracy,
+  formatCompassDirection,
+  formatGpsStatusHeadline
+} from "../utils/gpsEngine";
 
 type SearchFilterTab = "all" | "barangay" | "place" | "stop" | "online";
 
@@ -153,6 +159,9 @@ export const MapScreen: React.FC = () => {
     trackingHistory,
     userLocation,
     userLiveTelemetry,
+    gpsPermissionState,
+    gpsProviderEnabled,
+    openDeviceLocationSettings,
     locateUserOnMap,
     stopLocateWatch,
     setActiveModal,
@@ -162,6 +171,35 @@ export const MapScreen: React.FC = () => {
     shareTextOrCopy,
     showToast
   } = useMoryon();
+
+  const [showRawCoords, setShowRawCoords] = useState(false);
+  const [mapPose, setMapPose] = useState<{ bearing: number; tilt: number }>({ bearing: 0, tilt: 0 });
+
+  useEffect(() => {
+    const onPose = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ bearing?: number; tilt?: number }>).detail;
+      if (!detail) return;
+      const bearing = typeof detail.bearing === "number" && Number.isFinite(detail.bearing) ? detail.bearing : 0;
+      const tilt = typeof detail.tilt === "number" && Number.isFinite(detail.tilt) ? detail.tilt : 0;
+      setMapPose((prev) =>
+        Math.abs(prev.bearing - bearing) < 0.25 && Math.abs(prev.tilt - tilt) < 0.25
+          ? prev
+          : { bearing, tilt }
+      );
+    };
+    window.addEventListener("moryongo:pose", onPose as EventListener);
+    return () => window.removeEventListener("moryongo:pose", onPose as EventListener);
+  }, []);
+
+  const showCompassReset = Math.abs(mapPose.bearing) >= 0.5 || mapPose.tilt >= 0.5;
+  const showRecenterPill =
+    !followUserLocation &&
+    ((liveMeter.status !== "idle" && liveMeter.lastFixMs > 0) ||
+      (userLiveTelemetry.watching && userLiveTelemetry.hasRealFix));
+
+  const resetMapOrientation = useCallback(() => {
+    window.dispatchEvent(new CustomEvent("moryongo:reset-orientation"));
+  }, []);
 
   const fil = prefs.language === "fil";
   const holdDelayRef = useRef<number | null>(null);
@@ -1139,7 +1177,9 @@ export const MapScreen: React.FC = () => {
 
   return (
     <div className="map-container">
-      <MarinduqueMapCanvas />
+      <MapErrorBoundary onReset={retryNetworkTiles}>
+        <MarinduqueMapCanvas />
+      </MapErrorBoundary>
 
       {isPickingOnMap && (
         <div className="pin-crosshair-wrap">
@@ -1688,6 +1728,35 @@ export const MapScreen: React.FC = () => {
       )}
 
       <div className="map-right-controls">
+        {showCompassReset && (
+          <button
+            className="compass-fab"
+            type="button"
+            title={
+              fil
+                ? "I-reset ang hilaga at anggulo ng mapa"
+                : `Reset North & tilt (${Math.round(((mapPose.bearing % 360) + 360) % 360)}°)`
+            }
+            aria-label={fil ? "I-reset ang kompas sa hilaga" : "Reset map orientation to North"}
+            onClick={resetMapOrientation}
+          >
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              style={{ transform: `rotate(${-mapPose.bearing}deg)`, transition: "transform 60ms linear" }}
+            >
+              <polygon points="12,3 15.4,12 12,10.5 8.6,12" fill="#dc2626" />
+              <polygon points="12,21 15.4,12 12,13.5 8.6,12" fill="currentColor" opacity="0.52" />
+              <circle cx="12" cy="12" r="1.4" fill="currentColor" />
+            </svg>
+            {mapPose.tilt >= 1 && (
+              <span className="compass-tilt-tag">{Math.round(mapPose.tilt)}°</span>
+            )}
+          </button>
+        )}
+
         <button
           className={`meter-fab${liveMeter.status !== "idle" ? " active" : ""}`}
           type="button"
@@ -1802,6 +1871,21 @@ export const MapScreen: React.FC = () => {
       </div>
 
       <div className="map-bottom-dock">
+        {showRecenterPill && (
+          <div className="recenter-pill-wrap">
+            <button
+              className="recenter-pill-btn"
+              type="button"
+              aria-label={fil ? "Ibalik ang mapa sa GPS ko" : "Recenter map on my live GPS location"}
+              onClick={locateUserOnMap}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z" />
+              </svg>
+              <span>{fil ? "I-recenter sa GPS" : "Recenter GPS"}</span>
+            </button>
+          </div>
+        )}
         {pendingSessionCheckpoint && liveMeter.status === "idle" && (
           <div className="meter-hud-card row-between" style={{ marginBottom: 8, borderColor: "#d97706" }}>
             <div className="grow">
@@ -1834,172 +1918,410 @@ export const MapScreen: React.FC = () => {
           </div>
         )}
 
-        {liveMeter.status !== "idle" && (
-          <div className="meter-hud-card stack-8" style={{ marginBottom: 8 }}>
-            <div className="row-between">
-              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                <span
-                  className={`status-pill ${
-                    liveMeter.status === "tracking"
-                      ? "active"
-                      : liveMeter.status === "stale" || liveMeter.status === "disconnected"
-                        ? "stale"
-                        : "draft"
-                  }`}
-                >
-                  {liveMeter.status.toUpperCase()}
-                </span>
-                <span className={`mode-badge ${liveMeter.mode}`}>{modeLabel(liveMeter.mode)}</span>
-                <span
-                  className="label-xs"
-                  style={{ color: liveMeter.shareBeacon ? "#0d9488" : "var(--ink-soft)" }}
-                >
-                  {liveMeter.shareBeacon ? `SHARING · ${audienceLabel(liveMeter.allowedAudience)}` : "PRIVATE"}
-                </span>
-              </div>
-              <span className="body-sm">
-                {formatDurationClock(liveMeter.elapsedSec)} ·{" "}
-                {typeof liveMeter.accuracyM === "number" ? `±${liveMeter.accuracyM}m` : "Acc N/A"}
-              </span>
-            </div>
+        {liveMeter.status !== "idle" &&
+          (() => {
+            const hasMeterFix = liveMeter.lastFixMs > 0;
+            const accInfo = calculateLocationAccuracy(liveMeter.accuracyM);
+            const headline = formatGpsStatusHeadline({
+              status: liveMeter.status,
+              hasRealFix: hasMeterFix,
+              accuracyTier: liveMeter.accuracyTier,
+              permissionState: liveMeter.permissionState || gpsPermissionState,
+              gpsProviderEnabled: liveMeter.gpsProviderEnabled ?? gpsProviderEnabled
+            });
+            const compass = formatCompassDirection(liveMeter.heading);
+            const activeLat =
+              showRawCoords && liveMeter.rawLocation
+                ? liveMeter.rawLocation.latitude
+                : liveMeter.displayLocation?.lat ?? liveMeter.rawLocation?.latitude ?? null;
+            const activeLng =
+              showRawCoords && liveMeter.rawLocation
+                ? liveMeter.rawLocation.longitude
+                : liveMeter.displayLocation?.lng ?? liveMeter.rawLocation?.longitude ?? null;
+            const hasSmoothedDiff = Boolean(liveMeter.rawLocation && liveMeter.displayLocation?.smoothed);
+            const permLabel =
+              (liveMeter.permissionState || gpsPermissionState) === "granted"
+                ? "Granted"
+                : (liveMeter.permissionState || gpsPermissionState) === "denied"
+                  ? "Denied"
+                  : (liveMeter.permissionState || gpsPermissionState) === "prompt"
+                    ? "Prompt"
+                    : "Unknown";
+            const providerOff = (liveMeter.gpsProviderEnabled ?? gpsProviderEnabled) === false;
+            const speedSrcTag =
+              liveMeter.speedSource === "gps"
+                ? "GPS"
+                : liveMeter.speedSource === "calculated"
+                  ? "Est."
+                  : null;
+            const filterNotes: string[] = [];
+            if (liveMeter.rejectedJumpCount > 0) {
+              filterNotes.push(
+                `${liveMeter.rejectedJumpCount} jump${liveMeter.rejectedJumpCount === 1 ? "" : "s"} blocked`
+              );
+            }
+            if (liveMeter.driftSuppressedCount > 0) {
+              filterNotes.push(`${liveMeter.driftSuppressedCount} drift filtered`);
+            }
+            if (liveMeter.gapCount > 0) {
+              filterNotes.push(`${liveMeter.gapCount} gap${liveMeter.gapCount === 1 ? "" : "s"}`);
+            }
 
-            <div className="meter-hud-metrics">
-              <div className="meter-metric-box">
-                <div className="label-xs">DISTANCE</div>
-                <div className="meter-metric-val">{(liveMeter.distanceMeters / 1000).toFixed(2)} km</div>
-              </div>
-              <div className="meter-metric-box">
-                <div className="label-xs">LIVE FARE</div>
-                <div className="meter-metric-val teal">{formatPeso(liveMeter.farePhp)}</div>
-              </div>
-              <div className="meter-metric-box">
-                <div className="label-xs">SPEED</div>
-                <div className="meter-metric-val">
-                  {typeof liveMeter.speedKmh === "number" ? `${Math.round(liveMeter.speedKmh)} km/h` : "N/A"}
+            return (
+              <div className="meter-hud-card stack-8" style={{ marginBottom: 8 }}>
+                <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span
+                      className={`status-pill ${
+                        liveMeter.status === "tracking" && hasMeterFix && !liveMeter.outsideOperatingArea
+                          ? "active"
+                          : liveMeter.outsideOperatingArea || liveMeter.status === "error" || providerOff
+                            ? "rejected"
+                            : liveMeter.status === "stale" ||
+                                liveMeter.status === "disconnected" ||
+                                liveMeter.status === "paused"
+                              ? "stale"
+                              : "draft"
+                      }`}
+                    >
+                      {headline}
+                    </span>
+                    <span className={`gps-quality-badge ${accInfo.tier}`}>
+                      {accInfo.meters !== null
+                        ? `${accInfo.formattedMeters} · ${accInfo.label}`
+                        : "Accuracy unavailable"}
+                    </span>
+                    <span className={`mode-badge ${liveMeter.mode}`}>{modeLabel(liveMeter.mode)}</span>
+                  </div>
+                  <span className="body-sm" style={{ fontWeight: 700 }}>
+                    {formatDurationClock(liveMeter.elapsedSec)}
+                  </span>
+                </div>
+
+                <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <div className="body-sm" style={{ fontSize: "0.74rem" }}>
+                    <span style={{ fontWeight: 700 }}>WGS84:</span>{" "}
+                    {hasMeterFix && activeLat !== null && activeLng !== null
+                      ? formatCoordPair(activeLat, activeLng)
+                      : "Waiting for real GPS fix…"}
+                    {hasMeterFix && (
+                      <span style={{ color: "var(--ink-soft)" }}>
+                        {" "}
+                        · {liveMeter.areaContext?.label || "Location area unavailable"}
+                      </span>
+                    )}
+                  </div>
+                  {hasSmoothedDiff && (
+                    <button
+                      type="button"
+                      className="gps-meta-pill"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => setShowRawCoords((v) => !v)}
+                    >
+                      {showRawCoords ? "Raw GPS" : "Display · Show Raw"}
+                    </button>
+                  )}
+                </div>
+
+                <div className="meter-hud-metrics">
+                  <div className="meter-metric-box">
+                    <div className="label-xs">DISTANCE</div>
+                    <div className="meter-metric-val">{(liveMeter.distanceMeters / 1000).toFixed(2)} km</div>
+                  </div>
+                  <div className="meter-metric-box">
+                    <div className="label-xs">LIVE FARE</div>
+                    <div className="meter-metric-val teal">{formatPeso(liveMeter.farePhp)}</div>
+                  </div>
+                  <div className="meter-metric-box">
+                    <div className="label-xs">
+                      SPEED{speedSrcTag ? ` (${speedSrcTag})` : ""}
+                    </div>
+                    <div className="meter-metric-val">
+                      {typeof liveMeter.speedKmh === "number"
+                        ? `${liveMeter.speedKmh.toFixed(1)} km/h`
+                        : "Unavailable"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="gps-meta-grid">
+                  <span className="gps-meta-pill">
+                    {liveMeter.shareBeacon
+                      ? `Sharing · ${audienceLabel(liveMeter.allowedAudience)}`
+                      : "Private"}
+                  </span>
+                  <span className="gps-meta-pill">
+                    Fix{" "}
+                    {hasMeterFix
+                      ? new Date(liveMeter.lastFixMs).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          second: "2-digit"
+                        })
+                      : "Acquiring…"}
+                  </span>
+                  <span className="gps-meta-pill">
+                    {typeof liveMeter.heading === "number"
+                      ? `Hdg ${compass ? `${compass} ` : ""}${Math.round(liveMeter.heading)}°`
+                      : "Heading unavailable"}
+                  </span>
+                  {typeof liveMeter.avgSpeedKmh === "number" && (
+                    <span className="gps-meta-pill">Avg {liveMeter.avgSpeedKmh.toFixed(1)} km/h</span>
+                  )}
+                  {typeof liveMeter.altitudeM === "number" && (
+                    <span className="gps-meta-pill">Alt {Math.round(liveMeter.altitudeM)} m</span>
+                  )}
+                  <span className="gps-meta-pill">Net: {isOffline ? "Offline" : "Online"}</span>
+                  <span className="gps-meta-pill">Perm: {permLabel}</span>
+                  <span className="gps-meta-pill">
+                    {liveMeter.syncWritesCount} sync{liveMeter.syncWritesCount === 1 ? "" : "s"}
+                    {liveMeter.queuedOfflineUpdates > 0 ? ` · ${liveMeter.queuedOfflineUpdates} queued` : ""}
+                  </span>
+                  {filterNotes.length > 0 && (
+                    <span className="gps-meta-pill">{filterNotes.join(" · ")}</span>
+                  )}
+                </div>
+
+                {(providerOff || liveMeter.outsideOperatingArea || liveMeter.qualityWarning || liveMeter.error) && (
+                  <div
+                    className={`gps-warning-box${
+                      providerOff || liveMeter.outsideOperatingArea || liveMeter.error ? " danger" : ""
+                    }`}
+                  >
+                    <div className="grow">
+                      {providerOff
+                        ? "Device location services appear to be turned off."
+                        : liveMeter.error || liveMeter.qualityWarning || "Reported GPS fix is outside Marinduque operating bounds."}
+                    </div>
+                    {providerOff && (
+                      <button
+                        type="button"
+                        className="outline-btn"
+                        style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                        onClick={openDeviceLocationSettings}
+                      >
+                        Enable GPS
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  {liveMeter.status === "paused" ? (
+                    <button className="outline-btn grow" type="button" style={{ minHeight: 36 }} onClick={resumeLiveMeter}>
+                      ▶ Resume
+                    </button>
+                  ) : (
+                    <button className="outline-btn grow" type="button" style={{ minHeight: 36 }} onClick={pauseLiveMeter}>
+                      ⏸ Pause
+                    </button>
+                  )}
+                  <button
+                    className="outline-btn grow"
+                    type="button"
+                    style={{
+                      minHeight: 36,
+                      borderColor: liveMeter.shareBeacon ? "#0d9488" : "var(--line)",
+                      color: liveMeter.shareBeacon ? "#0d9488" : "var(--ink)"
+                    }}
+                    onClick={() => toggleLiveSharing(!liveMeter.shareBeacon)}
+                  >
+                    {liveMeter.shareBeacon ? "🚫 Stop Sharing" : "📡 Share Location"}
+                  </button>
+                  <button
+                    className="outline-btn"
+                    type="button"
+                    style={{ width: "auto", minHeight: 36, padding: "0 10px" }}
+                    onClick={() => {
+                      if (!hasMeterFix) {
+                        showToast(fil ? "Hinihintay pa ang tunay na GPS fix…" : "Waiting for a verified GPS fix…");
+                        return;
+                      }
+                      const targetLat = liveMeter.displayLocation?.lat ?? userLocation.lat;
+                      const targetLng = liveMeter.displayLocation?.lng ?? userLocation.lng;
+                      flyToExact(targetLat, targetLng, Math.max(camera.zoom, 15.2));
+                      setFollowUserLocation(true);
+                    }}
+                  >
+                    {followUserLocation ? "◎ Following" : "◎ Center"}
+                  </button>
+                  <button
+                    className="crimson-btn"
+                    type="button"
+                    style={{ width: "auto", minHeight: 36, padding: "0 12px" }}
+                    onClick={() => stopLiveMeter(true)}
+                  >
+                    ■ End Journey
+                  </button>
                 </div>
               </div>
-            </div>
+            );
+          })()}
 
-            <div className="body-sm" style={{ fontSize: "0.74rem" }}>
-              Start{" "}
-              {liveMeter.startedAtMs
-                ? new Date(liveMeter.startedAtMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-                : "—"}
-              {" · Last fix "}
-              {liveMeter.lastFixMs
-                ? new Date(liveMeter.lastFixMs).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    second: "2-digit"
-                  })
-                : "Acquiring…"}
-              {typeof liveMeter.heading === "number" ? ` · ${Math.round(liveMeter.heading)}°` : " · Heading N/A"}
-              {` · ${liveMeter.syncWritesCount} syncs`}
-              {liveMeter.queuedOfflineUpdates ? ` (${liveMeter.queuedOfflineUpdates} queued offline)` : ""}
-            </div>
+        {liveMeter.status === "idle" &&
+          userLiveTelemetry.watching &&
+          (() => {
+            const accInfo = calculateLocationAccuracy(userLiveTelemetry.accuracyM);
+            const walkHeadline = formatGpsStatusHeadline({
+              status: userLiveTelemetry.error
+                ? "error"
+                : !userLiveTelemetry.hasRealFix
+                  ? "acquiring"
+                  : userLiveTelemetry.stale
+                    ? "stale"
+                    : "tracking",
+              hasRealFix: userLiveTelemetry.hasRealFix,
+              accuracyTier: userLiveTelemetry.accuracyTier,
+              permissionState: userLiveTelemetry.permissionState || gpsPermissionState,
+              gpsProviderEnabled: userLiveTelemetry.gpsProviderEnabled ?? gpsProviderEnabled
+            });
+            const walkCompass = formatCompassDirection(userLiveTelemetry.heading);
+            const walkLat = userLiveTelemetry.displayLocation?.lat ?? userLiveTelemetry.rawLocation?.latitude ?? null;
+            const walkLng = userLiveTelemetry.displayLocation?.lng ?? userLiveTelemetry.rawLocation?.longitude ?? null;
+            const walkProviderOff = (userLiveTelemetry.gpsProviderEnabled ?? gpsProviderEnabled) === false;
+            const walkFilterCount = userLiveTelemetry.rejectedJumpCount + userLiveTelemetry.driftSuppressedCount;
 
-            {liveMeter.error ? (
-              <div className="body-sm" style={{ color: "var(--primary)" }}>
-                {liveMeter.error}
-              </div>
-            ) : null}
+            return (
+              <div className="meter-hud-card stack-8" style={{ marginBottom: 8 }}>
+                <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span
+                      className={`status-pill ${
+                        userLiveTelemetry.hasRealFix &&
+                        !userLiveTelemetry.stale &&
+                        !userLiveTelemetry.outsideOperatingArea &&
+                        !walkProviderOff &&
+                        !userLiveTelemetry.error
+                          ? "active"
+                          : userLiveTelemetry.outsideOperatingArea || walkProviderOff || userLiveTelemetry.error
+                            ? "rejected"
+                            : userLiveTelemetry.stale
+                              ? "stale"
+                              : "draft"
+                      }`}
+                    >
+                      {walkHeadline}
+                    </span>
+                    <span className={`gps-quality-badge ${accInfo.tier}`}>
+                      {accInfo.meters !== null
+                        ? `${accInfo.formattedMeters} · ${accInfo.label}`
+                        : "Accuracy unavailable"}
+                    </span>
+                  </div>
+                  <span className="title-sm" style={{ color: "#0d9488" }}>
+                    {userLiveTelemetry.distanceMeters >= 1000
+                      ? `${(userLiveTelemetry.distanceMeters / 1000).toFixed(2)} km`
+                      : `${Math.round(userLiveTelemetry.distanceMeters)} m`}
+                  </span>
+                </div>
 
-            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-              {liveMeter.status === "paused" ? (
-                <button className="outline-btn grow" type="button" style={{ minHeight: 36 }} onClick={resumeLiveMeter}>
-                  ▶ Resume
-                </button>
-              ) : (
-                <button className="outline-btn grow" type="button" style={{ minHeight: 36 }} onClick={pauseLiveMeter}>
-                  ⏸ Pause
-                </button>
-              )}
-              <button
-                className="outline-btn grow"
-                type="button"
-                style={{
-                  minHeight: 36,
-                  borderColor: liveMeter.shareBeacon ? "#0d9488" : "var(--line)",
-                  color: liveMeter.shareBeacon ? "#0d9488" : "var(--ink)"
-                }}
-                onClick={() => toggleLiveSharing(!liveMeter.shareBeacon)}
-              >
-                {liveMeter.shareBeacon ? "🚫 Stop Sharing" : "📡 Share Location"}
-              </button>
-              <button
-                className="outline-btn"
-                type="button"
-                style={{ width: "auto", minHeight: 36, padding: "0 10px" }}
-                onClick={() => {
-                  setFollowUserLocation(true);
-                  setCamera((c) => ({ ...c, lat: userLocation.lat, lng: userLocation.lng, zoom: Math.max(c.zoom, 14) }));
-                }}
-              >
-                {followUserLocation ? "◎ Following" : "◎ Center"}
-              </button>
-              <button
-                className="crimson-btn"
-                type="button"
-                style={{ width: "auto", minHeight: 36, padding: "0 12px" }}
-                onClick={() => stopLiveMeter(true)}
-              >
-                ■ End Journey
-              </button>
-            </div>
-          </div>
-        )}
-
-        {liveMeter.status === "idle" && userLiveTelemetry.watching && (
-          <div className="meter-hud-card stack-8" style={{ marginBottom: 8 }}>
-            <div className="row-between">
-              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                <span className="status-pill active">
-                  {userLiveTelemetry.lastFixMs > 0
-                    ? fil
-                      ? "LIVE WALKING GPS"
-                      : "LIVE WALKING GPS"
+                <div className="body-sm" style={{ fontSize: "0.74rem" }}>
+                  <span style={{ fontWeight: 700 }}>WGS84:</span>{" "}
+                  {userLiveTelemetry.hasRealFix && walkLat !== null && walkLng !== null
+                    ? formatCoordPair(walkLat, walkLng)
                     : fil
-                      ? "KINUKUHA ANG GPS…"
-                      : "ACQUIRING GPS…"}
-                </span>
-                <span className="body-sm">
-                  {typeof userLiveTelemetry.accuracyM === "number" ? `±${userLiveTelemetry.accuracyM}m` : "Searching"}
-                  {typeof userLiveTelemetry.speedKmh === "number"
-                    ? ` · ${userLiveTelemetry.speedKmh.toFixed(1)} km/h`
-                    : ""}
-                </span>
+                      ? "Kinukuha ang tunay na GPS fix…"
+                      : "Acquiring real GPS fix…"}
+                  {userLiveTelemetry.hasRealFix && (
+                    <span style={{ color: "var(--ink-soft)" }}>
+                      {" "}
+                      · {userLiveTelemetry.areaContext?.label || "Location area unavailable"}
+                    </span>
+                  )}
+                </div>
+
+                <div className="gps-meta-grid">
+                  <span className="gps-meta-pill">
+                    {typeof userLiveTelemetry.speedKmh === "number"
+                      ? `${userLiveTelemetry.speedKmh.toFixed(1)} km/h${
+                          userLiveTelemetry.speedSource === "gps"
+                            ? " (GPS)"
+                            : userLiveTelemetry.speedSource === "calculated"
+                              ? " (Est.)"
+                              : ""
+                        }`
+                      : "Speed unavailable"}
+                  </span>
+                  <span className="gps-meta-pill">
+                    {typeof userLiveTelemetry.heading === "number"
+                      ? `Hdg ${walkCompass ? `${walkCompass} ` : ""}${Math.round(userLiveTelemetry.heading)}°`
+                      : "Heading unavailable"}
+                  </span>
+                  <span className="gps-meta-pill">
+                    Fix{" "}
+                    {userLiveTelemetry.lastFixMs > 0
+                      ? new Date(userLiveTelemetry.lastFixMs).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          second: "2-digit"
+                        })
+                      : "—"}
+                  </span>
+                  {walkFilterCount > 0 && (
+                    <span className="gps-meta-pill">
+                      {userLiveTelemetry.rejectedJumpCount > 0
+                        ? `${userLiveTelemetry.rejectedJumpCount} jump${userLiveTelemetry.rejectedJumpCount === 1 ? "" : "s"}`
+                        : ""}
+                      {userLiveTelemetry.rejectedJumpCount > 0 && userLiveTelemetry.driftSuppressedCount > 0 ? " · " : ""}
+                      {userLiveTelemetry.driftSuppressedCount > 0
+                        ? `${userLiveTelemetry.driftSuppressedCount} drift filtered`
+                        : ""}
+                    </span>
+                  )}
+                </div>
+
+                {(walkProviderOff ||
+                  userLiveTelemetry.outsideOperatingArea ||
+                  userLiveTelemetry.qualityWarning ||
+                  userLiveTelemetry.error) && (
+                  <div
+                    className={`gps-warning-box${
+                      walkProviderOff || userLiveTelemetry.outsideOperatingArea || userLiveTelemetry.error
+                        ? " danger"
+                        : ""
+                    }`}
+                  >
+                    <div className="grow">
+                      {walkProviderOff
+                        ? "Device location services appear to be turned off."
+                        : userLiveTelemetry.error ||
+                          userLiveTelemetry.qualityWarning ||
+                          "GPS coordinates are outside Marinduque operating bounds."}
+                    </div>
+                    {walkProviderOff && (
+                      <button
+                        type="button"
+                        className="outline-btn"
+                        style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                        onClick={openDeviceLocationSettings}
+                      >
+                        Enable GPS
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="row" style={{ gap: 6 }}>
+                  <button
+                    className="outline-btn grow"
+                    type="button"
+                    style={{ minHeight: 34 }}
+                    onClick={locateUserOnMap}
+                  >
+                    {followUserLocation ? "◎ Following" : "◎ Center"}
+                  </button>
+                  <button
+                    className="outline-btn"
+                    type="button"
+                    style={{ width: "auto", minHeight: 34, padding: "0 12px" }}
+                    onClick={stopLocateWatch}
+                  >
+                    {fil ? "Itigil" : "Stop GPS"}
+                  </button>
+                </div>
               </div>
-              <span className="title-sm" style={{ color: "#0d9488" }}>
-                {userLiveTelemetry.distanceMeters >= 1000
-                  ? `${(userLiveTelemetry.distanceMeters / 1000).toFixed(2)} km`
-                  : `${Math.round(userLiveTelemetry.distanceMeters)} m`}
-              </span>
-            </div>
-            {userLiveTelemetry.error ? (
-              <div className="body-sm" style={{ color: "var(--primary)" }}>
-                {userLiveTelemetry.error}
-              </div>
-            ) : null}
-            <div className="row" style={{ gap: 6 }}>
-              <button
-                className="outline-btn grow"
-                type="button"
-                style={{ minHeight: 34 }}
-                onClick={locateUserOnMap}
-              >
-                {followUserLocation ? "◎ Following" : "◎ Center"}
-              </button>
-              <button
-                className="outline-btn"
-                type="button"
-                style={{ width: "auto", minHeight: 34, padding: "0 12px" }}
-                onClick={stopLocateWatch}
-              >
-                {fil ? "Itigil" : "Stop GPS"}
-              </button>
-            </div>
-          </div>
-        )}
+            );
+          })()}
 
         {liveMeter.status === "idle" && replayedTrip && (
           <div className="meter-hud-card row-between" style={{ marginBottom: 8 }}>

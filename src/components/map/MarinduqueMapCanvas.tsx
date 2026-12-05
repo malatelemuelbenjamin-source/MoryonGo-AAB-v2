@@ -26,15 +26,47 @@ import {
   latToWorldY,
   lngToWorldX,
   pointInScreenPoly,
-  sanitizeBuildingPrivacy,
-  worldXToLng,
-  worldYToLat
+  sanitizeBuildingPrivacy
 } from "../../utils/geoMath";
 import type { PlaceCluster, StopCluster } from "../../utils/geoMath";
+import {
+  calculateDistance,
+  calculateLocationAccuracy,
+  formatCompassDirection,
+  segmentJourneyPath,
+  validateCoordinate
+} from "../../utils/gpsEngine";
+import {
+  MAP_CAMERA_LIMITS,
+  clampCameraPose,
+  clampLat,
+  clampLng,
+  clampTilt,
+  clampZoom,
+  computeReleaseVelocity,
+  getAdaptiveCanvasDpr,
+  getAdaptiveTileCacheLimit,
+  getTiltScale,
+  isOutsideIslandViewBounds,
+  normalizeBearing,
+  panCameraByScreenDelta,
+  pruneLruCache,
+  recordVelocitySample,
+  shortestAngleDelta,
+  shouldRetryFailedTile,
+  stepInertiaVelocity,
+  touchLruEntry,
+  transformCameraAroundAnchor,
+  worldDeltaToScreen
+} from "../../utils/mapCameraMath";
+import type { MapCameraPose, VelocitySample } from "../../utils/mapCameraMath";
 
 interface CachedTileImg extends HTMLImageElement {
   _fallbackStep: number;
   _failed: boolean;
+  _failedAtMs?: number;
+  _retryCount?: number;
+  _inFlight?: boolean;
 }
 
 interface HitStop {
@@ -136,18 +168,56 @@ export const MarinduqueMapCanvas: React.FC = () => {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tileCacheRef = useRef<Map<string, CachedTileImg>>(new Map());
+  const inFlightTilesRef = useRef<number>(0);
   const lastHealthSigRef = useRef<string>("");
+  const lastPoseEmitRef = useRef<{ bearing: number; tilt: number }>({ bearing: 0, tilt: 0 });
+  const sizeRef = useRef<{ w: number; h: number; dpr: number }>({
+    w: 360,
+    h: 580,
+    dpr: 1.5
+  });
+  const tileCacheLimitRef = useRef<number>(
+    typeof navigator !== "undefined"
+      ? getAdaptiveTileCacheLimit(
+          navigator.hardwareConcurrency,
+          (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+        )
+      : 180
+  );
   const smoothUserRef = useRef<{ lat: number | null; lng: number | null; rafId: number | null }>({
     lat: null,
     lng: null,
     rafId: null
   });
 
-  // Render camera decoupled from React state during gestures/animations so zoom runs at 60fps without stutter
-  const camRef = useRef(camera);
+  // Memoized cluster caches so 1-finger panning never re-clusters stops/places at 60fps
+  const stopClusterCacheRef = useRef<{
+    key: string;
+    stopsRef: StopData[] | null;
+    singles: StopData[];
+    clusters: StopCluster[];
+  }>({ key: "", stopsRef: null, singles: [], clusters: [] });
+
+  const placeClusterCacheRef = useRef<{
+    key: string;
+    placesRef: MarinduquePlace[] | null;
+    singles: MarinduquePlace[];
+    clusters: PlaceCluster[];
+  }>({ key: "", placesRef: null, singles: [], clusters: [] });
+
+  // Render camera decoupled from React state during gestures/animations for stutter-free 60fps
+  const camRef = useRef<MapCameraPose>({
+    lat: camera.lat,
+    lng: camera.lng,
+    zoom: camera.zoom,
+    bearing: 0,
+    tilt: 0
+  });
   const lastPropCamRef = useRef(camera);
   const lastCommittedCamRef = useRef<{ lat: number; lng: number; zoom: number } | null>(null);
   const drawRafRef = useRef<number | null>(null);
+  const resizeRafRef = useRef<number | null>(null);
+  const allowGlobalViewRef = useRef<boolean>(false);
 
   const animRef = useRef<{
     active: boolean;
@@ -157,16 +227,48 @@ export const MarinduqueMapCanvas: React.FC = () => {
     speed: number;
     rafId: number | null;
     lastTs: number;
-    lastSyncTs: number;
   }>({
     active: false,
     targetZoom: camera.zoom,
     anchorX: null,
     anchorY: null,
-    speed: 0.22,
+    speed: 0.24,
     rafId: null,
+    lastTs: 0
+  });
+
+  const inertiaRef = useRef<{
+    active: boolean;
+    vx: number;
+    vy: number;
+    lastTs: number;
+    rafId: number | null;
+  }>({
+    active: false,
+    vx: 0,
+    vy: 0,
     lastTs: 0,
-    lastSyncTs: 0
+    rafId: null
+  });
+
+  const orientRef = useRef<{
+    active: boolean;
+    startBearing: number;
+    targetBearing: number;
+    startTilt: number;
+    targetTilt: number;
+    startTs: number;
+    durationMs: number;
+    rafId: number | null;
+  }>({
+    active: false,
+    startBearing: 0,
+    targetBearing: 0,
+    startTilt: 0,
+    targetTilt: 0,
+    startTs: 0,
+    durationMs: 260,
+    rafId: null
   });
 
   const flyRef = useRef<{
@@ -179,6 +281,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
     targetZoom: number;
     startTs: number;
     durationMs: number;
+    isGpsFollow: boolean;
     rafId: number | null;
   }>({
     active: false,
@@ -189,7 +292,8 @@ export const MarinduqueMapCanvas: React.FC = () => {
     targetLng: camera.lng,
     targetZoom: camera.zoom,
     startTs: 0,
-    durationMs: 360,
+    durationMs: 320,
+    isGpsFollow: false,
     rafId: null
   });
 
@@ -203,52 +307,188 @@ export const MarinduqueMapCanvas: React.FC = () => {
   const routeHitsRef = useRef<HitRoute[]>([]);
   const buildingHitsRef = useRef<HitBuilding[]>([]);
 
-  // Touch multi-finger & Mouse drag refs (kept separate so touch capture quirks never break 2-finger pinch)
+  // Touch multi-finger & Mouse drag refs (kept separate so touch capture quirks never break 2-finger pinch/rotate/tilt)
   const touchRef = useRef<{
     panning: boolean;
+    dragActivated: boolean;
+    didReleaseFollow: boolean;
     pinching: boolean;
     wasMultiTouch: boolean;
     moved: number;
+    startX: number;
+    startY: number;
     lastX: number;
     lastY: number;
     startDist: number;
-    startZoom: number;
+    lastDist: number;
+    startAngleDeg: number;
+    lastAngleDeg: number;
+    rotateLocked: boolean;
+    tiltLocked: boolean;
+    tiltAccumY: number;
     lastMidX: number;
     lastMidY: number;
+    lastY1: number;
+    lastY2: number;
+    velSamples: VelocitySample[];
+    lastTapTs: number;
+    lastTapX: number;
+    lastTapY: number;
   }>({
     panning: false,
+    dragActivated: false,
+    didReleaseFollow: false,
     pinching: false,
     wasMultiTouch: false,
     moved: 0,
+    startX: 0,
+    startY: 0,
     lastX: 0,
     lastY: 0,
     startDist: 100,
-    startZoom: camera.zoom,
+    lastDist: 100,
+    startAngleDeg: 0,
+    lastAngleDeg: 0,
+    rotateLocked: false,
+    tiltLocked: false,
+    tiltAccumY: 0,
     lastMidX: 0,
-    lastMidY: 0
+    lastMidY: 0,
+    lastY1: 0,
+    lastY2: 0,
+    velSamples: [],
+    lastTapTs: 0,
+    lastTapX: 0,
+    lastTapY: 0
   });
 
   const mouseDragRef = useRef<{
     active: boolean;
+    mode: "pan" | "orient";
+    dragActivated: boolean;
+    didReleaseFollow: boolean;
     pointerId: number | null;
     moved: number;
+    startX: number;
+    startY: number;
     lastX: number;
     lastY: number;
+    velSamples: VelocitySample[];
   }>({
     active: false,
+    mode: "pan",
+    dragActivated: false,
+    didReleaseFollow: false,
     pointerId: null,
     moved: 0,
+    startX: 0,
+    startY: 0,
     lastX: 0,
-    lastY: 0
+    lastY: 0,
+    velSamples: []
   });
+
+  const isUserInteracting = useCallback(() => {
+    const t = touchRef.current;
+    const m = mouseDragRef.current;
+    return t.panning || t.pinching || m.active || inertiaRef.current.active;
+  }, []);
+
+  const emitPoseIfChanged = useCallback((bearing: number, tilt: number) => {
+    const rb = Math.round(bearing * 2) / 2;
+    const rt = Math.round(tilt * 2) / 2;
+    const prev = lastPoseEmitRef.current;
+    if (prev.bearing !== rb || prev.tilt !== rt) {
+      lastPoseEmitRef.current = { bearing: rb, tilt: rt };
+      window.dispatchEvent(new CustomEvent("moryongo:pose", { detail: { bearing: rb, tilt: rt } }));
+    }
+  }, []);
+
+  const disposeTileImage = useCallback((img: CachedTileImg) => {
+    if (img._inFlight) {
+      img._inFlight = false;
+      inFlightTilesRef.current = Math.max(0, inFlightTilesRef.current - 1);
+    }
+    img.onload = null;
+    img.onerror = null;
+    try {
+      img.src = "";
+    } catch {
+      // Ignore abort errors
+    }
+  }, []);
+
+  const measureCanvasSize = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return sizeRef.current;
+    const parent = canvas.parentElement;
+    const parentRect = parent ? parent.getBoundingClientRect() : null;
+    const canvasRect = parentRect && parentRect.width > 10 ? null : canvas.getBoundingClientRect();
+    const vpW = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 360;
+    const vpH = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 640;
+    const fallbackH = Math.max(240, vpH - (isMapFullscreen ? 0 : 72));
+    const w = Math.max(
+      1,
+      Math.round(
+        parentRect && parentRect.width > 10
+          ? parentRect.width
+          : canvasRect && canvasRect.width > 10
+            ? canvasRect.width
+            : vpW
+      )
+    );
+    const h = Math.max(
+      1,
+      Math.round(
+        parentRect && parentRect.height > 10
+          ? parentRect.height
+          : canvasRect && canvasRect.height > 10
+            ? canvasRect.height
+            : fallbackH
+      )
+    );
+    const dpr = getAdaptiveCanvasDpr(
+      window.devicePixelRatio || 1,
+      typeof navigator !== "undefined" ? navigator.hardwareConcurrency : undefined,
+      typeof navigator !== "undefined"
+        ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+        : undefined
+    );
+    sizeRef.current = { w, h, dpr };
+    return sizeRef.current;
+  }, [isMapFullscreen]);
 
   useEffect(() => {
     if (tileCacheClearTick > 0) {
+      tileCacheRef.current.forEach((img) => disposeTileImage(img));
       tileCacheRef.current.clear();
+      inFlightTilesRef.current = 0;
     }
-  }, [tileCacheClearTick]);
+  }, [tileCacheClearTick, disposeTileImage]);
 
-  // Sync external camera updates (e.g. search, quick pill, Locate GPS) when they didn't originate from our throttled commit
+  // Clear failed tile markers automatically when connectivity returns
+  useEffect(() => {
+    const onOnline = () => {
+      let cleared = 0;
+      tileCacheRef.current.forEach((img, key) => {
+        if (img._failed) {
+          disposeTileImage(img);
+          tileCacheRef.current.delete(key);
+          cleared += 1;
+        }
+      });
+      if (cleared > 0 && !drawRafRef.current) {
+        drawRafRef.current = requestAnimationFrame(() => {
+          drawRafRef.current = null;
+          drawCanvasRef.current();
+        });
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [disposeTileImage]);
+
+  // Sync external camera updates (search, quick pill, Locate GPS) WITHOUT ever interrupting active user drag/pinch/inertia
   useEffect(() => {
     const prevProp = lastPropCamRef.current;
     const changed =
@@ -256,22 +496,31 @@ export const MarinduqueMapCanvas: React.FC = () => {
     lastPropCamRef.current = camera;
     if (!changed) return;
 
+    if (!Number.isFinite(camera.lat) || !Number.isFinite(camera.lng) || !Number.isFinite(camera.zoom)) {
+      return;
+    }
+
     const committed = lastCommittedCamRef.current;
     if (
       committed &&
-      Math.abs(committed.lat - camera.lat) < 1e-9 &&
-      Math.abs(committed.lng - camera.lng) < 1e-9 &&
-      Math.abs(committed.zoom - camera.zoom) < 1e-9
+      Math.abs(committed.lat - camera.lat) < 1e-7 &&
+      Math.abs(committed.lng - camera.lng) < 1e-7 &&
+      Math.abs(committed.zoom - camera.zoom) < 1e-4
     ) {
+      return;
+    }
+
+    // Never hijack camera while user fingers are touching/dragging/pinching or flick inertia is gliding
+    if (isUserInteracting()) {
       return;
     }
 
     const fly = flyRef.current;
     if (
       fly.active &&
-      Math.abs(fly.targetLat - camera.lat) < 1e-6 &&
-      Math.abs(fly.targetLng - camera.lng) < 1e-6 &&
-      Math.abs(fly.targetZoom - camera.zoom) < 1e-3
+      Math.abs(fly.targetLat - camera.lat) < 1e-5 &&
+      Math.abs(fly.targetLng - camera.lng) < 1e-5 &&
+      Math.abs(fly.targetZoom - camera.zoom) < 1e-2
     ) {
       return;
     }
@@ -287,51 +536,69 @@ export const MarinduqueMapCanvas: React.FC = () => {
       animRef.current.rafId = null;
     }
     animRef.current.active = false;
-    animRef.current.targetZoom = camera.zoom;
-    camRef.current = { ...camera };
-  }, [camera]);
+    animRef.current.targetZoom = clampZoom(camera.zoom);
+    allowGlobalViewRef.current = isOutsideIslandViewBounds(camera.lat, camera.lng);
+    camRef.current = clampCameraPose(
+      {
+        lat: camera.lat,
+        lng: camera.lng,
+        zoom: camera.zoom,
+        bearing: camRef.current.bearing,
+        tilt: camRef.current.tilt
+      },
+      allowGlobalViewRef.current
+    );
+  }, [camera, isUserInteracting]);
 
   const drawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const parent = canvas.parentElement;
-    const parentRect = parent ? parent.getBoundingClientRect() : null;
-    const canvasRect = canvas.getBoundingClientRect();
-    const vpW = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 360;
-    const vpH = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 640;
-    const fallbackH = Math.max(240, vpH - (isMapFullscreen ? 0 : 72));
-    const w = Math.max(
-      1,
-      Math.round(parentRect && parentRect.width > 10 ? parentRect.width : canvasRect.width > 10 ? canvasRect.width : vpW)
-    );
-    const h = Math.max(
-      1,
-      Math.round(
-        parentRect && parentRect.height > 10 ? parentRect.height : canvasRect.height > 10 ? canvasRect.height : fallbackH
-      )
-    );
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let { w, h, dpr } = sizeRef.current;
+    if (w < 10 || h < 10) {
+      ({ w, h, dpr } = measureCanvasSize());
+    }
     const targetW = Math.max(1, Math.round(w * dpr));
     const targetH = Math.max(1, Math.round(h * dpr));
     if (canvas.width !== targetW) canvas.width = targetW;
     if (canvas.height !== targetH) canvas.height = targetH;
 
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
+
+    try {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const { lat, lng, zoom } = camRef.current;
+    const { lat, lng, zoom, bearing, tilt } = camRef.current;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(zoom)) {
+      camRef.current = {
+        lat: MAP_CAMERA_LIMITS.fallbackLat,
+        lng: MAP_CAMERA_LIMITS.fallbackLng,
+        zoom: MAP_CAMERA_LIMITS.fallbackZoom,
+        bearing: 0,
+        tilt: 0
+      };
+      return;
+    }
     const style = prefs.mapStyle || "osm";
     const isNight = style === "night";
     const isIsland = style === "parchment";
     const isDarkSurface = style === "night" || style === "satellite";
+    const tiltScale = getTiltScale(tilt);
+    const isFastMoving =
+      inertiaRef.current.active &&
+      Math.hypot(inertiaRef.current.vx, inertiaRef.current.vy) > 0.75;
 
     const cx = lngToWorldX(lng, zoom);
     const cy = latToWorldY(lat, zoom);
-    const toScreen = (lo: number, la: number): [number, number] => [
-      w / 2 + (lngToWorldX(lo, zoom) - cx),
-      h / 2 + (latToWorldY(la, zoom) - cy)
-    ];
+    const toScreen = (lo: number, la: number): [number, number] =>
+      worldDeltaToScreen(
+        lngToWorldX(lo, zoom) - cx,
+        latToWorldY(la, zoom) - cy,
+        w,
+        h,
+        bearing,
+        tilt
+      );
 
     // Backdrop ocean
     ctx.fillStyle =
@@ -400,20 +667,31 @@ export const MarinduqueMapCanvas: React.FC = () => {
       const n = Math.pow(2, tz);
       const centerTileX = lngToWorldX(lng, tz) / 256;
       const centerTileY = latToWorldY(lat, tz) / 256;
-      const startX = Math.floor(centerTileX - w / (2 * tileSize) - 1);
-      const endX = Math.ceil(centerTileX + w / (2 * tileSize) + 1);
-      const startY = Math.floor(centerTileY - h / (2 * tileSize) - 1);
-      const endY = Math.ceil(centerTileY + h / (2 * tileSize) + 1);
+
+      // Expand tile grid coverage cleanly when rotated or tilted so corners never show blank gaps
+      const effHalfH = h / (2 * Math.max(0.55, tiltScale));
+      const halfSpanX = bearing === 0 ? w / 2 : Math.hypot(w / 2, effHalfH);
+      const halfSpanY = bearing === 0 ? effHalfH : halfSpanX;
+      const padTiles = bearing === 0 ? 1 : 0.6;
+      const startX = Math.floor(centerTileX - halfSpanX / tileSize - padTiles);
+      const endX = Math.ceil(centerTileX + halfSpanX / tileSize + padTiles);
+      const startY = Math.floor(centerTileY - halfSpanY / tileSize - padTiles);
+      const endY = Math.ceil(centerTileY + halfSpanY / tileSize + padTiles);
 
       let loadedCount = 0;
       let failedCount = 0;
       let pendingCount = 0;
+      const nowMs = Date.now();
+      const cache = tileCacheRef.current;
+      // Avoid flooding weak networks with throwaway intermediate zoom tiles mid-pinch
+      const deferNewFetches = touchRef.current.pinching && Math.abs(zoom - tz) > 0.32;
+      const maxConcurrentFetches = 12;
 
       const scheduleTileRedraw = () => {
         if (!drawRafRef.current) {
           drawRafRef.current = requestAnimationFrame(() => {
             drawRafRef.current = null;
-            drawCanvas();
+            drawCanvasRef.current();
           });
         }
       };
@@ -426,8 +704,9 @@ export const MarinduqueMapCanvas: React.FC = () => {
           const ptx = Math.floor(tx / factor);
           const pty = Math.floor(ty / factor);
           const pKey = `${layerPrefix}/${pz}/${ptx}/${pty}`;
-          const pCached = tileCacheRef.current.get(pKey);
+          const pCached = cache.get(pKey);
           if (pCached && pCached.complete && pCached.naturalWidth > 0 && !pCached._failed) {
+            touchLruEntry(cache, pKey, pCached);
             const subW = pCached.naturalWidth / factor;
             const subH = pCached.naturalHeight / factor;
             const sxIdx = ((tx % factor) + factor) % factor;
@@ -440,13 +719,32 @@ export const MarinduqueMapCanvas: React.FC = () => {
               subH,
               sx,
               sy,
-              tileSize + 0.6,
-              tileSize + 0.6
+              tileSize + 0.8,
+              tileSize + 0.8
             );
             return true;
           }
         }
         return false;
+      };
+
+      const drawChildTileFallback = (layerPrefix: string, sx: number, sy: number, tx: number, ty: number) => {
+        const cz = tz + 1;
+        if (cz > maxTz) return false;
+        let drewAny = false;
+        const half = tileSize * 0.5;
+        for (let ox = 0; ox < 2; ox++) {
+          for (let oy = 0; oy < 2; oy++) {
+            const cKey = `${layerPrefix}/${cz}/${tx * 2 + ox}/${ty * 2 + oy}`;
+            const cImg = cache.get(cKey);
+            if (cImg && cImg.complete && cImg.naturalWidth > 0 && !cImg._failed) {
+              touchLruEntry(cache, cKey, cImg);
+              ctx.drawImage(cImg, sx + ox * half, sy + oy * half, half + 0.6, half + 0.6);
+              drewAny = true;
+            }
+          }
+        }
+        return drewAny;
       };
 
       const drawTileLayer = (
@@ -458,39 +756,122 @@ export const MarinduqueMapCanvas: React.FC = () => {
           for (let ty = startY; ty <= endY; ty++) {
             if (tx < 0 || ty < 0 || tx >= n || ty >= n) continue;
             const key = `${layerPrefix}/${tz}/${tx}/${ty}`;
-            const sx = w / 2 + (tx - centerTileX) * tileSize;
-            const sy = h / 2 + (ty - centerTileY) * tileSize;
-            const cached = tileCacheRef.current.get(key);
+            const sx = (tx - centerTileX) * tileSize;
+            const sy = (ty - centerTileY) * tileSize;
+            let cached = cache.get(key);
+
+            // Allow exponential backoff retry for previously failed tiles (weak network recovery)
+            if (
+              cached &&
+              cached._failed &&
+              !deferNewFetches &&
+              inFlightTilesRef.current < maxConcurrentFetches &&
+              shouldRetryFailedTile(cached._failedAtMs ?? 0, cached._retryCount ?? 0, nowMs)
+            ) {
+              const nextRetry = (cached._retryCount ?? 0) + 1;
+              disposeTileImage(cached);
+              cache.delete(key);
+              cached = undefined;
+              const retryImg = new Image() as CachedTileImg;
+              retryImg.decoding = "async";
+              retryImg._fallbackStep = 0;
+              retryImg._failed = false;
+              retryImg._retryCount = nextRetry;
+              retryImg._inFlight = true;
+              inFlightTilesRef.current += 1;
+              retryImg.onload = () => {
+                if (retryImg._inFlight) {
+                  retryImg._inFlight = false;
+                  inFlightTilesRef.current = Math.max(0, inFlightTilesRef.current - 1);
+                }
+                scheduleTileRedraw();
+              };
+              retryImg.onerror = () => {
+                retryImg._fallbackStep += 1;
+                const nextUrl = urlBuilder(tz, tx, ty, retryImg._fallbackStep);
+                if (nextUrl) {
+                  retryImg.src = nextUrl;
+                } else {
+                  if (retryImg._inFlight) {
+                    retryImg._inFlight = false;
+                    inFlightTilesRef.current = Math.max(0, inFlightTilesRef.current - 1);
+                  }
+                  retryImg._failed = true;
+                  retryImg._failedAtMs = Date.now();
+                  scheduleTileRedraw();
+                }
+              };
+              const initialUrl = urlBuilder(tz, tx, ty, 0);
+              if (initialUrl) {
+                retryImg.src = initialUrl;
+                cache.set(key, retryImg);
+                cached = retryImg;
+              } else {
+                retryImg._inFlight = false;
+                inFlightTilesRef.current = Math.max(0, inFlightTilesRef.current - 1);
+              }
+            }
+
             if (cached && cached._failed) {
-              drawParentTileFallback(layerPrefix, sx, sy, tx, ty);
+              if (!drawParentTileFallback(layerPrefix, sx, sy, tx, ty)) {
+                drawChildTileFallback(layerPrefix, sx, sy, tx, ty);
+              }
               if (trackHealth) failedCount += 1;
               continue;
             }
             if (cached && cached.complete && cached.naturalWidth > 0) {
-              ctx.drawImage(cached, sx, sy, tileSize + 0.6, tileSize + 0.6);
+              touchLruEntry(cache, key, cached);
+              ctx.drawImage(cached, sx, sy, tileSize + 0.8, tileSize + 0.8);
               if (trackHealth) loadedCount += 1;
             } else {
-              drawParentTileFallback(layerPrefix, sx, sy, tx, ty);
+              const drewParent = drawParentTileFallback(layerPrefix, sx, sy, tx, ty);
+              if (!drewParent) {
+                drawChildTileFallback(layerPrefix, sx, sy, tx, ty);
+              }
               if (!cached) {
+                if (deferNewFetches || inFlightTilesRef.current >= maxConcurrentFetches) {
+                  if (trackHealth) pendingCount += 1;
+                  continue;
+                }
                 if (trackHealth) pendingCount += 1;
                 const img = new Image() as CachedTileImg;
+                img.decoding = "async";
                 img._fallbackStep = 0;
                 img._failed = false;
-                img.onload = scheduleTileRedraw;
+                img._retryCount = 0;
+                img._inFlight = true;
+                inFlightTilesRef.current += 1;
+                img.onload = () => {
+                  if (img._inFlight) {
+                    img._inFlight = false;
+                    inFlightTilesRef.current = Math.max(0, inFlightTilesRef.current - 1);
+                  }
+                  scheduleTileRedraw();
+                };
                 img.onerror = () => {
                   img._fallbackStep += 1;
                   const nextUrl = urlBuilder(tz, tx, ty, img._fallbackStep);
                   if (nextUrl) {
                     img.src = nextUrl;
                   } else {
+                    if (img._inFlight) {
+                      img._inFlight = false;
+                      inFlightTilesRef.current = Math.max(0, inFlightTilesRef.current - 1);
+                    }
                     img._failed = true;
+                    img._failedAtMs = Date.now();
                     scheduleTileRedraw();
                   }
                 };
                 const initialUrl = urlBuilder(tz, tx, ty, 0);
                 if (initialUrl) img.src = initialUrl;
-                else img._failed = true;
-                tileCacheRef.current.set(key, img);
+                else {
+                  img._inFlight = false;
+                  inFlightTilesRef.current = Math.max(0, inFlightTilesRef.current - 1);
+                  img._failed = true;
+                  img._failedAtMs = nowMs;
+                }
+                cache.set(key, img);
               } else {
                 if (trackHealth) pendingCount += 1;
               }
@@ -498,6 +879,11 @@ export const MarinduqueMapCanvas: React.FC = () => {
           }
         }
       };
+
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      if (tilt > 0) ctx.scale(1, tiltScale);
+      if (bearing !== 0) ctx.rotate((-bearing * Math.PI) / 180);
 
       drawTileLayer(
         style,
@@ -539,6 +925,13 @@ export const MarinduqueMapCanvas: React.FC = () => {
           },
           false
         );
+      }
+
+      ctx.restore();
+
+      // Strict LRU eviction to keep decoded WebView bitmap memory bounded on lower-end Android phones
+      if (cache.size > tileCacheLimitRef.current) {
+        pruneLruCache(cache, tileCacheLimitRef.current, disposeTileImage);
       }
 
       const nextStatus =
@@ -807,7 +1200,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
     ctx.globalAlpha = 1;
 
     // Barangay Labels (zOrder 30) — uses all 218 verified PSGC settlements with collision avoidance
-    if (showBrgyInfo) {
+    if (showBrgyInfo && !isFastMoving) {
       ctx.save();
       const placed: [number, number][] = [];
       ctx.textAlign = "left";
@@ -869,12 +1262,13 @@ export const MarinduqueMapCanvas: React.FC = () => {
         extrudePx: number;
       }[] = [];
 
+      const tiltExtrudeBoost = 1 + (tilt / MAP_CAMERA_LIMITS.maxTiltDeg) * 0.45;
       for (const b of filteredBuildings) {
         if (!b.polygon || b.polygon.length < 3) continue;
         const [cxB, cyB] = toScreen(b.centerLng, b.centerLat);
         if (cxB < -120 || cxB > w + 120 || cyB < -120 || cyB > h + 120) continue;
         const basePts = b.polygon.map(([bLa, bLo]) => toScreen(bLo, bLa));
-        const extrudePx = Math.max(6, Math.min(92, b.heightMeters * pxPerMeter * 0.62));
+        const extrudePx = Math.max(6, Math.min(110, b.heightMeters * pxPerMeter * 0.62 * tiltExtrudeBoost));
         projected.push({ b, basePts, cxB, cyB, extrudePx });
       }
       projected.sort((a, b2) => a.cyB - b2.cyB);
@@ -973,20 +1367,35 @@ export const MarinduqueMapCanvas: React.FC = () => {
       }
     }
 
-    // Stops & Clusters (zOrder 40)
+    // Stops & Clusters (zOrder 40) — memoized by quantized zoom to keep 1-finger pan O(visible)
     const stopHits: HitStop[] = [];
     const clusterHits: HitCluster[] = [];
-    const visibleStops = stops.filter((s) => {
-      const isSel = selectedStop && selectedStop.id === s.id;
-      const isMajor =
-        s.kind === "terminal" ||
-        s.kind === "port" ||
-        ["boac", "gasan", "santacruz", "torrijos", "buenavista", "mogpog"].includes(s.id);
-      return showStopsLayer || isSel || (isMajor && showRoutesLayer);
-    });
-    const { singles, clusters } = showStopsLayer
-      ? clusterStopsForZoom(visibleStops, zoom, selectedStop?.id)
-      : { singles: visibleStops, clusters: [] };
+    const zoomBucket = Math.round(zoom * 4);
+    const stopCacheKey = `${zoomBucket}|${showStopsLayer ? 1 : 0}|${showRoutesLayer ? 1 : 0}|${selectedStop?.id || ""}`;
+    let singles: StopData[];
+    let clusters: StopCluster[];
+    if (
+      stopClusterCacheRef.current.stopsRef === stops &&
+      stopClusterCacheRef.current.key === stopCacheKey
+    ) {
+      singles = stopClusterCacheRef.current.singles;
+      clusters = stopClusterCacheRef.current.clusters;
+    } else {
+      const visibleStops = stops.filter((s) => {
+        const isSel = selectedStop && selectedStop.id === s.id;
+        const isMajor =
+          s.kind === "terminal" ||
+          s.kind === "port" ||
+          ["boac", "gasan", "santacruz", "torrijos", "buenavista", "mogpog"].includes(s.id);
+        return showStopsLayer || isSel || (isMajor && showRoutesLayer);
+      });
+      const res = showStopsLayer
+        ? clusterStopsForZoom(visibleStops, zoom, selectedStop?.id)
+        : { singles: visibleStops, clusters: [] };
+      singles = res.singles;
+      clusters = res.clusters;
+      stopClusterCacheRef.current = { key: stopCacheKey, stopsRef: stops, singles, clusters };
+    }
 
     for (const cl of clusters) {
       const [x, y] = toScreen(cl.lng, cl.lat);
@@ -1042,22 +1451,38 @@ export const MarinduqueMapCanvas: React.FC = () => {
       stopHits.push({ stop: s, x, y });
     }
 
-    // Places & Establishments (zOrder 42-52)
+    // Places & Establishments (zOrder 42-52) — memoized by quantized zoom & active categories
     const placeHits: HitPlace[] = [];
     const placeClusterHits: HitPlaceCluster[] = [];
-    const activePlaceCats = new Set(
-      MAP_LAYER_DEFS.filter((d) => d.categoryKey && layers[d.id]).map((d) => d.categoryKey as string)
+    const activeCatList = MAP_LAYER_DEFS.filter((d) => d.categoryKey && layers[d.id]).map(
+      (d) => d.categoryKey as string
     );
-    if (activePlaceCats.size > 0 || selectedPlace) {
-      const visiblePlaces = mergedPlaces.filter((p) => {
-        if (selectedPlace && selectedPlace.id === p.id) return true;
-        return activePlaceCats.has(p.category);
-      });
-      const { singles: pSingles, clusters: pClusters } = clusterPlacesForZoom(
-        visiblePlaces,
-        zoom,
-        selectedPlace?.id
-      );
+    if (activeCatList.length > 0 || selectedPlace) {
+      const placeCacheKey = `${zoomBucket}|${activeCatList.join(",")}|${selectedPlace?.id || ""}`;
+      let pSingles: MarinduquePlace[];
+      let pClusters: PlaceCluster[];
+      if (
+        placeClusterCacheRef.current.placesRef === mergedPlaces &&
+        placeClusterCacheRef.current.key === placeCacheKey
+      ) {
+        pSingles = placeClusterCacheRef.current.singles;
+        pClusters = placeClusterCacheRef.current.clusters;
+      } else {
+        const activePlaceCats = new Set(activeCatList);
+        const visiblePlaces = mergedPlaces.filter((p) => {
+          if (selectedPlace && selectedPlace.id === p.id) return true;
+          return activePlaceCats.has(p.category);
+        });
+        const res = clusterPlacesForZoom(visiblePlaces, zoom, selectedPlace?.id);
+        pSingles = res.singles;
+        pClusters = res.clusters;
+        placeClusterCacheRef.current = {
+          key: placeCacheKey,
+          placesRef: mergedPlaces,
+          singles: pSingles,
+          clusters: pClusters
+        };
+      }
       for (const cl of pClusters) {
         const [x, y] = toScreen(cl.lng, cl.lat);
         if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
@@ -1180,41 +1605,99 @@ export const MarinduqueMapCanvas: React.FC = () => {
             : [];
 
       if (trailPts.length >= 2) {
+        const { segments, gaps } = segmentJourneyPath(trailPts);
         ctx.save();
-        ctx.beginPath();
-        trailPts.forEach((pt, idx) => {
-          const [tx, ty] = toScreen(pt.lng, pt.lat);
-          if (idx === 0) ctx.moveTo(tx, ty);
-          else ctx.lineTo(tx, ty);
-        });
-        ctx.strokeStyle = "rgba(255,255,255,0.92)";
-        ctx.lineWidth = 7.5;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        ctx.stroke();
-        ctx.strokeStyle = "#0D9488";
-        ctx.lineWidth = 4.5;
-        ctx.stroke();
 
-        const first = trailPts[0];
-        const last = trailPts[trailPts.length - 1];
-        const [sx, sy] = toScreen(first.lng, first.lat);
-        const [ex, ey] = toScreen(last.lng, last.lat);
-        ctx.beginPath();
-        ctx.arc(sx, sy, 6, 0, Math.PI * 2);
-        ctx.fillStyle = "#0F766E";
-        ctx.fill();
-        ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        // Draw explicit dashed gap connectors so signal losses/pauses never look like continuous travel
+        if (gaps.length > 0) {
+          ctx.setLineDash([5, 6]);
+          ctx.strokeStyle = isDarkSurface ? "rgba(251,191,36,0.78)" : "rgba(180,83,9,0.72)";
+          ctx.lineWidth = 2.6;
+          for (const gap of gaps) {
+            const [gx1, gy1] = toScreen(gap.from.lng, gap.from.lat);
+            const [gx2, gy2] = toScreen(gap.to.lng, gap.to.lat);
+            ctx.beginPath();
+            ctx.moveTo(gx1, gy1);
+            ctx.lineTo(gx2, gy2);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        }
 
-        ctx.beginPath();
-        ctx.arc(ex, ey, 7.5, 0, Math.PI * 2);
-        ctx.fillStyle = "#14B8A6";
-        ctx.fill();
-        ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
+        // Draw each valid continuous segment
+        for (const seg of segments) {
+          if (seg.length < 2) continue;
+          ctx.beginPath();
+          seg.forEach((pt, idx) => {
+            const [tx, ty] = toScreen(pt.lng, pt.lat);
+            if (idx === 0) ctx.moveTo(tx, ty);
+            else ctx.lineTo(tx, ty);
+          });
+          ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.88)" : "rgba(255,255,255,0.92)";
+          ctx.lineWidth = 7.5;
+          ctx.stroke();
+          ctx.strokeStyle = "#0D9488";
+          ctx.lineWidth = 4.5;
+          ctx.stroke();
+        }
+
+        // Hollow rings at gap boundary endpoints
+        for (const gap of gaps) {
+          for (const ep of [gap.from, gap.to]) {
+            const [ex, ey] = toScreen(ep.lng, ep.lat);
+            ctx.beginPath();
+            ctx.arc(ex, ey, 4.2, 0, Math.PI * 2);
+            ctx.fillStyle = isDarkSurface ? "#0F172A" : "#FFFFFF";
+            ctx.fill();
+            ctx.strokeStyle = "#D97706";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        }
+
+        // Highlight low-confidence points when zoomed in closely
+        if (zoom >= 14) {
+          for (const seg of segments) {
+            for (const pt of seg) {
+              if (!pt.lowConfidence) continue;
+              const [lx, ly] = toScreen(pt.lng, pt.lat);
+              ctx.beginPath();
+              ctx.arc(lx, ly, 3.2, 0, Math.PI * 2);
+              ctx.fillStyle = "rgba(217,119,6,0.28)";
+              ctx.fill();
+              ctx.strokeStyle = "#D97706";
+              ctx.lineWidth = 1.3;
+              ctx.stroke();
+            }
+          }
+        }
+
+        const firstSeg = segments[0];
+        const lastSeg = segments[segments.length - 1];
+        const first = firstSeg?.[0];
+        const last = lastSeg?.[lastSeg.length - 1];
+        if (first) {
+          const [sx, sy] = toScreen(first.lng, first.lat);
+          ctx.beginPath();
+          ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+          ctx.fillStyle = "#0F766E";
+          ctx.fill();
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        if (last) {
+          const [ex, ey] = toScreen(last.lng, last.lat);
+          ctx.beginPath();
+          ctx.arc(ex, ey, 7.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#14B8A6";
+          ctx.fill();
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+        }
         ctx.restore();
       }
     }
@@ -1252,17 +1735,34 @@ export const MarinduqueMapCanvas: React.FC = () => {
       const nowMs = Date.now();
       const metersPerPx = Math.max(0.05, (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom));
       for (const s of liveSessions) {
+        if (!validateCoordinate(s.latitude, s.longitude).valid) continue;
         const [bx, by] = toScreen(s.longitude, s.latitude);
         if (bx < -40 || bx > w + 40 || by < -40 || by > h + 40) continue;
         const st = deriveLiveSessionState(s, nowMs);
-        const col = st === "active" ? "#0D9488" : st === "paused" ? "#D97706" : "#6B7280";
+        const accInfo = calculateLocationAccuracy(s.accuracy);
+        const col =
+          st === "paused"
+            ? "#D97706"
+            : st === "stale" || st === "disconnected"
+              ? "#6B7280"
+              : s.outsideOperatingArea
+                ? "#DC2626"
+                : accInfo.color;
         ctx.save();
         if (typeof s.accuracy === "number" && s.accuracy > 0) {
           const accR = Math.max(12, Math.min(72, s.accuracy / metersPerPx));
           ctx.beginPath();
           ctx.arc(bx, by, accR, 0, Math.PI * 2);
-          ctx.fillStyle = st === "active" ? "rgba(13,148,136,0.14)" : "rgba(107,114,128,0.14)";
+          ctx.globalAlpha = 0.14;
+          ctx.fillStyle = col;
           ctx.fill();
+          ctx.globalAlpha = st === "active" ? 0.52 : 0.4;
+          if (st !== "active" || accInfo.isLowConfidence) ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
         }
         ctx.beginPath();
         ctx.arc(bx, by, 8.5, 0, Math.PI * 2);
@@ -1272,7 +1772,10 @@ export const MarinduqueMapCanvas: React.FC = () => {
         ctx.lineWidth = 2;
         ctx.stroke();
         const ageSec = Math.max(0, Math.round((nowMs - (s.lastUpdatedAtMs || nowMs)) / 1000));
-        const tag = st === "active" ? `${s.displayName} (${ageSec}s)` : `${s.displayName} (${st.toUpperCase()})`;
+        const tag =
+          st === "active"
+            ? `${s.displayName} (${ageSec}s${accInfo.meters !== null ? ` · ${accInfo.formattedMeters}` : ""})`
+            : `${s.displayName} (${st.toUpperCase()})`;
         ctx.font = "700 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
         ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,255,255,0.94)";
         ctx.lineWidth = 3;
@@ -1283,36 +1786,60 @@ export const MarinduqueMapCanvas: React.FC = () => {
       }
     }
 
-    // Walking Live GPS Trail (when walking watch is active outside metered ride)
+    // Walking Live GPS Trail (gap-aware when walking watch is active outside metered ride)
     if (liveMeter.status === "idle" && userLiveTelemetry.trail.length >= 2) {
-      const walkPts = userLiveTelemetry.trail;
-      ctx.save();
-      ctx.beginPath();
-      walkPts.forEach((pt, idx) => {
-        const [tx, ty] = toScreen(pt.lng, pt.lat);
-        if (idx === 0) ctx.moveTo(tx, ty);
-        else ctx.lineTo(tx, ty);
+      const { segments: walkSegments, gaps: walkGaps } = segmentJourneyPath(userLiveTelemetry.trail, {
+        gapTimeSeconds: 60,
+        gapDistanceMeters: 350
       });
-      ctx.strokeStyle = "rgba(255,255,255,0.9)";
-      ctx.lineWidth = 6;
+      ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      ctx.stroke();
-      ctx.strokeStyle = "#0D9488";
-      ctx.lineWidth = 3.4;
-      ctx.setLineDash([7, 5]);
-      ctx.stroke();
-      ctx.setLineDash([]);
 
-      const startPt = walkPts[0];
-      const [sx, sy] = toScreen(startPt.lng, startPt.lat);
-      ctx.beginPath();
-      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
-      ctx.fillStyle = "#0F766E";
-      ctx.fill();
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
+      if (walkGaps.length > 0) {
+        ctx.setLineDash([4, 6]);
+        ctx.strokeStyle = isDarkSurface ? "rgba(251,191,36,0.78)" : "rgba(180,83,9,0.72)";
+        ctx.lineWidth = 2.2;
+        for (const gap of walkGaps) {
+          const [gx1, gy1] = toScreen(gap.from.lng, gap.from.lat);
+          const [gx2, gy2] = toScreen(gap.to.lng, gap.to.lat);
+          ctx.beginPath();
+          ctx.moveTo(gx1, gy1);
+          ctx.lineTo(gx2, gy2);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+
+      for (const seg of walkSegments) {
+        if (seg.length < 2) continue;
+        ctx.beginPath();
+        seg.forEach((pt, idx) => {
+          const [tx, ty] = toScreen(pt.lng, pt.lat);
+          if (idx === 0) ctx.moveTo(tx, ty);
+          else ctx.lineTo(tx, ty);
+        });
+        ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.86)" : "rgba(255,255,255,0.9)";
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.strokeStyle = "#0D9488";
+        ctx.lineWidth = 3.4;
+        ctx.setLineDash([7, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      const startPt = walkSegments[0]?.[0];
+      if (startPt) {
+        const [sx, sy] = toScreen(startPt.lng, startPt.lat);
+        ctx.beginPath();
+        ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+        ctx.fillStyle = "#0F766E";
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -1438,18 +1965,31 @@ export const MarinduqueMapCanvas: React.FC = () => {
       }
     }
 
-    // Smooth Live User GPS Marker
-    if (userLocation && typeof userLocation.lat === "number" && typeof userLocation.lng === "number") {
+    // Real-Fix-Only Smooth Live User GPS Marker (never renders default Boac fallback as a live GPS fix)
+    const isMeterLive = liveMeter.status !== "idle";
+    const hasRealUserFix =
+      (isMeterLive && liveMeter.lastFixMs > 0) || userLiveTelemetry.hasRealFix;
+    const markerTarget =
+      isMeterLive && liveMeter.displayLocation
+        ? { lat: liveMeter.displayLocation.lat, lng: liveMeter.displayLocation.lng }
+        : !isMeterLive && userLiveTelemetry.displayLocation
+          ? { lat: userLiveTelemetry.displayLocation.lat, lng: userLiveTelemetry.displayLocation.lng }
+          : userLocation;
+
+    if (!hasRealUserFix) {
+      smoothUserRef.current.lat = null;
+      smoothUserRef.current.lng = null;
+    } else if (markerTarget && validateCoordinate(markerTarget.lat, markerTarget.lng).valid) {
       const su = smoothUserRef.current;
       if (su.lat === null || su.lng === null) {
-        su.lat = userLocation.lat;
-        su.lng = userLocation.lng;
+        su.lat = markerTarget.lat;
+        su.lng = markerTarget.lng;
       } else {
-        const dLat = userLocation.lat - su.lat;
-        const dLng = userLocation.lng - su.lng;
-        if (Math.hypot(dLat, dLng) > 0.000003 && Math.hypot(dLat, dLng) < 0.05) {
-          su.lat += dLat * 0.35;
-          su.lng += dLng * 0.35;
+        const stepMeters = calculateDistance(su.lat, su.lng, markerTarget.lat, markerTarget.lng) ?? 0;
+        if (stepMeters > 0.35 && stepMeters < 200) {
+          // Light frame interpolation on top of Kalman-filtered display position (no heavy lag)
+          su.lat += (markerTarget.lat - su.lat) * 0.45;
+          su.lng += (markerTarget.lng - su.lng) * 0.45;
           if (!su.rafId) {
             su.rafId = requestAnimationFrame(() => {
               su.rafId = null;
@@ -1457,89 +1997,137 @@ export const MarinduqueMapCanvas: React.FC = () => {
             });
           }
         } else {
-          su.lat = userLocation.lat;
-          su.lng = userLocation.lng;
+          su.lat = markerTarget.lat;
+          su.lng = markerTarget.lng;
         }
       }
       const [ux, uy] = toScreen(su.lng, su.lat);
-      const isMeterLive = liveMeter.status !== "idle";
       const isWalkWatch = userLiveTelemetry.watching;
-      const isLive = isMeterLive || isWalkWatch;
+      const isPaused = isMeterLive && liveMeter.status === "paused";
+      const isStale = isMeterLive
+        ? liveMeter.status === "stale" || liveMeter.status === "disconnected"
+        : userLiveTelemetry.stale;
+      const isOutside = isMeterLive
+        ? liveMeter.outsideOperatingArea
+        : userLiveTelemetry.outsideOperatingArea;
       const effectiveAcc = isMeterLive ? liveMeter.accuracyM : userLiveTelemetry.accuracyM;
       const effectiveHeading = isMeterLive ? liveMeter.heading : userLiveTelemetry.heading;
-      const userColor =
-        liveMeter.status === "paused"
-          ? "#D97706"
-          : liveMeter.status === "stale" || liveMeter.status === "disconnected"
-            ? "#6B7280"
-            : isLive
-              ? "#0D9488"
-              : "#2F6F4E";
-      const metersPerPx = Math.max(0.05, (156543.03392 * Math.cos((su.lat * Math.PI) / 180)) / Math.pow(2, zoom));
+      const effectiveSpeedKmh = isMeterLive ? liveMeter.speedKmh : userLiveTelemetry.speedKmh;
+      const effectiveLastFixMs = isMeterLive ? liveMeter.lastFixMs : userLiveTelemetry.lastFixMs;
+      const accInfo = calculateLocationAccuracy(effectiveAcc);
+      const userColor = isPaused
+        ? "#D97706"
+        : isStale
+          ? "#6B7280"
+          : isOutside
+            ? "#DC2626"
+            : accInfo.color;
+      const metersPerPx = Math.max(
+        0.05,
+        (156543.03392 * Math.cos((su.lat * Math.PI) / 180)) / Math.pow(2, zoom)
+      );
 
       ctx.save();
-      if (isLive && typeof effectiveAcc === "number" && effectiveAcc > 0) {
-        const accR = Math.max(14, Math.min(90, effectiveAcc / metersPerPx));
+      // Accuracy ring (colored by quality tier; dashed when stale, paused, or low confidence)
+      if (typeof effectiveAcc === "number" && effectiveAcc > 0) {
+        const accR = Math.max(15, Math.min(96, effectiveAcc / metersPerPx));
         ctx.beginPath();
         ctx.arc(ux, uy, accR, 0, Math.PI * 2);
-        ctx.fillStyle = liveMeter.status === "paused" ? "rgba(217,119,6,0.14)" : "rgba(13,148,136,0.15)";
+        ctx.globalAlpha = 0.15;
+        ctx.fillStyle = userColor;
         ctx.fill();
-        ctx.strokeStyle = liveMeter.status === "paused" ? "rgba(217,119,6,0.5)" : "rgba(13,148,136,0.5)";
-        ctx.lineWidth = 1.4;
+        ctx.globalAlpha = isStale ? 0.55 : 0.62;
+        if (isStale || isPaused || accInfo.isLowConfidence) {
+          ctx.setLineDash([5, 4]);
+        }
+        ctx.strokeStyle = userColor;
+        ctx.lineWidth = 1.5;
         ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
       }
-      if (
+
+      // Heading cone: only render when active, valid bearing, and actually moving (prevents stationary jitter)
+      const showHeadingCone =
         ((isMeterLive && liveMeter.status === "tracking") || (!isMeterLive && isWalkWatch)) &&
-        typeof effectiveHeading === "number"
-      ) {
-        const rad = ((effectiveHeading - 90) * Math.PI) / 180;
+        !isStale &&
+        !isPaused &&
+        typeof effectiveHeading === "number" &&
+        Number.isFinite(effectiveHeading) &&
+        (effectiveSpeedKmh === null || effectiveSpeedKmh >= 0.8);
+
+      if (showHeadingCone && typeof effectiveHeading === "number") {
+        // Rotate heading cone by -bearing so compass direction remains geographically accurate when map rotates
+        const rad = ((effectiveHeading - bearing - 90) * Math.PI) / 180;
         ctx.beginPath();
         ctx.moveTo(ux, uy);
-        ctx.arc(ux, uy, 28, rad - 0.45, rad + 0.45);
+        ctx.arc(ux, uy, 30, rad - 0.42, rad + 0.42);
         ctx.closePath();
-        ctx.fillStyle = "rgba(13,148,136,0.34)";
+        ctx.globalAlpha = 0.34;
+        ctx.fillStyle = userColor;
         ctx.fill();
+        ctx.globalAlpha = 1;
       }
+
+      // Soft outer halo
       ctx.beginPath();
       ctx.arc(ux, uy, 14, 0, Math.PI * 2);
-      ctx.fillStyle = isLive ? "rgba(13,148,136,0.24)" : "rgba(47,111,78,0.22)";
+      ctx.globalAlpha = 0.24;
+      ctx.fillStyle = userColor;
       ctx.fill();
-      if (liveMeter.status === "stale" || liveMeter.status === "disconnected") {
+      ctx.globalAlpha = 1;
+      if (isStale || isPaused) {
         ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = "#6B7280";
+        ctx.strokeStyle = userColor;
         ctx.lineWidth = 2;
         ctx.stroke();
         ctx.setLineDash([]);
       }
+
+      // Crisp inner GPS dot (high contrast across Street, Satellite, Night, Island styles)
       ctx.beginPath();
-      ctx.arc(ux, uy, 7.5, 0, Math.PI * 2);
+      ctx.arc(ux, uy, 7.8, 0, Math.PI * 2);
       ctx.fillStyle = userColor;
       ctx.fill();
       ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.5;
       ctx.stroke();
-      if (isMeterLive && liveMeter.shareBeacon && showLiveShared) {
-        const lbl =
-          liveMeter.status === "paused"
-            ? "Live GPS (Paused)"
-            : `Sharing · ${audienceLabel(liveMeter.allowedAudience)}`;
+
+      // Contextual status label
+      const ageSec = effectiveLastFixMs > 0 ? Math.max(0, Math.round((Date.now() - effectiveLastFixMs) / 1000)) : 0;
+      const compass = showHeadingCone ? formatCompassDirection(effectiveHeading) : null;
+      let markerLabel = "";
+      if (isPaused) {
+        markerLabel = "Paused";
+      } else if (isStale) {
+        markerLabel = `Location Stale (${ageSec}s)`;
+      } else if (isOutside) {
+        markerLabel = "Outside Marinduque";
+      } else if (isMeterLive && liveMeter.shareBeacon && showLiveShared) {
+        const spdTxt = typeof effectiveSpeedKmh === "number" ? ` · ${effectiveSpeedKmh.toFixed(1)} km/h` : "";
+        markerLabel = `Sharing · ${audienceLabel(liveMeter.allowedAudience)}${spdTxt}`;
+      } else if (isMeterLive) {
+        if (accInfo.isLowConfidence && accInfo.meters !== null) {
+          markerLabel = `Low Acc ${accInfo.formattedMeters}`;
+        } else {
+          const spdTxt = typeof effectiveSpeedKmh === "number" ? ` · ${effectiveSpeedKmh.toFixed(1)} km/h` : "";
+          markerLabel = `${accInfo.statusLabel}${spdTxt}`;
+        }
+      } else if (isWalkWatch) {
+        const spdTxt =
+          typeof effectiveSpeedKmh === "number" && effectiveSpeedKmh >= 0.4
+            ? `${effectiveSpeedKmh.toFixed(1)} km/h`
+            : accInfo.statusLabel;
+        markerLabel = compass ? `${spdTxt} ${compass}` : spdTxt;
+      }
+
+      if (markerLabel) {
         ctx.font = "700 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
-        ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,255,255,0.94)";
-        ctx.lineWidth = 3;
-        ctx.strokeText(lbl, ux + 12, uy + 4);
-        ctx.fillStyle = userColor;
-        ctx.fillText(lbl, ux + 12, uy + 4);
-      } else if (!isMeterLive && isWalkWatch) {
-        const walkSpd =
-          typeof userLiveTelemetry.speedKmh === "number" && userLiveTelemetry.speedKmh >= 0.4
-            ? `${userLiveTelemetry.speedKmh.toFixed(1)} km/h`
-            : "Walking GPS";
-        ctx.font = "700 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
-        ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,255,255,0.94)";
-        ctx.lineWidth = 3;
-        ctx.strokeText(walkSpd, ux + 12, uy + 4);
-        ctx.fillStyle = "#0F766E";
-        ctx.fillText(walkSpd, ux + 12, uy + 4);
+        ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.92)" : "rgba(255,255,255,0.95)";
+        ctx.lineWidth = 3.2;
+        ctx.strokeText(markerLabel, ux + 12, uy + 4);
+        ctx.fillStyle = isDarkSurface && isStale ? "#CBD5E1" : userColor;
+        ctx.fillText(markerLabel, ux + 12, uy + 4);
       }
       ctx.restore();
     }
@@ -1552,8 +2140,17 @@ export const MarinduqueMapCanvas: React.FC = () => {
     muniHitsRef.current = muniHits;
     routeHitsRef.current = routeHits;
     buildingHitsRef.current = buildingHits;
+    } catch (err) {
+      console.error("[MoryonGo MapCanvas draw error]", err);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = "#EFE6D1";
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#5F4A32";
+      ctx.font = "700 13px 'Plus Jakarta Sans', -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Map recovering… drag or tap to refresh", w / 2, h / 2);
+    }
   }, [
-    isMapFullscreen,
     prefs.mapStyle,
     satelliteLabelsEnabled,
     mapLayers,
@@ -1583,42 +2180,84 @@ export const MarinduqueMapCanvas: React.FC = () => {
     userLocation,
     userLiveTelemetry,
     is3DMode,
-    setTileHealth
+    setTileHealth,
+    measureCanvasSize,
+    disposeTileImage
   ]);
 
   const drawCanvasRef = useRef(drawCanvas);
   drawCanvasRef.current = drawCanvas;
 
-  // Draw on state updates and parent resize
+  // Draw on state updates (coalesced through drawRafRef so back-to-back updates never double-paint)
   useEffect(() => {
-    const raf = requestAnimationFrame(drawCanvas);
-    return () => cancelAnimationFrame(raf);
+    if (!drawRafRef.current) {
+      drawRafRef.current = requestAnimationFrame(() => {
+        drawRafRef.current = null;
+        drawCanvasRef.current();
+      });
+    }
   }, [drawCanvas, camera]);
 
+  // Measure once + listen via ResizeObserver without causing per-frame layout reflow
   useEffect(() => {
     const canvas = canvasRef.current;
     const parent = canvas?.parentElement;
-    if (!parent || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => requestAnimationFrame(drawCanvas));
-    ro.observe(parent);
-    return () => ro.disconnect();
-  }, [drawCanvas]);
+    const scheduleMeasureAndDraw = () => {
+      if (resizeRafRef.current) cancelAnimationFrame(resizeRafRef.current);
+      resizeRafRef.current = requestAnimationFrame(() => {
+        resizeRafRef.current = null;
+        measureCanvasSize();
+        drawCanvasRef.current();
+      });
+    };
+    scheduleMeasureAndDraw();
 
+    let ro: ResizeObserver | null = null;
+    if (parent && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(scheduleMeasureAndDraw);
+      ro.observe(parent);
+    }
+    window.addEventListener("resize", scheduleMeasureAndDraw, { passive: true });
+    window.addEventListener("orientationchange", scheduleMeasureAndDraw, { passive: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", scheduleMeasureAndDraw);
+      window.removeEventListener("orientationchange", scheduleMeasureAndDraw);
+      if (resizeRafRef.current) {
+        cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
+    };
+  }, [measureCanvasSize]);
+
+  // Release every RAF handle and decoded tile listener on unmount (zero leaks)
   useEffect(() => {
     const su = smoothUserRef.current;
     const anim = animRef.current;
+    const inertia = inertiaRef.current;
+    const orient = orientRef.current;
+    const fly = flyRef.current;
+    const tiles = tileCacheRef.current;
     return () => {
       if (su.rafId) cancelAnimationFrame(su.rafId);
       if (anim.rafId) cancelAnimationFrame(anim.rafId);
+      if (inertia.rafId) cancelAnimationFrame(inertia.rafId);
+      if (orient.rafId) cancelAnimationFrame(orient.rafId);
+      if (fly.rafId) cancelAnimationFrame(fly.rafId);
       if (drawRafRef.current) cancelAnimationFrame(drawRafRef.current);
+      if (resizeRafRef.current) cancelAnimationFrame(resizeRafRef.current);
+      tiles.forEach((img) => disposeTileImage(img));
+      tiles.clear();
+      inFlightTilesRef.current = 0;
     };
-  }, []);
+  }, [disposeTileImage]);
 
   const handleTap = useCallback(
     (tx: number, ty: number) => {
       // 1. Saved Place pin tap
       for (const sh of savedHitsRef.current) {
         if (Math.hypot(sh.x - tx, sh.y - ty) < 18) {
+          setFollowUserLocation(false);
           setCamera((c) => ({ ...c, lat: sh.place.lat, lng: sh.place.lng, zoom: Math.max(c.zoom, 13.5) }));
           showToast(sh.place.label || sh.place.name);
           return;
@@ -1628,6 +2267,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
       // 2. Stop Cluster tap
       for (const ch of clusterHitsRef.current) {
         if (Math.hypot(ch.x - tx, ch.y - ty) < 20) {
+          setFollowUserLocation(false);
           setCamera((c) => ({
             lat: ch.cluster.lat,
             lng: ch.cluster.lng,
@@ -1640,6 +2280,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
       // 2b. Place Cluster tap
       for (const pch of placeClusterHitsRef.current) {
         if (Math.hypot(pch.x - tx, pch.y - ty) < 20) {
+          setFollowUserLocation(false);
           setCamera((c) => ({
             lat: pch.cluster.lat,
             lng: pch.cluster.lng,
@@ -1688,6 +2329,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
       // 4. Municipality boundary label tap
       for (const mh of muniHitsRef.current) {
         if (Math.hypot(mh.x - tx, mh.y - ty) < 34) {
+          setFollowUserLocation(false);
           setCamera((c) => ({ lat: mh.lat, lng: mh.lng, zoom: Math.max(c.zoom, 12.4) }));
           showToast(`Centered on ${mh.name}, Marinduque`);
           return;
@@ -1752,6 +2394,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
       is3DMode,
       setActiveModal,
       setCamera,
+      setFollowUserLocation,
       setHighlightedRouteId,
       setSelectedBuilding,
       setSelectedPlace,
@@ -1762,6 +2405,9 @@ export const MarinduqueMapCanvas: React.FC = () => {
 
   const commitCamera = useCallback(
     (next: { lat: number; lng: number; zoom: number }) => {
+      if (!Number.isFinite(next.lat) || !Number.isFinite(next.lng) || !Number.isFinite(next.zoom)) {
+        return;
+      }
       const snapped = { lat: next.lat, lng: next.lng, zoom: next.zoom };
       lastCommittedCamRef.current = snapped;
       setCamera(snapped);
@@ -1769,54 +2415,180 @@ export const MarinduqueMapCanvas: React.FC = () => {
     [setCamera]
   );
 
-  // Unified 60fps zoom/touch/wheel gesture engine directly updating camRef + drawCanvas
+  // Stable refs so native touch/wheel/window listeners mount ONCE with zero re-attach churn
+  const handleTapRef = useRef(handleTap);
+  handleTapRef.current = handleTap;
+  const commitCameraRef = useRef(commitCamera);
+  commitCameraRef.current = commitCamera;
+  const setFollowRef = useRef(setFollowUserLocation);
+  setFollowRef.current = setFollowUserLocation;
+  const emitPoseRef = useRef(emitPoseIfChanged);
+  emitPoseRef.current = emitPoseIfChanged;
+
+  const scheduleDirectDraw = useCallback(() => {
+    if (!drawRafRef.current) {
+      drawRafRef.current = requestAnimationFrame(() => {
+        drawRafRef.current = null;
+        drawCanvasRef.current();
+      });
+    }
+  }, []);
+
+  const stopAllCameraMotion = useCallback(() => {
+    const f = flyRef.current;
+    if (f.rafId) cancelAnimationFrame(f.rafId);
+    f.rafId = null;
+    f.active = false;
+
+    const a = animRef.current;
+    if (a.rafId) cancelAnimationFrame(a.rafId);
+    a.rafId = null;
+    a.active = false;
+    a.targetZoom = camRef.current.zoom;
+
+    const inh = inertiaRef.current;
+    if (inh.rafId) cancelAnimationFrame(inh.rafId);
+    inh.rafId = null;
+    inh.active = false;
+    inh.vx = 0;
+    inh.vy = 0;
+
+    const o = orientRef.current;
+    if (o.rafId) cancelAnimationFrame(o.rafId);
+    o.rafId = null;
+    o.active = false;
+  }, []);
+
+  const startInertiaGlide = useCallback((vx: number, vy: number) => {
+    if (Math.hypot(vx, vy) < MAP_CAMERA_LIMITS.minFlingSpeedPxPerMs) {
+      commitCameraRef.current(camRef.current);
+      return;
+    }
+    const inh = inertiaRef.current;
+    if (inh.rafId) cancelAnimationFrame(inh.rafId);
+    inh.vx = vx;
+    inh.vy = vy;
+    inh.active = true;
+    inh.lastTs = performance.now();
+
+    const step = (now: number) => {
+      if (!inh.active) {
+        inh.rafId = null;
+        return;
+      }
+      const dtMs = inh.lastTs > 0 ? now - inh.lastTs : 16.67;
+      inh.lastTs = now;
+      const res = stepInertiaVelocity(inh.vx, inh.vy, dtMs);
+      inh.vx = res.vx;
+      inh.vy = res.vy;
+
+      const prev = camRef.current;
+      const next = panCameraByScreenDelta(prev, res.dx, res.dy, allowGlobalViewRef.current);
+      const hitEdge = Math.abs(next.lat - prev.lat) < 1e-10 && Math.abs(next.lng - prev.lng) < 1e-10;
+      camRef.current = next;
+      drawCanvasRef.current();
+
+      if (res.done || hitEdge) {
+        inh.active = false;
+        inh.rafId = null;
+        inh.vx = 0;
+        inh.vy = 0;
+        // Final crisp paint so any fast-motion skipped labels draw cleanly
+        drawCanvasRef.current();
+        commitCameraRef.current(camRef.current);
+        return;
+      }
+      inh.rafId = requestAnimationFrame(step);
+    };
+    inh.rafId = requestAnimationFrame(step);
+  }, []);
+
+  const animateOrientationTo = useCallback((targetBearing: number, targetTilt: number, durationMs = 240) => {
+    const o = orientRef.current;
+    if (o.rafId) cancelAnimationFrame(o.rafId);
+    o.startBearing = camRef.current.bearing;
+    o.targetBearing = normalizeBearing(targetBearing);
+    o.startTilt = camRef.current.tilt;
+    o.targetTilt = clampTilt(targetTilt);
+    o.startTs = performance.now();
+    o.durationMs = Math.max(100, durationMs);
+    o.active = true;
+
+    const bearingDelta = shortestAngleDelta(o.startBearing, o.targetBearing);
+    const tiltDelta = o.targetTilt - o.startTilt;
+    if (Math.abs(bearingDelta) < 0.05 && Math.abs(tiltDelta) < 0.05) {
+      camRef.current = { ...camRef.current, bearing: o.targetBearing, tilt: o.targetTilt };
+      o.active = false;
+      emitPoseRef.current(o.targetBearing, o.targetTilt);
+      drawCanvasRef.current();
+      return;
+    }
+
+    const step = (now: number) => {
+      if (!o.active) {
+        o.rafId = null;
+        return;
+      }
+      const t = Math.min(1, Math.max(0, now - o.startTs) / o.durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const nextB = t >= 1 ? o.targetBearing : normalizeBearing(o.startBearing + bearingDelta * eased);
+      const nextT = t >= 1 ? o.targetTilt : clampTilt(o.startTilt + tiltDelta * eased);
+      camRef.current = { ...camRef.current, bearing: nextB, tilt: nextT };
+      emitPoseRef.current(nextB, nextT);
+      drawCanvasRef.current();
+      if (t >= 1) {
+        o.active = false;
+        o.rafId = null;
+        return;
+      }
+      o.rafId = requestAnimationFrame(step);
+    };
+    o.rafId = requestAnimationFrame(step);
+  }, []);
+
+  // Unified 60fps touch/wheel/gesture engine mounted ONCE for zero listener churn
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const clampLat = (la: number) => Math.max(13.05, Math.min(13.7, la));
-    const clampLng = (lo: number) => Math.max(121.6, Math.min(122.3, lo));
-    const clampZoom = (z: number) => Math.max(9.5, Math.min(18.2, z));
-
-    const zoomAroundPoint = (
-      cam: { lat: number; lng: number; zoom: number },
-      nextZ: number,
-      ax: number,
-      ay: number,
-      w: number,
-      h: number
-    ) => {
-      const clampedZ = clampZoom(nextZ);
-      const wxAtAnchor = lngToWorldX(cam.lng, cam.zoom) + (ax - w / 2);
-      const wyAtAnchor = latToWorldY(cam.lat, cam.zoom) + (ay - h / 2);
-      const scale = Math.pow(2, clampedZ - cam.zoom);
-      const nextWx = wxAtAnchor * scale - (ax - w / 2);
-      const nextWy = wyAtAnchor * scale - (ay - h / 2);
-      return {
-        zoom: clampedZ,
-        lng: clampLng(worldXToLng(nextWx, clampedZ)),
-        lat: clampLat(worldYToLat(nextWy, clampedZ))
-      };
+    const cancelInertia = () => {
+      const inh = inertiaRef.current;
+      if (inh.rafId) cancelAnimationFrame(inh.rafId);
+      inh.rafId = null;
+      inh.active = false;
+      inh.vx = 0;
+      inh.vy = 0;
     };
 
-    const scheduleDirectDraw = () => {
-      if (!drawRafRef.current) {
-        drawRafRef.current = requestAnimationFrame(() => {
-          drawRafRef.current = null;
-          drawCanvasRef.current();
-        });
-      }
+    const cancelFlyTo = () => {
+      const f = flyRef.current;
+      if (f.rafId) cancelAnimationFrame(f.rafId);
+      f.rafId = null;
+      f.active = false;
     };
 
-    const stepAnim = (now: number) => {
+    const cancelZoomAnim = () => {
+      const a = animRef.current;
+      if (a.rafId) cancelAnimationFrame(a.rafId);
+      a.rafId = null;
+      a.active = false;
+      a.targetZoom = camRef.current.zoom;
+    };
+
+    const cancelOrientAnim = () => {
+      const o = orientRef.current;
+      if (o.rafId) cancelAnimationFrame(o.rafId);
+      o.rafId = null;
+      o.active = false;
+    };
+
+    const stepZoomAnim = (now: number) => {
       const a = animRef.current;
       if (!a.active) {
         a.rafId = null;
         return;
       }
-      const rect = canvas.getBoundingClientRect();
-      const w = Math.max(1, rect.width);
-      const h = Math.max(1, rect.height);
+      const { w, h } = sizeRef.current;
       const ax = a.anchorX !== null ? a.anchorX : w / 2;
       const ay = a.anchorY !== null ? a.anchorY : h / 2;
 
@@ -1828,41 +2600,52 @@ export const MarinduqueMapCanvas: React.FC = () => {
       const cur = camRef.current;
       const diff = a.targetZoom - cur.zoom;
       if (Math.abs(diff) < 0.004) {
-        camRef.current = zoomAroundPoint(cur, a.targetZoom, ax, ay, w, h);
+        camRef.current = transformCameraAroundAnchor(
+          cur,
+          a.targetZoom,
+          cur.bearing,
+          cur.tilt,
+          ax,
+          ay,
+          w,
+          h,
+          allowGlobalViewRef.current
+        );
         a.active = false;
         a.rafId = null;
         drawCanvasRef.current();
-        commitCamera(camRef.current);
+        commitCameraRef.current(camRef.current);
         return;
       }
 
-      camRef.current = zoomAroundPoint(cur, cur.zoom + diff * alpha, ax, ay, w, h);
+      camRef.current = transformCameraAroundAnchor(
+        cur,
+        cur.zoom + diff * alpha,
+        cur.bearing,
+        cur.tilt,
+        ax,
+        ay,
+        w,
+        h,
+        allowGlobalViewRef.current
+      );
       drawCanvasRef.current();
-
-      if (now - a.lastSyncTs >= 150) {
-        a.lastSyncTs = now;
-        commitCamera(camRef.current);
-      }
-
-      a.rafId = requestAnimationFrame(stepAnim);
+      a.rafId = requestAnimationFrame(stepZoomAnim);
     };
 
-    const startAnim = () => {
+    const startZoomAnim = (targetZ: number, anchorX: number | null, anchorY: number | null, speed = 0.24) => {
+      cancelFlyTo();
+      cancelInertia();
       const a = animRef.current;
+      a.targetZoom = clampZoom(targetZ);
+      a.anchorX = anchorX;
+      a.anchorY = anchorY;
+      a.speed = speed;
       a.active = true;
       if (!a.rafId) {
         a.lastTs = performance.now();
-        a.rafId = requestAnimationFrame(stepAnim);
+        a.rafId = requestAnimationFrame(stepZoomAnim);
       }
-    };
-
-    const cancelFlyTo = () => {
-      const f = flyRef.current;
-      if (f.rafId) {
-        cancelAnimationFrame(f.rafId);
-        f.rafId = null;
-      }
-      f.active = false;
     };
 
     const stepFlyTo = (now: number) => {
@@ -1872,10 +2655,12 @@ export const MarinduqueMapCanvas: React.FC = () => {
         return;
       }
       const elapsed = Math.max(0, now - f.startTs);
-      const t = Math.min(1, elapsed / Math.max(120, f.durationMs));
+      const t = Math.min(1, elapsed / Math.max(100, f.durationMs));
       const eased = 1 - Math.pow(1 - t, 3);
+      const cur = camRef.current;
       if (t >= 1) {
         camRef.current = {
+          ...cur,
           lat: f.targetLat,
           lng: f.targetLng,
           zoom: f.targetZoom
@@ -1883,10 +2668,11 @@ export const MarinduqueMapCanvas: React.FC = () => {
         f.active = false;
         f.rafId = null;
         drawCanvasRef.current();
-        commitCamera(camRef.current);
+        commitCameraRef.current(camRef.current);
         return;
       }
       camRef.current = {
+        ...cur,
         lat: f.startLat + (f.targetLat - f.startLat) * eased,
         lng: f.startLng + (f.targetLng - f.startLng) * eased,
         zoom: f.startZoom + (f.targetZoom - f.startZoom) * eased
@@ -1895,21 +2681,24 @@ export const MarinduqueMapCanvas: React.FC = () => {
       f.rafId = requestAnimationFrame(stepFlyTo);
     };
 
-    const onFlyTo = (evt: Event) => {
-      const detail = (evt as CustomEvent<{ lat?: number; lng?: number; zoom?: number; durationMs?: number }>).detail;
-      if (!detail || typeof detail.lat !== "number" || typeof detail.lng !== "number") return;
-      if (!isFinite(detail.lat) || !isFinite(detail.lng)) return;
-
-      if (animRef.current.rafId) {
-        cancelAnimationFrame(animRef.current.rafId);
-        animRef.current.rafId = null;
-      }
-      animRef.current.active = false;
+    const launchFly = (
+      lat: number,
+      lng: number,
+      zoom: number | undefined,
+      durationMs: number,
+      isGpsFollow: boolean
+    ) => {
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      if (isGpsFollow && isUserInteracting()) return;
+      cancelZoomAnim();
+      cancelInertia();
 
       const cur = camRef.current;
-      const targetLat = clampLat(detail.lat);
-      const targetLng = clampLng(detail.lng);
-      const targetZoom = clampZoom(typeof detail.zoom === "number" ? detail.zoom : cur.zoom);
+      const allowGlobal = isOutsideIslandViewBounds(lat, lng);
+      allowGlobalViewRef.current = allowGlobal;
+      const targetLat = clampLat(lat, allowGlobal);
+      const targetLng = clampLng(lng, allowGlobal);
+      const targetZoom = clampZoom(typeof zoom === "number" && Number.isFinite(zoom) ? zoom : cur.zoom);
 
       const f = flyRef.current;
       if (f.rafId) cancelAnimationFrame(f.rafId);
@@ -1920,79 +2709,144 @@ export const MarinduqueMapCanvas: React.FC = () => {
       f.targetLng = targetLng;
       f.targetZoom = targetZoom;
       f.startTs = performance.now();
-      f.durationMs = typeof detail.durationMs === "number" ? detail.durationMs : 360;
+      f.durationMs = durationMs;
+      f.isGpsFollow = isGpsFollow;
       f.active = true;
       animRef.current.targetZoom = targetZoom;
       f.rafId = requestAnimationFrame(stepFlyTo);
     };
 
-    // 1. Wheel / Trackpad pinch zoom
+    const onFlyTo = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ lat?: number; lng?: number; zoom?: number; durationMs?: number }>).detail;
+      if (!detail || typeof detail.lat !== "number" || typeof detail.lng !== "number") return;
+      launchFly(
+        detail.lat,
+        detail.lng,
+        detail.zoom,
+        typeof detail.durationMs === "number" ? detail.durationMs : 320,
+        false
+      );
+    };
+
+    const onFollowGps = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ lat?: number; lng?: number; minZoom?: number }>).detail;
+      if (!detail || typeof detail.lat !== "number" || typeof detail.lng !== "number") return;
+      // Preserve user's chosen zoom level during live GPS follow unless an initial lock requests minZoom
+      const curZoom = camRef.current.zoom;
+      const nextZoom =
+        typeof detail.minZoom === "number" && curZoom < detail.minZoom ? detail.minZoom : curZoom;
+      launchFly(detail.lat, detail.lng, nextZoom, 260, true);
+    };
+
+    const onResetOrientation = () => {
+      animateOrientationTo(0, 0, 260);
+    };
+
+    const onSetTilt = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ tilt?: number }>).detail;
+      if (!detail || typeof detail.tilt !== "number") return;
+      animateOrientationTo(camRef.current.bearing, detail.tilt, 240);
+    };
+
+    // 1. Wheel / Trackpad pinch zoom (Shift+Wheel rotates smoothly)
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      cancelFlyTo();
       const rect = canvas.getBoundingClientRect();
+      const ax = e.clientX - rect.left;
+      const ay = e.clientY - rect.top;
+      if (e.shiftKey && !e.ctrlKey) {
+        cancelOrientAnim();
+        const cur = camRef.current;
+        const nextB = normalizeBearing(cur.bearing + (e.deltaY > 0 ? 10 : -10));
+        camRef.current = transformCameraAroundAnchor(
+          cur,
+          cur.zoom,
+          nextB,
+          cur.tilt,
+          ax,
+          ay,
+          sizeRef.current.w,
+          sizeRef.current.h,
+          allowGlobalViewRef.current
+        );
+        emitPoseRef.current(camRef.current.bearing, camRef.current.tilt);
+        scheduleDirectDraw();
+        return;
+      }
       const a = animRef.current;
       const baseZ = a.active ? a.targetZoom : camRef.current.zoom;
-      const delta = e.ctrlKey ? -e.deltaY * 0.016 : e.deltaY < 0 ? 0.58 : -0.58;
-      a.targetZoom = clampZoom(baseZ + delta);
-      a.anchorX = e.clientX - rect.left;
-      a.anchorY = e.clientY - rect.top;
-      a.speed = e.ctrlKey ? 0.34 : 0.22;
-      startAnim();
+      const delta = e.ctrlKey ? -e.deltaY * 0.015 : e.deltaY < 0 ? 0.52 : -0.52;
+      startZoomAnim(baseZ + delta, ax, ay, e.ctrlKey ? 0.36 : 0.24);
     };
 
     // 2. Unified + / - button smooth zoom event
     const onButtonZoom = (evt: Event) => {
       const detail = (evt as CustomEvent<{ delta?: number; continuous?: boolean }>).detail;
       if (!detail || typeof detail.delta !== "number") return;
-      cancelFlyTo();
       const a = animRef.current;
       const baseZ = a.active ? a.targetZoom : camRef.current.zoom;
-      a.targetZoom = clampZoom(baseZ + detail.delta);
-      a.anchorX = null;
-      a.anchorY = null;
-      a.speed = detail.continuous ? 0.34 : 0.22;
-      startAnim();
+      startZoomAnim(baseZ + detail.delta, null, null, detail.continuous ? 0.36 : 0.24);
     };
 
-    // 3. Native Touch Events (non-passive) for rock-solid two-finger hand pinch & 1-finger pan
-    let lastTouchSyncTs = 0;
+    // 3. Native Touch Events (non-passive): 1:1 1-finger pan + slop + flick inertia + double-tap + 2-finger pinch/rotate/tilt
+    const getTouchAngleDeg = (t1: Touch, t2: Touch) =>
+      (Math.atan2(t2.clientY - t1.clientY, t2.clientX - t1.clientX) * 180) / Math.PI;
+
+    const beginPinch = (t1: Touch, t2: Touch, rect: DOMRect) => {
+      const ts = touchRef.current;
+      cancelFlyTo();
+      cancelInertia();
+      cancelZoomAnim();
+      cancelOrientAnim();
+      const dist = Math.max(12, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+      const midX = (t1.clientX + t2.clientX) / 2 - rect.left;
+      const midY = (t1.clientY + t2.clientY) / 2 - rect.top;
+      const ang = getTouchAngleDeg(t1, t2);
+      ts.pinching = true;
+      ts.panning = false;
+      ts.dragActivated = false;
+      ts.wasMultiTouch = true;
+      ts.startDist = dist;
+      ts.lastDist = dist;
+      ts.startAngleDeg = ang;
+      ts.lastAngleDeg = ang;
+      ts.rotateLocked = false;
+      ts.tiltLocked = false;
+      ts.tiltAccumY = 0;
+      ts.lastMidX = midX;
+      ts.lastMidY = midY;
+      ts.lastY1 = t1.clientY;
+      ts.lastY2 = t2.clientY;
+      ts.velSamples = [];
+    };
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.cancelable) e.preventDefault();
       cancelFlyTo();
+      cancelInertia();
       const ts = touchRef.current;
       const rect = canvas.getBoundingClientRect();
 
       if (e.touches.length >= 2) {
-        const t1 = e.touches[0];
-        const t2 = e.touches[1];
-        const dist = Math.max(12, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
-        const midX = (t1.clientX + t2.clientX) / 2 - rect.left;
-        const midY = (t1.clientY + t2.clientY) / 2 - rect.top;
+        beginPinch(e.touches[0], e.touches[1], rect);
+        return;
+      }
 
-        ts.pinching = true;
-        ts.panning = false;
-        ts.wasMultiTouch = true;
-        ts.startDist = dist;
-        ts.startZoom = animRef.current.active ? animRef.current.targetZoom : camRef.current.zoom;
-        ts.lastMidX = midX;
-        ts.lastMidY = midY;
-      } else if (e.touches.length === 1) {
-        if (animRef.current.rafId) {
-          cancelAnimationFrame(animRef.current.rafId);
-          animRef.current.rafId = null;
-        }
-        animRef.current.active = false;
-        animRef.current.targetZoom = camRef.current.zoom;
-
+      if (e.touches.length === 1) {
+        cancelZoomAnim();
         const t = e.touches[0];
+        const now = performance.now();
         ts.panning = true;
+        ts.dragActivated = false;
+        ts.didReleaseFollow = false;
         ts.pinching = false;
         ts.wasMultiTouch = false;
         ts.moved = 0;
+        ts.startX = t.clientX;
+        ts.startY = t.clientY;
         ts.lastX = t.clientX;
         ts.lastY = t.clientY;
+        ts.velSamples = [{ x: t.clientX, y: t.clientY, ts: now }];
       }
     };
 
@@ -2004,104 +2858,206 @@ export const MarinduqueMapCanvas: React.FC = () => {
       if (e.touches.length >= 2) {
         const t1 = e.touches[0];
         const t2 = e.touches[1];
-        const dist = Math.max(12, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
-        const midX = (t1.clientX + t2.clientX) / 2 - rect.left;
-        const midY = (t1.clientY + t2.clientY) / 2 - rect.top;
-
         if (!ts.pinching) {
-          ts.pinching = true;
-          ts.panning = false;
-          ts.wasMultiTouch = true;
-          ts.startDist = dist;
-          ts.startZoom = animRef.current.active ? animRef.current.targetZoom : camRef.current.zoom;
-          ts.lastMidX = midX;
-          ts.lastMidY = midY;
+          beginPinch(t1, t2, rect);
           return;
         }
 
+        const dist = Math.max(12, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+        const midX = (t1.clientX + t2.clientX) / 2 - rect.left;
+        const midY = (t1.clientY + t2.clientY) / 2 - rect.top;
+        const ang = getTouchAngleDeg(t1, t2);
+
         const dxMid = midX - ts.lastMidX;
         const dyMid = midY - ts.lastMidY;
+        const dy1 = t1.clientY - ts.lastY1;
+        const dy2 = t2.clientY - ts.lastY2;
+        const stepDistRatio = dist / Math.max(12, ts.lastDist);
+        const totalDistDelta = Math.abs(dist - ts.startDist);
+        const totalTwist = Math.abs(shortestAngleDelta(ts.startAngleDeg, ang));
+        const stepAngleDelta = shortestAngleDelta(ts.lastAngleDeg, ang);
+
         ts.lastMidX = midX;
         ts.lastMidY = midY;
+        ts.lastY1 = t1.clientY;
+        ts.lastY2 = t2.clientY;
+        ts.lastDist = dist;
+        ts.lastAngleDeg = ang;
 
-        // Follow two-finger midpoint translation immediately so map tracks fingers naturally
-        const cur = camRef.current;
-        const newWx = lngToWorldX(cur.lng, cur.zoom) - dxMid;
-        const newWy = latToWorldY(cur.lat, cur.zoom) - dyMid;
-        camRef.current = {
-          zoom: cur.zoom,
-          lng: clampLng(worldXToLng(newWx, cur.zoom)),
-          lat: clampLat(worldYToLat(newWy, cur.zoom))
-        };
+        if (!ts.didReleaseFollow && (Math.hypot(dxMid, dyMid) > 2 || totalDistDelta > 6 || totalTwist > 4)) {
+          ts.didReleaseFollow = true;
+          setFollowRef.current(false);
+        }
 
-        // Update soft spring target zoom from true geometric pinch ratio
-        const ratio = Math.max(0.18, dist / Math.max(12, ts.startDist));
-        animRef.current.targetZoom = clampZoom(ts.startZoom + Math.log2(ratio));
-        animRef.current.anchorX = midX;
-        animRef.current.anchorY = midY;
-        animRef.current.speed = 0.42;
-        startAnim();
+        // Detect two-finger parallel vertical tilt vs two-finger rotation
+        const bothVerticalSameDir = dy1 * dy2 > 0 && Math.abs(dyMid) > Math.abs(dxMid) * 1.15;
+        if (!ts.rotateLocked && !ts.tiltLocked) {
+          if (bothVerticalSameDir && totalDistDelta < 22 && totalTwist < 7) {
+            ts.tiltAccumY += Math.abs(dyMid);
+            if (ts.tiltAccumY >= MAP_CAMERA_LIMITS.tiltActivatePx) {
+              ts.tiltLocked = true;
+            }
+          } else if (totalTwist >= MAP_CAMERA_LIMITS.rotateActivateDeg) {
+            ts.rotateLocked = true;
+          }
+        }
+
+        let nextPose = camRef.current;
+        if (ts.tiltLocked) {
+          // Two-finger vertical slide tilts map smoothly (drag up = tilt more 2.5D, drag down = flatten)
+          const nextTilt = clampTilt(nextPose.tilt - dyMid * 0.34);
+          nextPose = { ...nextPose, tilt: nextTilt };
+          emitPoseRef.current(nextPose.bearing, nextPose.tilt);
+        } else {
+          // 1:1 midpoint pan + direct geometric zoom + optional rotation anchored strictly under fingers
+          nextPose = panCameraByScreenDelta(nextPose, dxMid, dyMid, allowGlobalViewRef.current);
+          const zoomDelta = Math.log2(Math.max(0.5, Math.min(2.0, stepDistRatio)));
+          const nextBearing = ts.rotateLocked
+            ? normalizeBearing(nextPose.bearing - stepAngleDelta)
+            : nextPose.bearing;
+          nextPose = transformCameraAroundAnchor(
+            nextPose,
+            nextPose.zoom + zoomDelta,
+            nextBearing,
+            nextPose.tilt,
+            midX,
+            midY,
+            sizeRef.current.w,
+            sizeRef.current.h,
+            allowGlobalViewRef.current
+          );
+          if (ts.rotateLocked) {
+            emitPoseRef.current(nextPose.bearing, nextPose.tilt);
+          }
+        }
+
+        camRef.current = nextPose;
+        animRef.current.targetZoom = nextPose.zoom;
+        scheduleDirectDraw();
         return;
       }
 
       if (e.touches.length === 1 && ts.panning) {
         const t = e.touches[0];
+        const now = performance.now();
+        const totalFromStart = Math.hypot(t.clientX - ts.startX, t.clientY - ts.startY);
+
+        // Hold camera perfectly still inside tap dead-zone slop so tapping markers never shifts the map
+        if (!ts.dragActivated) {
+          if (totalFromStart < MAP_CAMERA_LIMITS.touchDragSlopPx) {
+            ts.moved = Math.max(ts.moved, totalFromStart);
+            return;
+          }
+          ts.dragActivated = true;
+          ts.lastX = t.clientX;
+          ts.lastY = t.clientY;
+          ts.velSamples = [{ x: t.clientX, y: t.clientY, ts: now }];
+          if (!ts.didReleaseFollow) {
+            ts.didReleaseFollow = true;
+            setFollowRef.current(false);
+          }
+          return;
+        }
+
         const dx = t.clientX - ts.lastX;
         const dy = t.clientY - ts.lastY;
         ts.moved += Math.hypot(dx, dy);
-        if (ts.moved > 6) {
-          setFollowUserLocation(false);
-        }
         ts.lastX = t.clientX;
         ts.lastY = t.clientY;
+        recordVelocitySample(ts.velSamples, t.clientX, t.clientY, now);
 
-        const cur = camRef.current;
-        const newWx = lngToWorldX(cur.lng, cur.zoom) - dx;
-        const newWy = latToWorldY(cur.lat, cur.zoom) - dy;
-        camRef.current = {
-          zoom: cur.zoom,
-          lng: clampLng(worldXToLng(newWx, cur.zoom)),
-          lat: clampLat(worldYToLat(newWy, cur.zoom))
-        };
+        camRef.current = panCameraByScreenDelta(
+          camRef.current,
+          dx,
+          dy,
+          allowGlobalViewRef.current
+        );
         scheduleDirectDraw();
-
-        const now = performance.now();
-        if (now - lastTouchSyncTs >= 140) {
-          lastTouchSyncTs = now;
-          commitCamera(camRef.current);
-        }
       }
     };
 
     const onTouchEndOrCancel = (e: TouchEvent) => {
       const ts = touchRef.current;
+      const now = performance.now();
+
       if (e.touches.length === 1) {
-        // Transition smoothly from 2 fingers back to 1 finger without jumping or triggering a tap
+        // Seamless transition from 2 fingers down to 1 finger without camera jump or spurious tap
         const t = e.touches[0];
+        const shouldSnapNorth =
+          ts.rotateLocked && Math.abs(camRef.current.bearing) <= MAP_CAMERA_LIMITS.rotateSnapNorthDeg;
         ts.pinching = false;
+        ts.rotateLocked = false;
+        ts.tiltLocked = false;
         ts.panning = true;
+        ts.dragActivated = true;
         ts.wasMultiTouch = true;
         ts.lastX = t.clientX;
         ts.lastY = t.clientY;
-        commitCamera(camRef.current);
+        ts.velSamples = [{ x: t.clientX, y: t.clientY, ts: now }];
+        if (shouldSnapNorth) animateOrientationTo(0, camRef.current.tilt, 160);
+        scheduleDirectDraw();
         return;
       }
 
       if (e.touches.length === 0) {
-        const shouldTap = e.type === "touchend" && ts.panning && !ts.wasMultiTouch && ts.moved < 8;
-        const tapX = ts.lastX;
-        const tapY = ts.lastY;
+        const wasPinch = ts.pinching;
+        const wasRotate = ts.rotateLocked;
+        const wasDragging = ts.dragActivated;
+        const shouldTap =
+          e.type === "touchend" && ts.panning && !ts.wasMultiTouch && !ts.dragActivated;
+        const tapX = ts.startX;
+        const tapY = ts.startY;
+        const releaseVel =
+          e.type === "touchend" && wasDragging && !wasPinch
+            ? computeReleaseVelocity(ts.velSamples, now)
+            : { vx: 0, vy: 0 };
+
         ts.panning = false;
+        ts.dragActivated = false;
+        ts.didReleaseFollow = false;
         ts.pinching = false;
+        ts.rotateLocked = false;
+        ts.tiltLocked = false;
         ts.wasMultiTouch = false;
         ts.moved = 0;
+        ts.velSamples = [];
 
-        if (!animRef.current.active) {
-          commitCamera(camRef.current);
+        if (wasRotate && Math.abs(camRef.current.bearing) <= MAP_CAMERA_LIMITS.rotateSnapNorthDeg) {
+          animateOrientationTo(0, camRef.current.tilt, 180);
         }
+
+        if (wasPinch) {
+          // Trigger crisp final tile fetch at settled zoom level & commit camera once
+          scheduleDirectDraw();
+          commitCameraRef.current(camRef.current);
+          return;
+        }
+
         if (shouldTap) {
           const rect = canvas.getBoundingClientRect();
-          handleTap(tapX - rect.left, tapY - rect.top);
+          const localX = tapX - rect.left;
+          const localY = tapY - rect.top;
+          const isDoubleTap =
+            ts.lastTapTs > 0 &&
+            now - ts.lastTapTs <= MAP_CAMERA_LIMITS.doubleTapMaxDelayMs &&
+            Math.hypot(tapX - ts.lastTapX, tapY - ts.lastTapY) <= MAP_CAMERA_LIMITS.doubleTapMaxDistPx;
+
+          if (isDoubleTap) {
+            ts.lastTapTs = 0;
+            startZoomAnim(camRef.current.zoom + 1.25, localX, localY, 0.25);
+          } else {
+            ts.lastTapTs = now;
+            ts.lastTapX = tapX;
+            ts.lastTapY = tapY;
+            handleTapRef.current(localX, localY);
+          }
+          return;
+        }
+
+        if (wasDragging && (releaseVel.vx !== 0 || releaseVel.vy !== 0)) {
+          startInertiaGlide(releaseVel.vx, releaseVel.vy);
+        } else {
+          commitCameraRef.current(camRef.current);
         }
       }
     };
@@ -2109,13 +3065,16 @@ export const MarinduqueMapCanvas: React.FC = () => {
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("touchstart", onTouchStart, { passive: false });
     canvas.addEventListener("touchmove", onTouchMove, { passive: false });
-    canvas.addEventListener("touchend", onTouchEndOrCancel);
-    canvas.addEventListener("touchcancel", onTouchEndOrCancel);
+    canvas.addEventListener("touchend", onTouchEndOrCancel, { passive: true });
+    canvas.addEventListener("touchcancel", onTouchEndOrCancel, { passive: true });
     window.addEventListener("moryongo:zoom", onButtonZoom);
     window.addEventListener("moryongo:flyto", onFlyTo);
+    window.addEventListener("moryongo:follow-gps", onFollowGps);
+    window.addEventListener("moryongo:reset-orientation", onResetOrientation);
+    window.addEventListener("moryongo:set-tilt", onSetTilt);
 
     return () => {
-      cancelFlyTo();
+      stopAllCameraMotion();
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("touchstart", onTouchStart);
       canvas.removeEventListener("touchmove", onTouchMove);
@@ -2123,15 +3082,29 @@ export const MarinduqueMapCanvas: React.FC = () => {
       canvas.removeEventListener("touchcancel", onTouchEndOrCancel);
       window.removeEventListener("moryongo:zoom", onButtonZoom);
       window.removeEventListener("moryongo:flyto", onFlyTo);
+      window.removeEventListener("moryongo:follow-gps", onFollowGps);
+      window.removeEventListener("moryongo:reset-orientation", onResetOrientation);
+      window.removeEventListener("moryongo:set-tilt", onSetTilt);
     };
-  }, [commitCamera, handleTap, setFollowUserLocation]);
+  }, [animateOrientationTo, isUserInteracting, scheduleDirectDraw, startInertiaGlide, stopAllCameraMotion]);
 
   const finishMousePointer = (e: React.PointerEvent<HTMLCanvasElement>, allowTap: boolean) => {
     if (e.pointerType === "touch") return;
     const md = mouseDragRef.current;
     if (!md.active || md.pointerId !== e.pointerId) return;
+    const wasMode = md.mode;
+    const wasDragging = md.dragActivated;
+    const releaseVel =
+      allowTap && wasMode === "pan" && wasDragging
+        ? computeReleaseVelocity(md.velSamples, performance.now())
+        : { vx: 0, vy: 0 };
+
     md.active = false;
+    md.dragActivated = false;
+    md.didReleaseFollow = false;
     md.pointerId = null;
+    md.velSamples = [];
+
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -2140,13 +3113,23 @@ export const MarinduqueMapCanvas: React.FC = () => {
       // Ignore release errors
     }
 
-    if (!animRef.current.active) {
-      commitCamera(camRef.current);
+    if (wasMode === "orient") {
+      if (Math.abs(camRef.current.bearing) <= MAP_CAMERA_LIMITS.rotateSnapNorthDeg) {
+        animateOrientationTo(0, camRef.current.tilt, 180);
+      }
+      return;
     }
 
-    if (allowTap && md.moved < 8) {
+    if (allowTap && !wasDragging) {
       const r = e.currentTarget.getBoundingClientRect();
-      handleTap(e.clientX - r.left, e.clientY - r.top);
+      handleTapRef.current(e.clientX - r.left, e.clientY - r.top);
+      return;
+    }
+
+    if (releaseVel.vx !== 0 || releaseVel.vy !== 0) {
+      startInertiaGlide(releaseVel.vx, releaseVel.vy);
+    } else if (!animRef.current.active) {
+      commitCameraRef.current(camRef.current);
     }
   };
 
@@ -2154,25 +3137,81 @@ export const MarinduqueMapCanvas: React.FC = () => {
     <canvas
       id="marinduqueCanvas"
       ref={canvasRef}
+      onContextMenu={(e) => e.preventDefault()}
+      onDoubleClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        const ax = e.clientX - r.left;
+        const ay = e.clientY - r.top;
+        stopAllCameraMotion();
+        const a = animRef.current;
+        a.targetZoom = clampZoom(camRef.current.zoom + 1.25);
+        a.anchorX = ax;
+        a.anchorY = ay;
+        a.speed = 0.26;
+        a.active = true;
+        a.lastTs = performance.now();
+        const step = (now: number) => {
+          if (!a.active) {
+            a.rafId = null;
+            return;
+          }
+          const dtFrames = Math.max(0.4, Math.min(2.8, (now - a.lastTs) / 16.67));
+          a.lastTs = now;
+          const alpha = 1 - Math.pow(1 - a.speed, dtFrames);
+          const cur = camRef.current;
+          const diff = a.targetZoom - cur.zoom;
+          const { w, h } = sizeRef.current;
+          if (Math.abs(diff) < 0.004) {
+            camRef.current = transformCameraAroundAnchor(
+              cur,
+              a.targetZoom,
+              cur.bearing,
+              cur.tilt,
+              ax,
+              ay,
+              w,
+              h,
+              allowGlobalViewRef.current
+            );
+            a.active = false;
+            a.rafId = null;
+            drawCanvasRef.current();
+            commitCameraRef.current(camRef.current);
+            return;
+          }
+          camRef.current = transformCameraAroundAnchor(
+            cur,
+            cur.zoom + diff * alpha,
+            cur.bearing,
+            cur.tilt,
+            ax,
+            ay,
+            w,
+            h,
+            allowGlobalViewRef.current
+          );
+          drawCanvasRef.current();
+          a.rafId = requestAnimationFrame(step);
+        };
+        a.rafId = requestAnimationFrame(step);
+      }}
       onPointerDown={(e) => {
         if (e.pointerType === "touch") return;
-        if (flyRef.current.rafId) {
-          cancelAnimationFrame(flyRef.current.rafId);
-          flyRef.current.rafId = null;
-        }
-        flyRef.current.active = false;
-        if (animRef.current.rafId) {
-          cancelAnimationFrame(animRef.current.rafId);
-          animRef.current.rafId = null;
-        }
-        animRef.current.active = false;
-        animRef.current.targetZoom = camRef.current.zoom;
+        stopAllCameraMotion();
+        const isOrientDrag = e.button === 2 || (e.button === 0 && e.shiftKey);
+        const now = performance.now();
         mouseDragRef.current = {
           active: true,
+          mode: isOrientDrag ? "orient" : "pan",
+          dragActivated: false,
+          didReleaseFollow: false,
           pointerId: e.pointerId,
           moved: 0,
+          startX: e.clientX,
+          startY: e.clientY,
           lastX: e.clientX,
-          lastY: e.clientY
+          lastY: e.clientY,
+          velSamples: [{ x: e.clientX, y: e.clientY, ts: now }]
         };
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -2184,28 +3223,48 @@ export const MarinduqueMapCanvas: React.FC = () => {
         if (e.pointerType === "touch") return;
         const md = mouseDragRef.current;
         if (!md.active || md.pointerId !== e.pointerId) return;
+        const now = performance.now();
+        const totalFromStart = Math.hypot(e.clientX - md.startX, e.clientY - md.startY);
+        if (!md.dragActivated) {
+          if (totalFromStart < MAP_CAMERA_LIMITS.mouseDragSlopPx) {
+            md.moved = Math.max(md.moved, totalFromStart);
+            return;
+          }
+          md.dragActivated = true;
+          md.lastX = e.clientX;
+          md.lastY = e.clientY;
+          md.velSamples = [{ x: e.clientX, y: e.clientY, ts: now }];
+          if (md.mode === "pan" && !md.didReleaseFollow) {
+            md.didReleaseFollow = true;
+            setFollowRef.current(false);
+          }
+          return;
+        }
+
         const dx = e.clientX - md.lastX;
         const dy = e.clientY - md.lastY;
         md.moved += Math.hypot(dx, dy);
-        if (md.moved > 6 && (liveMeter.status !== "idle" || userLiveTelemetry.watching)) {
-          setFollowUserLocation(false);
-        }
         md.lastX = e.clientX;
         md.lastY = e.clientY;
-        const cur = camRef.current;
-        const newWx = lngToWorldX(cur.lng, cur.zoom) - dx;
-        const newWy = latToWorldY(cur.lat, cur.zoom) - dy;
-        camRef.current = {
-          zoom: cur.zoom,
-          lng: Math.max(121.6, Math.min(122.3, worldXToLng(newWx, cur.zoom))),
-          lat: Math.max(13.05, Math.min(13.7, worldYToLat(newWy, cur.zoom)))
-        };
-        if (!drawRafRef.current) {
-          drawRafRef.current = requestAnimationFrame(() => {
-            drawRafRef.current = null;
-            drawCanvasRef.current();
-          });
+
+        if (md.mode === "orient") {
+          const cur = camRef.current;
+          const nextBearing = normalizeBearing(cur.bearing + dx * 0.38);
+          const nextTilt = clampTilt(cur.tilt - dy * 0.28);
+          camRef.current = { ...cur, bearing: nextBearing, tilt: nextTilt };
+          emitPoseRef.current(nextBearing, nextTilt);
+          scheduleDirectDraw();
+          return;
         }
+
+        recordVelocitySample(md.velSamples, e.clientX, e.clientY, now);
+        camRef.current = panCameraByScreenDelta(
+          camRef.current,
+          dx,
+          dy,
+          allowGlobalViewRef.current
+        );
+        scheduleDirectDraw();
       }}
       onPointerUp={(e) => finishMousePointer(e, true)}
       onPointerCancel={(e) => finishMousePointer(e, false)}

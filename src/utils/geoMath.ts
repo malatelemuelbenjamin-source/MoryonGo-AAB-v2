@@ -11,6 +11,7 @@ import type {
   SearchHit,
   StopData
 } from "../types/moryon";
+import { deriveCanonicalSessionState } from "./gpsEngine";
 
 export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
@@ -97,13 +98,7 @@ export function deriveLiveSessionState(
   sess: Pick<LiveMonitorSession, "status" | "lastUpdatedAtMs" | "startTimeMs"> | null,
   nowMs = Date.now()
 ): "active" | "paused" | "ended" | "stale" | "disconnected" {
-  if (!sess) return "ended";
-  if (sess.status === "ended") return "ended";
-  if (sess.status === "paused") return "paused";
-  const age = Math.max(0, nowMs - (sess.lastUpdatedAtMs || sess.startTimeMs || nowMs));
-  if (sess.status === "disconnected" || age > 120000) return "disconnected";
-  if (sess.status === "stale" || age > 35000) return "stale";
-  return "active";
+  return deriveCanonicalSessionState(sess, nowMs);
 }
 
 export function getGreeting(language: "en" | "fil"): string {

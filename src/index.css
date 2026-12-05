@@ -451,6 +451,10 @@ button, input, select, textarea { font-family: inherit; }
   min-height: 0;
   overflow: hidden;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 #marinduqueCanvas {
@@ -460,6 +464,8 @@ button, input, select, textarea { font-family: inherit; }
   height: 100% !important;
   display: block;
   touch-action: none;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
   cursor: grab;
 }
 
@@ -1970,4 +1976,207 @@ button, input, select, textarea { font-family: inherit; }
   gap: 10px;
   font-size: 0.8rem;
   color: var(--ink-soft);
+}
+
+/* GPS Accuracy Quality Badges & Telemetry Meta Pills */
+.gps-quality-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.gps-quality-badge.excellent {
+  background: rgba(13, 148, 136, 0.14);
+  color: #0f766e;
+  border-color: rgba(13, 148, 136, 0.28);
+}
+
+.gps-quality-badge.good {
+  background: rgba(21, 128, 61, 0.14);
+  color: #15803d;
+  border-color: rgba(21, 128, 61, 0.28);
+}
+
+.gps-quality-badge.moderate {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.3);
+}
+
+.gps-quality-badge.weak {
+  background: rgba(234, 88, 12, 0.15);
+  color: #c2410c;
+  border-color: rgba(234, 88, 12, 0.3);
+}
+
+.gps-quality-badge.poor {
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.3);
+}
+
+.gps-quality-badge.unavailable {
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  border-color: var(--line);
+}
+
+[data-theme="dark"] .gps-quality-badge.excellent { color: #5eead4; }
+[data-theme="dark"] .gps-quality-badge.good { color: #86efac; }
+[data-theme="dark"] .gps-quality-badge.moderate { color: #fcd34d; }
+[data-theme="dark"] .gps-quality-badge.weak { color: #fdba74; }
+[data-theme="dark"] .gps-quality-badge.poor { color: #fca5a5; }
+
+.gps-warning-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.35;
+  background: rgba(217, 119, 6, 0.12);
+  border: 1px solid rgba(217, 119, 6, 0.34);
+  color: #92400e;
+}
+
+.gps-warning-box.danger {
+  background: rgba(179, 18, 44, 0.11);
+  border-color: rgba(179, 18, 44, 0.32);
+  color: var(--primary);
+}
+
+[data-theme="dark"] .gps-warning-box {
+  color: #fde68a;
+}
+
+[data-theme="dark"] .gps-warning-box.danger {
+  color: #fda4af;
+}
+
+.gps-meta-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.gps-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-soft);
+  padding: 2px 7px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Smooth Map Controls: Compass Reset, Recenter GPS & Error Fallback */
+.compass-fab {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--surface-card, var(--surface));
+  color: var(--ink);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+.compass-fab:active {
+  transform: scale(0.93);
+}
+
+.compass-tilt-tag {
+  position: absolute;
+  bottom: -4px;
+  right: -3px;
+  min-width: 22px;
+  padding: 1px 4px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary, #ffffff);
+  font-size: 0.58rem;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.recenter-pill-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+  pointer-events: none;
+}
+
+.recenter-pill-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(13, 148, 136, 0.45);
+  background: var(--surface-card, var(--surface));
+  color: #0f766e;
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.18);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+[data-theme="dark"] .recenter-pill-btn {
+  color: #5eead4;
+  border-color: rgba(94, 234, 212, 0.42);
+}
+
+.recenter-pill-btn:active {
+  transform: scale(0.96);
+}
+
+.map-error-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--surface-2);
+  z-index: 5;
+}
+
+.map-error-card {
+  width: 100%;
+  max-width: 340px;
+  padding: 20px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+  text-align: center;
 }

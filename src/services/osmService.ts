@@ -972,12 +972,16 @@ export async function searchMarinduqueOnline(
     const url =
       `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=ph` +
       `&bounded=1&viewbox=${encodeURIComponent(viewbox)}&limit=10&q=${encodeURIComponent(queryText)}`;
-    const res = await fetch(url, {
-      headers: { Accept: "application/json", "Accept-Language": "en,tl" },
-      signal: ctrl.signal
-    });
-    clearTimeout(tid);
-    externalSignal?.removeEventListener("abort", onAbort);
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: { Accept: "application/json", "Accept-Language": "en,tl" },
+        signal: ctrl.signal
+      });
+    } finally {
+      clearTimeout(tid);
+      externalSignal?.removeEventListener("abort", onAbort);
+    }
 
     if (res.ok) {
       const rows = (await res.json()) as NominatimItem[];
@@ -1054,9 +1058,13 @@ export async function searchMarinduqueOnline(
     const url =
       `https://photon.komoot.io/api/?q=${encodeURIComponent(queryText)}` +
       `&bbox=${minLng},${minLat},${maxLng},${maxLat}&limit=8&lat=13.395&lon=121.955`;
-    const res = await fetch(url, { headers: { Accept: "application/json" }, signal: ctrl.signal });
-    clearTimeout(tid);
-    externalSignal?.removeEventListener("abort", onAbort);
+    let res: Response;
+    try {
+      res = await fetch(url, { headers: { Accept: "application/json" }, signal: ctrl.signal });
+    } finally {
+      clearTimeout(tid);
+      externalSignal?.removeEventListener("abort", onAbort);
+    }
 
     if (res.ok) {
       const json = (await res.json()) as { features?: PhotonFeature[] };

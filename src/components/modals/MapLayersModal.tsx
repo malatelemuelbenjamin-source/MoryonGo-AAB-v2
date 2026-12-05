@@ -6,8 +6,10 @@ import {
   getMapBaseStyleDef
 } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
+import { findBaselineBarangayCoord } from "../../data/marinduqueSettlements";
 import { getOfflineAvailabilityInfo } from "../../services/offlineService";
-import { deriveLiveSessionState } from "../../utils/geoMath";
+import type { MarinduquePlace } from "../../types/moryon";
+import { deriveLiveSessionState, formatCoordPair, normalizeSearchToken } from "../../utils/geoMath";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
 
 export const MapLayersModal: React.FC = () => {
@@ -42,7 +44,12 @@ export const MapLayersModal: React.FC = () => {
     loadOsmPlaces,
     camera,
     setCamera,
+    setFollowUserLocation,
+    settlements,
     setSelectedStop,
+    setSelectedPlace,
+    setSelectedBuilding,
+    setHighlightedRouteId,
     setActiveModal,
     closeModal,
     openSubScreen,
@@ -266,9 +273,13 @@ export const MapLayersModal: React.FC = () => {
                     type="button"
                     className="filter-chip"
                     onClick={() => {
+                      setFollowUserLocation(false);
+                      window.dispatchEvent(
+                        new CustomEvent("moryongo:flyto", { detail: { lat: mLat, lng: mLng, zoom: 12.6 } })
+                      );
                       setCamera({ lat: mLat, lng: mLng, zoom: 12.6 });
                       closeModal();
-                      showToast(`Centered on ${mName}`);
+                      showToast(`Centered on ${mName} · ${formatCoordPair(mLat, mLng, 4)}`);
                     }}
                   >
                     {mName}
@@ -297,37 +308,108 @@ export const MapLayersModal: React.FC = () => {
               />
               {brgyMatches.length > 0 ? (
                 <div className="stack-8">
-                  {brgyMatches.map((m) => (
-                    <button
-                      key={`${m.municipality}-${m.barangay}`}
-                      type="button"
-                      className="search-hit"
-                      style={{ borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface)" }}
-                      onClick={() => {
-                        const matchedStop =
-                          stops.find((s) => (s.barangay || "").toLowerCase() === m.barangay.toLowerCase()) || null;
-                        const muni = MUNI_CENTERS.find(([nm]) => nm === m.municipality);
-                        if (matchedStop) {
-                          setCamera({ lat: matchedStop.lat, lng: matchedStop.lng, zoom: 14.2 });
-                          setSelectedStop(matchedStop);
-                        } else if (muni) {
-                          setCamera({ lat: muni[1], lng: muni[2], zoom: 13.0 });
-                        }
-                        closeModal();
-                        showToast(`Brgy. ${m.barangay}, ${m.municipality}`);
-                      }}
-                    >
-                      <span>🏘️</span>
-                      <div className="grow">
-                        <div className="title-sm">{m.barangay}</div>
-                        <div className="body-sm">{m.municipality}, Marinduque</div>
-                      </div>
-                    </button>
-                  ))}
+                  {brgyMatches.map((m) => {
+                    const normBrgy = normalizeSearchToken(m.barangay);
+                    const normMuni = normalizeSearchToken(m.municipality);
+                    const matchedSettlement =
+                      settlements.find(
+                        (s) =>
+                          s.kind === "barangay" &&
+                          normalizeSearchToken(s.name) === normBrgy &&
+                          normalizeSearchToken(s.municipality) === normMuni
+                      ) || null;
+                    const baseline = matchedSettlement
+                      ? null
+                      : findBaselineBarangayCoord(m.barangay, m.municipality);
+                    const exactLat = matchedSettlement?.lat ?? baseline?.lat;
+                    const exactLng = matchedSettlement?.lng ?? baseline?.lng;
+                    const hasExactCoord =
+                      typeof exactLat === "number" &&
+                      typeof exactLng === "number" &&
+                      Number.isFinite(exactLat) &&
+                      Number.isFinite(exactLng);
+                    return (
+                      <button
+                        key={`${m.municipality}-${m.barangay}`}
+                        type="button"
+                        className="search-hit"
+                        style={{ borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface)" }}
+                        onClick={() => {
+                          setFollowUserLocation(false);
+                          setHighlightedRouteId(null);
+                          setSelectedBuilding(null);
+                          const matchedStop =
+                            stops.find(
+                              (s) =>
+                                normalizeSearchToken(s.barangay || "") === normBrgy &&
+                                (!s.municipality || normalizeSearchToken(s.municipality) === normMuni)
+                            ) || null;
+                          const muni = MUNI_CENTERS.find(([nm]) => nm === m.municipality);
+                          if (hasExactCoord) {
+                            const targetZoom = Math.max(camera.zoom, 15.0);
+                            const synthesized: MarinduquePlace = {
+                              id: matchedSettlement ? `set_${matchedSettlement.id}` : `brgy_${normMuni}_${normBrgy}`,
+                              name: `Brgy. ${m.barangay}`,
+                              category: "other_public_services",
+                              subCategory: "Barangay",
+                              municipality: m.municipality,
+                              barangay: m.barangay,
+                              address: `Brgy. ${m.barangay}, ${m.municipality}, Marinduque`,
+                              lat: exactLat,
+                              lng: exactLng,
+                              verificationStatus: "verified",
+                              source: matchedSettlement?.source || "Verified PSGC · PhilAtlas",
+                              lastVerifiedDate: "Verified Coordinate"
+                            };
+                            setSelectedStop(null);
+                            setSelectedPlace(synthesized);
+                            window.dispatchEvent(
+                              new CustomEvent("moryongo:flyto", {
+                                detail: { lat: exactLat, lng: exactLng, zoom: targetZoom }
+                              })
+                            );
+                            setCamera({ lat: exactLat, lng: exactLng, zoom: targetZoom });
+                            showToast(`Brgy. ${m.barangay}, ${m.municipality} · ${formatCoordPair(exactLat, exactLng, 4)}`);
+                          } else if (matchedStop) {
+                            const targetZoom = Math.max(camera.zoom, 14.8);
+                            setSelectedPlace(null);
+                            setSelectedStop(matchedStop);
+                            window.dispatchEvent(
+                              new CustomEvent("moryongo:flyto", {
+                                detail: { lat: matchedStop.lat, lng: matchedStop.lng, zoom: targetZoom }
+                              })
+                            );
+                            setCamera({ lat: matchedStop.lat, lng: matchedStop.lng, zoom: targetZoom });
+                            showToast(`Brgy. ${m.barangay}, ${m.municipality}`);
+                          } else if (muni) {
+                            window.dispatchEvent(
+                              new CustomEvent("moryongo:flyto", {
+                                detail: { lat: muni[1], lng: muni[2], zoom: 13.0 }
+                              })
+                            );
+                            setCamera({ lat: muni[1], lng: muni[2], zoom: 13.0 });
+                            showToast(`Brgy. ${m.barangay}, ${m.municipality}`);
+                          }
+                          closeModal();
+                        }}
+                      >
+                        <span>🏘️</span>
+                        <div className="grow">
+                          <div className="title-sm">{m.barangay}</div>
+                          <div className="body-sm">
+                            {m.municipality}, Marinduque
+                            {hasExactCoord ? ` · ${formatCoordPair(exactLat, exactLng, 4)}` : ""}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="body-sm">
-                  Barangay polygons are not fabricated; selecting a barangay centers on its verified municipality or nearest stop.
+                  {fil
+                    ? "Lahat ng 218 PSGC barangay ay may eksaktong verified na coordinate (hindi gawa-gawa ang boundary polygons)."
+                    : "All 218 PSGC barangays jump directly to their verified center coordinates (boundary polygons are never fabricated)."}
                 </div>
               )}
             </div>

@@ -21,6 +21,7 @@ export const RoutesScreen: React.FC = () => {
     clearTripPlan,
     planAndFocusTrip,
     setCamera,
+    setFollowUserLocation,
     navigateTab,
     setActiveModal,
     shareTextOrCopy
@@ -186,6 +187,7 @@ export const RoutesScreen: React.FC = () => {
                       type="button"
                       style={{ minHeight: 38 }}
                       onClick={() => {
+                        setFollowUserLocation(false);
                         setCamera({ lat: t.lat, lng: t.lng, zoom: 14.5 });
                         navigateTab("map");
                       }}

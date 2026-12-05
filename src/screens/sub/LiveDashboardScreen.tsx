@@ -12,20 +12,19 @@ import {
   statusLabel
 } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
-import type { AllowedOrAllMode, LiveMonitorSession, VerificationStatus } from "../../types/moryon";
+import type { AllowedOrAllMode, VerificationStatus } from "../../types/moryon";
 import { formatPeso } from "../../utils/geoMath";
+import {
+  calculateLocationAccuracy,
+  deriveCanonicalSessionState,
+  formatCompassDirection,
+  segmentJourneyPath,
+  validateCoordinate
+} from "../../utils/gpsEngine";
+import type { CanonicalSessionState } from "../../utils/gpsEngine";
 
 type DashTab = "vehicles" | "trips" | "admin" | "places_qa" | "audit";
-type DerivedSessionState = "active" | "paused" | "ended" | "stale" | "disconnected";
-
-function deriveLiveSessionState(s: LiveMonitorSession, nowMs: number): DerivedSessionState {
-  if (s.status === "ended") return "ended";
-  if (s.status === "paused") return "paused";
-  const age = nowMs - (s.lastUpdatedAtMs || 0);
-  if (age > 180_000) return "disconnected";
-  if (age > 45_000) return "stale";
-  return "active";
-}
+type DerivedSessionState = CanonicalSessionState;
 
 function formatDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec || 0));
@@ -62,6 +61,9 @@ export const LiveDashboardScreen: React.FC = () => {
     deleteAdminPlace,
     deduplicateAdminPlaces,
     resolvePlaceCorrection,
+    isOffline,
+    gpsPermissionState,
+    isNativeAndroidGps,
     prefs,
     showToast
   } = useMoryon();
@@ -73,6 +75,7 @@ export const LiveDashboardScreen: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<"all" | VerificationStatus>("all");
   const [liveStatusFilter, setLiveStatusFilter] = useState<"all" | DerivedSessionState>("all");
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isDesktopWide, setIsDesktopWide] = useState<boolean>(
     typeof window !== "undefined" ? window.innerWidth >= 860 : false
   );
@@ -85,13 +88,18 @@ export const LiveDashboardScreen: React.FC = () => {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const nowMs = Date.now();
+  // Live 1-second clock so elapsed times, fix ages, and stale/disconnected transitions stay accurate
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const isMonitor = monitorRole === "authorized_monitor";
   const q = search.trim().toLowerCase();
 
   const filteredLiveSessions = useMemo(() => {
     return liveMonitorSessions.filter((s) => {
-      const st = deriveLiveSessionState(s, nowMs);
+      const st = deriveCanonicalSessionState(s, nowMs);
       if (liveStatusFilter !== "all" && st !== liveStatusFilter) return false;
       if (modeFilter !== "all" && s.vehicleType !== modeFilter) return false;
       if (muniFilter !== "All" && (s.municipality || "Boac") !== muniFilter) return false;
@@ -100,7 +108,8 @@ export const LiveDashboardScreen: React.FC = () => {
         !(s.displayName || "").toLowerCase().includes(q) &&
         !(s.originName || "").toLowerCase().includes(q) &&
         !(s.destinationName || "").toLowerCase().includes(q) &&
-        !(s.municipality || "").toLowerCase().includes(q)
+        !(s.municipality || "").toLowerCase().includes(q) &&
+        !(s.areaLabel || "").toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -109,7 +118,7 @@ export const LiveDashboardScreen: React.FC = () => {
   }, [liveMonitorSessions, liveStatusFilter, modeFilter, muniFilter, q, nowMs]);
 
   const activeLiveCount = useMemo(
-    () => liveMonitorSessions.filter((s) => deriveLiveSessionState(s, nowMs) === "active").length,
+    () => liveMonitorSessions.filter((s) => deriveCanonicalSessionState(s, nowMs) === "active").length,
     [liveMonitorSessions, nowMs]
   );
 
@@ -275,36 +284,73 @@ export const LiveDashboardScreen: React.FC = () => {
       }
       ctx.restore();
 
-      // Active GPS meter trail
+      // Gap-aware active GPS meter trail
       if (liveMeter.points.length >= 2) {
+        const { segments, gaps } = segmentJourneyPath(liveMeter.points);
         ctx.save();
-        ctx.beginPath();
-        liveMeter.points.forEach((p, idx) => {
-          const [tx, ty] = toXY(p.lng, p.lat);
-          if (idx === 0) ctx.moveTo(tx, ty);
-          else ctx.lineTo(tx, ty);
-        });
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        if (gaps.length > 0) {
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = isDark ? "rgba(251,191,36,0.78)" : "rgba(180,83,9,0.72)";
+          ctx.lineWidth = 1.8;
+          for (const g of gaps) {
+            const [gx1, gy1] = toXY(g.from.lng, g.from.lat);
+            const [gx2, gy2] = toXY(g.to.lng, g.to.lat);
+            ctx.beginPath();
+            ctx.moveTo(gx1, gy1);
+            ctx.lineTo(gx2, gy2);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        }
         ctx.strokeStyle = "#0D9488";
         ctx.lineWidth = 2.6;
-        ctx.stroke();
+        for (const seg of segments) {
+          if (seg.length < 2) continue;
+          ctx.beginPath();
+          seg.forEach((p, idx) => {
+            const [tx, ty] = toXY(p.lng, p.lat);
+            if (idx === 0) ctx.moveTo(tx, ty);
+            else ctx.lineTo(tx, ty);
+          });
+          ctx.stroke();
+        }
         ctx.restore();
       }
 
-      // Deduplicated live sessions
+      // Deduplicated live sessions (strictly validated WGS84 coords)
       const drawNow = Date.now();
       for (const s of liveMonitorSessions) {
-        const st = deriveLiveSessionState(s, drawNow);
+        if (!validateCoordinate(s.latitude, s.longitude).valid) continue;
+        const st = deriveCanonicalSessionState(s, drawNow);
+        const accInfo = calculateLocationAccuracy(s.accuracy);
         const [sx, sy] = toXY(s.longitude, s.latitude);
         const isSel = selectedSession?.sessionId === s.sessionId;
         const col =
-          st === "active"
-            ? "#0D9488"
-            : st === "paused"
+          st === "paused"
             ? "#D97706"
             : st === "ended"
-            ? "#475569"
-            : "#6B7280";
+              ? "#475569"
+              : st === "stale" || st === "disconnected"
+                ? "#6B7280"
+                : s.outsideOperatingArea
+                  ? "#DC2626"
+                  : accInfo.color;
         ctx.save();
+        if (st === "active" && typeof s.accuracy === "number" && s.accuracy > 0) {
+          const accR = Math.max(9, Math.min(22, 8 + s.accuracy / 12));
+          ctx.beginPath();
+          ctx.arc(sx, sy, accR, 0, Math.PI * 2);
+          ctx.globalAlpha = 0.18;
+          ctx.fillStyle = col;
+          ctx.fill();
+          ctx.globalAlpha = 0.55;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
         if (isSel) {
           ctx.beginPath();
           ctx.arc(sx, sy, 14, 0, Math.PI * 2);
@@ -328,7 +374,7 @@ export const LiveDashboardScreen: React.FC = () => {
 
     const raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [routes, liveMeter.points, liveMonitorSessions, selectedSession, prefs.themeMode, isDesktopWide]);
+  }, [routes, liveMeter.points, liveMonitorSessions, selectedSession, prefs.themeMode, isDesktopWide, nowMs]);
 
   const vehiclesBlock = (
     <>
@@ -417,7 +463,8 @@ export const LiveDashboardScreen: React.FC = () => {
           </div>
         ) : (
           filteredLiveSessions.map((s) => {
-            const st = deriveLiveSessionState(s, nowMs);
+            const st = deriveCanonicalSessionState(s, nowMs);
+            const accInfo = calculateLocationAccuracy(s.accuracy);
             const isSel = selectedSession?.sessionId === s.sessionId;
             return (
               <div
@@ -426,16 +473,19 @@ export const LiveDashboardScreen: React.FC = () => {
                 onClick={() => setSelectedSessionId(s.sessionId)}
               >
                 <div className="row-between">
-                  <div className="row" style={{ gap: 6 }}>
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                     <span className={`mode-badge ${s.vehicleType}`}>
                       {modeLabel(s.vehicleType)}
                     </span>
                     <span
                       className={`status-pill ${
-                        st === "active" ? "active" : st === "paused" ? "stale" : "draft"
+                        st === "active" ? "active" : st === "paused" || st === "stale" ? "stale" : "draft"
                       }`}
                     >
                       {st.toUpperCase()}
+                    </span>
+                    <span className={`gps-quality-badge ${accInfo.tier}`}>
+                      {accInfo.meters !== null ? `${accInfo.formattedMeters} · ${accInfo.label}` : "Acc N/A"}
                     </span>
                     <span className="label-xs">
                       {s.sharingEnabled ? audienceLabel(s.allowedAudience) : "Private"}
@@ -452,6 +502,10 @@ export const LiveDashboardScreen: React.FC = () => {
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (!validateCoordinate(s.latitude, s.longitude).valid) {
+                        showToast("Session coordinates are invalid");
+                        return;
+                      }
                       focusGeoPointOnMap(s.latitude, s.longitude, 15.6);
                     }}
                   >
@@ -467,13 +521,11 @@ export const LiveDashboardScreen: React.FC = () => {
                 </div>
                 <div className="body-sm">
                   {s.latitude.toFixed(5)}°N, {s.longitude.toFixed(5)}°E ·{" "}
-                  {typeof s.accuracy === "number"
-                    ? `±${Math.round(s.accuracy)}m`
-                    : "Accuracy unavailable"}{" "}
-                  ·{" "}
+                  {accInfo.meters !== null ? accInfo.formattedMeters : "Accuracy unavailable"} ·{" "}
                   {typeof s.speed === "number"
-                    ? `${Math.round(s.speed)} km/h`
+                    ? `${s.speed.toFixed(1)} km/h`
                     : "Speed unavailable"}
+                  {s.areaLabel ? ` · ${s.areaLabel}` : ""}
                 </div>
               </div>
             );
@@ -483,7 +535,23 @@ export const LiveDashboardScreen: React.FC = () => {
 
       {selectedSession ? (
         (() => {
-          const st = deriveLiveSessionState(selectedSession, nowMs);
+          const st = deriveCanonicalSessionState(selectedSession, nowMs);
+          const accInfo = calculateLocationAccuracy(selectedSession.accuracy);
+          const compass = formatCompassDirection(selectedSession.heading);
+          const hasRawDiff =
+            typeof selectedSession.rawLatitude === "number" &&
+            typeof selectedSession.rawLongitude === "number" &&
+            (Math.abs(selectedSession.rawLatitude - selectedSession.latitude) > 0.000005 ||
+              Math.abs(selectedSession.rawLongitude - selectedSession.longitude) > 0.000005);
+          const fixAgeSec = selectedSession.lastUpdatedAtMs
+            ? Math.max(0, Math.round((nowMs - selectedSession.lastUpdatedAtMs) / 1000))
+            : null;
+          const speedSrc =
+            selectedSession.speedSource === "gps"
+              ? "GPS"
+              : selectedSession.speedSource === "calculated"
+                ? "Est."
+                : null;
           const elapsedSec = selectedSession.startedAtMs
             ? Math.max(
                 0,
@@ -514,12 +582,43 @@ export const LiveDashboardScreen: React.FC = () => {
                   {st.toUpperCase()}
                 </span>
               </div>
+              {selectedSession.outsideOperatingArea && (
+                <div className="gps-warning-box danger">
+                  Coordinates are outside Marinduque operating bounds. Raw WGS84 position preserved without relocation.
+                </div>
+              )}
               <div className="dash-kv">
                 <div>
-                  <div className="label-xs">COORDINATES</div>
+                  <div className="label-xs">COORDINATES (WGS84 · EPSG:4326)</div>
                   <div className="body-sm">
-                    {selectedSession.latitude.toFixed(5)}°N,{" "}
-                    {selectedSession.longitude.toFixed(5)}°E
+                    {selectedSession.latitude.toFixed(6)}, {selectedSession.longitude.toFixed(6)}
+                    {hasRawDiff &&
+                      typeof selectedSession.rawLatitude === "number" &&
+                      typeof selectedSession.rawLongitude === "number" && (
+                        <div style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
+                          Raw: {selectedSession.rawLatitude.toFixed(6)},{" "}
+                          {selectedSession.rawLongitude.toFixed(6)}
+                        </div>
+                      )}
+                  </div>
+                </div>
+                <div>
+                  <div className="label-xs">GPS QUALITY &amp; ACCURACY</div>
+                  <div className="body-sm">
+                    <span className={`gps-quality-badge ${accInfo.tier}`}>
+                      {accInfo.meters !== null
+                        ? `${accInfo.formattedMeters} · ${accInfo.label}`
+                        : "Accuracy unavailable"}
+                    </span>
+                    {selectedSession.qualityStatus ? ` · ${selectedSession.qualityStatus}` : ""}
+                  </div>
+                </div>
+                <div>
+                  <div className="label-xs">AREA CONTEXT</div>
+                  <div className="body-sm">
+                    {selectedSession.areaLabel ||
+                      selectedSession.municipality ||
+                      "Location area unavailable"}
                   </div>
                 </div>
                 <div>
@@ -542,7 +641,9 @@ export const LiveDashboardScreen: React.FC = () => {
                   <div className="label-xs">LAST UPDATE</div>
                   <div className="body-sm">
                     {selectedSession.lastUpdatedAtMs
-                      ? new Date(selectedSession.lastUpdatedAtMs).toLocaleTimeString()
+                      ? `${new Date(selectedSession.lastUpdatedAtMs).toLocaleTimeString()}${
+                          fixAgeSec !== null ? ` (${fixAgeSec}s ago)` : ""
+                        }`
                       : "Unavailable"}
                   </div>
                 </div>
@@ -558,23 +659,31 @@ export const LiveDashboardScreen: React.FC = () => {
                   </div>
                 </div>
                 <div>
-                  <div className="label-xs">ACCURACY</div>
+                  <div className="label-xs">SPEED / AVG / HEADING</div>
                   <div className="body-sm">
-                    {typeof selectedSession.accuracy === "number"
-                      ? `±${Math.round(selectedSession.accuracy)} m`
+                    {typeof selectedSession.speed === "number"
+                      ? `${selectedSession.speed.toFixed(1)} km/h${speedSrc ? ` (${speedSrc})` : ""}`
                       : "Unavailable"}
+                    {typeof selectedSession.avgSpeed === "number"
+                      ? ` · Avg ${selectedSession.avgSpeed.toFixed(1)}`
+                      : ""}{" "}
+                    ·{" "}
+                    {typeof selectedSession.heading === "number"
+                      ? `${compass ? `${compass} ` : ""}${Math.round(selectedSession.heading)}°`
+                      : "Heading unavailable"}
                   </div>
                 </div>
                 <div>
-                  <div className="label-xs">SPEED / HEADING</div>
+                  <div className="label-xs">SYNC / TELEMETRY</div>
                   <div className="body-sm">
-                    {typeof selectedSession.speed === "number"
-                      ? `${Math.round(selectedSession.speed)} km/h`
-                      : "Unavailable"}{" "}
-                    ·{" "}
-                    {typeof selectedSession.heading === "number"
-                      ? `${Math.round(selectedSession.heading)}°`
-                      : "Unavailable"}
+                    {typeof selectedSession.sequenceNumber === "number"
+                      ? `Seq #${selectedSession.sequenceNumber}`
+                      : "Seq —"}
+                    {selectedSession.provider ? ` · ${selectedSession.provider}` : ""}
+                    {typeof selectedSession.altitude === "number"
+                      ? ` · Alt ${Math.round(selectedSession.altitude)} m`
+                      : ""}
+                    {` · Gaps ${selectedSession.gapCount ?? 0} · Jumps ${selectedSession.rejectedJumpCount ?? 0}`}
                   </div>
                 </div>
                 <div>
@@ -585,10 +694,16 @@ export const LiveDashboardScreen: React.FC = () => {
                   </div>
                 </div>
                 <div>
-                  <div className="label-xs">TRANSPORT / TOWN</div>
+                  <div className="label-xs">NETWORK / PERMISSION</div>
                   <div className="body-sm">
-                    {modeLabel(selectedSession.vehicleType)} ·{" "}
-                    {selectedSession.municipality || "Marinduque"}
+                    {isOffline ? "Offline" : "Online"} · Perm:{" "}
+                    {gpsPermissionState === "granted"
+                      ? "Granted"
+                      : gpsPermissionState === "denied"
+                        ? "Denied"
+                        : gpsPermissionState === "prompt"
+                          ? "Prompt"
+                          : "Unknown"}
                   </div>
                 </div>
               </div>
@@ -596,9 +711,13 @@ export const LiveDashboardScreen: React.FC = () => {
                 className="crimson-btn"
                 type="button"
                 style={{ minHeight: 38 }}
-                onClick={() =>
-                  focusGeoPointOnMap(selectedSession.latitude, selectedSession.longitude, 15.6)
-                }
+                onClick={() => {
+                  if (!validateCoordinate(selectedSession.latitude, selectedSession.longitude).valid) {
+                    showToast("Session coordinates are invalid");
+                    return;
+                  }
+                  focusGeoPointOnMap(selectedSession.latitude, selectedSession.longitude, 15.6);
+                }}
               >
                 Zoom to Session on Full Map
               </button>
@@ -665,7 +784,13 @@ export const LiveDashboardScreen: React.FC = () => {
                 {h.originName} → {h.destinationName}
               </div>
               <div className="body-sm">
-                {new Date(h.endedAtMs || h.startedAtMs).toLocaleString()} · {h.pointCount || 0} GPS pts · Expires{" "}
+                {new Date(h.endedAtMs || h.startedAtMs).toLocaleString()} · {h.pointCount || 0} GPS pts
+                {typeof h.avgSpeedKmh === "number" ? ` · Avg ${h.avgSpeedKmh.toFixed(1)} km/h` : ""}
+                {typeof h.medianAccuracyM === "number" ? ` · Med ±${Math.round(h.medianAccuracyM)} m` : ""}
+                {typeof h.gapCount === "number" && h.gapCount > 0
+                  ? ` · ${h.gapCount} gap${h.gapCount === 1 ? "" : "s"}`
+                  : ""}{" "}
+                · Expires{" "}
                 {h.retentionExpiresAtMs
                   ? new Date(h.retentionExpiresAtMs).toLocaleDateString()
                   : "in 30 days"}
@@ -1061,7 +1186,9 @@ export const LiveDashboardScreen: React.FC = () => {
             className="body-sm"
             style={{ background: "var(--surface-2)", borderRadius: 10, padding: "8px 10px" }}
           >
-            Browser PWA Limitation: Web browsers only collect live GPS while the tab is open and active. Background tracking when the screen is locked or browser is closed is restricted by browser OS policies — use the native MoryonGo Android app for foreground-service tracking.
+            {isNativeAndroidGps
+              ? "Android Foreground Tracking Scope: MoryonGo uses native Android LocationManager (GPS/Network/Fused) strictly while the app is open in the foreground to comply with privacy and battery policies. Background tracking while minimized or screen-locked is paused automatically. Real-time sync currently mirrors sessions locally across views/tabs with offline buffering."
+              : "Browser Foreground Limitation: Web browsers only collect live GPS while this tab is open and active; background tracking when minimized or screen-locked is restricted by OS policies. Multi-device monitoring across separate physical devices requires connecting a remote real-time backend; within this device, cross-tab live sync and offline buffering are active."}
           </div>
         </div>
 

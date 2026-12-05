@@ -17,6 +17,7 @@ export const PlacesDirectoryModal: React.FC = () => {
     loadOsmPlaces,
     camera,
     setCamera,
+    setFollowUserLocation,
     setSelectedPlace,
     setSelectedStop,
     setSelectedBuilding,
@@ -127,6 +128,7 @@ export const PlacesDirectoryModal: React.FC = () => {
                 className="search-hit"
                 style={{ borderRadius: 12, border: "1px solid var(--line)", background: "var(--surface)" }}
                 onClick={() => {
+                  setFollowUserLocation(false);
                   setSelectedPlace(p);
                   setSelectedStop(null);
                   setSelectedBuilding(null);

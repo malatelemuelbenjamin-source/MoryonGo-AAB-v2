@@ -336,7 +336,7 @@ export const MultiStopModal: React.FC = () => {
 };
 
 export const NearbyModal: React.FC = () => {
-  const { userLocation, stops, setSelectedStop, setCamera, closeModal } = useMoryon();
+  const { userLocation, stops, setSelectedStop, setCamera, setFollowUserLocation, closeModal } = useMoryon();
   const near = nearestStops(userLocation, stops, 6);
 
   return (
@@ -349,8 +349,9 @@ export const NearbyModal: React.FC = () => {
             className="brgy-row clickable"
             style={{ cursor: "pointer" }}
             onClick={() => {
+              setFollowUserLocation(false);
               setSelectedStop(stop);
-              setCamera({ lat: stop.lat, lng: stop.lng, zoom: 12.0 });
+              setCamera({ lat: stop.lat, lng: stop.lng, zoom: 14.2 });
               closeModal();
             }}
           >
@@ -548,6 +549,7 @@ export const PlaceDetailsModal: React.FC<{ place: MarinduquePlace }> = ({ place 
     planAndFocusTrip,
     addSavedPlace,
     setCamera,
+    setFollowUserLocation,
     setSelectedPlace,
     setActiveModal,
     closeModal
@@ -575,6 +577,7 @@ export const PlaceDetailsModal: React.FC<{ place: MarinduquePlace }> = ({ place 
           type="button"
           style={{ width: "auto", padding: "0 12px" }}
           onClick={() => {
+            setFollowUserLocation(false);
             setSelectedPlace(place);
             setCamera((c) => ({ lat: place.lat, lng: place.lng, zoom: Math.max(c.zoom, 15.2) }));
             closeModal();

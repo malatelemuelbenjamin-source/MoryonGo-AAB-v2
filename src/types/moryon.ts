@@ -266,11 +266,104 @@ export interface RouteIssue {
   createdAtMs?: number;
 }
 
+export type GpsAccuracyTier =
+  | "excellent"
+  | "good"
+  | "moderate"
+  | "weak"
+  | "poor"
+  | "unavailable";
+
+export type GpsPermissionState =
+  | "granted"
+  | "denied"
+  | "prompt"
+  | "unavailable"
+  | "unknown";
+
+export type GpsQualityStatus =
+  | "accepted"
+  | "low_confidence"
+  | "stationary_drift"
+  | "duplicate"
+  | "stale_timestamp"
+  | "out_of_order"
+  | "jump_rejected"
+  | "out_of_bounds"
+  | "invalid";
+
+export type GpsTrackingMode = TransportMode | "walking";
+
+export type GpsSpeedSource = "gps" | "calculated" | "unavailable";
+
+export interface RawGpsReading {
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+  altitude: number | null;
+  altitudeAccuracy: number | null;
+  speed: number | null; // meters/second from device when available
+  heading: number | null; // degrees 0..360 from device when available
+  deviceTimestamp: number; // epoch ms from device GPS clock
+  receivedTimestamp: number; // epoch ms when app received reading
+  provider: string; // e.g. "gps", "network", "fused", "browser_geolocation"
+  isMock?: boolean;
+}
+
+export interface DisplayGpsPosition {
+  lat: number;
+  lng: number;
+  smoothed: boolean;
+  filterAlpha: number | null;
+  basedOnRawTimestamp: number;
+}
+
+export interface SpatialAreaContext {
+  municipality: string | null;
+  barangay: string | null;
+  confidence: "polygon_verified" | "near_boundary" | "unavailable";
+  boundaryDistanceMeters: number | null;
+  outsideOperatingArea: boolean;
+  label: string;
+}
+
+export interface LogicalLocationRecord {
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+  heading: number | null;
+  speed: number | null; // km/h when reliable, null if unavailable
+  altitude: number | null;
+  device_timestamp: number;
+  received_timestamp: number;
+  session_id: string;
+  sequence_number: number;
+  quality_status: GpsQualityStatus;
+  display_latitude?: number;
+  display_longitude?: number;
+  provider?: string;
+  out_of_operating_area?: boolean;
+}
+
 export interface GpsPointSample {
   lat: number;
   lng: number;
   ts: number;
   acc: number | null;
+  rawLat?: number;
+  rawLng?: number;
+  deviceTs?: number;
+  speedKmh?: number | null;
+  heading?: number | null;
+  altitude?: number | null;
+  altAcc?: number | null;
+  provider?: string;
+  seq?: number;
+  quality?: GpsQualityStatus;
+  gapBefore?: boolean;
+  gapSeconds?: number;
+  lowConfidence?: boolean;
+  outsideArea?: boolean;
 }
 
 export interface LiveMeterState {
@@ -287,10 +380,32 @@ export interface LiveMeterState {
   distanceMeters: number;
   farePhp: number;
   speedKmh: number | null;
+  avgSpeedKmh: number | null;
+  speedSource: GpsSpeedSource;
   heading: number | null;
   accuracyM: number | null;
+  accuracyTier: GpsAccuracyTier;
+  altitudeM: number | null;
+  provider: string | null;
   elapsedSec: number;
   points: GpsPointSample[];
+  rawPoints: RawGpsReading[];
+  rawLocation: RawGpsReading | null;
+  displayLocation: DisplayGpsPosition | null;
+  qualityStatus: GpsQualityStatus;
+  qualityWarning: string | null;
+  outsideOperatingArea: boolean;
+  areaContext: SpatialAreaContext | null;
+  sequenceNumber: number;
+  acceptedCount: number;
+  rejectedJumpCount: number;
+  driftSuppressedCount: number;
+  gapCount: number;
+  lastDeviceFixMs: number;
+  permissionState: GpsPermissionState;
+  gpsProviderEnabled: boolean | null;
+  batteryLevelPct: number | null;
+  lowBatteryMode: boolean;
   shareBeacon: boolean;
   allowedAudience: AllowedAudience;
   recordJourneyPath: boolean;
@@ -305,11 +420,29 @@ export interface LiveMeterState {
 
 export interface UserLiveTelemetry {
   watching: boolean;
+  hasRealFix: boolean;
   accuracyM: number | null;
+  accuracyTier: GpsAccuracyTier;
   speedKmh: number | null;
+  speedSource: GpsSpeedSource;
   heading: number | null;
+  altitudeM: number | null;
+  provider: string | null;
   distanceMeters: number;
   lastFixMs: number;
+  lastDeviceFixMs: number;
+  rawLocation: RawGpsReading | null;
+  displayLocation: DisplayGpsPosition | null;
+  qualityStatus: GpsQualityStatus;
+  qualityWarning: string | null;
+  outsideOperatingArea: boolean;
+  areaContext: SpatialAreaContext | null;
+  permissionState: GpsPermissionState;
+  gpsProviderEnabled: boolean | null;
+  stale: boolean;
+  rejectedJumpCount: number;
+  driftSuppressedCount: number;
+  gapCount: number;
   trail: GpsPointSample[];
   error: string | null;
 }
@@ -333,6 +466,10 @@ export interface LiveSessionCheckpoint {
   startedAtMs: number;
   lastFixMs: number;
   points: GpsPointSample[];
+  sequenceNumber?: number;
+  rejectedJumpCount?: number;
+  driftSuppressedCount?: number;
+  gapCount?: number;
   savedAtMs: number;
 }
 
@@ -344,13 +481,26 @@ export interface LiveMonitorSession {
   mode: TransportMode;
   vehicleType: TransportMode;
   municipality: string;
+  areaLabel?: string;
   originName: string;
   destinationName: string;
   latitude: number;
   longitude: number;
+  rawLatitude?: number;
+  rawLongitude?: number;
   accuracy: number | null;
+  accuracyTier?: GpsAccuracyTier;
+  qualityStatus?: GpsQualityStatus;
   speed: number | null;
+  avgSpeed?: number | null;
+  speedSource?: GpsSpeedSource;
   heading: number | null;
+  altitude?: number | null;
+  provider?: string | null;
+  sequenceNumber?: number;
+  outsideOperatingArea?: boolean;
+  gapCount?: number;
+  rejectedJumpCount?: number;
   distanceKm: number;
   farePhp: number;
   pointCount: number;
@@ -360,6 +510,7 @@ export interface LiveMonitorSession {
   startTimeMs: number;
   startedAtMs: number;
   lastUpdatedAtMs: number;
+  deviceTimestampMs?: number;
   elapsedSec: number;
   isOwnSession: boolean;
 }
@@ -376,6 +527,9 @@ export interface RecordedGpsTrip {
   points: GpsPointSample[];
   startedAtMs: number;
   endedAtMs: number;
+  avgSpeedKmh?: number | null;
+  gapCount?: number;
+  rejectedJumpCount?: number;
 }
 
 export interface TrackingHistoryRecord {
@@ -394,6 +548,11 @@ export interface TrackingHistoryRecord {
   durationSeconds: number;
   distanceKm: number;
   distanceReliable: boolean;
+  avgSpeedKmh?: number | null;
+  gapCount?: number;
+  rejectedJumpCount?: number;
+  rawPointCount?: number;
+  medianAccuracyM?: number | null;
   farePhp: number;
   pointCount: number;
   sampledPath: GpsPointSample[];

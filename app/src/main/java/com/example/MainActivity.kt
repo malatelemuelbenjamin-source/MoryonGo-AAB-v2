@@ -7,11 +7,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -19,6 +27,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -162,6 +171,7 @@ private fun MoryonGoWebHost() {
     var showLocationDeniedNotice by remember { mutableStateOf(false) }
     val pendingGeoRequests = remember { mutableStateListOf<PendingGeoRequest>() }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var nativeGpsRef by remember { mutableStateOf<NativeGpsController?>(null) }
 
     val webViewDescription = stringResource(R.string.webview_content_description)
     val loadingDescription = stringResource(R.string.loading_indicator_description)
@@ -179,6 +189,21 @@ private fun MoryonGoWebHost() {
                 pending.callback.invoke(pending.origin, granted, false)
             }
         }
+        nativeGpsRef?.onPermissionResult(granted)
+    }
+
+    val nativeGps = remember(context) {
+        NativeGpsController(
+            context = context.applicationContext,
+            onRequestPermission = {
+                locationPermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            }
+        )
     }
 
     val webView = remember(context) {
@@ -288,27 +313,42 @@ private fun MoryonGoWebHost() {
                 }
             }
 
+            addJavascriptInterface(nativeGps, "MoryonNativeGps")
+            nativeGps.attachWebView(this)
             loadUrl(APP_START_URL)
         }
     }
 
-    DisposableEffect(lifecycleOwner, webView) {
+    DisposableEffect(lifecycleOwner, webView, nativeGps) {
         webViewRef = webView
+        nativeGpsRef = nativeGps
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> webView.onResume()
-                Lifecycle.Event.ON_PAUSE -> webView.onPause()
+                Lifecycle.Event.ON_RESUME -> {
+                    webView.onResume()
+                    nativeGps.onResume()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    nativeGps.onPause()
+                    webView.onPause()
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            nativeGps.onResume()
+        }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            nativeGps.destroy()
+            nativeGpsRef = null
             val stale = pendingGeoRequests.toList()
             pendingGeoRequests.clear()
             stale.forEach { pending ->
                 runCatching { pending.callback.invoke(pending.origin, false, false) }
             }
+            webView.removeJavascriptInterface("MoryonNativeGps")
             webView.stopLoading()
             webView.webChromeClient = null
             webView.destroy()
@@ -475,16 +515,336 @@ private fun MoryonGoWebHost() {
     }
 }
 
-private fun hasLocationPermission(context: Context): Boolean {
-    val fine = ContextCompat.checkSelfPermission(
+private fun hasFineLocationPermission(context: Context): Boolean {
+    return ContextCompat.checkSelfPermission(
         context,
         Manifest.permission.ACCESS_FINE_LOCATION
     ) == PackageManager.PERMISSION_GRANTED
-    val coarse = ContextCompat.checkSelfPermission(
+}
+
+private fun hasCoarseLocationPermission(context: Context): Boolean {
+    return ContextCompat.checkSelfPermission(
         context,
         Manifest.permission.ACCESS_COARSE_LOCATION
     ) == PackageManager.PERMISSION_GRANTED
-    return fine || coarse
+}
+
+private fun hasLocationPermission(context: Context): Boolean {
+    return hasFineLocationPermission(context) || hasCoarseLocationPermission(context)
+}
+
+/**
+ * Play-Policy-compliant foreground-only Android GPS bridge (`window.MoryonNativeGps`).
+ * Uses standard platform `LocationManager` (no background location permission and no extra SDKs).
+ * Automatically pauses hardware updates in `ON_PAUSE` and resumes only when requested in `ON_RESUME`.
+ */
+private class NativeGpsController(
+    private val context: Context,
+    private val onRequestPermission: () -> Unit
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val locationManager =
+        context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+
+    @Volatile
+    private var webView: WebView? = null
+
+    @Volatile
+    private var isResumed = false
+
+    @Volatile
+    private var isDestroyed = false
+
+    @Volatile
+    private var watchRequested = false
+
+    @Volatile
+    private var minTimeMs = 2000L
+
+    @Volatile
+    private var minDistanceM = 1f
+
+    private var isListening = false
+
+    private val locationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            emitLocation(location)
+        }
+
+        override fun onProviderEnabled(provider: String) {
+            emitStatusChanged()
+            if (watchRequested && isResumed && hasLocationPermission(context)) {
+                registerListenersLocked()
+            }
+        }
+
+        override fun onProviderDisabled(provider: String) {
+            emitStatusChanged()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {
+            // Kept for legacy Android callback compatibility (minSdk 26)
+        }
+    }
+
+    fun attachWebView(view: WebView) {
+        webView = view
+    }
+
+    fun onResume() {
+        mainHandler.post {
+            if (isDestroyed) return@post
+            isResumed = true
+            emitStatusChanged()
+            if (watchRequested && hasLocationPermission(context)) {
+                registerListenersLocked()
+            }
+        }
+    }
+
+    fun onPause() {
+        mainHandler.post {
+            isResumed = false
+            unregisterListenersLocked()
+        }
+    }
+
+    fun onPermissionResult(granted: Boolean) {
+        mainHandler.post {
+            if (isDestroyed) return@post
+            emitStatusChanged()
+            if (granted && watchRequested && isResumed) {
+                registerListenersLocked()
+            } else if (!granted) {
+                unregisterListenersLocked()
+            }
+        }
+    }
+
+    fun destroy() {
+        isDestroyed = true
+        watchRequested = false
+        isResumed = false
+        mainHandler.removeCallbacksAndMessages(null)
+        unregisterListenersLocked()
+        webView = null
+    }
+
+    @JavascriptInterface
+    fun getStatus(): String {
+        val fine = hasFineLocationPermission(context)
+        val coarse = hasCoarseLocationPermission(context)
+        val lm = locationManager
+        val gpsEnabled = runCatching {
+            lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
+        }.getOrDefault(false)
+        val netEnabled = runCatching {
+            lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
+        }.getOrDefault(false)
+        val locationEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { lm?.isLocationEnabled == true }.getOrDefault(gpsEnabled || netEnabled)
+        } else {
+            gpsEnabled || netEnabled
+        }
+        return JSONObject().apply {
+            put("isNativeAndroid", true)
+            put("fineGranted", fine)
+            put("coarseGranted", coarse)
+            put("gpsProviderEnabled", gpsEnabled)
+            put("networkProviderEnabled", netEnabled)
+            put("locationEnabled", locationEnabled)
+        }.toString()
+    }
+
+    @JavascriptInterface
+    fun startForegroundWatch(requestedMinTimeMs: Long, requestedMinDistanceM: Float) {
+        val clampedTime = requestedMinTimeMs.coerceIn(1000L, 30_000L)
+        val clampedDist = if (requestedMinDistanceM.isFinite()) {
+            requestedMinDistanceM.coerceIn(0f, 50f)
+        } else {
+            1f
+        }
+        mainHandler.post {
+            if (isDestroyed || !isTrustedOrigin()) return@post
+            minTimeMs = clampedTime
+            minDistanceM = clampedDist
+            watchRequested = true
+            if (!hasLocationPermission(context)) {
+                runCatching { onRequestPermission() }
+                return@post
+            }
+            if (isResumed) {
+                registerListenersLocked()
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun stopForegroundWatch() {
+        mainHandler.post {
+            watchRequested = false
+            unregisterListenersLocked()
+        }
+    }
+
+    @JavascriptInterface
+    fun openLocationSettings() {
+        mainHandler.post {
+            if (isDestroyed || !isTrustedOrigin()) return@post
+            runCatching {
+                val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }
+        }
+    }
+
+    private fun isTrustedOrigin(): Boolean {
+        val currentUrl = webView?.url ?: return true
+        return currentUrl.startsWith(APP_START_URL)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun registerListenersLocked() {
+        val lm = locationManager ?: return
+        if (!hasLocationPermission(context) || isDestroyed) return
+        unregisterListenersLocked()
+
+        val allProviders = runCatching { lm.allProviders }.getOrDefault(emptyList())
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                allProviders.contains(LocationManager.FUSED_PROVIDER)
+            ) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            if (allProviders.contains(LocationManager.GPS_PROVIDER)) {
+                add(LocationManager.GPS_PROVIDER)
+            }
+            if (allProviders.contains(LocationManager.NETWORK_PROVIDER)) {
+                add(LocationManager.NETWORK_PROVIDER)
+            }
+        }
+
+        var attachedAny = false
+        val nowMs = System.currentTimeMillis()
+        var freshestWarmLoc: Location? = null
+
+        for (provider in candidates) {
+            val enabled = runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false)
+            if (!enabled) continue
+            val ok = runCatching {
+                lm.requestLocationUpdates(
+                    provider,
+                    minTimeMs,
+                    minDistanceM,
+                    locationListener,
+                    Looper.getMainLooper()
+                )
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                attachedAny = true
+                // Only reuse a warm cached fix if strictly recent (<= 15 seconds old)
+                val last = runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+                if (last != null && last.time > 0 && (nowMs - last.time) in 0..15_000L && last.hasAccuracy()) {
+                    if (freshestWarmLoc == null || last.time > freshestWarmLoc.time) {
+                        freshestWarmLoc = last
+                    }
+                }
+            }
+        }
+        isListening = attachedAny
+        freshestWarmLoc?.let { emitLocation(it) }
+        emitStatusChanged()
+    }
+
+    private fun unregisterListenersLocked() {
+        if (!isListening) return
+        runCatching { locationManager?.removeUpdates(locationListener) }
+        isListening = false
+    }
+
+    private fun emitLocation(loc: Location) {
+        if (isDestroyed) return
+        val lat = loc.latitude
+        val lng = loc.longitude
+        if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+            return
+        }
+        val isMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            loc.isMock
+        } else {
+            @Suppress("DEPRECATION")
+            loc.isFromMockProvider
+        }
+        val payload = JSONObject().apply {
+            put("latitude", lat)
+            put("longitude", lng)
+            put(
+                "accuracy",
+                if (loc.hasAccuracy() && loc.accuracy.isFinite() && loc.accuracy > 0f) {
+                    loc.accuracy.toDouble()
+                } else {
+                    JSONObject.NULL
+                }
+            )
+            put(
+                "altitude",
+                if (loc.hasAltitude() && loc.altitude.isFinite()) loc.altitude else JSONObject.NULL
+            )
+            put(
+                "altitudeAccuracy",
+                if (loc.hasVerticalAccuracy() &&
+                    loc.verticalAccuracyMeters.isFinite() &&
+                    loc.verticalAccuracyMeters > 0f
+                ) {
+                    loc.verticalAccuracyMeters.toDouble()
+                } else {
+                    JSONObject.NULL
+                }
+            )
+            put(
+                "speed",
+                if (loc.hasSpeed() && loc.speed.isFinite() && loc.speed >= 0f) {
+                    loc.speed.toDouble()
+                } else {
+                    JSONObject.NULL
+                }
+            )
+            put(
+                "heading",
+                if (loc.hasBearing() && loc.bearing.isFinite()) {
+                    loc.bearing.toDouble()
+                } else {
+                    JSONObject.NULL
+                }
+            )
+            put("deviceTimestamp", if (loc.time > 0L) loc.time else System.currentTimeMillis())
+            put("provider", loc.provider ?: "android")
+            put("isMock", isMock)
+        }.toString()
+
+        val js = "window.dispatchEvent(new CustomEvent('moryongo:native-gps',{detail:$payload}));"
+        mainHandler.post {
+            val view = webView ?: return@post
+            if (!isDestroyed && isTrustedOrigin()) {
+                runCatching { view.evaluateJavascript(js, null) }
+            }
+        }
+    }
+
+    private fun emitStatusChanged() {
+        if (isDestroyed) return
+        val js = "window.dispatchEvent(new CustomEvent('moryongo:native-gps-status'));"
+        mainHandler.post {
+            val view = webView ?: return@post
+            if (!isDestroyed && isTrustedOrigin()) {
+                runCatching { view.evaluateJavascript(js, null) }
+            }
+        }
+    }
 }
 
 private fun serveLocalAsset(context: Context, uri: Uri): WebResourceResponse {

@@ -1,0 +1,371 @@
+import { latToWorldY, lngToWorldX, worldXToLng, worldYToLat } from "./geoMath";
+
+/**
+ * Safe operational bounds & interaction constants for the MoryonGo Canvas Map Engine.
+ * Zero DOM dependencies so every math/gesture function is deterministically unit-testable.
+ */
+export const MAP_CAMERA_LIMITS = {
+  minLat: 12.95,
+  maxLat: 13.85,
+  minLng: 121.45,
+  maxLng: 122.45,
+  globalMinLat: -85.0511,
+  globalMaxLat: 85.0511,
+  globalMinLng: -180,
+  globalMaxLng: 180,
+  minZoom: 9.5,
+  maxZoom: 18.2,
+  minTiltDeg: 0,
+  maxTiltDeg: 42,
+  touchDragSlopPx: 6,
+  mouseDragSlopPx: 4,
+  rotateActivateDeg: 9,
+  rotateSnapNorthDeg: 5,
+  tiltActivatePx: 14,
+  doubleTapMaxDelayMs: 280,
+  doubleTapMaxDistPx: 34,
+  maxFlingSpeedPxPerMs: 3.2,
+  minFlingSpeedPxPerMs: 0.14,
+  stopFlingSpeedPxPerMs: 0.032,
+  velocityWindowMs: 110,
+  velocityStaleGapMs: 65,
+  inertiaFrictionPerFrame: 0.92,
+  fallbackLat: 13.395,
+  fallbackLng: 121.955,
+  fallbackZoom: 10.6
+} as const;
+
+export interface MapCameraPose {
+  lat: number;
+  lng: number;
+  zoom: number;
+  bearing: number; // Degrees (-180, 180], clockwise from North (0 = North-up)
+  tilt: number; // Degrees [0, 42] (0 = flat top-down)
+}
+
+export interface VelocitySample {
+  x: number;
+  y: number;
+  ts: number;
+}
+
+export function normalizeBearing(deg: number): number {
+  if (!Number.isFinite(deg)) return 0;
+  let wrapped = ((deg % 360) + 360) % 360;
+  if (wrapped > 180) wrapped -= 360;
+  return Object.is(wrapped, -0) ? 0 : wrapped;
+}
+
+/** Shortest signed angular delta in (-180, 180] from `fromDeg` to `toDeg`. */
+export function shortestAngleDelta(fromDeg: number, toDeg: number): number {
+  return normalizeBearing(toDeg - fromDeg);
+}
+
+export function clampZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return MAP_CAMERA_LIMITS.fallbackZoom;
+  return Math.max(MAP_CAMERA_LIMITS.minZoom, Math.min(MAP_CAMERA_LIMITS.maxZoom, zoom));
+}
+
+export function clampTilt(tiltDeg: number): number {
+  if (!Number.isFinite(tiltDeg)) return 0;
+  return Math.max(MAP_CAMERA_LIMITS.minTiltDeg, Math.min(MAP_CAMERA_LIMITS.maxTiltDeg, tiltDeg));
+}
+
+export function clampLat(lat: number, allowGlobal = false): number {
+  if (!Number.isFinite(lat)) return MAP_CAMERA_LIMITS.fallbackLat;
+  const lo = allowGlobal ? MAP_CAMERA_LIMITS.globalMinLat : MAP_CAMERA_LIMITS.minLat;
+  const hi = allowGlobal ? MAP_CAMERA_LIMITS.globalMaxLat : MAP_CAMERA_LIMITS.maxLat;
+  return Math.max(lo, Math.min(hi, lat));
+}
+
+export function clampLng(lng: number, allowGlobal = false): number {
+  if (!Number.isFinite(lng)) return MAP_CAMERA_LIMITS.fallbackLng;
+  const lo = allowGlobal ? MAP_CAMERA_LIMITS.globalMinLng : MAP_CAMERA_LIMITS.minLng;
+  const hi = allowGlobal ? MAP_CAMERA_LIMITS.globalMaxLng : MAP_CAMERA_LIMITS.maxLng;
+  return Math.max(lo, Math.min(hi, lng));
+}
+
+export function clampCameraPose(pose: MapCameraPose, allowGlobal = false): MapCameraPose {
+  return {
+    lat: clampLat(pose.lat, allowGlobal),
+    lng: clampLng(pose.lng, allowGlobal),
+    zoom: clampZoom(pose.zoom),
+    bearing: normalizeBearing(pose.bearing),
+    tilt: clampTilt(pose.tilt)
+  };
+}
+
+export function isOutsideIslandViewBounds(lat: number, lng: number): boolean {
+  return (
+    lat < MAP_CAMERA_LIMITS.minLat ||
+    lat > MAP_CAMERA_LIMITS.maxLat ||
+    lng < MAP_CAMERA_LIMITS.minLng ||
+    lng > MAP_CAMERA_LIMITS.maxLng
+  );
+}
+
+export function getTiltScale(tiltDeg: number): number {
+  const clamped = clampTilt(tiltDeg);
+  return Math.cos((clamped * Math.PI) / 180);
+}
+
+/**
+ * Forward projection from world pixel offset `(dxWorld, dyWorld)` relative to camera center
+ * into screen coordinates `[sx, sy]` accounting for clockwise map bearing and vertical tilt.
+ */
+export function worldDeltaToScreen(
+  dxWorld: number,
+  dyWorld: number,
+  w: number,
+  h: number,
+  bearingDeg: number,
+  tiltDeg: number
+): [number, number] {
+  if (bearingDeg === 0 && tiltDeg === 0) {
+    return [w / 2 + dxWorld, h / 2 + dyWorld];
+  }
+  const rad = (bearingDeg * Math.PI) / 180;
+  const cosB = Math.cos(rad);
+  const sinB = Math.sin(rad);
+  // Rotate by -bearing so camera facing +90° (East) places East points UP (-Y on screen)
+  const rx = dxWorld * cosB + dyWorld * sinB;
+  const ry = -dxWorld * sinB + dyWorld * cosB;
+  const tiltScale = getTiltScale(tiltDeg);
+  return [w / 2 + rx, h / 2 + ry * tiltScale];
+}
+
+/**
+ * Exact analytical inverse of `worldDeltaToScreen`.
+ * Converts a screen offset `(screenDx, screenDy)` relative to viewport center (or a screen drag delta)
+ * into the corresponding Web Mercator world pixel delta `[dxWorld, dyWorld]`.
+ */
+export function screenOffsetToWorldDelta(
+  screenDx: number,
+  screenDy: number,
+  bearingDeg: number,
+  tiltDeg: number
+): [number, number] {
+  if (bearingDeg === 0 && tiltDeg === 0) {
+    return [screenDx, screenDy];
+  }
+  const tiltScale = Math.max(0.5, getTiltScale(tiltDeg));
+  const rx = screenDx;
+  const ry = screenDy / tiltScale;
+  const rad = (bearingDeg * Math.PI) / 180;
+  const cosB = Math.cos(rad);
+  const sinB = Math.sin(rad);
+  return [rx * cosB - ry * sinB, rx * sinB + ry * cosB];
+}
+
+/**
+ * Pans the camera by a raw screen finger/mouse drag delta `(dxScreen, dyScreen)` so the exact
+ * geographic coordinate under the finger stays pinned 1:1 even when rotated or tilted.
+ */
+export function panCameraByScreenDelta(
+  pose: MapCameraPose,
+  dxScreen: number,
+  dyScreen: number,
+  allowGlobal = false
+): MapCameraPose {
+  if (!Number.isFinite(dxScreen) || !Number.isFinite(dyScreen)) return pose;
+  const [dwX, dwY] = screenOffsetToWorldDelta(-dxScreen, -dyScreen, pose.bearing, pose.tilt);
+  const nextWx = lngToWorldX(pose.lng, pose.zoom) + dwX;
+  const nextWy = latToWorldY(pose.lat, pose.zoom) + dwY;
+  return {
+    ...pose,
+    lng: clampLng(worldXToLng(nextWx, pose.zoom), allowGlobal),
+    lat: clampLat(worldYToLat(nextWy, pose.zoom), allowGlobal)
+  };
+}
+
+/**
+ * Simultaneously applies zoom, bearing, and tilt while keeping the exact geographic point
+ * currently beneath `(anchorX, anchorY)` pinned right beneath `(anchorX, anchorY)`.
+ */
+export function transformCameraAroundAnchor(
+  pose: MapCameraPose,
+  nextZoomRaw: number,
+  nextBearingRaw: number,
+  nextTiltRaw: number,
+  anchorX: number,
+  anchorY: number,
+  w: number,
+  h: number,
+  allowGlobal = false
+): MapCameraPose {
+  const nextZoom = clampZoom(nextZoomRaw);
+  const nextBearing = normalizeBearing(nextBearingRaw);
+  const nextTilt = clampTilt(nextTiltRaw);
+
+  const offX = anchorX - w / 2;
+  const offY = anchorY - h / 2;
+
+  // World coordinate under anchor BEFORE transform (at old zoom)
+  const [oldDwX, oldDwY] = screenOffsetToWorldDelta(offX, offY, pose.bearing, pose.tilt);
+  const anchorWxOld = lngToWorldX(pose.lng, pose.zoom) + oldDwX;
+  const anchorWyOld = latToWorldY(pose.lat, pose.zoom) + oldDwY;
+
+  // Scale anchor world coordinate to new zoom
+  const scale = Math.pow(2, nextZoom - pose.zoom);
+  const anchorWxNew = anchorWxOld * scale;
+  const anchorWyNew = anchorWyOld * scale;
+
+  // World offset from NEW center to anchor AFTER transform
+  const [newDwX, newDwY] = screenOffsetToWorldDelta(offX, offY, nextBearing, nextTilt);
+  const nextCenterWx = anchorWxNew - newDwX;
+  const nextCenterWy = anchorWyNew - newDwY;
+
+  return {
+    lat: clampLat(worldYToLat(nextCenterWy, nextZoom), allowGlobal),
+    lng: clampLng(worldXToLng(nextCenterWx, nextZoom), allowGlobal),
+    zoom: nextZoom,
+    bearing: nextBearing,
+    tilt: nextTilt
+  };
+}
+
+/** Appends a pointer position sample and prunes entries older than the velocity smoothing window. */
+export function recordVelocitySample(
+  samples: VelocitySample[],
+  x: number,
+  y: number,
+  ts: number
+): void {
+  samples.push({ x, y, ts });
+  const cutoff = ts - MAP_CAMERA_LIMITS.velocityWindowMs;
+  while (samples.length > 2 && samples[0].ts < cutoff) {
+    samples.shift();
+  }
+  if (samples.length > 12) {
+    samples.splice(0, samples.length - 12);
+  }
+}
+
+/**
+ * Computes damped release velocity (px/ms) for natural 1-finger flick inertia.
+ * Returns `{ vx: 0, vy: 0 }` if the finger paused before release or moved too slowly.
+ */
+export function computeReleaseVelocity(
+  samples: VelocitySample[],
+  releaseTs: number
+): { vx: number; vy: number } {
+  if (samples.length < 2) return { vx: 0, vy: 0 };
+  const last = samples[samples.length - 1];
+  if (releaseTs - last.ts > MAP_CAMERA_LIMITS.velocityStaleGapMs) {
+    return { vx: 0, vy: 0 };
+  }
+  const cutoff = last.ts - MAP_CAMERA_LIMITS.velocityWindowMs;
+  let first = samples[0];
+  for (let i = 0; i < samples.length - 1; i++) {
+    if (samples[i].ts >= cutoff) {
+      first = samples[i];
+      break;
+    }
+  }
+  const dt = last.ts - first.ts;
+  if (dt < 8) return { vx: 0, vy: 0 };
+
+  let vx = (last.x - first.x) / dt;
+  let vy = (last.y - first.y) / dt;
+  const speed = Math.hypot(vx, vy);
+  if (!Number.isFinite(speed) || speed < MAP_CAMERA_LIMITS.minFlingSpeedPxPerMs) {
+    return { vx: 0, vy: 0 };
+  }
+  if (speed > MAP_CAMERA_LIMITS.maxFlingSpeedPxPerMs) {
+    const k = MAP_CAMERA_LIMITS.maxFlingSpeedPxPerMs / speed;
+    vx *= k;
+    vy *= k;
+  }
+  return { vx, vy };
+}
+
+/** Advances flick inertia by `dtMs` using frame-rate-independent exponential friction. */
+export function stepInertiaVelocity(
+  vx: number,
+  vy: number,
+  dtMs: number,
+  frictionPerFrame: number = MAP_CAMERA_LIMITS.inertiaFrictionPerFrame
+): { vx: number; vy: number; dx: number; dy: number; done: boolean } {
+  const safeDt = Math.max(1, Math.min(48, dtMs));
+  const frames = safeDt / 16.6667;
+  const decay = Math.pow(frictionPerFrame, frames);
+  const dx = vx * safeDt;
+  const dy = vy * safeDt;
+  const nextVx = vx * decay;
+  const nextVy = vy * decay;
+  const nextSpeed = Math.hypot(nextVx, nextVy);
+  if (!Number.isFinite(nextSpeed) || nextSpeed < MAP_CAMERA_LIMITS.stopFlingSpeedPxPerMs) {
+    return { vx: 0, vy: 0, dx, dy, done: true };
+  }
+  return { vx: nextVx, vy: nextVy, dx, dy, done: false };
+}
+
+/**
+ * Adaptive DPR cap to protect frame rate and GPU memory on lower-end Android WebViews.
+ * Constrained devices (<= 4 cores or <= 3 GB RAM) cap at 1.5x (44% fewer pixels than 2x).
+ */
+export function getAdaptiveCanvasDpr(
+  rawDpr: number,
+  hardwareConcurrency?: number,
+  deviceMemoryGb?: number
+): number {
+  const base = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1;
+  const isLowEnd =
+    (typeof hardwareConcurrency === "number" && hardwareConcurrency > 0 && hardwareConcurrency <= 4) ||
+    (typeof deviceMemoryGb === "number" && deviceMemoryGb > 0 && deviceMemoryGb <= 3);
+  const cap = isLowEnd ? 1.5 : 2;
+  return Math.max(1, Math.min(cap, base));
+}
+
+/** Recommended LRU decoded tile cache size based on device memory/CPU tier. */
+export function getAdaptiveTileCacheLimit(
+  hardwareConcurrency?: number,
+  deviceMemoryGb?: number
+): number {
+  const isLowEnd =
+    (typeof hardwareConcurrency === "number" && hardwareConcurrency > 0 && hardwareConcurrency <= 4) ||
+    (typeof deviceMemoryGb === "number" && deviceMemoryGb > 0 && deviceMemoryGb <= 3);
+  return isLowEnd ? 130 : 220;
+}
+
+/** Moves an existing Map entry to most-recently-used position (tail of insertion order). */
+export function touchLruEntry<K, V>(cache: Map<K, V>, key: K, value: V): void {
+  cache.delete(key);
+  cache.set(key, value);
+}
+
+/** Evicts oldest entries from an insertion-ordered Map until size <= maxEntries. */
+export function pruneLruCache<K, V>(
+  cache: Map<K, V>,
+  maxEntries: number,
+  onEvict?: (value: V, key: K) => void
+): number {
+  const limit = Math.max(16, Math.floor(maxEntries));
+  let evicted = 0;
+  while (cache.size > limit) {
+    const oldest = cache.keys().next();
+    if (oldest.done) break;
+    const key = oldest.value;
+    const val = cache.get(key);
+    cache.delete(key);
+    if (val !== undefined && onEvict) {
+      onEvict(val, key);
+    }
+    evicted += 1;
+  }
+  return evicted;
+}
+
+const FAILED_TILE_BACKOFF_MS = [8_000, 20_000, 45_000] as const;
+
+/** Exponential backoff decision for retrying a previously failed basemap tile. */
+export function shouldRetryFailedTile(
+  failedAtMs: number,
+  retryCount: number,
+  nowMs: number
+): boolean {
+  if (retryCount >= FAILED_TILE_BACKOFF_MS.length) return false;
+  if (!Number.isFinite(failedAtMs) || failedAtMs <= 0) return false;
+  const waitMs = FAILED_TILE_BACKOFF_MS[Math.max(0, retryCount)];
+  return nowMs - failedAtMs >= waitMs;
+}
