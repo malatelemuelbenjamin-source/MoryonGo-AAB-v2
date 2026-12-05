@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MoryonGo</string>
+    <string name="loading_map_label">Loading MoryonGo…</string>
+    <string name="loading_indicator_description">Loading MoryonGo commuter guide</string>
+    <string name="error_load_title">Unable to load MoryonGo</string>
+    <string name="error_load_message">Something went wrong while loading the local map interface. Tap below to try again.</string>
+    <string name="error_retry_button">Retry</string>
+    <string name="location_denied_notice">Location access was denied. Enable GPS permission in settings for live walking tracking.</string>
+    <string name="dismiss_notice_button">Dismiss</string>
+    <string name="webview_content_description">MoryonGo interactive Marinduque commuter map</string>
+</resources>
