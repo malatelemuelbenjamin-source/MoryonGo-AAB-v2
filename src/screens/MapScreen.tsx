@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MarinduqueMapCanvas } from "../components/map/MarinduqueMapCanvas";
 import {
   MAP_LAYER_DEFS,
+  MUNI_CENTERS,
   audienceLabel,
   getMapBaseStyleDef,
   getPlaceCategoryDef,
@@ -10,13 +11,68 @@ import {
 } from "../constants/marinduque";
 import { useMoryon } from "../context/MoryonContext";
 import { buildBilingualNavStep, formatShareableTripSteps, latestDriverFare } from "../engines/tripPlanner";
+import { searchMarinduqueOnline } from "../services/osmService";
+import type { MarinduquePlace, SearchHit } from "../types/moryon";
 import {
   applyFareType,
+  formatCoordPair,
   formatDurationClock,
   formatPeso,
   getGreeting,
+  haversineKm,
+  isWithinMarinduqueBounds,
+  normalizeSearchToken,
+  parseCoordinateQuery,
   searchAllMarinduque
 } from "../utils/geoMath";
+
+type SearchFilterTab = "all" | "barangay" | "place" | "stop" | "online";
+
+interface RecentSearchEntry {
+  id: string;
+  title: string;
+  subtitle: string;
+  icon: string;
+  lat: number;
+  lng: number;
+  kind: SearchHit["kind"];
+  municipality?: string;
+  barangay?: string;
+  sourceLabel?: string;
+}
+
+const RECENT_SEARCH_KEY = "moryongo.recentSearches.v1";
+
+function loadRecentSearches(): RecentSearchEntry[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEARCH_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (x): x is RecentSearchEntry =>
+          x &&
+          typeof x.id === "string" &&
+          typeof x.title === "string" &&
+          typeof x.lat === "number" &&
+          typeof x.lng === "number" &&
+          isFinite(x.lat) &&
+          isFinite(x.lng)
+      )
+      .slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentSearches(items: RecentSearchEntry[]): void {
+  try {
+    window.localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(items.slice(0, 6)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export const MapScreen: React.FC = () => {
   const {
@@ -28,6 +84,8 @@ export const MapScreen: React.FC = () => {
     stops,
     mergedRoutes,
     municipalities,
+    settlements,
+    cellStreets,
     mergedPlaces,
     buildings,
     filteredBuildings,
@@ -38,6 +96,7 @@ export const MapScreen: React.FC = () => {
     mapLayers,
     satelliteLabelsEnabled,
     tileHealth,
+    isOffline,
     retryNetworkTiles,
     mapSearch,
     setMapSearch,
@@ -153,7 +212,43 @@ export const MapScreen: React.FC = () => {
     [clearZoomHold, dispatchSmoothZoom]
   );
 
-  const unifiedHits = useMemo(() => {
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [searchFilter, setSearchFilter] = useState<SearchFilterTab>("all");
+  const [activeHitIndex, setActiveHitIndex] = useState(0);
+  const [onlineHits, setOnlineHits] = useState<SearchHit[]>([]);
+  const [isSearchingOnline, setIsSearchingOnline] = useState(false);
+  const [onlineSearchError, setOnlineSearchError] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<RecentSearchEntry[]>(loadRecentSearches);
+
+  const flyToExact = useCallback(
+    (lat: number, lng: number, zoom: number) => {
+      setFollowUserLocation(false);
+      window.dispatchEvent(new CustomEvent("moryongo:flyto", { detail: { lat, lng, zoom } }));
+      setCamera({ lat, lng, zoom });
+    },
+    [setCamera, setFollowUserLocation]
+  );
+
+  // Close search dropdown on outside tap/click
+  useEffect(() => {
+    if (!isSearchFocused) return;
+    const onOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (searchBoxRef.current && target && !searchBoxRef.current.contains(target)) {
+        setIsSearchFocused(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("touchstart", onOutside, { passive: true });
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("touchstart", onOutside);
+    };
+  }, [isSearchFocused]);
+
+  const localHits = useMemo(() => {
     if (!mapSearch.trim()) return [];
     return searchAllMarinduque({
       query: mapSearch,
@@ -161,9 +256,276 @@ export const MapScreen: React.FC = () => {
       stops,
       municipalities,
       buildings,
-      envFeatures
+      envFeatures,
+      settlements,
+      streets: cellStreets,
+      savedPlaces
     });
-  }, [mapSearch, mergedPlaces, stops, municipalities, buildings, envFeatures]);
+  }, [mapSearch, mergedPlaces, stops, municipalities, buildings, envFeatures, settlements, cellStreets, savedPlaces]);
+
+  const triggerOnlineSearch = useCallback(
+    async (rawQuery: string, signal?: AbortSignal) => {
+      const trimmed = rawQuery.trim();
+      if (isOffline || trimmed.length < 3 || parseCoordinateQuery(trimmed)) {
+        setOnlineHits([]);
+        setIsSearchingOnline(false);
+        setOnlineSearchError(false);
+        return;
+      }
+      setIsSearchingOnline(true);
+      setOnlineSearchError(false);
+      try {
+        const res = await searchMarinduqueOnline(trimmed, signal);
+        if (signal?.aborted) return;
+        setOnlineHits(res.hits);
+        setOnlineSearchError(!res.ok);
+      } catch {
+        if (signal?.aborted) return;
+        setOnlineHits([]);
+        setOnlineSearchError(true);
+      } finally {
+        if (!signal?.aborted) setIsSearchingOnline(false);
+      }
+    },
+    [isOffline]
+  );
+
+  // Debounced live online geocoding (Nominatim + Photon bounded strictly to Marinduque)
+  useEffect(() => {
+    const trimmed = mapSearch.trim();
+    if (!trimmed || trimmed.length < 3 || isOffline || parseCoordinateQuery(trimmed)) {
+      setOnlineHits([]);
+      setIsSearchingOnline(false);
+      setOnlineSearchError(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      void triggerOnlineSearch(trimmed, ctrl.signal);
+    }, 380);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [mapSearch, isOffline, triggerOnlineSearch]);
+
+  // Merge local verified hits with deduplicated live online OSM hits
+  const dedupedOnlineHits = useMemo(() => {
+    if (!onlineHits.length) return [];
+    return onlineHits.filter((oh) => {
+      if (typeof oh.lat !== "number" || typeof oh.lng !== "number") return false;
+      const oNorm = normalizeSearchToken(oh.title).replace(/^barangay\s+/, "");
+      return !localHits.some((lh) => {
+        if (typeof lh.lat !== "number" || typeof lh.lng !== "number") return false;
+        const lNorm = normalizeSearchToken(lh.title).replace(/^barangay\s+/, "");
+        const dist = haversineKm(oh.lat!, oh.lng!, lh.lat, lh.lng);
+        if (dist < 0.35 && (oNorm === lNorm || lNorm.includes(oNorm) || oNorm.includes(lNorm))) {
+          return true;
+        }
+        // Keep verified PhilAtlas barangay over duplicate OSM barangay hit in the same municipality
+        if (
+          lh.kind === "barangay" &&
+          oNorm === lNorm &&
+          lh.municipality &&
+          oh.municipality &&
+          lh.municipality.toLowerCase() === oh.municipality.toLowerCase()
+        ) {
+          return true;
+        }
+        return false;
+      });
+    });
+  }, [onlineHits, localHits]);
+
+  const allCombinedHits = useMemo(() => [...localHits, ...dedupedOnlineHits], [localHits, dedupedOnlineHits]);
+
+  const filterCounts = useMemo(() => {
+    let barangay = 0;
+    let place = 0;
+    let stop = 0;
+    for (const h of localHits) {
+      if (h.kind === "barangay" || h.kind === "subdivision" || h.kind === "municipality") barangay++;
+      else if (h.kind === "stop") stop++;
+      else if (h.kind === "place" || h.kind === "building" || h.kind === "street" || h.kind === "feature" || h.kind === "saved") {
+        place++;
+      }
+    }
+    return {
+      all: allCombinedHits.length,
+      barangay,
+      place,
+      stop,
+      online: dedupedOnlineHits.length
+    };
+  }, [allCombinedHits.length, localHits, dedupedOnlineHits.length]);
+
+  const visibleHits = useMemo(() => {
+    if (searchFilter === "all") return allCombinedHits;
+    if (searchFilter === "barangay") {
+      return localHits.filter((h) => h.kind === "barangay" || h.kind === "subdivision" || h.kind === "municipality");
+    }
+    if (searchFilter === "stop") return localHits.filter((h) => h.kind === "stop");
+    if (searchFilter === "online") return dedupedOnlineHits;
+    return localHits.filter(
+      (h) =>
+        h.kind === "place" ||
+        h.kind === "building" ||
+        h.kind === "street" ||
+        h.kind === "feature" ||
+        h.kind === "saved"
+    );
+  }, [searchFilter, allCombinedHits, localHits, dedupedOnlineHits]);
+
+  useEffect(() => {
+    setActiveHitIndex(0);
+  }, [mapSearch, searchFilter]);
+
+  const pushRecentSearch = useCallback((entry: RecentSearchEntry) => {
+    setRecentSearches((prev) => {
+      const next = [entry, ...prev.filter((p) => p.id !== entry.id && p.title !== entry.title)].slice(0, 6);
+      saveRecentSearches(next);
+      return next;
+    });
+  }, []);
+
+  const selectSearchHit = useCallback(
+    (h: SearchHit) => {
+      if (h.kind === "category" && h.categoryKey) {
+        const layerDef = MAP_LAYER_DEFS.find((d) => d.categoryKey === h.categoryKey);
+        setIsSearchFocused(false);
+        setMapSearch("");
+        setActiveModal({ type: "places_directory" });
+        if (layerDef) showToast(`Showing ${h.title}`);
+        return;
+      }
+
+      if (typeof h.lat !== "number" || typeof h.lng !== "number" || !isFinite(h.lat) || !isFinite(h.lng)) {
+        return;
+      }
+
+      if (h.kind === "coordinate" && !isWithinMarinduqueBounds(h.lat, h.lng, 0.08)) {
+        showToast(
+          fil
+            ? "Nasa labas ng Marinduque ang GPS coordinate na iyan."
+            : "Those coordinates are outside Marinduque province."
+        );
+        return;
+      }
+
+      setFollowUserLocation(false);
+      setIsSearchFocused(false);
+      setMapSearch("");
+      setSearchFilter("all");
+      setHighlightedRouteId(null);
+      searchInputRef.current?.blur();
+
+      const targetZoom =
+        h.kind === "coordinate" || h.kind === "building"
+          ? 16.6
+          : h.kind === "place" || h.kind === "online" || h.kind === "street"
+            ? 15.8
+            : h.kind === "saved"
+              ? 15.6
+              : h.kind === "subdivision"
+                ? 15.4
+                : h.kind === "barangay"
+                  ? 15.0
+                  : h.kind === "stop"
+                    ? 14.8
+                    : h.kind === "feature"
+                      ? 14.4
+                      : h.kind === "municipality"
+                        ? 13.2
+                        : 15.0;
+
+      if ((h.kind === "place" || h.kind === "online") && h.place) {
+        setSelectedPlace(h.place);
+        setSelectedStop(null);
+        setSelectedBuilding(null);
+        flyToExact(h.place.lat, h.place.lng, Math.max(camera.zoom, targetZoom));
+      } else if (h.kind === "building" && h.building) {
+        setSelectedBuilding(h.building);
+        setSelectedStop(null);
+        setSelectedPlace(null);
+        flyToExact(h.building.centerLat, h.building.centerLng, Math.max(camera.zoom, targetZoom));
+      } else if (h.kind === "stop" && h.stop) {
+        setSelectedStop(h.stop);
+        setSelectedPlace(null);
+        setSelectedBuilding(null);
+        flyToExact(h.stop.lat, h.stop.lng, Math.max(camera.zoom, targetZoom));
+      } else {
+        const muniName = h.municipality || "Marinduque";
+        const subCat =
+          h.kind === "barangay"
+            ? "Barangay"
+            : h.kind === "municipality"
+              ? "Municipality Center"
+              : h.kind === "subdivision"
+                ? "Neighborhood / Sitio"
+                : h.kind === "street"
+                  ? "Road / Street"
+                  : h.kind === "feature"
+                    ? "Geographic Feature"
+                    : h.kind === "coordinate"
+                      ? "Exact GPS Coordinate"
+                      : h.kind === "saved"
+                        ? "Saved Place"
+                        : "Location";
+        const synthesized: MarinduquePlace = {
+          id: h.settlement ? `set_${h.settlement.id}` : h.id,
+          name: h.title,
+          category: "other_public_services",
+          subCategory: subCat,
+          municipality: muniName,
+          barangay: h.barangay || "",
+          address:
+            h.kind === "municipality"
+              ? `${muniName}, Marinduque, Philippines`
+              : h.kind === "coordinate"
+                ? `Near ${muniName}, Marinduque`
+                : `${h.barangay && !h.title.toLowerCase().includes(h.barangay.toLowerCase()) ? `Brgy. ${h.barangay}, ` : ""}${muniName}, Marinduque`,
+          lat: h.lat,
+          lng: h.lng,
+          verificationStatus: h.isVerifiedCoord ? "verified" : "imported_unverified",
+          source: h.settlement?.source || h.sourceLabel || "Verified PSGC · PhilAtlas",
+          lastVerifiedDate: h.kind === "coordinate" ? "Direct GPS Input" : "Verified Coordinate"
+        };
+        setSelectedPlace(synthesized);
+        setSelectedStop(null);
+        setSelectedBuilding(null);
+        flyToExact(h.lat, h.lng, targetZoom);
+      }
+
+      pushRecentSearch({
+        id: h.id,
+        title: h.title,
+        subtitle: h.subtitle,
+        icon: h.icon || "📍",
+        lat: h.lat,
+        lng: h.lng,
+        kind: h.kind,
+        municipality: h.municipality,
+        barangay: h.barangay,
+        sourceLabel: h.sourceLabel
+      });
+    },
+    [
+      camera.zoom,
+      fil,
+      flyToExact,
+      pushRecentSearch,
+      setActiveModal,
+      setFollowUserLocation,
+      setHighlightedRouteId,
+      setMapSearch,
+      setSelectedBuilding,
+      setSelectedPlace,
+      setSelectedStop,
+      showToast
+    ]
+  );
+
+  const showSearchDropdown = isSearchFocused || mapSearch.trim() !== "";
 
   const savedShortcuts = useMemo(
     () =>
@@ -591,9 +953,19 @@ export const MapScreen: React.FC = () => {
               className="outline-btn"
               type="button"
               style={{ minHeight: 40, width: "auto", padding: "0 11px" }}
-              onClick={() => setCamera((c) => ({ lat: pl.lat, lng: pl.lng, zoom: Math.max(c.zoom, 15.6) }))}
+              onClick={() => flyToExact(pl.lat, pl.lng, Math.max(camera.zoom, 15.8))}
             >
               {fil ? "I-zoom" : "View"}
+            </button>
+            <button
+              className="outline-btn"
+              type="button"
+              title={fil ? "Kopyahin ang GPS coordinate" : "Copy GPS coordinates"}
+              aria-label="Copy GPS coordinates"
+              style={{ minHeight: 40, width: "auto", padding: "0 10px" }}
+              onClick={() => shareTextOrCopy(`${pl.lat.toFixed(6)}, ${pl.lng.toFixed(6)}`, pl.name)}
+            >
+              📋
             </button>
             <button
               className="outline-btn"
@@ -646,6 +1018,9 @@ export const MapScreen: React.FC = () => {
               <div className="body-sm">
                 {selectedStop.barangay || "Marinduque"} · {serving.length} Jeepney route
                 {serving.length === 1 ? "" : "s"}
+              </div>
+              <div className="label-xs" style={{ color: "var(--ink-soft)", marginTop: 2 }}>
+                {formatCoordPair(selectedStop.lat, selectedStop.lng, 5)}
               </div>
             </div>
             <button
@@ -836,120 +1211,333 @@ export const MapScreen: React.FC = () => {
             </button>
           </div>
 
-          <div className="map-search-bar">
-            <span style={{ color: "var(--ink-soft)" }}>🔍</span>
-            <input
-              type="search"
-              placeholder={fil ? "Maghanap ng lugar o bayan" : "Search places, landmarks, or towns"}
-              value={mapSearch}
-              onChange={(e) => setMapSearch(e.target.value)}
-            />
-            {mapSearch ? (
-              <button
-                type="button"
-                style={{ border: "none", background: "transparent", color: "var(--ink-soft)", cursor: "pointer" }}
-                onClick={() => setMapSearch("")}
-              >
-                ✕
-              </button>
-            ) : (
-              <span className="layer-tag">{layerTag}</span>
-            )}
-          </div>
-
-          {mapSearch.trim() !== "" && (
-            <div className="search-dropdown">
-              {unifiedHits.length > 0 ? (
-                unifiedHits.map((h) => (
-                  <button
-                    key={h.id}
-                    className="search-hit"
-                    type="button"
-                    onClick={() => {
-                      setMapSearch("");
-                      if (h.kind === "category" && h.categoryKey) {
-                        const layerDef = MAP_LAYER_DEFS.find((d) => d.categoryKey === h.categoryKey);
-                        setActiveModal({ type: "places_directory" });
-                        if (layerDef) showToast(`Showing ${h.title}`);
-                      } else if (h.kind === "place" && h.place) {
-                        setSelectedPlace(h.place);
-                        setSelectedStop(null);
-                        setSelectedBuilding(null);
-                        setHighlightedRouteId(null);
-                        setCamera((c) => ({
-                          lat: h.place!.lat,
-                          lng: h.place!.lng,
-                          zoom: Math.max(c.zoom, 15.2)
-                        }));
-                      } else if (h.kind === "building" && h.building) {
-                        setSelectedBuilding(h.building);
-                        setSelectedStop(null);
-                        setSelectedPlace(null);
-                        setCamera((c) => ({
-                          lat: h.building!.centerLat,
-                          lng: h.building!.centerLng,
-                          zoom: Math.max(c.zoom, 16.4)
-                        }));
-                      } else if (h.stop) {
-                        setSelectedStop(h.stop);
-                        setSelectedPlace(null);
-                        setSelectedBuilding(null);
-                        setHighlightedRouteId(null);
-                        setCamera((c) => ({
-                          lat: h.stop!.lat,
-                          lng: h.stop!.lng,
-                          zoom: Math.max(c.zoom, 14.0)
-                        }));
-                      } else if (typeof h.lat === "number" && typeof h.lng === "number") {
-                        setCamera({
-                          lat: h.lat,
-                          lng: h.lng,
-                          zoom: h.kind === "municipality" ? 12.6 : 14.4
-                        });
-                        showToast(h.title);
-                      }
-                    }}
-                  >
-                    <span>{h.icon || "📍"}</span>
-                    <div className="grow">
-                      <div className="title-sm">{h.title}</div>
-                      <div className="body-sm">{h.subtitle}</div>
-                    </div>
-                  </button>
-                ))
+          <div ref={searchBoxRef} className="search-wrap">
+            <div className={`map-search-bar${isSearchFocused ? " focused" : ""}`}>
+              <span style={{ color: "var(--ink-soft)", flexShrink: 0 }} aria-hidden="true">
+                🔍
+              </span>
+              <input
+                ref={searchInputRef}
+                type="search"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
+                aria-label={fil ? "Maghanap ng barangay, lugar, o GPS coordinate" : "Search barangay, place, or GPS coordinate"}
+                placeholder={
+                  fil
+                    ? "Maghanap ng barangay, lugar, o GPS (lat, lng)"
+                    : "Search barangay, place, landmark, or lat, lng"
+                }
+                value={mapSearch}
+                onFocus={() => setIsSearchFocused(true)}
+                onChange={(e) => {
+                  setMapSearch(e.target.value);
+                  setIsSearchFocused(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setIsSearchFocused(false);
+                    searchInputRef.current?.blur();
+                  } else if (e.key === "ArrowDown" && visibleHits.length > 0) {
+                    e.preventDefault();
+                    setActiveHitIndex((i) => (i + 1) % visibleHits.length);
+                  } else if (e.key === "ArrowUp" && visibleHits.length > 0) {
+                    e.preventDefault();
+                    setActiveHitIndex((i) => (i - 1 + visibleHits.length) % visibleHits.length);
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    const picked = visibleHits[activeHitIndex] || visibleHits[0];
+                    if (picked) {
+                      selectSearchHit(picked);
+                    } else if (mapSearch.trim().length >= 3 && !isOffline) {
+                      void triggerOnlineSearch(mapSearch);
+                    }
+                  }
+                }}
+              />
+              {isSearchingOnline && <span className="search-spinner" aria-label="Searching online" />}
+              {mapSearch ? (
+                <button
+                  type="button"
+                  aria-label={fil ? "Burahin ang hinahanap" : "Clear search"}
+                  style={{
+                    border: "none",
+                    background: "transparent",
+                    color: "var(--ink-soft)",
+                    cursor: "pointer",
+                    fontSize: "0.95rem",
+                    padding: "2px 4px"
+                  }}
+                  onClick={() => {
+                    setMapSearch("");
+                    setOnlineHits([]);
+                    setSearchFilter("all");
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  ✕
+                </button>
               ) : (
-                <div className="pad-12 stack-8">
-                  <div className="title-sm">{fil ? "Walang nahanap na lugar" : "No matching Marinduque places found"}</div>
-                  <div className="body-sm">
-                    {fil
-                      ? "Subukan ang pangalan ng bayan (Boac, Mogpog, Gasan, Buenavista, Torrijos, Santa Cruz), kategorya (hospital, school, market), o i-load ang OSM Places."
-                      : "Try a municipality (Boac, Mogpog, Gasan, Buenavista, Torrijos, Santa Cruz), category (hospital, school, market), or load live OSM places."}
-                  </div>
-                  <div className="row" style={{ gap: 8 }}>
-                    <button
-                      className="outline-btn"
-                      type="button"
-                      style={{ minHeight: 36 }}
-                      onClick={() => loadOsmPlaces(camera.lat, camera.lng, true)}
-                    >
-                      {isLoadingPlaces ? "Loading OSM…" : "Load OSM Places"}
-                    </button>
-                    <button
-                      className="crimson-btn"
-                      type="button"
-                      style={{ minHeight: 36 }}
-                      onClick={() => {
-                        setMapSearch("");
-                        setActiveModal({ type: "places_directory" });
-                      }}
-                    >
-                      Places Directory
-                    </button>
-                  </div>
-                </div>
+                <span className="layer-tag">{layerTag}</span>
               )}
             </div>
-          )}
+
+            {showSearchDropdown && (
+              <div className="search-dropdown" role="listbox">
+                {mapSearch.trim() === "" ? (
+                  <div className="search-empty-section">
+                    {recentSearches.length > 0 && (
+                      <div className="stack-4">
+                        <div className="row-between" style={{ padding: "2px 2px 4px" }}>
+                          <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                            {fil ? "HULING HINANAP" : "RECENT SEARCHES"}
+                          </span>
+                          <button
+                            type="button"
+                            className="search-clear-link"
+                            onClick={() => {
+                              setRecentSearches([]);
+                              saveRecentSearches([]);
+                            }}
+                          >
+                            {fil ? "Burahin" : "Clear"}
+                          </button>
+                        </div>
+                        {recentSearches.map((rs) => (
+                          <button
+                            key={rs.id}
+                            className="search-hit compact"
+                            type="button"
+                            onClick={() =>
+                              selectSearchHit({
+                                kind: rs.kind,
+                                id: rs.id,
+                                title: rs.title,
+                                subtitle: rs.subtitle,
+                                icon: rs.icon,
+                                lat: rs.lat,
+                                lng: rs.lng,
+                                municipality: rs.municipality,
+                                barangay: rs.barangay,
+                                sourceLabel: rs.sourceLabel || "Verified",
+                                isVerifiedCoord: true,
+                                score: 100
+                              })
+                            }
+                          >
+                            <span className="search-hit-icon">{rs.icon}</span>
+                            <div className="grow" style={{ minWidth: 0 }}>
+                              <div className="title-sm" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                {rs.title}
+                              </div>
+                              <div className="search-hit-meta">
+                                <span className="body-sm">{rs.municipality || "Marinduque"}</span>
+                                <span className="search-coord-tag">{formatCoordPair(rs.lat, rs.lng, 4)}</span>
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="stack-4" style={{ marginTop: recentSearches.length > 0 ? 10 : 0 }}>
+                      <span className="label-xs" style={{ color: "var(--ink-soft)", paddingLeft: 2 }}>
+                        {fil ? "6 BAYAN NG MARINDUQUE (218 BARANGAY)" : "6 MUNICIPALITIES (218 VERIFIED BARANGAYS)"}
+                      </span>
+                      <div className="search-muni-grid">
+                        {MUNI_CENTERS.map(([mName, mLat, mLng]) => (
+                          <button
+                            key={mName}
+                            type="button"
+                            className="search-muni-chip"
+                            onClick={() =>
+                              selectSearchHit({
+                                kind: "municipality",
+                                id: `muni_${mName.toLowerCase()}`,
+                                title: mName,
+                                subtitle: "Municipality · Marinduque",
+                                icon: "🏛️",
+                                lat: mLat,
+                                lng: mLng,
+                                municipality: mName,
+                                sourceLabel: "Verified",
+                                isVerifiedCoord: true,
+                                score: 120
+                              })
+                            }
+                          >
+                            <span>🏛️</span>
+                            <span>{mName}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="search-tip-line">
+                      {fil
+                        ? 'Tip: I-type ang "Poctoy Torrijos", kahit anong resort/paaralan/tindahan, o i-paste ang "13.4483, 121.8418".'
+                        : 'Tip: Type "Brgy. Poctoy, Torrijos", any resort/school/store, or paste "13.4483, 121.8418".'}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {!parseCoordinateQuery(mapSearch.trim()) && (
+                      <div className="search-filter-row">
+                        {(
+                          [
+                            ["all", fil ? "Lahat" : "All", filterCounts.all],
+                            ["barangay", fil ? "Barangay" : "Barangays", filterCounts.barangay],
+                            ["place", fil ? "Lugar" : "Places", filterCounts.place],
+                            ["stop", fil ? "Himpilan" : "Stops", filterCounts.stop],
+                            ["online", "OSM", filterCounts.online]
+                          ] as const
+                        ).map(([key, label, count]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            className={`search-filter-chip${searchFilter === key ? " active" : ""}`}
+                            onClick={() => setSearchFilter(key)}
+                          >
+                            <span>{label}</span>
+                            {count > 0 && <span className="search-filter-count">{count}</span>}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {visibleHits.length > 0 ? (
+                      visibleHits.map((h, idx) => {
+                        const badgeClass =
+                          h.kind === "coordinate"
+                            ? "gps"
+                            : h.kind === "online"
+                              ? "online"
+                              : h.isVerifiedCoord
+                                ? "verified"
+                                : "osm";
+                        const badgeText =
+                          h.kind === "coordinate"
+                            ? "Exact GPS"
+                            : h.kind === "online"
+                              ? "OSM Live"
+                              : h.sourceLabel || (h.isVerifiedCoord ? "Verified" : "Directory");
+                        return (
+                          <button
+                            key={h.id}
+                            className={`search-hit${idx === activeHitIndex ? " active" : ""}`}
+                            type="button"
+                            role="option"
+                            aria-selected={idx === activeHitIndex}
+                            onMouseEnter={() => setActiveHitIndex(idx)}
+                            onClick={() => selectSearchHit(h)}
+                          >
+                            <span className="search-hit-icon">{h.icon || "📍"}</span>
+                            <div className="grow" style={{ minWidth: 0 }}>
+                              <div className="row-between" style={{ gap: 6 }}>
+                                <span
+                                  className="title-sm"
+                                  style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+                                >
+                                  {h.title}
+                                </span>
+                                {h.kind !== "category" && (
+                                  <span className={`search-source-badge ${badgeClass}`}>{badgeText}</span>
+                                )}
+                              </div>
+                              <div className="search-hit-meta">
+                                <span
+                                  className="body-sm"
+                                  style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+                                >
+                                  {h.subtitle}
+                                </span>
+                                {typeof h.lat === "number" && typeof h.lng === "number" && h.kind !== "coordinate" && (
+                                  <span className="search-coord-tag">{formatCoordPair(h.lat, h.lng, 4)}</span>
+                                )}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })
+                    ) : isSearchingOnline ? (
+                      <div className="pad-12 row" style={{ gap: 10 }}>
+                        <span className="search-spinner" />
+                        <span className="body-sm">
+                          {fil ? "Naghahanap sa live OpenStreetMap Marinduque…" : "Searching live OpenStreetMap across Marinduque…"}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="pad-12 stack-8">
+                        <div className="title-sm">
+                          {fil ? "Walang nahanap na lugar" : "No matching Marinduque locations"}
+                        </div>
+                        <div className="body-sm">
+                          {onlineSearchError && !isOffline
+                            ? fil
+                              ? "Mabagal o abala ang live OSM search. Subukan ulit o i-type ang barangay / GPS coordinate (13.4483, 121.8418)."
+                              : "Live OSM search is temporarily busy. Retry or try a barangay name or GPS coordinate (13.4483, 121.8418)."
+                            : isOffline
+                              ? fil
+                                ? "Offline mode: lahat ng 218 barangay at stops ay searchable. Mag-online para sa dagdag na establishments."
+                                : "Offline mode: all 218 barangays and stops are searchable locally. Go online for live OSM places."
+                              : fil
+                                ? "Subukan ang pangalan ng barangay o bayan, kategorya (hospital, beach, school), o GPS coordinate."
+                                : "Try a barangay or town name, category (hospital, beach, school), or paste GPS coordinates."}
+                        </div>
+                        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                          {!isOffline && mapSearch.trim().length >= 3 && (
+                            <button
+                              className="outline-btn"
+                              type="button"
+                              style={{ minHeight: 36, width: "auto", padding: "0 12px" }}
+                              onClick={() => void triggerOnlineSearch(mapSearch)}
+                            >
+                              🌐 {fil ? "Hanapin sa OSM" : "Search online (OSM)"}
+                            </button>
+                          )}
+                          <button
+                            className="outline-btn"
+                            type="button"
+                            style={{ minHeight: 36, width: "auto", padding: "0 12px" }}
+                            onClick={() => loadOsmPlaces(camera.lat, camera.lng, true)}
+                          >
+                            {isLoadingPlaces ? "Loading…" : "Load Area POIs"}
+                          </button>
+                          <button
+                            className="crimson-btn"
+                            type="button"
+                            style={{ minHeight: 36, flex: 1 }}
+                            onClick={() => {
+                              setIsSearchFocused(false);
+                              setMapSearch("");
+                              setActiveModal({ type: "places_directory" });
+                            }}
+                          >
+                            Places Directory
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {!isOffline &&
+                      mapSearch.trim().length >= 3 &&
+                      !parseCoordinateQuery(mapSearch.trim()) &&
+                      visibleHits.length > 0 &&
+                      !isSearchingOnline &&
+                      dedupedOnlineHits.length === 0 && (
+                        <button
+                          type="button"
+                          className="search-online-footer"
+                          onClick={() => void triggerOnlineSearch(mapSearch)}
+                        >
+                          🌐 {fil ? `Hanapin pa ang "${mapSearch.trim()}" online (OSM)` : `Search more results for "${mapSearch.trim()}" online (OSM)`}
+                        </button>
+                      )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
 
           <div className="quick-pills-row">
             {savedShortcuts.map((pl) => (
@@ -1000,7 +1588,7 @@ export const MapScreen: React.FC = () => {
                   setSelectedPlace(null);
                   setHighlightedRouteId(null);
                   setSelectedStop(s);
-                  setCamera((c) => ({ lat: s.lat, lng: s.lng, zoom: Math.max(c.zoom, 13.4) }));
+                  flyToExact(s.lat, s.lng, Math.max(camera.zoom, 14.0));
                 }}
               >
                 <span className="grad-dot" />

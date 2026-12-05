@@ -104,6 +104,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
     buildings,
     municipalityBoundaries,
     municipalities,
+    settlements,
     envFeatures,
     activePlan,
     originPoint,
@@ -166,6 +167,30 @@ export const MarinduqueMapCanvas: React.FC = () => {
     rafId: null,
     lastTs: 0,
     lastSyncTs: 0
+  });
+
+  const flyRef = useRef<{
+    active: boolean;
+    startLat: number;
+    startLng: number;
+    startZoom: number;
+    targetLat: number;
+    targetLng: number;
+    targetZoom: number;
+    startTs: number;
+    durationMs: number;
+    rafId: number | null;
+  }>({
+    active: false,
+    startLat: camera.lat,
+    startLng: camera.lng,
+    startZoom: camera.zoom,
+    targetLat: camera.lat,
+    targetLng: camera.lng,
+    targetZoom: camera.zoom,
+    startTs: 0,
+    durationMs: 360,
+    rafId: null
   });
 
   // Hit-test refs
@@ -240,6 +265,22 @@ export const MarinduqueMapCanvas: React.FC = () => {
     ) {
       return;
     }
+
+    const fly = flyRef.current;
+    if (
+      fly.active &&
+      Math.abs(fly.targetLat - camera.lat) < 1e-6 &&
+      Math.abs(fly.targetLng - camera.lng) < 1e-6 &&
+      Math.abs(fly.targetZoom - camera.zoom) < 1e-3
+    ) {
+      return;
+    }
+
+    if (fly.rafId) {
+      cancelAnimationFrame(fly.rafId);
+      fly.rafId = null;
+    }
+    fly.active = false;
 
     if (animRef.current.rafId) {
       cancelAnimationFrame(animRef.current.rafId);
@@ -765,23 +806,52 @@ export const MarinduqueMapCanvas: React.FC = () => {
     }
     ctx.globalAlpha = 1;
 
-    // Barangay Labels (zOrder 30)
+    // Barangay Labels (zOrder 30) — uses all 218 verified PSGC settlements with collision avoidance
     if (showBrgyInfo) {
       ctx.save();
       const placed: [number, number][] = [];
-      ctx.font = "600 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
-      for (const s of stops) {
-        if (!s.barangay) continue;
-        const [bx, by] = toScreen(s.lng, s.lat);
-        if (bx < 10 || bx > w - 10 || by < 10 || by > h - 10) continue;
-        if (placed.some(([px, py]) => Math.hypot(px - bx, py - by) < 58)) continue;
-        placed.push([bx, by]);
-        const lbl = `Brgy. ${s.barangay}`;
-        ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,252,244,0.92)";
-        ctx.lineWidth = 3;
-        ctx.strokeText(lbl, bx + 9, by - 7);
-        ctx.fillStyle = isDarkSurface ? "#BFE3D2" : "#1F573D";
-        ctx.fillText(lbl, bx + 9, by - 7);
+      ctx.textAlign = "left";
+      if (settlements.length > 0 && zoom >= 11.4) {
+        const minDist = zoom >= 15.0 ? 44 : zoom >= 13.4 ? 54 : 68;
+        for (const st of settlements) {
+          const isBrgy = st.kind === "barangay";
+          if (!isBrgy && zoom < 14.4) continue;
+          const [bx, by] = toScreen(st.lng, st.lat);
+          if (bx < 10 || bx > w - 10 || by < 10 || by > h - 10) continue;
+          if (placed.some(([px, py]) => Math.hypot(px - bx, py - by) < minDist)) continue;
+          placed.push([bx, by]);
+          const lbl =
+            isBrgy && !/^(?:brgy\.?|barangay)\s/i.test(st.name) ? `Brgy. ${st.name}` : st.name;
+          ctx.font = isBrgy
+            ? "600 10px 'Plus Jakarta Sans', -apple-system, sans-serif"
+            : "500 9.2px 'Plus Jakarta Sans', -apple-system, sans-serif";
+          ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,252,244,0.92)";
+          ctx.lineWidth = 3;
+          ctx.strokeText(lbl, bx + 6, by - 5);
+          ctx.fillStyle = isDarkSurface
+            ? isBrgy
+              ? "#BFE3D2"
+              : "#D7DFEA"
+            : isBrgy
+              ? "#1F573D"
+              : "#4B5563";
+          ctx.fillText(lbl, bx + 6, by - 5);
+        }
+      } else {
+        ctx.font = "600 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
+        for (const s of stops) {
+          if (!s.barangay) continue;
+          const [bx, by] = toScreen(s.lng, s.lat);
+          if (bx < 10 || bx > w - 10 || by < 10 || by > h - 10) continue;
+          if (placed.some(([px, py]) => Math.hypot(px - bx, py - by) < 62)) continue;
+          placed.push([bx, by]);
+          const lbl = `Brgy. ${s.barangay}`;
+          ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,252,244,0.92)";
+          ctx.lineWidth = 3;
+          ctx.strokeText(lbl, bx + 9, by - 7);
+          ctx.fillStyle = isDarkSurface ? "#BFE3D2" : "#1F573D";
+          ctx.fillText(lbl, bx + 9, by - 7);
+        }
       }
       ctx.restore();
     }
@@ -1029,7 +1099,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
         ctx.fillStyle = "#FFFFFF";
         ctx.textAlign = "center";
         ctx.fillText(cat.badge, x, y + 3.4);
-        if (isSel || zoom >= 13.6) {
+        if (!isSel && zoom >= 13.6) {
           ctx.textAlign = "left";
           ctx.font = isSel
             ? "700 11.5px 'Plus Jakarta Sans', -apple-system, sans-serif"
@@ -1246,6 +1316,128 @@ export const MarinduqueMapCanvas: React.FC = () => {
       ctx.restore();
     }
 
+    // Focused Selected Place / Searched Barangay / Direct Coordinate Target Pin (always visible on top)
+    if (
+      selectedPlace &&
+      typeof selectedPlace.lat === "number" &&
+      typeof selectedPlace.lng === "number" &&
+      isFinite(selectedPlace.lat) &&
+      isFinite(selectedPlace.lng)
+    ) {
+      // Softly outline matching settlement polygon if available
+      const matchedSettlement = settlements.find(
+        (st) =>
+          st.polygon &&
+          st.polygon.length >= 3 &&
+          (st.id === selectedPlace.id.replace(/^set_/, "") ||
+            (Math.abs(st.lat - selectedPlace.lat) < 0.00025 &&
+              Math.abs(st.lng - selectedPlace.lng) < 0.00025))
+      );
+      if (matchedSettlement && matchedSettlement.polygon && matchedSettlement.polygon.length >= 3) {
+        ctx.save();
+        ctx.beginPath();
+        matchedSettlement.polygon.forEach(([pLa, pLo], idx) => {
+          const [sxP, syP] = toScreen(pLo, pLa);
+          if (idx === 0) ctx.moveTo(sxP, syP);
+          else ctx.lineTo(sxP, syP);
+        });
+        ctx.closePath();
+        ctx.fillStyle = "rgba(179,18,44,0.10)";
+        ctx.fill();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = "rgba(179,18,44,0.62)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      const [px, py] = toScreen(selectedPlace.lng, selectedPlace.lat);
+      if (px >= -80 && px <= w + 80 && py >= -80 && py <= h + 80) {
+        ctx.save();
+        // Outer soft crimson target halo
+        ctx.beginPath();
+        ctx.arc(px, py, 20, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(179,18,44,0.16)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(179,18,44,0.48)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Exact coordinate anchor dot at (px, py)
+        ctx.beginPath();
+        ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = "#B3122C";
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Teardrop map pin whose tip lands squarely on (px, py)
+        ctx.shadowColor = "rgba(0,0,0,0.32)";
+        ctx.shadowBlur = 7;
+        ctx.shadowOffsetY = 3;
+        ctx.beginPath();
+        ctx.moveTo(px, py - 2);
+        ctx.bezierCurveTo(px - 12, py - 14, px - 13, py - 28, px, py - 32);
+        ctx.bezierCurveTo(px + 13, py - 28, px + 12, py - 14, px, py - 2);
+        ctx.closePath();
+        ctx.fillStyle = "#B3122C";
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        // Inner white dot
+        ctx.beginPath();
+        ctx.arc(px, py - 21, 4.4, 0, Math.PI * 2);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill();
+
+        // Label pill above pin with name + subtle coordinate readout
+        const rawTitle = (selectedPlace.name || "Pinned Location").trim();
+        const titleLbl = rawTitle.length > 28 ? `${rawTitle.slice(0, 27)}…` : rawTitle;
+        const coordLbl = `${selectedPlace.lat.toFixed(4)}° N, ${selectedPlace.lng.toFixed(4)}° E`;
+        ctx.font = "700 11px 'Plus Jakarta Sans', -apple-system, sans-serif";
+        const tw = ctx.measureText(titleLbl).width;
+        ctx.font = "600 9.2px 'Plus Jakarta Sans', -apple-system, sans-serif";
+        const cw = ctx.measureText(coordLbl).width;
+        const boxW = Math.max(tw, cw) + 18;
+        const boxH = 31;
+        const boxX = Math.max(8, Math.min(w - boxW - 8, px - boxW / 2));
+        const boxY = Math.max(8, py - 37 - boxH);
+
+        ctx.shadowColor = "rgba(0,0,0,0.22)";
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 2;
+        ctx.fillStyle = isDarkSurface ? "rgba(22,20,24,0.94)" : "rgba(255,253,249,0.96)";
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 9);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.strokeStyle = "#B3122C";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        ctx.textAlign = "center";
+        ctx.font = "700 11px 'Plus Jakarta Sans', -apple-system, sans-serif";
+        ctx.fillStyle = isDarkSurface ? "#FAF3E8" : "#1D1611";
+        ctx.fillText(titleLbl, boxX + boxW / 2, boxY + 13);
+
+        ctx.font = "600 9.2px 'Plus Jakarta Sans', -apple-system, sans-serif";
+        ctx.fillStyle = isDarkSurface ? "#F4A6B4" : "#8F0E23";
+        ctx.fillText(coordLbl, boxX + boxW / 2, boxY + 25);
+        ctx.restore();
+
+        if (!placeHits.some((h) => h.place.id === selectedPlace.id)) {
+          placeHits.push({ place: selectedPlace, x: px, y: py });
+        }
+      }
+    }
+
     // Smooth Live User GPS Marker
     if (userLocation && typeof userLocation.lat === "number" && typeof userLocation.lng === "number") {
       const su = smoothUserRef.current;
@@ -1373,6 +1565,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
     buildings,
     municipalityBoundaries,
     municipalities,
+    settlements,
     envFeatures,
     activePlan,
     originPoint,
@@ -1663,9 +1856,80 @@ export const MarinduqueMapCanvas: React.FC = () => {
       }
     };
 
+    const cancelFlyTo = () => {
+      const f = flyRef.current;
+      if (f.rafId) {
+        cancelAnimationFrame(f.rafId);
+        f.rafId = null;
+      }
+      f.active = false;
+    };
+
+    const stepFlyTo = (now: number) => {
+      const f = flyRef.current;
+      if (!f.active) {
+        f.rafId = null;
+        return;
+      }
+      const elapsed = Math.max(0, now - f.startTs);
+      const t = Math.min(1, elapsed / Math.max(120, f.durationMs));
+      const eased = 1 - Math.pow(1 - t, 3);
+      if (t >= 1) {
+        camRef.current = {
+          lat: f.targetLat,
+          lng: f.targetLng,
+          zoom: f.targetZoom
+        };
+        f.active = false;
+        f.rafId = null;
+        drawCanvasRef.current();
+        commitCamera(camRef.current);
+        return;
+      }
+      camRef.current = {
+        lat: f.startLat + (f.targetLat - f.startLat) * eased,
+        lng: f.startLng + (f.targetLng - f.startLng) * eased,
+        zoom: f.startZoom + (f.targetZoom - f.startZoom) * eased
+      };
+      drawCanvasRef.current();
+      f.rafId = requestAnimationFrame(stepFlyTo);
+    };
+
+    const onFlyTo = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ lat?: number; lng?: number; zoom?: number; durationMs?: number }>).detail;
+      if (!detail || typeof detail.lat !== "number" || typeof detail.lng !== "number") return;
+      if (!isFinite(detail.lat) || !isFinite(detail.lng)) return;
+
+      if (animRef.current.rafId) {
+        cancelAnimationFrame(animRef.current.rafId);
+        animRef.current.rafId = null;
+      }
+      animRef.current.active = false;
+
+      const cur = camRef.current;
+      const targetLat = clampLat(detail.lat);
+      const targetLng = clampLng(detail.lng);
+      const targetZoom = clampZoom(typeof detail.zoom === "number" ? detail.zoom : cur.zoom);
+
+      const f = flyRef.current;
+      if (f.rafId) cancelAnimationFrame(f.rafId);
+      f.startLat = cur.lat;
+      f.startLng = cur.lng;
+      f.startZoom = cur.zoom;
+      f.targetLat = targetLat;
+      f.targetLng = targetLng;
+      f.targetZoom = targetZoom;
+      f.startTs = performance.now();
+      f.durationMs = typeof detail.durationMs === "number" ? detail.durationMs : 360;
+      f.active = true;
+      animRef.current.targetZoom = targetZoom;
+      f.rafId = requestAnimationFrame(stepFlyTo);
+    };
+
     // 1. Wheel / Trackpad pinch zoom
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      cancelFlyTo();
       const rect = canvas.getBoundingClientRect();
       const a = animRef.current;
       const baseZ = a.active ? a.targetZoom : camRef.current.zoom;
@@ -1681,6 +1945,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
     const onButtonZoom = (evt: Event) => {
       const detail = (evt as CustomEvent<{ delta?: number; continuous?: boolean }>).detail;
       if (!detail || typeof detail.delta !== "number") return;
+      cancelFlyTo();
       const a = animRef.current;
       const baseZ = a.active ? a.targetZoom : camRef.current.zoom;
       a.targetZoom = clampZoom(baseZ + detail.delta);
@@ -1695,6 +1960,7 @@ export const MarinduqueMapCanvas: React.FC = () => {
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.cancelable) e.preventDefault();
+      cancelFlyTo();
       const ts = touchRef.current;
       const rect = canvas.getBoundingClientRect();
 
@@ -1846,14 +2112,17 @@ export const MarinduqueMapCanvas: React.FC = () => {
     canvas.addEventListener("touchend", onTouchEndOrCancel);
     canvas.addEventListener("touchcancel", onTouchEndOrCancel);
     window.addEventListener("moryongo:zoom", onButtonZoom);
+    window.addEventListener("moryongo:flyto", onFlyTo);
 
     return () => {
+      cancelFlyTo();
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("touchstart", onTouchStart);
       canvas.removeEventListener("touchmove", onTouchMove);
       canvas.removeEventListener("touchend", onTouchEndOrCancel);
       canvas.removeEventListener("touchcancel", onTouchEndOrCancel);
       window.removeEventListener("moryongo:zoom", onButtonZoom);
+      window.removeEventListener("moryongo:flyto", onFlyTo);
     };
   }, [commitCamera, handleTap, setFollowUserLocation]);
 
@@ -1887,6 +2156,11 @@ export const MarinduqueMapCanvas: React.FC = () => {
       ref={canvasRef}
       onPointerDown={(e) => {
         if (e.pointerType === "touch") return;
+        if (flyRef.current.rafId) {
+          cancelAnimationFrame(flyRef.current.rafId);
+          flyRef.current.rafId = null;
+        }
+        flyRef.current.active = false;
         if (animRef.current.rafId) {
           cancelAnimationFrame(animRef.current.rafId);
           animRef.current.rafId = null;

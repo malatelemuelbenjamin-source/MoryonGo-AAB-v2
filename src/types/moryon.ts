@@ -80,6 +80,8 @@ export interface BarangayData {
   name: string;
   municipality: string;
   municipalityCode: string;
+  lat?: number;
+  lng?: number;
 }
 
 export interface MunicipalityData {
@@ -583,7 +585,19 @@ export interface MapStreetLabel {
 }
 
 export interface SearchHit {
-  kind: "category" | "place" | "stop" | "municipality" | "barangay" | "building" | "feature" | "subdivision" | "street";
+  kind:
+    | "category"
+    | "place"
+    | "stop"
+    | "municipality"
+    | "barangay"
+    | "building"
+    | "feature"
+    | "subdivision"
+    | "street"
+    | "coordinate"
+    | "online"
+    | "saved";
   id: string;
   title: string;
   subtitle: string;
@@ -597,6 +611,8 @@ export interface SearchHit {
   barangay?: string;
   building?: OsmBuilding;
   settlement?: IslandSettlement;
+  sourceLabel?: string;
+  isVerifiedCoord?: boolean;
   score: number;
 }
 

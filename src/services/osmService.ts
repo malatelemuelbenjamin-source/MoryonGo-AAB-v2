@@ -1,4 +1,5 @@
 import {
+  MARINDUQUE_BOUNDS,
   MUNI_CENTERS,
   OFFLINE_REGIONS_DEF,
   OSM_CELL_SIZE,
@@ -13,10 +14,11 @@ import type {
   MarinduquePlace,
   MunicipalityBoundary,
   OsmBuilding,
+  SearchHit,
   SettlementKind,
   StopData
 } from "../types/moryon";
-import { haversineKm, nearestMunicipalityName, pointInGeoPoly, sanitizeBuildingPrivacy } from "../utils/geoMath";
+import { haversineKm, isWithinMarinduqueBounds, nearestMunicipalityName, normalizeSearchToken, pointInGeoPoly, sanitizeBuildingPrivacy } from "../utils/geoMath";
 
 interface OverpassElement {
   type: "node" | "way" | "relation";
@@ -501,7 +503,7 @@ export async function fetchBuildingCell(
 }
 
 export async function fetchIslandSettlements(): Promise<IslandSettlement[]> {
-  const bbox = "13.18,121.79,13.56,122.16";
+  const bbox = `${MARINDUQUE_BOUNDS.minLat},${MARINDUQUE_BOUNDS.minLng},${MARINDUQUE_BOUNDS.maxLat},${MARINDUQUE_BOUNDS.maxLng}`;
   const query = `[out:json][timeout:18];(node["place"]["name"](${bbox});way["place"]["name"](${bbox});way["landuse"="residential"]["name"](${bbox});relation["place"]["name"](${bbox});relation["boundary"="administrative"]["admin_level"~"^(9|10)$"]["name"](${bbox}););out center geom 1500;`;
   for (const ep of OVERPASS_ENDPOINTS) {
     try {
@@ -845,3 +847,275 @@ export function collectVerifiedHubs(stops: StopData[], adminTerminals: AdminTerm
 export function getOfflineRegionsCatalog() {
   return OFFLINE_REGIONS_DEF;
 }
+
+interface NominatimItem {
+  place_id: number;
+  lat: string;
+  lon: string;
+  name?: string;
+  display_name?: string;
+  category?: string;
+  class?: string;
+  type?: string;
+  addresstype?: string;
+  address?: {
+    road?: string;
+    neighbourhood?: string;
+    suburb?: string;
+    quarter?: string;
+    village?: string;
+    hamlet?: string;
+    town?: string;
+    city?: string;
+    municipality?: string;
+    state?: string;
+  };
+}
+
+interface PhotonFeature {
+  geometry?: { coordinates?: [number, number] };
+  properties?: {
+    osm_id?: number;
+    osm_type?: string;
+    osm_key?: string;
+    osm_value?: string;
+    name?: string;
+    street?: string;
+    district?: string;
+    locality?: string;
+    city?: string;
+    county?: string;
+    state?: string;
+  };
+}
+
+const onlineGeocodeCache = new Map<string, { hits: SearchHit[]; ts: number }>();
+const GEOCODE_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function iconForOsmType(cls: string, type: string): string {
+  const c = (cls || "").toLowerCase();
+  const t = (type || "").toLowerCase();
+  if (t.includes("hospital") || t.includes("clinic") || t.includes("pharmacy")) return "🏥";
+  if (t.includes("school") || t.includes("college") || t.includes("university")) return "🏫";
+  if (t.includes("restaurant") || t.includes("cafe") || t.includes("fast_food") || t.includes("bakery")) return "🍽️";
+  if (t.includes("hotel") || t.includes("resort") || t.includes("guest_house") || t.includes("motel")) return "🏨";
+  if (t.includes("bank") || t.includes("atm")) return "🏦";
+  if (t.includes("beach") || t.includes("island") || t.includes("peak") || t.includes("waterfall")) return "🌴";
+  if (t.includes("ferry") || t.includes("pier") || t.includes("port") || t.includes("harbour")) return "⚓";
+  if (t.includes("bus") || t.includes("terminal")) return "🚌";
+  if (t.includes("church") || t.includes("worship") || t.includes("cathedral")) return "⛪";
+  if (t.includes("townhall") || t.includes("government") || t.includes("police") || t.includes("fire")) return "🏛️";
+  if (c === "shop" || t.includes("market") || t.includes("supermarket")) return "🛍️";
+  if (c === "highway" || t.includes("road") || t.includes("street")) return "🛣️";
+  if (t === "village" || t === "barangay" || t === "suburb" || t === "quarter" || t === "neighbourhood") return "🏘️";
+  if (t === "hamlet" || t === "residential") return "🏡";
+  if (c === "waterway" || t === "river" || t === "stream") return "🌊";
+  return "📍";
+}
+
+function resolveMarinduqueMuni(raw: string | undefined, lat: number, lng: number): string {
+  const low = normalizeSearchToken(raw || "");
+  for (const [mName] of MUNI_CENTERS) {
+    if (low.includes(normalizeSearchToken(mName))) return mName;
+  }
+  return nearestMunicipalityName(lat, lng);
+}
+
+function cleanGeocodeQuery(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/\bsta\.?\s*cruz\b/gi, "Santa Cruz")
+    .replace(/\bsto\.?\s*/gi, "Santo ")
+    .replace(/\bbrgy\.?\b/gi, "Barangay")
+    .replace(/\bmarsu\b/gi, "Marinduque State University")
+    .replace(/\s+/g, " ");
+  if (!/marinduque/i.test(cleaned)) return `${cleaned}, Marinduque, Philippines`;
+  return cleaned;
+}
+
+/**
+ * Live online geocoding strictly bounded to Marinduque (OpenStreetMap Nominatim with Photon fallback).
+ * Every returned hit is validated to sit inside Marinduque's geographic bounds.
+ */
+export async function searchMarinduqueOnline(
+  rawQuery: string,
+  externalSignal?: AbortSignal
+): Promise<{ hits: SearchHit[]; ok: boolean }> {
+  const trimmed = (rawQuery || "").trim();
+  if (trimmed.length < 2) return { hits: [], ok: true };
+
+  const cacheKey = normalizeSearchToken(trimmed);
+  const cached = onlineGeocodeCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < GEOCODE_CACHE_TTL_MS) {
+    return { hits: cached.hits, ok: true };
+  }
+
+  const queryText = cleanGeocodeQuery(trimmed);
+  const { minLat, maxLat, minLng, maxLng } = MARINDUQUE_BOUNDS;
+  const viewbox = `${minLng},${maxLat},${maxLng},${minLat}`;
+
+  const saveCache = (hits: SearchHit[]) => {
+    onlineGeocodeCache.set(cacheKey, { hits, ts: Date.now() });
+    if (onlineGeocodeCache.size > 60) {
+      const oldest = onlineGeocodeCache.keys().next().value;
+      if (oldest !== undefined) onlineGeocodeCache.delete(oldest);
+    }
+  };
+
+  // Primary: OpenStreetMap Nominatim (bounded to Marinduque)
+  try {
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 7500);
+    const onAbort = () => ctrl.abort();
+    externalSignal?.addEventListener("abort", onAbort, { once: true });
+
+    const url =
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=ph` +
+      `&bounded=1&viewbox=${encodeURIComponent(viewbox)}&limit=10&q=${encodeURIComponent(queryText)}`;
+    const res = await fetch(url, {
+      headers: { Accept: "application/json", "Accept-Language": "en,tl" },
+      signal: ctrl.signal
+    });
+    clearTimeout(tid);
+    externalSignal?.removeEventListener("abort", onAbort);
+
+    if (res.ok) {
+      const rows = (await res.json()) as NominatimItem[];
+      const hits: SearchHit[] = [];
+      for (const item of rows || []) {
+        const lat = parseFloat(item.lat);
+        const lng = parseFloat(item.lon);
+        if (!isWithinMarinduqueBounds(lat, lng)) continue;
+        const addr = item.address || {};
+        const cls = item.category || item.class || "place";
+        const typ = item.type || item.addresstype || "location";
+        const primaryName =
+          (item.name || "").trim() ||
+          (item.display_name || "").split(",")[0]?.trim() ||
+          trimmed;
+        const muni = resolveMarinduqueMuni(
+          addr.town || addr.municipality || addr.city || item.display_name,
+          lat,
+          lng
+        );
+        const brgy = (addr.village || addr.suburb || addr.quarter || addr.neighbourhood || addr.hamlet || "").trim();
+        const typeLabel = prettyOsmTag(typ === "yes" ? cls : typ);
+        const addrLine = [addr.road, brgy && brgy.toLowerCase() !== primaryName.toLowerCase() ? `Brgy. ${brgy}` : "", muni, "Marinduque"]
+          .filter(Boolean)
+          .join(", ");
+
+        const placeObj: MarinduquePlace = {
+          id: `nom_${item.place_id}`,
+          name: primaryName,
+          category: classifyOsmPlaceCategory({ [cls]: typ }) || "other_public_services",
+          subCategory: typeLabel || "OpenStreetMap Location",
+          municipality: muni,
+          barangay: brgy,
+          address: addrLine || `${muni}, Marinduque`,
+          lat,
+          lng,
+          verificationStatus: "imported_unverified",
+          source: "OpenStreetMap Nominatim",
+          lastVerifiedDate: "Live OSM Geocode"
+        };
+
+        hits.push({
+          kind: "online",
+          id: `nom_${item.place_id}`,
+          title: primaryName,
+          subtitle: `${typeLabel || "Location"} · ${brgy && brgy.toLowerCase() !== primaryName.toLowerCase() ? `Brgy. ${brgy}, ` : ""}${muni}`,
+          icon: iconForOsmType(cls, typ),
+          lat,
+          lng,
+          municipality: muni,
+          barangay: brgy || undefined,
+          place: placeObj,
+          sourceLabel: "OSM Live",
+          isVerifiedCoord: true,
+          score: 52
+        });
+      }
+      saveCache(hits);
+      return { hits, ok: true };
+    }
+  } catch (err) {
+    if ((err as { name?: string })?.name === "AbortError" && externalSignal?.aborted) {
+      return { hits: [], ok: false };
+    }
+  }
+
+  // Fallback: Komoot Photon geocoder (bounded to Marinduque)
+  try {
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 7500);
+    const onAbort = () => ctrl.abort();
+    externalSignal?.addEventListener("abort", onAbort, { once: true });
+
+    const url =
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(queryText)}` +
+      `&bbox=${minLng},${minLat},${maxLng},${maxLat}&limit=8&lat=13.395&lon=121.955`;
+    const res = await fetch(url, { headers: { Accept: "application/json" }, signal: ctrl.signal });
+    clearTimeout(tid);
+    externalSignal?.removeEventListener("abort", onAbort);
+
+    if (res.ok) {
+      const json = (await res.json()) as { features?: PhotonFeature[] };
+      const hits: SearchHit[] = [];
+      for (const feat of json.features || []) {
+        const coords = feat.geometry?.coordinates;
+        if (!coords || coords.length < 2) continue;
+        const [lng, lat] = coords;
+        if (!isWithinMarinduqueBounds(lat, lng)) continue;
+        const pr = feat.properties || {};
+        const primaryName = (pr.name || pr.street || "").trim();
+        if (!primaryName) continue;
+        const cls = pr.osm_key || "place";
+        const typ = pr.osm_value || "location";
+        const muni = resolveMarinduqueMuni(pr.city || pr.county || pr.district, lat, lng);
+        const brgy = (pr.locality || pr.district || "").trim();
+        const typeLabel = prettyOsmTag(typ === "yes" ? cls : typ);
+        const id = `ph_${pr.osm_type || "n"}_${pr.osm_id || `${lat.toFixed(5)}_${lng.toFixed(5)}`}`;
+
+        const placeObj: MarinduquePlace = {
+          id,
+          name: primaryName,
+          category: classifyOsmPlaceCategory({ [cls]: typ }) || "other_public_services",
+          subCategory: typeLabel || "OpenStreetMap Location",
+          municipality: muni,
+          barangay: brgy,
+          address: [pr.street, brgy && brgy.toLowerCase() !== primaryName.toLowerCase() ? `Brgy. ${brgy}` : "", muni, "Marinduque"]
+            .filter(Boolean)
+            .join(", "),
+          lat,
+          lng,
+          verificationStatus: "imported_unverified",
+          source: "OpenStreetMap Photon",
+          lastVerifiedDate: "Live OSM Geocode"
+        };
+
+        hits.push({
+          kind: "online",
+          id,
+          title: primaryName,
+          subtitle: `${typeLabel || "Location"} · ${brgy && brgy.toLowerCase() !== primaryName.toLowerCase() ? `Brgy. ${brgy}, ` : ""}${muni}`,
+          icon: iconForOsmType(cls, typ),
+          lat,
+          lng,
+          municipality: muni,
+          barangay: brgy || undefined,
+          place: placeObj,
+          sourceLabel: "OSM Live",
+          isVerifiedCoord: true,
+          score: 50
+        });
+      }
+      saveCache(hits);
+      return { hits, ok: true };
+    }
+  } catch {
+    // offline or blocked
+  }
+
+  return { hits: [], ok: false };
+}
+

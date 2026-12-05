@@ -272,11 +272,19 @@ export const OVERPASS_ENDPOINTS: string[] = [
 
 export const OSM_CELL_SIZE = 0.0045;
 
+export const MARINDUQUE_BOUNDS = {
+  minLat: 13.15,
+  maxLat: 13.60,
+  minLng: 121.77,
+  maxLng: 122.22
+} as const;
+
 export const MUNI_CENTERS: [string, number, number][] = [
-  ["Boac", 13.4466, 121.8417],
-  ["Mogpog", 13.4748, 121.8606],
-  ["Santa Cruz", 13.4765, 122.0285],
-  ["Torrijos", 13.3220, 122.0835],
-  ["Buenavista", 13.2547, 121.9438],
-  ["Gasan", 13.3266, 121.8473]
+  ["Boac", 13.4483, 121.8418],
+  ["Mogpog", 13.4744, 121.8618],
+  ["Santa Cruz", 13.4763, 122.0291],
+  ["Torrijos", 13.3209, 122.0857],
+  ["Buenavista", 13.2547, 121.9436],
+  ["Gasan", 13.3233, 121.8459]
 ];
+
