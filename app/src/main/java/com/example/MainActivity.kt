@@ -3,9 +3,11 @@ package com.example
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import java.lang.ref.WeakReference
 import android.graphics.Color as AndroidColor
 import android.location.Location
 import android.location.LocationListener
@@ -140,6 +142,35 @@ private data class PendingGeoRequest(
 )
 
 class MainActivity : ComponentActivity() {
+    @Volatile
+    private var activeWebViewRef: WeakReference<WebView>? = null
+
+    internal fun setActiveWebView(view: WebView?) {
+        activeWebViewRef = if (view != null) WeakReference(view) else null
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val shouldTrim =
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        if (!shouldTrim) return
+        val wv = activeWebViewRef?.get() ?: return
+        runOnUiThread {
+            runCatching {
+                val curUrl = wv.url ?: return@runCatching
+                val uri = Uri.parse(curUrl)
+                if (uri.scheme == APP_SCHEME && uri.host == APP_HOST) {
+                    wv.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('moryongo:trim-memory',{detail:{level:$level}}));",
+                        null
+                    )
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -164,6 +195,7 @@ class MainActivity : ComponentActivity() {
 private fun MoryonGoWebHost() {
     val context = LocalContext.current
     val activity = context as? Activity
+    val mainActivity = context as? MainActivity
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var isLoading by remember { mutableStateOf(true) }
@@ -322,6 +354,7 @@ private fun MoryonGoWebHost() {
     DisposableEffect(lifecycleOwner, webView, nativeGps) {
         webViewRef = webView
         nativeGpsRef = nativeGps
+        mainActivity?.setActiveWebView(webView)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
@@ -341,6 +374,7 @@ private fun MoryonGoWebHost() {
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            mainActivity?.setActiveWebView(null)
             nativeGps.destroy()
             nativeGpsRef = null
             val stale = pendingGeoRequests.toList()

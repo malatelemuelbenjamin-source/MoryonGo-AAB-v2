@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   MAP_CAMERA_LIMITS,
@@ -8,14 +9,18 @@ import {
   clampTilt,
   clampZoom,
   computeReleaseVelocity,
+  detectIsMobileTouchDevice,
   getAdaptiveCanvasDpr,
   getAdaptiveTileCacheLimit,
   getTiltScale,
   isOutsideIslandViewBounds,
   normalizeBearing,
   panCameraByScreenDelta,
+  precomputeMercatorPolyline,
+  projectDecimatedPolyline,
   pruneLruCache,
   recordVelocitySample,
+  resolveMapPerfProfile,
   screenOffsetToWorldDelta,
   shortestAngleDelta,
   shouldRetryFailedTile,
@@ -395,3 +400,210 @@ describe("MoryonGo Adaptive Low-End Quality, LRU Cache & Tile Backoff", () => {
     assert.equal(shouldRetryFailedTile(0, 0, t0 + 999_999), false);
   });
 });
+
+describe("MoryonGo Mobile vs Desktop Perf Profile Gating", () => {
+  it("preserves full desktop fidelity untouched for laptop/PC browsers (including touchscreen laptops)", () => {
+    const macLaptop = resolveMapPerfProfile({
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+      coarsePointer: false,
+      viewportWidth: 1440,
+      maxTouchPoints: 0,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 16
+    });
+    assert.equal(macLaptop.tier, "desktop");
+    assert.equal(macLaptop.isMobile, false);
+    assert.equal(macLaptop.maxDpr, 2);
+    assert.equal(macLaptop.tileCacheLimit, 220);
+    assert.equal(macLaptop.maxConcurrentTileFetches, 12);
+    assert.equal(macLaptop.tilePadIdle, 1);
+    assert.equal(macLaptop.tilePadInteracting, 1);
+    assert.equal(macLaptop.routeMinStepPxIdle, 0);
+    assert.equal(macLaptop.routeMinStepPxInteracting, 0);
+    assert.equal(macLaptop.disableCanvasShadows, false);
+    assert.equal(macLaptop.deferSecondaryLabelsDuringGesture, false);
+    assert.equal(macLaptop.deferTileFetchesDuringFastPan, false);
+    assert.equal(macLaptop.max3DBuildings, Number.POSITIVE_INFINITY);
+    assert.equal(macLaptop.buildingFetchDebounceMs, 200);
+    assert.equal(macLaptop.bootOverpassDelayMs, 0);
+
+    // Wide touchscreen Windows laptop must remain desktop
+    assert.equal(
+      detectIsMobileTouchDevice({
+        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0",
+        coarsePointer: false,
+        viewportWidth: 1366,
+        maxTouchPoints: 10
+      }),
+      false
+    );
+  });
+
+  it("classifies budget 8-core / 4 GB Android phone as mobile_low_end and 8-core / 8 GB phone as mobile_standard", () => {
+    const budgetAndroid = resolveMapPerfProfile({
+      userAgent: "Mozilla/5.0 (Linux; Android 13; Redmi 12) AppleWebKit/537.36 Mobile Safari/537.36",
+      coarsePointer: true,
+      viewportWidth: 390,
+      maxTouchPoints: 5,
+      hasNativeAndroidBridge: true,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 4
+    });
+    assert.equal(budgetAndroid.tier, "mobile_low_end");
+    assert.equal(budgetAndroid.isMobile, true);
+    assert.equal(budgetAndroid.maxDpr, 1.25);
+    assert.equal(budgetAndroid.tileCacheLimit, 72);
+    assert.equal(budgetAndroid.trimMemoryTileLimit, 24);
+    assert.equal(budgetAndroid.maxConcurrentTileFetches, 4);
+    assert.equal(budgetAndroid.tilePadIdle, 0.15);
+    assert.equal(budgetAndroid.tilePadInteracting, 0);
+    assert.equal(budgetAndroid.routeMinStepPxIdle, 2.0);
+    assert.equal(budgetAndroid.routeMinStepPxInteracting, 4.5);
+    assert.equal(budgetAndroid.disableCanvasShadows, true);
+    assert.equal(budgetAndroid.deferSecondaryLabelsDuringGesture, true);
+    assert.equal(budgetAndroid.max3DBuildings, 75);
+    assert.equal(budgetAndroid.buildingFetchDebounceMs, 600);
+    assert.equal(budgetAndroid.bootOverpassDelayMs, 3500);
+
+    const midAndroid = resolveMapPerfProfile({
+      userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36",
+      coarsePointer: true,
+      viewportWidth: 412,
+      maxTouchPoints: 5,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 8
+    });
+    assert.equal(midAndroid.tier, "mobile_standard");
+    assert.equal(midAndroid.isMobile, true);
+    assert.equal(midAndroid.maxDpr, 1.5);
+    assert.equal(midAndroid.tileCacheLimit, 104);
+    assert.equal(midAndroid.maxConcurrentTileFetches, 6);
+    assert.equal(midAndroid.routeMinStepPxIdle, 1.5);
+    assert.equal(midAndroid.routeMinStepPxInteracting, 3.5);
+    assert.equal(midAndroid.bootOverpassDelayMs, 2800);
+
+    // Optional isMobile parameter preserves backward compatibility on helper functions
+    assert.equal(getAdaptiveCanvasDpr(3, 8, 4, true), 1.25);
+    assert.equal(getAdaptiveCanvasDpr(3, 8, 8, true), 1.5);
+    assert.equal(getAdaptiveTileCacheLimit(8, 4, true), 72);
+    assert.equal(getAdaptiveTileCacheLimit(8, 8, true), 104);
+  });
+
+  it("sets responsive touch drag slop below previous 6px while leaving mouse slop at 4px", () => {
+    assert.equal(MAP_CAMERA_LIMITS.touchDragSlopPx, 4.5);
+    assert.equal(MAP_CAMERA_LIMITS.mouseDragSlopPx, 4);
+  });
+});
+
+describe("MoryonGo Precomputed Mercator Polyline Projection & Decimation", () => {
+  it("matches lngToWorldX/latToWorldY exactly (< 1e-3 px) when minStepPx = 0 (desktop parity)", () => {
+    const coords = [
+      [121.8401, 13.4463],
+      [121.8592, 13.4311],
+      [121.8844, 13.4108],
+      [121.955, 13.395],
+      [122.0281, 13.4755]
+    ];
+    const poly = precomputeMercatorPolyline(coords);
+    assert.equal(poly.count, coords.length);
+
+    const w = 1280;
+    const h = 720;
+    const configs = [
+      { lat: 13.42, lng: 121.92, zoom: 12.2, bearing: 0, tilt: 0 },
+      { lat: 13.42, lng: 121.92, zoom: 13.6, bearing: 37.5, tilt: 28 }
+    ];
+    const buf = new Float32Array(coords.length * 2);
+
+    for (const pose of configs) {
+      const worldSize = 256 * Math.pow(2, pose.zoom);
+      const camWx = lngToWorldX(pose.lng, pose.zoom);
+      const camWy = latToWorldY(pose.lat, pose.zoom);
+      const written = projectDecimatedPolyline(
+        poly,
+        worldSize,
+        camWx,
+        camWy,
+        w,
+        h,
+        pose.bearing,
+        pose.tilt,
+        0,
+        buf
+      );
+      assert.equal(written, coords.length);
+      for (let i = 0; i < coords.length; i++) {
+        const [ex, ey] = projectGeoToScreen(coords[i][1], coords[i][0], pose, w, h);
+        assert.ok(Math.abs(buf[i * 2] - ex) < 1e-3, `X diff at ${i}: ${buf[i * 2]} vs ${ex}`);
+        assert.ok(Math.abs(buf[i * 2 + 1] - ey) < 1e-3, `Y diff at ${i}: ${buf[i * 2 + 1]} vs ${ey}`);
+      }
+    }
+  });
+
+  it("culls completely off-screen routes in O(1) when North-up & flat", () => {
+    const poly = precomputeMercatorPolyline([
+      [121.84, 13.44],
+      [121.85, 13.45]
+    ]);
+    const zoom = 15;
+    const worldSize = 256 * Math.pow(2, zoom);
+    // Camera centered far away in Torrijos
+    const camWx = lngToWorldX(122.1, zoom);
+    const camWy = latToWorldY(13.32, zoom);
+    const buf = new Float32Array(16);
+    const written = projectDecimatedPolyline(poly, worldSize, camWx, camWy, 390, 844, 0, 0, 2.0, buf);
+    assert.equal(written, 0);
+  });
+
+  it("preserves exact first & last vertices while sharply reducing real Marinduque route vertex count", () => {
+    const raw = JSON.parse(readFileSync("public/data/moryongo_data.json", "utf8"));
+    const routes = raw.routes.filter((r) => Array.isArray(r.coords) && r.coords.length >= 2);
+    assert.ok(routes.length >= 9);
+
+    const zoom = 11.5;
+    const worldSize = 256 * Math.pow(2, zoom);
+    const camWx = lngToWorldX(121.955, zoom);
+    const camWy = latToWorldY(13.395, zoom);
+    const w = 390;
+    const h = 844;
+    const buf = new Float32Array(8192);
+
+    let totalRaw = 0;
+    let totalIdle = 0;
+    let totalDrag = 0;
+    for (const r of routes) {
+      const poly = precomputeMercatorPolyline(r.coords);
+      totalRaw += poly.count;
+      const idleCount = projectDecimatedPolyline(poly, worldSize, camWx, camWy, w, h, 0, 0, 2.0, buf);
+      assert.ok(idleCount >= 2);
+      const [firstX, firstY] = projectGeoToScreen(
+        r.coords[0][1],
+        r.coords[0][0],
+        { lat: 13.395, lng: 121.955, zoom, bearing: 0, tilt: 0 },
+        w,
+        h
+      );
+      const lastCoord = r.coords[r.coords.length - 1];
+      const [lastX, lastY] = projectGeoToScreen(
+        lastCoord[1],
+        lastCoord[0],
+        { lat: 13.395, lng: 121.955, zoom, bearing: 0, tilt: 0 },
+        w,
+        h
+      );
+      assert.ok(Math.abs(buf[0] - firstX) < 1e-3);
+      assert.ok(Math.abs(buf[1] - firstY) < 1e-3);
+      assert.ok(Math.abs(buf[(idleCount - 1) * 2] - lastX) < 1e-3);
+      assert.ok(Math.abs(buf[(idleCount - 1) * 2 + 1] - lastY) < 1e-3);
+      totalIdle += idleCount;
+
+      const dragCount = projectDecimatedPolyline(poly, worldSize, camWx, camWy, w, h, 0, 0, 4.5, buf);
+      totalDrag += dragCount;
+    }
+
+    assert.equal(totalRaw, 6646);
+    assert.ok(totalIdle < totalRaw * 0.32, `Expected idle decimation < 32% of raw: ${totalIdle}/${totalRaw}`);
+    assert.ok(totalDrag < totalRaw * 0.18, `Expected drag decimation < 18% of raw: ${totalDrag}/${totalRaw}`);
+  });
+});
+

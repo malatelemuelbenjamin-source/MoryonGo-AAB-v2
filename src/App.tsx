@@ -35,7 +35,17 @@ const AppShellContent: React.FC = () => {
       : "with-nav"
   }`;
 
-  const renderMainContent = () => {
+  const [hasMountedMap, setHasMountedMap] = React.useState(isMap);
+  React.useEffect(() => {
+    if (isMap) {
+      if (!hasMountedMap) setHasMountedMap(true);
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent("moryongo:map-visible"));
+      });
+    }
+  }, [isMap, hasMountedMap]);
+
+  const renderNonMapContent = () => {
     if (subScreen === "fare_guide") return <FareGuideScreen />;
     if (subScreen === "driver_portal") return <DriverPortalScreen />;
     if (subScreen === "live_dashboard") return <LiveDashboardScreen />;
@@ -45,16 +55,16 @@ const AppShellContent: React.FC = () => {
     if (subScreen === "report_issue") return <ReportIssueScreen />;
     if (subScreen === "info") return <InfoPageScreen />;
 
-    if (tab === "map") return <MapScreen />;
     if (tab === "routes") return <RoutesScreen />;
     if (tab === "community") return <CommunityScreen />;
     if (tab === "saved") return <SavedScreen />;
-    return <MoreScreen />;
+    if (tab === "more") return <MoreScreen />;
+    return null;
   };
 
   return (
     <div className={shellClass}>
-      <main className={mainClass} aria-live="polite">
+      <main className={mainClass}>
         {isOffline ? (
           <div className="offline-ribbon">
             {prefs.language === "fil"
@@ -62,12 +72,23 @@ const AppShellContent: React.FC = () => {
               : "Offline mode · Marinduque routes & 218 barangays remain available"}
           </div>
         ) : null}
-        {renderMainContent()}
+        {hasMountedMap ? (
+          <div
+            className="map-keepalive-host"
+            style={isMap ? undefined : { display: "none" }}
+            aria-hidden={!isMap}
+          >
+            <MapScreen />
+          </div>
+        ) : null}
+        {!isMap ? renderNonMapContent() : null}
       </main>
 
       <BottomNav hidden={hideNav} />
       <ModalHost />
-      <div className={`snackbar${toastMessage ? " show" : ""}`}>{toastMessage || ""}</div>
+      <div className={`snackbar${toastMessage ? " show" : ""}`} role="status" aria-live="polite">
+        {toastMessage || ""}
+      </div>
     </div>
   );
 };

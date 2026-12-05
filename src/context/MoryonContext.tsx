@@ -107,6 +107,28 @@ import {
 } from "../services/liveSyncService";
 import type { GpsPermissionState } from "../types/moryon";
 import { readJson, writeJson } from "../utils/storage";
+import { resolveMapPerfProfile } from "../utils/mapCameraMath";
+
+function readContextPerfProfile() {
+  const hasWindow = typeof window !== "undefined";
+  const hasNav = typeof navigator !== "undefined";
+  return resolveMapPerfProfile({
+    userAgent: hasNav ? navigator.userAgent : undefined,
+    coarsePointer:
+      hasWindow && typeof window.matchMedia === "function"
+        ? window.matchMedia("(pointer: coarse)").matches
+        : false,
+    viewportWidth: hasWindow ? window.innerWidth : 1280,
+    maxTouchPoints: hasNav ? navigator.maxTouchPoints : 0,
+    hasNativeAndroidBridge: hasWindow
+      ? Boolean((window as Window & { MoryonNativeGps?: unknown }).MoryonNativeGps)
+      : false,
+    hardwareConcurrency: hasNav ? navigator.hardwareConcurrency : undefined,
+    deviceMemoryGb: hasNav
+      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+      : undefined
+  });
+}
 
 interface NativeGpsStatus {
   isNativeAndroid: boolean;
@@ -716,12 +738,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const followUserRef = useRef(true);
   const setFollowUserLocation = useCallback<React.Dispatch<React.SetStateAction<boolean>>>((value) => {
     const next = typeof value === "function" ? value(followUserRef.current) : value;
+    if (next === followUserRef.current) return;
     followUserRef.current = next;
     setFollowUserLocationState(next);
   }, []);
   useEffect(() => {
     followUserRef.current = followUserLocation;
   }, [followUserLocation]);
+
+  const bootPerfProfileRef = useRef(readContextPerfProfile());
 
   const isOfflineRef = useRef(isOffline);
   useEffect(() => {
@@ -827,8 +852,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         name: s.name,
         municipality: s.municipality || guessMunicipality(s.barangay || s.name),
         barangay: s.barangay || "",
-        mode: s.kind === "port" || s.id === "balanacan" ? "ferry" : "jeepney",
-        terminalType: s.kind === "port" || s.id === "balanacan" ? "ferry_port" : "jeepney_terminal",
+        mode: s.kind === "port" || s.id === "balanacan" || s.id === "buyabod" || s.name.toLowerCase().includes("port") ? "ferry" : "jeepney",
+        terminalType: s.kind === "port" || s.id === "balanacan" || s.id === "buyabod" || s.name.toLowerCase().includes("port") ? "ferry_port" : "jeepney_terminal",
         lat: s.lat,
         lng: s.lng,
         operatingHours: "",
@@ -1236,6 +1261,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Boot load JSON + weather
   useEffect(() => {
     let active = true;
+    let overpassDelayTimer: number | null = null;
+    const countBrgys = (list: MunicipalityData[]) =>
+      list.reduce((acc, m) => acc + (m.barangays?.length || 0), 0);
+
     const hydrateFromOffline = () => {
       const snap = readJson<{
         syncedAtMs?: number;
@@ -1243,13 +1272,21 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         routes?: RouteData[];
         municipalities?: MunicipalityData[];
       } | null>(STORAGE_KEYS.offlineDirectory, null);
-      if (!snap) return false;
-      setStops(snap.stops || []);
-      setRoutes(snap.routes || []);
-      setMunicipalities(snap.municipalities || []);
-      return true;
+      if (!snap) return null;
+      const snapStops = snap.stops || [];
+      const snapRoutes = snap.routes || [];
+      const snapMunis = snap.municipalities || [];
+      setStops(snapStops);
+      setRoutes(snapRoutes);
+      setMunicipalities(snapMunis);
+      return {
+        syncedAtMs: typeof snap.syncedAtMs === "number" ? snap.syncedAtMs : 0,
+        stopsLen: snapStops.length,
+        routesLen: snapRoutes.length,
+        brgyLen: countBrgys(snapMunis)
+      };
     };
-    hydrateFromOffline();
+    const cachedOfflineMeta = hydrateFromOffline();
 
     (async () => {
       try {
@@ -1267,7 +1304,16 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setStops(sList);
         setRoutes(rList);
         setMunicipalities(mList);
-        savePublicOfflineSnapshot(sList, rList, mList);
+        const nowMs = Date.now();
+        const snapshotFresh =
+          cachedOfflineMeta !== null &&
+          nowMs - cachedOfflineMeta.syncedAtMs < 12 * 3600 * 1000 &&
+          cachedOfflineMeta.stopsLen === sList.length &&
+          cachedOfflineMeta.routesLen === rList.length &&
+          cachedOfflineMeta.brgyLen === countBrgys(mList);
+        if (!snapshotFresh) {
+          savePublicOfflineSnapshot(sList, rList, mList);
+        }
       } catch {
         if (!hydrateFromOffline()) {
           showToast("Could not load Marinduque data");
@@ -1276,8 +1322,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const w = await fetchMarinduqueWeather();
       if (active && w) setWeather(w);
 
-      // Background hydrate live island-wide OSM barangays, subdivisions, sitios, puroks & places
-      if (active) {
+      // Background hydrate live island-wide OSM barangays, subdivisions, sitios, puroks & places.
+      // On desktop delay is 0ms (immediate, unchanged); on mobile defer briefly so initial map tiles load first.
+      const runOverpassHydration = () => {
+        if (!active) return;
         setIsLoadingSettlements(true);
         fetchIslandSettlements()
           .then((list) => {
@@ -1298,11 +1346,23 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
           setPlacesLoadedOnce(true);
         });
+      };
+
+      if (active) {
+        const delayMs = bootPerfProfileRef.current.bootOverpassDelayMs;
+        if (delayMs > 0) {
+          overpassDelayTimer = window.setTimeout(runOverpassHydration, delayMs);
+        } else {
+          runOverpassHydration();
+        }
       }
     })();
 
     return () => {
       active = false;
+      if (overpassDelayTimer !== null) {
+        window.clearTimeout(overpassDelayTimer);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1469,7 +1529,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setBuildingError(result.error);
           setIsLoadingBuildings(false);
         },
-        immediate ? 40 : 200
+        immediate ? 40 : bootPerfProfileRef.current.buildingFetchDebounceMs
       );
     },
     [

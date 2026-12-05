@@ -69,6 +69,7 @@ export interface RouteData {
   distanceKm: number;
   stopIds: string[];
   coords: [number, number][];
+  stopIdx?: Record<string, number>;
   scheduleNote?: string;
   verificationStatus?: VerificationStatus;
   isCustomAdmin?: boolean;

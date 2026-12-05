@@ -39,6 +39,64 @@ export function latestDriverFare(
   return null;
 }
 
+function sliceRouteCoords(
+  route: RouteData,
+  fromStopId: string,
+  toStopId: string
+): [number, number][] {
+  const coords = route.coords || [];
+  if (coords.length < 2) return coords;
+  const idxMap = route.stopIdx;
+  const fromIdx = idxMap && typeof idxMap[fromStopId] === "number" ? idxMap[fromStopId] : -1;
+  const toIdx = idxMap && typeof idxMap[toStopId] === "number" ? idxMap[toStopId] : -1;
+  if (fromIdx >= 0 && fromIdx < coords.length && toIdx >= 0 && toIdx < coords.length && fromIdx !== toIdx) {
+    if (fromIdx < toIdx) return coords.slice(fromIdx, toIdx + 1);
+    return coords.slice(toIdx, fromIdx + 1).reverse();
+  }
+  const sIds = route.stopIds || [];
+  const si1 = sIds.indexOf(fromStopId);
+  const si2 = sIds.indexOf(toStopId);
+  if (si1 > si2 && si2 !== -1) return [...coords].reverse();
+  return coords;
+}
+
+function polylineLengthKm(coords: [number, number][]): number {
+  if (coords.length < 2) return 0;
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const [lng1, lat1] = coords[i - 1];
+    const [lng2, lat2] = coords[i];
+    if (
+      Number.isFinite(lat1) &&
+      Number.isFinite(lng1) &&
+      Number.isFinite(lat2) &&
+      Number.isFinite(lng2)
+    ) {
+      total += haversineKm(lat1, lng1, lat2, lng2);
+    }
+  }
+  return total;
+}
+
+function computeRouteSegmentKm(
+  route: RouteData,
+  fromStop: StopData,
+  toStop: StopData,
+  segCoords: [number, number][]
+): number {
+  const sIds = route.stopIds || [];
+  const isFullRoute =
+    sIds.length >= 2 &&
+    ((sIds[0] === fromStop.id && sIds[sIds.length - 1] === toStop.id) ||
+      (sIds[0] === toStop.id && sIds[sIds.length - 1] === fromStop.id));
+  if (isFullRoute && typeof route.distanceKm === "number" && Number.isFinite(route.distanceKm) && route.distanceKm > 0) {
+    return route.distanceKm;
+  }
+  const polyKm = polylineLengthKm(segCoords);
+  if (polyKm >= 0.4) return Math.round(polyKm * 100) / 100;
+  return Math.max(0.8, haversineKm(fromStop.lat, fromStop.lng, toStop.lat, toStop.lng) * 1.28);
+}
+
 export function computeTripOptions(params: {
   fromPt: GeoPoint;
   toPt: GeoPoint;
@@ -50,17 +108,24 @@ export function computeTripOptions(params: {
   routePreference: RoutePreference;
 }): { activePlan: TripPlan | null; options: TripOption[] } {
   const { fromPt, toPt, stops, routes, fareReports, fareType, preferredMode, routePreference } = params;
-  const fromNear = nearestStops(fromPt, stops, 4);
-  const toNear = nearestStops(toPt, stops, 4);
+  const modeFiltered = preferredMode === "all" ? routes : routes.filter((r) => r.mode === preferredMode);
+  const activePool = modeFiltered.length ? modeFiltered : routes;
+
+  const servedStopIds = new Set<string>();
+  for (const r of activePool) {
+    for (const sid of r.stopIds || []) servedStopIds.add(sid);
+  }
+  const routedStops = stops.filter((s) => servedStopIds.has(s.id));
+  const candidateStops = routedStops.length ? routedStops : stops;
+
+  const fromNear = nearestStops(fromPt, candidateStops, 4);
+  const toNear = nearestStops(toPt, candidateStops, 4);
   if (!fromNear.length || !toNear.length) return { activePlan: null, options: [] };
 
   const candidates: TripPlan[] = [];
   const seen = new Set<string>();
   const sigOf = (c: TripPlan) =>
     c.legs.map((l) => `${l.type}:${l.routeId || ""}:${l.fromName}->${l.toName}`).join("|");
-
-  const modeFiltered = preferredMode === "all" ? routes : routes.filter((r) => r.mode === preferredMode);
-  const activePool = modeFiltered.length ? modeFiltered : routes;
 
   for (const fn of fromNear) {
     for (const tn of toNear) {
@@ -69,7 +134,8 @@ export function computeTripOptions(params: {
         const i1 = (r.stopIds || []).indexOf(fn.stop.id);
         const i2 = (r.stopIds || []).indexOf(tn.stop.id);
         if (i1 !== -1 && i2 !== -1) {
-          const rideKm = Math.max(0.8, haversineKm(fn.stop.lat, fn.stop.lng, tn.stop.lat, tn.stop.lng) * 1.28);
+          const segCoords = sliceRouteCoords(r, fn.stop.id, tn.stop.id);
+          const rideKm = computeRouteSegmentKm(r, fn.stop, tn.stop, segCoords);
           const rideMin = (rideKm / 17.0) * 60 + 3;
           const walkKm = fn.km + tn.km;
           const walkMin = (walkKm / 4.6) * 60;
@@ -125,7 +191,7 @@ export function computeTripOptions(params: {
             fareType,
             primaryMode: rMode,
             legs,
-            geometry: r.coords || []
+            geometry: segCoords
           };
           const s = sigOf(cand);
           if (!seen.has(s)) {
@@ -137,70 +203,106 @@ export function computeTripOptions(params: {
     }
   }
 
-  // 1-transfer fallback/alternate via hubs
+  // 1-transfer fallback/alternate via served island hubs (checks top 3 nearest routed stops per end)
   const hubs = ["boac", "santacruz", "mogpog", "gasan"];
-  for (const hubId of hubs) {
-    const hub = stops.find((s) => s.id === hubId);
-    if (!hub) continue;
-    const r1 = activePool.find((r) => (r.stopIds || []).includes(fromNear[0].stop.id) && (r.stopIds || []).includes(hubId));
-    const r2 = activePool.find((r) => (r.stopIds || []).includes(hubId) && (r.stopIds || []).includes(toNear[0].stop.id));
-    if (r1 && r2 && r1.id !== r2.id) {
-      const k1 = Math.max(1, haversineKm(fromNear[0].stop.lat, fromNear[0].stop.lng, hub.lat, hub.lng) * 1.28);
-      const k2 = Math.max(1, haversineKm(hub.lat, hub.lng, toNear[0].stop.lat, toNear[0].stop.lng) * 1.28);
-      const m1 = isAllowedMode(r1.mode) ? r1.mode : "jeepney";
-      const m2 = isAllowedMode(r2.mode) ? r2.mode : "jeepney";
-      const f1 = latestDriverFare(fareReports, r1.id, m1) || latestDriverFare(fareReports, r1.id, "all");
-      const f2 = latestDriverFare(fareReports, r2.id, m2) || latestDriverFare(fareReports, r2.id, "all");
-      const a1 = f1 ? applyFareType(f1.fareRegular, fareType) : null;
-      const a2 = f2 ? applyFareType(f2.fareRegular, fareType) : null;
-      const bothHaveFare = a1 !== null && a2 !== null;
-      const cand: TripPlan = {
-        fromName: fromPt.name,
-        toName: toPt.name,
-        totalMinutes: ((k1 + k2) / 17.0) * 60 + 14,
-        totalDistanceKm: k1 + k2,
-        walkKm: fromNear[0].km + toNear[0].km,
-        totalFare: bothHaveFare && a1 !== null && a2 !== null ? a1 + a2 : null,
-        hasUnverifiedFare: !bothHaveFare,
-        transfers: 1,
-        fareType,
-        primaryMode: m1,
-        legs: [
-          {
-            type: "ride",
-            instructionType: "public_transit",
-            mode: m1,
-            routeId: r1.id,
-            routeCode: r1.code,
-            routeName: r1.name,
-            color: r1.color || "#B3122C",
-            fromName: fromNear[0].stop.name,
-            toName: hub.name,
-            km: k1,
-            min: (k1 / 17.0) * 60 + 3,
-            fare: a1
-          },
-          {
-            type: "ride",
-            instructionType: "public_transit",
-            mode: m2,
-            routeId: r2.id,
-            routeCode: r2.code,
-            routeName: r2.name,
-            color: r2.color || "#B3122C",
-            fromName: hub.name,
-            toName: toNear[0].stop.name,
-            km: k2,
-            min: (k2 / 17.0) * 60 + 3,
-            fare: a2
+  const transferFrom = fromNear.slice(0, 3);
+  const transferTo = toNear.slice(0, 3);
+  for (const fn of transferFrom) {
+    for (const tn of transferTo) {
+      if (fn.stop.id === tn.stop.id) continue;
+      for (const hubId of hubs) {
+        if (fn.stop.id === hubId || tn.stop.id === hubId) continue;
+        const hub = stops.find((s) => s.id === hubId);
+        if (!hub) continue;
+        const r1 = activePool.find((r) => (r.stopIds || []).includes(fn.stop.id) && (r.stopIds || []).includes(hubId));
+        const r2 = activePool.find((r) => (r.stopIds || []).includes(hubId) && (r.stopIds || []).includes(tn.stop.id));
+        if (r1 && r2 && r1.id !== r2.id) {
+          const seg1 = sliceRouteCoords(r1, fn.stop.id, hubId);
+          const seg2 = sliceRouteCoords(r2, hubId, tn.stop.id);
+          const k1 = computeRouteSegmentKm(r1, fn.stop, hub, seg1);
+          const k2 = computeRouteSegmentKm(r2, hub, tn.stop, seg2);
+          const walkKm = fn.km + tn.km;
+          const walkMin = (walkKm / 4.6) * 60;
+          const m1 = isAllowedMode(r1.mode) ? r1.mode : "jeepney";
+          const m2 = isAllowedMode(r2.mode) ? r2.mode : "jeepney";
+          const f1 = latestDriverFare(fareReports, r1.id, m1) || latestDriverFare(fareReports, r1.id, "all");
+          const f2 = latestDriverFare(fareReports, r2.id, m2) || latestDriverFare(fareReports, r2.id, "all");
+          const a1 = f1 ? applyFareType(f1.fareRegular, fareType) : null;
+          const a2 = f2 ? applyFareType(f2.fareRegular, fareType) : null;
+          const bothHaveFare = a1 !== null && a2 !== null;
+          const legs: TripLeg[] = [];
+          if (fn.km > 0.08) {
+            legs.push({
+              type: "walk",
+              instructionType: "walk_road",
+              fromName: fromPt.name,
+              toName: fn.stop.name,
+              km: fn.km,
+              min: (fn.km / 4.6) * 60
+            });
           }
-        ],
-        geometry: [...(r1.coords || []), ...(r2.coords || [])]
-      };
-      const s = sigOf(cand);
-      if (!seen.has(s)) {
-        seen.add(s);
-        candidates.push(cand);
+          legs.push(
+            {
+              type: "ride",
+              instructionType: "public_transit",
+              mode: m1,
+              routeId: r1.id,
+              routeCode: r1.code,
+              routeName: r1.name,
+              color: r1.color || "#B3122C",
+              fromName: fn.stop.name,
+              toName: hub.name,
+              km: k1,
+              min: (k1 / 17.0) * 60 + 3,
+              fare: a1,
+              driverLabel: f1 ? `Operator ${f1.authorName} (#${f1.driverBodyNumber})` : null
+            },
+            {
+              type: "ride",
+              instructionType: "public_transit",
+              mode: m2,
+              routeId: r2.id,
+              routeCode: r2.code,
+              routeName: r2.name,
+              color: r2.color || "#B3122C",
+              fromName: hub.name,
+              toName: tn.stop.name,
+              km: k2,
+              min: (k2 / 17.0) * 60 + 3,
+              fare: a2,
+              driverLabel: f2 ? `Operator ${f2.authorName} (#${f2.driverBodyNumber})` : null
+            }
+          );
+          if (tn.km > 0.08) {
+            legs.push({
+              type: "walk",
+              instructionType: "walk_road",
+              fromName: tn.stop.name,
+              toName: toPt.name,
+              km: tn.km,
+              min: (tn.km / 4.6) * 60
+            });
+          }
+          const cand: TripPlan = {
+            fromName: fromPt.name,
+            toName: toPt.name,
+            totalMinutes: ((k1 + k2) / 17.0) * 60 + 14 + walkMin,
+            totalDistanceKm: walkKm + k1 + k2,
+            walkKm,
+            totalFare: bothHaveFare && a1 !== null && a2 !== null ? a1 + a2 : null,
+            hasUnverifiedFare: !bothHaveFare,
+            transfers: 1,
+            fareType,
+            primaryMode: m1,
+            legs,
+            geometry: [...seg1, ...seg2]
+          };
+          const s = sigOf(cand);
+          if (!seen.has(s)) {
+            seen.add(s);
+            candidates.push(cand);
+          }
+        }
       }
     }
   }
@@ -235,6 +337,19 @@ export function computeTripOptions(params: {
       .sort((a, b) => (a.totalFare ?? 999999) - (b.totalFare ?? 999999))[0];
     const directOrFewest = [...candidates].sort((a, b) => a.transfers - b.transfers || a.totalMinutes - b.totalMinutes)[0];
     const shortestWalk = [...candidates].sort((a, b) => (a.walkKm || 0) - (b.walkKm || 0) || a.totalMinutes - b.totalMinutes)[0];
+
+    if (routePreference === "cheapest" && cheapestVerified) {
+      pushOpt("Lowest verified fare", "Pinakamurang beripikado", cheapestVerified, "Lowest operator-published fare");
+    } else if (routePreference === "fewer_transfers" && directOrFewest) {
+      pushOpt(
+        directOrFewest.transfers === 0 ? "Direct route" : "Fewest transfers",
+        directOrFewest.transfers === 0 ? "Diretsong ruta" : "Mas kaunting lipat",
+        directOrFewest,
+        directOrFewest.transfers === 0 ? "No transfers needed" : `${directOrFewest.transfers} transfer`
+      );
+    } else if (routePreference === "least_walking" && shortestWalk) {
+      pushOpt("Shortest walk", "Pinakamaikling lakad", shortestWalk, `${(shortestWalk.walkKm || 0).toFixed(1)} km total walk`);
+    }
 
     pushOpt("Fastest", "Pinakamabilis", fastest, "Shortest estimated travel time");
     if (cheapestVerified) {
@@ -363,12 +478,12 @@ export function formatShareableTripSteps(p: TripPlan, language: "en" | "fil"): s
   const hdr = fil
     ? `MoryonGo · Paano pumunta sa ${p.toName} mula ${p.fromName}`
     : `MoryonGo · Jeepney directions from ${p.fromName} to ${p.toName}`;
-  const summary = `${Math.round(p.totalMinutes)} min · ${p.totalDistanceKm.toFixed(1)} km · ${p.totalFare ? formatPeso(p.totalFare) : "Ask driver"}`;
+  const summary = `${Math.round(p.totalMinutes)} min · ${p.totalDistanceKm.toFixed(1)} km · ${p.totalFare != null ? formatPeso(p.totalFare) : "Ask driver"}`;
   const steps = (p.legs || [])
     .map((l, i) =>
       l.type === "walk"
         ? `${i + 1}. Walk ${Math.round(l.km * 1000)}m to ${l.toName}`
-        : `${i + 1}. Ride ${l.routeCode} ${l.routeName || ""}: ${l.fromName} → ${l.toName} (${l.fare ? formatPeso(l.fare) : "Ask driver"})`
+        : `${i + 1}. Ride ${l.routeCode} ${l.routeName || ""}: ${l.fromName} → ${l.toName} (${l.fare != null ? formatPeso(l.fare) : "Ask driver"})`
     )
     .join("\n");
   return `${hdr}\n${summary}\n\n${steps}`;

@@ -17,7 +17,7 @@ export const MAP_CAMERA_LIMITS = {
   maxZoom: 18.2,
   minTiltDeg: 0,
   maxTiltDeg: 42,
-  touchDragSlopPx: 6,
+  touchDragSlopPx: 4.5,
   mouseDragSlopPx: 4,
   rotateActivateDeg: 9,
   rotateSnapNorthDeg: 5,
@@ -300,32 +300,299 @@ export function stepInertiaVelocity(
   return { vx: nextVx, vy: nextVy, dx, dy, done: false };
 }
 
+export type MapPerfTier = "desktop" | "mobile_standard" | "mobile_low_end";
+
+export interface DevicePerfEnv {
+  userAgent?: string;
+  coarsePointer?: boolean;
+  viewportWidth?: number;
+  maxTouchPoints?: number;
+  hasNativeAndroidBridge?: boolean;
+  hardwareConcurrency?: number;
+  deviceMemoryGb?: number;
+}
+
+export interface MapPerfProfile {
+  tier: MapPerfTier;
+  isMobile: boolean;
+  maxDpr: number;
+  tileCacheLimit: number;
+  trimMemoryTileLimit: number;
+  maxConcurrentTileFetches: number;
+  tilePadIdle: number;
+  tilePadInteracting: number;
+  routeMinStepPxIdle: number;
+  routeMinStepPxInteracting: number;
+  disableCanvasShadows: boolean;
+  deferSecondaryLabelsDuringGesture: boolean;
+  deferTileFetchesDuringFastPan: boolean;
+  max3DBuildings: number;
+  buildingFetchDebounceMs: number;
+  bootOverpassDelayMs: number;
+}
+
+const MOBILE_UA_RE = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i;
+
+/**
+ * Distinguishes mobile touch devices / Android WebView from desktop/laptop browsers so
+ * aggressive mobile performance budgets never alter working desktop rendering or controls.
+ */
+export function detectIsMobileTouchDevice(env: DevicePerfEnv): boolean {
+  if (env.hasNativeAndroidBridge) return true;
+  if (env.userAgent && MOBILE_UA_RE.test(env.userAgent)) return true;
+  const width = typeof env.viewportWidth === "number" && env.viewportWidth > 0 ? env.viewportWidth : 1280;
+  if (env.coarsePointer && width <= 1024) return true;
+  if (typeof env.maxTouchPoints === "number" && env.maxTouchPoints > 1 && width <= 768) return true;
+  return false;
+}
+
+/**
+ * Resolves device-adaptive rendering and memory budgets.
+ * Desktop laptops/PCs keep full fidelity (DPR <= 2, 220 tiles, 12 fetches, full route vertices).
+ * Mobile phones — especially 4 GB / budget 8-core Android handsets — receive tuned pixel/RAM caps.
+ */
+export function resolveMapPerfProfile(env: DevicePerfEnv): MapPerfProfile {
+  const isMobile = detectIsMobileTouchDevice(env);
+  const cores = env.hardwareConcurrency;
+  const mem = env.deviceMemoryGb;
+
+  if (!isMobile) {
+    const isConstrainedDesktop =
+      (typeof cores === "number" && cores > 0 && cores <= 4) ||
+      (typeof mem === "number" && mem > 0 && mem <= 3);
+    return {
+      tier: "desktop",
+      isMobile: false,
+      maxDpr: isConstrainedDesktop ? 1.5 : 2,
+      tileCacheLimit: isConstrainedDesktop ? 130 : 220,
+      trimMemoryTileLimit: 96,
+      maxConcurrentTileFetches: 12,
+      tilePadIdle: 1,
+      tilePadInteracting: 1,
+      routeMinStepPxIdle: 0,
+      routeMinStepPxInteracting: 0,
+      disableCanvasShadows: false,
+      deferSecondaryLabelsDuringGesture: false,
+      deferTileFetchesDuringFastPan: false,
+      max3DBuildings: Number.POSITIVE_INFINITY,
+      buildingFetchDebounceMs: 200,
+      bootOverpassDelayMs: 0
+    };
+  }
+
+  // Note: many budget Android phones ship with 8 low-power ARM cores and 4 GB RAM.
+  const isLowEndMobile =
+    (typeof cores === "number" && cores > 0 && cores <= 4) ||
+    (typeof mem === "number" && mem > 0 && mem <= 4);
+
+  if (isLowEndMobile) {
+    return {
+      tier: "mobile_low_end",
+      isMobile: true,
+      maxDpr: 1.25,
+      tileCacheLimit: 72,
+      trimMemoryTileLimit: 24,
+      maxConcurrentTileFetches: 4,
+      tilePadIdle: 0.15,
+      tilePadInteracting: 0.0,
+      routeMinStepPxIdle: 2.0,
+      routeMinStepPxInteracting: 4.5,
+      disableCanvasShadows: true,
+      deferSecondaryLabelsDuringGesture: true,
+      deferTileFetchesDuringFastPan: true,
+      max3DBuildings: 75,
+      buildingFetchDebounceMs: 600,
+      bootOverpassDelayMs: 3500
+    };
+  }
+
+  return {
+    tier: "mobile_standard",
+    isMobile: true,
+    maxDpr: 1.5,
+    tileCacheLimit: 104,
+    trimMemoryTileLimit: 36,
+    maxConcurrentTileFetches: 6,
+    tilePadIdle: 0.25,
+    tilePadInteracting: 0.1,
+    routeMinStepPxIdle: 1.5,
+    routeMinStepPxInteracting: 3.5,
+    disableCanvasShadows: true,
+    deferSecondaryLabelsDuringGesture: true,
+    deferTileFetchesDuringFastPan: true,
+    max3DBuildings: 140,
+    buildingFetchDebounceMs: 500,
+    bootOverpassDelayMs: 2800
+  };
+}
+
 /**
  * Adaptive DPR cap to protect frame rate and GPU memory on lower-end Android WebViews.
- * Constrained devices (<= 4 cores or <= 3 GB RAM) cap at 1.5x (44% fewer pixels than 2x).
+ * Desktop keeps up to 2.0x (1.5x when <= 4 cores or <= 3 GB RAM).
+ * Mobile phones cap at 1.25x (low-end / <= 4 GB RAM) or 1.5x (standard mobile).
  */
 export function getAdaptiveCanvasDpr(
   rawDpr: number,
   hardwareConcurrency?: number,
-  deviceMemoryGb?: number
+  deviceMemoryGb?: number,
+  isMobile = false
 ): number {
   const base = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1;
-  const isLowEnd =
-    (typeof hardwareConcurrency === "number" && hardwareConcurrency > 0 && hardwareConcurrency <= 4) ||
-    (typeof deviceMemoryGb === "number" && deviceMemoryGb > 0 && deviceMemoryGb <= 3);
-  const cap = isLowEnd ? 1.5 : 2;
-  return Math.max(1, Math.min(cap, base));
+  const profile = resolveMapPerfProfile({
+    coarsePointer: isMobile,
+    viewportWidth: isMobile ? 390 : 1280,
+    hardwareConcurrency,
+    deviceMemoryGb
+  });
+  return Math.max(1, Math.min(profile.maxDpr, base));
 }
 
-/** Recommended LRU decoded tile cache size based on device memory/CPU tier. */
+/** Recommended LRU decoded tile cache size based on device form factor and memory/CPU tier. */
 export function getAdaptiveTileCacheLimit(
   hardwareConcurrency?: number,
-  deviceMemoryGb?: number
+  deviceMemoryGb?: number,
+  isMobile = false
 ): number {
-  const isLowEnd =
-    (typeof hardwareConcurrency === "number" && hardwareConcurrency > 0 && hardwareConcurrency <= 4) ||
-    (typeof deviceMemoryGb === "number" && deviceMemoryGb > 0 && deviceMemoryGb <= 3);
-  return isLowEnd ? 130 : 220;
+  const profile = resolveMapPerfProfile({
+    coarsePointer: isMobile,
+    viewportWidth: isMobile ? 390 : 1280,
+    hardwareConcurrency,
+    deviceMemoryGb
+  });
+  return profile.tileCacheLimit;
+}
+
+export interface PrecomputedMercatorPolyline {
+  /** Interleaved normalized [0..1] Web Mercator coordinates: [mx0, my0, mx1, my1, ...] */
+  xy: Float64Array;
+  count: number;
+  minMx: number;
+  maxMx: number;
+  minMy: number;
+  maxMy: number;
+  midMx: number;
+  midMy: number;
+}
+
+/**
+ * Precomputes normalized Web Mercator [0..1] positions ONCE when route geometry loads,
+ * eliminating thousands of per-frame Math.log(Math.tan(...)) transcendental calls.
+ */
+export function precomputeMercatorPolyline(coords: [number, number][]): PrecomputedMercatorPolyline {
+  const count = coords.length;
+  const xy = new Float64Array(count * 2);
+  let minMx = Number.POSITIVE_INFINITY;
+  let maxMx = Number.NEGATIVE_INFINITY;
+  let minMy = Number.POSITIVE_INFINITY;
+  let maxMy = Number.NEGATIVE_INFINITY;
+
+  for (let i = 0; i < count; i++) {
+    const lo = coords[i][0];
+    const la = Math.max(-85.0511, Math.min(85.0511, coords[i][1]));
+    const mx = (lo + 180) / 360;
+    const rad = (la * Math.PI) / 180;
+    const my = (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) * 0.5;
+    xy[i * 2] = mx;
+    xy[i * 2 + 1] = my;
+    if (mx < minMx) minMx = mx;
+    if (mx > maxMx) maxMx = mx;
+    if (my < minMy) minMy = my;
+    if (my > maxMy) maxMy = my;
+  }
+
+  const midIdx = Math.floor(count / 2);
+  return {
+    xy,
+    count,
+    minMx,
+    maxMx,
+    minMy,
+    maxMy,
+    midMx: count > 0 ? xy[midIdx * 2] : 0,
+    midMy: count > 0 ? xy[midIdx * 2 + 1] : 0
+  };
+}
+
+/**
+ * Projects a precomputed Web Mercator polyline into screen coordinates with optional
+ * screen-space vertex decimation (`minStepPx`). Always preserves the exact first & last vertices.
+ * Writes interleaved `[sx0, sy0, sx1, sy1, ...]` into `outBuf` and returns vertex count written.
+ */
+export function projectDecimatedPolyline(
+  poly: PrecomputedMercatorPolyline,
+  worldSize: number,
+  camWx: number,
+  camWy: number,
+  w: number,
+  h: number,
+  bearingDeg: number,
+  tiltDeg: number,
+  minStepPx: number,
+  outBuf: Float32Array
+): number {
+  const count = poly.count;
+  if (count < 2) return 0;
+
+  const halfW = w * 0.5;
+  const halfH = h * 0.5;
+  const xy = poly.xy;
+  const isFlatNorth = bearingDeg === 0 && tiltDeg === 0;
+
+  // Fast AABB reject when North-up & flat (skip completely off-screen routes in O(1))
+  if (isFlatNorth) {
+    const pad = 40;
+    const boxLeft = halfW + (poly.minMx * worldSize - camWx);
+    const boxRight = halfW + (poly.maxMx * worldSize - camWx);
+    const boxTop = halfH + (poly.minMy * worldSize - camWy);
+    const boxBottom = halfH + (poly.maxMy * worldSize - camWy);
+    if (boxRight < -pad || boxLeft > w + pad || boxBottom < -pad || boxTop > h + pad) {
+      return 0;
+    }
+  }
+
+  const minStepSq = minStepPx > 0 ? minStepPx * minStepPx : 0;
+  const rad = isFlatNorth ? 0 : (bearingDeg * Math.PI) / 180;
+  const cosB = isFlatNorth ? 1 : Math.cos(rad);
+  const sinB = isFlatNorth ? 0 : Math.sin(rad);
+  const tiltScale = tiltDeg === 0 ? 1 : getTiltScale(tiltDeg);
+
+  let outCount = 0;
+  let lastSx = 0;
+  let lastSy = 0;
+  const maxVerts = outBuf.length >> 1;
+
+  for (let i = 0; i < count && outCount < maxVerts; i++) {
+    const dxW = xy[i * 2] * worldSize - camWx;
+    const dyW = xy[i * 2 + 1] * worldSize - camWy;
+    let sx: number;
+    let sy: number;
+    if (isFlatNorth) {
+      sx = halfW + dxW;
+      sy = halfH + dyW;
+    } else {
+      sx = halfW + (dxW * cosB + dyW * sinB);
+      sy = halfH + (-dxW * sinB + dyW * cosB) * tiltScale;
+    }
+
+    if (i === 0 || i === count - 1 || minStepSq === 0) {
+      outBuf[outCount * 2] = sx;
+      outBuf[outCount * 2 + 1] = sy;
+      lastSx = sx;
+      lastSy = sy;
+      outCount += 1;
+    } else {
+      const ddx = sx - lastSx;
+      const ddy = sy - lastSy;
+      if (ddx * ddx + ddy * ddy >= minStepSq) {
+        outBuf[outCount * 2] = sx;
+        outBuf[outCount * 2 + 1] = sy;
+        lastSx = sx;
+        lastSy = sy;
+        outCount += 1;
+      }
+    }
+  }
+  return outCount;
 }
 
 /** Moves an existing Map entry to most-recently-used position (tail of insertion order). */

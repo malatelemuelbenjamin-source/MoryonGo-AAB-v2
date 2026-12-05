@@ -202,12 +202,12 @@ export function defaultMapLayersState(): Record<string, boolean> {
 export const OFFLINE_TILE_CACHE_NAME = "moryongo-offline-tiles-v1";
 
 export const OFFLINE_REGIONS_DEF: OfflineRegionDef[] = [
-  { id: "full_marinduque", nameEn: "Full Marinduque Island", nameFil: "Buong Isla ng Marinduque", subtitle: "All 6 municipalities · Overview & town zooms (z10–z12)", minLat: 13.18, maxLat: 13.56, minLng: 121.80, maxLng: 122.15, minZoom: 10, maxZoom: 12 },
+  { id: "full_marinduque", nameEn: "Full Marinduque Island", nameFil: "Buong Isla ng Marinduque", subtitle: "All 6 municipalities · Overview & town zooms (z10–z12)", minLat: 13.18, maxLat: 13.56, minLng: 121.80, maxLng: 122.19, minZoom: 10, maxZoom: 12 },
   { id: "boac", nameEn: "Boac (Provincial Capital)", nameFil: "Boac (Kabisera)", subtitle: "Town proper, Capitol & Boac–Mogpog corridor (z12–z14)", minLat: 13.40, maxLat: 13.48, minLng: 121.80, maxLng: 121.88, minZoom: 12, maxZoom: 14 },
   { id: "mogpog", nameEn: "Mogpog & Balanacan Port", nameFil: "Mogpog at Balanacan Port", subtitle: "Balanacan ferry port & north highway (z12–z14)", minLat: 13.45, maxLat: 13.55, minLng: 121.82, maxLng: 121.92, minZoom: 12, maxZoom: 14 },
   { id: "gasan", nameEn: "Gasan & West Coast", nameFil: "Gasan at Kanlurang Baybayin", subtitle: "Gasan town, pier & southwest road (z12–z14)", minLat: 13.28, maxLat: 13.38, minLng: 121.81, maxLng: 121.90, minZoom: 12, maxZoom: 14 },
   { id: "buenavista", nameEn: "Buenavista & South Coast", nameFil: "Buenavista at Timog Baybayin", subtitle: "Buenavista town & Malbog hot springs (z12–z14)", minLat: 13.21, maxLat: 13.30, minLng: 121.89, maxLng: 121.99, minZoom: 12, maxZoom: 14 },
-  { id: "santa_cruz", nameEn: "Santa Cruz & Buyabod Port", nameFil: "Santa Cruz at Buyabod Port", subtitle: "Santa Cruz hub, Buyabod & Maniwaya gateway (z12–z14)", minLat: 13.42, maxLat: 13.54, minLng: 121.98, maxLng: 122.10, minZoom: 12, maxZoom: 14 },
+  { id: "santa_cruz", nameEn: "Santa Cruz & Buyabod Port", nameFil: "Santa Cruz at Buyabod Port", subtitle: "Santa Cruz hub, Buyabod & Maniwaya gateway (z12–z14)", minLat: 13.42, maxLat: 13.55, minLng: 121.98, maxLng: 122.18, minZoom: 12, maxZoom: 14 },
   { id: "torrijos", nameEn: "Torrijos & East Coast", nameFil: "Torrijos at Silangang Baybayin", subtitle: "Torrijos town, Poctoy & east highway (z12–z14)", minLat: 13.26, maxLat: 13.38, minLng: 122.02, maxLng: 122.12, minZoom: 12, maxZoom: 14 }
 ];
 

@@ -31,6 +31,7 @@ import {
   formatCompassDirection,
   formatGpsStatusHeadline
 } from "../utils/gpsEngine";
+import { KalmanLocationFilter, type KalmanSmoothedFix } from "../utils/kalmanLocationFilter";
 
 type SearchFilterTab = "all" | "barangay" | "place" | "stop" | "online";
 
@@ -174,6 +175,112 @@ export const MapScreen: React.FC = () => {
 
   const [showRawCoords, setShowRawCoords] = useState(false);
   const [mapPose, setMapPose] = useState<{ bearing: number; tilt: number }>({ bearing: 0, tilt: 0 });
+  const [smoothedLiveFix, setSmoothedLiveFix] = useState<KalmanSmoothedFix | null>(null);
+
+  // Presentation-only 2D ENU Kalman filter — smooths marker & HUD coordinates without ever
+  // mutating raw WGS84 readings persisted in live session records / checkpoints / trip logs.
+  const kalmanFilterRef = useRef<KalmanLocationFilter>(new KalmanLocationFilter("jeepney"));
+  const kalmanSessionKeyRef = useRef<string>("");
+  const kalmanLastGapCountRef = useRef<number>(0);
+
+  const isMeterActiveForKalman = liveMeter.status !== "idle";
+  const isMeterPausedForKalman = liveMeter.status === "paused";
+  const isWalkActiveForKalman = !isMeterActiveForKalman && userLiveTelemetry.watching;
+  const activeRawFix = isMeterActiveForKalman
+    ? liveMeter.rawLocation
+    : isWalkActiveForKalman
+      ? userLiveTelemetry.rawLocation
+      : null;
+  const activeQualityStatus = isMeterActiveForKalman
+    ? liveMeter.qualityStatus
+    : userLiveTelemetry.qualityStatus;
+  const activeGapCount = isMeterActiveForKalman
+    ? liveMeter.gapCount
+    : userLiveTelemetry.gapCount;
+  const activeHasRealFix = isMeterActiveForKalman
+    ? liveMeter.lastFixMs > 0
+    : isWalkActiveForKalman && userLiveTelemetry.hasRealFix;
+  const activeKalmanMode = isMeterActiveForKalman ? liveMeter.mode : "walking";
+  const activeSessionKey = isMeterActiveForKalman
+    ? `meter:${liveMeter.sessionId}:${liveMeter.mode}`
+    : isWalkActiveForKalman
+      ? "walk:walking"
+      : "";
+
+  useEffect(() => {
+    const filter = kalmanFilterRef.current;
+
+    if (!activeSessionKey || isMeterPausedForKalman || !activeHasRealFix || !activeRawFix) {
+      if (kalmanSessionKeyRef.current !== activeSessionKey || filter.getLastOutput() !== null) {
+        filter.reset();
+        kalmanSessionKeyRef.current = activeSessionKey;
+        kalmanLastGapCountRef.current = activeGapCount;
+        setSmoothedLiveFix(null);
+      }
+      return;
+    }
+
+    if (kalmanSessionKeyRef.current !== activeSessionKey) {
+      filter.setMode(activeKalmanMode);
+      filter.reset();
+      kalmanSessionKeyRef.current = activeSessionKey;
+      kalmanLastGapCountRef.current = activeGapCount;
+    } else if (filter.getMode() !== activeKalmanMode) {
+      filter.setMode(activeKalmanMode);
+    }
+
+    // Never feed rejected or severely uncalibrated readings into the display smoother
+    if (
+      activeQualityStatus === "jump_rejected" ||
+      activeQualityStatus === "invalid" ||
+      activeQualityStatus === "out_of_order" ||
+      activeQualityStatus === "stale_timestamp"
+    ) {
+      return;
+    }
+    if (activeRawFix.accuracy !== null && activeRawFix.accuracy > 250) {
+      return;
+    }
+
+    const gapIncreased = activeGapCount > kalmanLastGapCountRef.current;
+    kalmanLastGapCountRef.current = activeGapCount;
+
+    const next = filter.update({
+      latitude: activeRawFix.latitude,
+      longitude: activeRawFix.longitude,
+      accuracy: activeRawFix.accuracy,
+      timestampMs: activeRawFix.deviceTimestamp || activeRawFix.receivedTimestamp,
+      speedMps: activeRawFix.speed,
+      stationaryHint: activeQualityStatus === "stationary_drift",
+      forceReset: gapIncreased
+    });
+
+    if (next) {
+      setSmoothedLiveFix((prev) => (prev === next ? prev : next));
+    }
+  }, [
+    activeSessionKey,
+    activeKalmanMode,
+    isMeterPausedForKalman,
+    activeHasRealFix,
+    activeRawFix,
+    activeQualityStatus,
+    activeGapCount
+  ]);
+
+  const kalmanUserOverride = useMemo(() => {
+    if (!smoothedLiveFix) return null;
+    return {
+      lat: smoothedLiveFix.lat,
+      lng: smoothedLiveFix.lng,
+      rawLat: smoothedLiveFix.rawLat,
+      rawLng: smoothedLiveFix.rawLng,
+      smoothed: smoothedLiveFix.smoothed,
+      kalmanGain: smoothedLiveFix.kalmanGain,
+      jitterOffsetM: smoothedLiveFix.jitterOffsetM,
+      estimatedAccuracyM: smoothedLiveFix.estimatedAccuracyM
+    };
+  }, [smoothedLiveFix]);
 
   useEffect(() => {
     const onPose = (ev: Event) => {
@@ -1178,7 +1285,10 @@ export const MapScreen: React.FC = () => {
   return (
     <div className="map-container">
       <MapErrorBoundary onReset={retryNetworkTiles}>
-        <MarinduqueMapCanvas />
+        <MarinduqueMapCanvas
+          userDisplayOverride={kalmanUserOverride}
+          showRawUserMarker={showRawCoords}
+        />
       </MapErrorBoundary>
 
       {isPickingOnMap && (
@@ -1877,7 +1987,18 @@ export const MapScreen: React.FC = () => {
               className="recenter-pill-btn"
               type="button"
               aria-label={fil ? "Ibalik ang mapa sa GPS ko" : "Recenter map on my live GPS location"}
-              onClick={locateUserOnMap}
+              onClick={() => {
+                if (smoothedLiveFix) {
+                  flyToExact(
+                    showRawCoords ? smoothedLiveFix.rawLat : smoothedLiveFix.lat,
+                    showRawCoords ? smoothedLiveFix.rawLng : smoothedLiveFix.lng,
+                    Math.max(camera.zoom, 15.2)
+                  );
+                  setFollowUserLocation(true);
+                  return;
+                }
+                locateUserOnMap();
+              }}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z" />
@@ -1930,15 +2051,15 @@ export const MapScreen: React.FC = () => {
               gpsProviderEnabled: liveMeter.gpsProviderEnabled ?? gpsProviderEnabled
             });
             const compass = formatCompassDirection(liveMeter.heading);
-            const activeLat =
-              showRawCoords && liveMeter.rawLocation
-                ? liveMeter.rawLocation.latitude
-                : liveMeter.displayLocation?.lat ?? liveMeter.rawLocation?.latitude ?? null;
-            const activeLng =
-              showRawCoords && liveMeter.rawLocation
-                ? liveMeter.rawLocation.longitude
-                : liveMeter.displayLocation?.lng ?? liveMeter.rawLocation?.longitude ?? null;
-            const hasSmoothedDiff = Boolean(liveMeter.rawLocation && liveMeter.displayLocation?.smoothed);
+            const activeLat = showRawCoords
+              ? smoothedLiveFix?.rawLat ?? liveMeter.rawLocation?.latitude ?? liveMeter.displayLocation?.lat ?? null
+              : smoothedLiveFix?.lat ?? liveMeter.displayLocation?.lat ?? liveMeter.rawLocation?.latitude ?? null;
+            const activeLng = showRawCoords
+              ? smoothedLiveFix?.rawLng ?? liveMeter.rawLocation?.longitude ?? liveMeter.displayLocation?.lng ?? null
+              : smoothedLiveFix?.lng ?? liveMeter.displayLocation?.lng ?? liveMeter.rawLocation?.longitude ?? null;
+            const hasSmoothedDiff = Boolean(
+              smoothedLiveFix?.smoothed || (liveMeter.rawLocation && liveMeter.displayLocation?.smoothed)
+            );
             const permLabel =
               (liveMeter.permissionState || gpsPermissionState) === "granted"
                 ? "Granted"
@@ -2014,11 +2135,12 @@ export const MapScreen: React.FC = () => {
                   {hasSmoothedDiff && (
                     <button
                       type="button"
+                      data-testid="toggle_raw_coords_btn"
                       className="gps-meta-pill"
                       style={{ cursor: "pointer" }}
                       onClick={() => setShowRawCoords((v) => !v)}
                     >
-                      {showRawCoords ? "Raw GPS" : "Display · Show Raw"}
+                      {showRawCoords ? "Raw GPS · Smooth" : "Kalman · Show Raw"}
                     </button>
                   )}
                 </div>
@@ -2077,6 +2199,12 @@ export const MapScreen: React.FC = () => {
                     {liveMeter.syncWritesCount} sync{liveMeter.syncWritesCount === 1 ? "" : "s"}
                     {liveMeter.queuedOfflineUpdates > 0 ? ` · ${liveMeter.queuedOfflineUpdates} queued` : ""}
                   </span>
+                  {smoothedLiveFix?.smoothed && (
+                    <span className="gps-meta-pill" data-testid="meter_kalman_pill">
+                      Kalman K={smoothedLiveFix.kalmanGain.toFixed(2)} · Δ{smoothedLiveFix.jitterOffsetM.toFixed(1)} m
+                      {smoothedLiveFix.outlierDamped ? " · spike damped" : ""}
+                    </span>
+                  )}
                   {filterNotes.length > 0 && (
                     <span className="gps-meta-pill">{filterNotes.join(" · ")}</span>
                   )}
@@ -2137,8 +2265,8 @@ export const MapScreen: React.FC = () => {
                         showToast(fil ? "Hinihintay pa ang tunay na GPS fix…" : "Waiting for a verified GPS fix…");
                         return;
                       }
-                      const targetLat = liveMeter.displayLocation?.lat ?? userLocation.lat;
-                      const targetLng = liveMeter.displayLocation?.lng ?? userLocation.lng;
+                      const targetLat = activeLat ?? liveMeter.displayLocation?.lat ?? userLocation.lat;
+                      const targetLng = activeLng ?? liveMeter.displayLocation?.lng ?? userLocation.lng;
                       flyToExact(targetLat, targetLng, Math.max(camera.zoom, 15.2));
                       setFollowUserLocation(true);
                     }}
@@ -2176,8 +2304,16 @@ export const MapScreen: React.FC = () => {
               gpsProviderEnabled: userLiveTelemetry.gpsProviderEnabled ?? gpsProviderEnabled
             });
             const walkCompass = formatCompassDirection(userLiveTelemetry.heading);
-            const walkLat = userLiveTelemetry.displayLocation?.lat ?? userLiveTelemetry.rawLocation?.latitude ?? null;
-            const walkLng = userLiveTelemetry.displayLocation?.lng ?? userLiveTelemetry.rawLocation?.longitude ?? null;
+            const walkLat = showRawCoords
+              ? smoothedLiveFix?.rawLat ?? userLiveTelemetry.rawLocation?.latitude ?? userLiveTelemetry.displayLocation?.lat ?? null
+              : smoothedLiveFix?.lat ?? userLiveTelemetry.displayLocation?.lat ?? userLiveTelemetry.rawLocation?.latitude ?? null;
+            const walkLng = showRawCoords
+              ? smoothedLiveFix?.rawLng ?? userLiveTelemetry.rawLocation?.longitude ?? userLiveTelemetry.displayLocation?.lng ?? null
+              : smoothedLiveFix?.lng ?? userLiveTelemetry.displayLocation?.lng ?? userLiveTelemetry.rawLocation?.longitude ?? null;
+            const walkHasSmoothedDiff = Boolean(
+              smoothedLiveFix?.smoothed ||
+                (userLiveTelemetry.rawLocation && userLiveTelemetry.displayLocation?.smoothed)
+            );
             const walkProviderOff = (userLiveTelemetry.gpsProviderEnabled ?? gpsProviderEnabled) === false;
             const walkFilterCount = userLiveTelemetry.rejectedJumpCount + userLiveTelemetry.driftSuppressedCount;
 
@@ -2215,18 +2351,31 @@ export const MapScreen: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="body-sm" style={{ fontSize: "0.74rem" }}>
-                  <span style={{ fontWeight: 700 }}>WGS84:</span>{" "}
-                  {userLiveTelemetry.hasRealFix && walkLat !== null && walkLng !== null
-                    ? formatCoordPair(walkLat, walkLng)
-                    : fil
-                      ? "Kinukuha ang tunay na GPS fix…"
-                      : "Acquiring real GPS fix…"}
-                  {userLiveTelemetry.hasRealFix && (
-                    <span style={{ color: "var(--ink-soft)" }}>
-                      {" "}
-                      · {userLiveTelemetry.areaContext?.label || "Location area unavailable"}
-                    </span>
+                <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <div className="body-sm" style={{ fontSize: "0.74rem" }}>
+                    <span style={{ fontWeight: 700 }}>WGS84:</span>{" "}
+                    {userLiveTelemetry.hasRealFix && walkLat !== null && walkLng !== null
+                      ? formatCoordPair(walkLat, walkLng)
+                      : fil
+                        ? "Kinukuha ang tunay na GPS fix…"
+                        : "Acquiring real GPS fix…"}
+                    {userLiveTelemetry.hasRealFix && (
+                      <span style={{ color: "var(--ink-soft)" }}>
+                        {" "}
+                        · {userLiveTelemetry.areaContext?.label || "Location area unavailable"}
+                      </span>
+                    )}
+                  </div>
+                  {walkHasSmoothedDiff && (
+                    <button
+                      type="button"
+                      data-testid="toggle_walk_raw_coords_btn"
+                      className="gps-meta-pill"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => setShowRawCoords((v) => !v)}
+                    >
+                      {showRawCoords ? "Raw GPS · Smooth" : "Kalman · Show Raw"}
+                    </button>
                   )}
                 </div>
 
@@ -2257,6 +2406,12 @@ export const MapScreen: React.FC = () => {
                         })
                       : "—"}
                   </span>
+                  {smoothedLiveFix?.smoothed && (
+                    <span className="gps-meta-pill" data-testid="walk_kalman_pill">
+                      Kalman K={smoothedLiveFix.kalmanGain.toFixed(2)} · Δ{smoothedLiveFix.jitterOffsetM.toFixed(1)} m
+                      {smoothedLiveFix.outlierDamped ? " · spike damped" : ""}
+                    </span>
+                  )}
                   {walkFilterCount > 0 && (
                     <span className="gps-meta-pill">
                       {userLiveTelemetry.rejectedJumpCount > 0
@@ -2306,7 +2461,18 @@ export const MapScreen: React.FC = () => {
                     className="outline-btn grow"
                     type="button"
                     style={{ minHeight: 34 }}
-                    onClick={locateUserOnMap}
+                    onClick={() => {
+                      if (smoothedLiveFix) {
+                        flyToExact(
+                          showRawCoords ? smoothedLiveFix.rawLat : smoothedLiveFix.lat,
+                          showRawCoords ? smoothedLiveFix.rawLng : smoothedLiveFix.lng,
+                          Math.max(camera.zoom, 15.8)
+                        );
+                        setFollowUserLocation(true);
+                        return;
+                      }
+                      locateUserOnMap();
+                    }}
                   >
                     {followUserLocation ? "◎ Following" : "◎ Center"}
                   </button>

@@ -577,8 +577,8 @@ export function classifyOsmPlaceCategory(tags?: Record<string, string>): string 
 
 export async function fetchOsmPlaces(centerLat: number, centerLng: number, fullIsland = false): Promise<{ places: MarinduquePlace[]; ok: boolean }> {
   const bbox = fullIsland
-    ? "13.18,121.79,13.56,122.16"
-    : `${Math.max(13.17, centerLat - 0.045).toFixed(4)},${Math.max(121.78, centerLng - 0.045).toFixed(4)},${Math.min(13.58, centerLat + 0.045).toFixed(4)},${Math.min(122.17, centerLng + 0.045).toFixed(4)}`;
+    ? "13.18,121.79,13.56,122.20"
+    : `${Math.max(13.17, centerLat - 0.045).toFixed(4)},${Math.max(121.78, centerLng - 0.045).toFixed(4)},${Math.min(13.58, centerLat + 0.045).toFixed(4)},${Math.min(122.20, centerLng + 0.045).toFixed(4)}`;
   const query = `[out:json][timeout:18];(node["name"]["amenity"](${bbox});way["name"]["amenity"](${bbox});node["name"]["shop"](${bbox});way["name"]["shop"](${bbox});node["name"]["tourism"](${bbox});way["name"]["tourism"](${bbox});node["name"]["healthcare"](${bbox});node["name"]["office"](${bbox});node["name"]["leisure"](${bbox});node["name"]["historic"](${bbox}););out center 400;`;
 
   for (const ep of OVERPASS_ENDPOINTS) {
@@ -754,15 +754,26 @@ export function getMergedPlaces(
   }
   for (const s of stops || []) {
     if (!s || !s.name || typeof s.lat !== "number" || typeof s.lng !== "number") continue;
-    const muni = nearestMunicipalityName(s.lat, s.lng);
+    const muni = s.municipality || nearestMunicipalityName(s.lat, s.lng);
+    const brgyRaw = (s.barangay || "").trim();
+    const brgyHasMuni = brgyRaw.toLowerCase().includes(muni.toLowerCase());
+    const brgyPrefix =
+      !brgyRaw || /^(brgy\.?|barangay)\s/i.test(brgyRaw) || brgyRaw.includes("/")
+        ? brgyRaw
+        : `Brgy. ${brgyRaw}`;
+    const formattedAddress = brgyRaw
+      ? brgyHasMuni
+        ? `${brgyPrefix}, Marinduque`
+        : `${brgyPrefix}, ${muni}, Marinduque`
+      : `${muni}, Marinduque`;
     raw.push({
       id: "stop_place_" + s.id,
       name: s.name,
       category: "transportation_terminals",
-      subCategory: s.kind === "port" ? "Seaport / Ferry Terminal" : s.kind === "terminal" ? "Transport Terminal" : "Commuter Stop",
+      subCategory: s.kind === "port" || s.name.toLowerCase().includes("port") ? "Seaport / Ferry Terminal" : s.kind === "terminal" ? "Transport Terminal" : "Commuter Stop",
       municipality: muni,
-      barangay: s.barangay || "",
-      address: s.barangay ? `Brgy. ${s.barangay}, ${muni}, Marinduque` : `${muni}, Marinduque`,
+      barangay: brgyRaw,
+      address: formattedAddress,
       lat: s.lat,
       lng: s.lng,
       verificationStatus: "verified",
