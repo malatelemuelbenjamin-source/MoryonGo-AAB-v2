@@ -10,7 +10,10 @@ export type WeatherDataKind =
   | "current_model"
   | "forecast"
   | "radar_observation"
-  | "official_advisory";
+  | "satellite_imagery"
+  | "official_advisory"
+  | "modeled_estimate"
+  | "historical_reanalysis";
 
 export type WeatherCategory =
   | "sunny"
@@ -25,7 +28,24 @@ export type WeatherCategory =
 
 export type WeatherFreshness = "fresh" | "aging" | "stale" | "unavailable";
 
+export type DetailedFreshnessLabel = "Current" | "Updated" | "Delayed" | "Stale" | "Unavailable";
+
 export type WeatherSeverity = "none" | "info" | "advisory" | "watch" | "warning" | "emergency";
+
+export type WeatherPortalSectionId =
+  | "overview"
+  | "radar_satellite"
+  | "forecast"
+  | "rain"
+  | "municipalities"
+  | "typhoon"
+  | "alerts"
+  | "navigation"
+  | "marine"
+  | "uv_heat"
+  | "history"
+  | "notifications"
+  | "transparency";
 
 export interface WmoWeatherInfo {
   code: number;
@@ -146,6 +166,15 @@ export interface RainViewerRadarState {
   error: string | null;
 }
 
+export interface SatelliteImageryState {
+  provider: string;
+  layerId: string;
+  selectedDateIso: string; // "default" (latest available) or "YYYY-MM-DD"
+  availableDates: string[];
+  maxZoom: number;
+  opacity: number;
+}
+
 export type OfficialAlertType =
   | "tropical_cyclone"
   | "heavy_rainfall"
@@ -171,6 +200,12 @@ export interface OfficialWeatherAlert {
   dataKind: "official_advisory";
 }
 
+export interface AlertHistoryEntry extends OfficialWeatherAlert {
+  firstSeenAtMs: number;
+  lastSeenAtMs: number;
+  status: "active" | "expired";
+}
+
 export interface PagasaFeedState {
   status: "idle" | "loading" | "ok" | "cors_blocked" | "error" | "offline";
   fetchedAtMs: number | null;
@@ -183,6 +218,7 @@ export interface PagasaFeedState {
 export interface WeatherLayerState {
   animatedEffects: boolean;
   rainfallRadar: boolean;
+  satelliteCloud: boolean;
   precipitationIntensity: boolean;
   cloudCoverage: boolean;
   temperature: boolean;
@@ -200,6 +236,9 @@ export interface WeatherNotificationPrefs {
   cycloneAlert: boolean;
   strongWindAlert: boolean;
   significantChangeAlert: boolean;
+  quietHoursEnabled?: boolean;
+  quietStartHour?: number; // 0..23 Asia/Manila
+  quietEndHour?: number; // 0..23 Asia/Manila
 }
 
 export type WeatherNotificationKind =
@@ -234,10 +273,20 @@ export interface WeatherAdminAnnouncement {
   isOfficialWeather: false;
 }
 
+export type WeatherProviderName =
+  | "Open-Meteo"
+  | "Open-Meteo Marine"
+  | "Open-Meteo Air Quality"
+  | "Open-Meteo Archive"
+  | "RainViewer"
+  | "NASA GIBS"
+  | "NASA EONET"
+  | "DOST-PAGASA";
+
 export interface WeatherApiLogEntry {
   id: string;
   timestampMs: number;
-  provider: "Open-Meteo" | "RainViewer" | "DOST-PAGASA";
+  provider: WeatherProviderName;
   endpoint: string;
   ok: boolean;
   statusCode: number | null;
@@ -298,4 +347,164 @@ export interface WeatherSelectionTarget {
   label: string;
   lat: number;
   lng: number;
+  barangayName?: string;
+}
+
+export interface MarineHourlyPoint {
+  timeIso: string;
+  timeMs: number;
+  waveHeightM: number | null;
+  wavePeriodSec: number | null;
+  waveDirectionDeg: number | null;
+  waveCompass: string | null;
+}
+
+export interface MarineDailyPoint {
+  dateIso: string;
+  waveHeightMaxM: number | null;
+  wavePeriodMaxSec: number | null;
+  waveDirectionDeg: number | null;
+  waveCompass: string | null;
+}
+
+export interface MarineWeatherBundle {
+  municipality: MunicipalityName;
+  coastalZone: string;
+  requestedLat: number;
+  requestedLng: number;
+  gridLat: number;
+  gridLng: number;
+  fetchedAtMs: number;
+  observationTimeIso: string | null;
+  source: "Open-Meteo Marine";
+  dataKind: "modeled_estimate";
+  current: {
+    waveHeightM: number | null;
+    waveDirectionDeg: number | null;
+    waveCompass: string | null;
+    wavePeriodSec: number | null;
+    windWaveHeightM: number | null;
+    swellWaveHeightM: number | null;
+    seaSurfaceTempC: number | null;
+    seaStateLabel: string;
+    seaStateCode: number | null;
+  } | null;
+  hourly: MarineHourlyPoint[];
+  daily: MarineDailyPoint[];
+}
+
+export interface AirQualityHourlyPoint {
+  timeIso: string;
+  timeMs: number;
+  uvIndex: number | null;
+  usAqi: number | null;
+}
+
+export interface AirQualityBundle {
+  label: string;
+  lat: number;
+  lng: number;
+  gridLat: number;
+  gridLng: number;
+  fetchedAtMs: number;
+  observationTimeIso: string | null;
+  source: "Open-Meteo Air Quality";
+  dataKind: "modeled_estimate";
+  usAqi: number | null;
+  pm25UgM3: number | null;
+  pm10UgM3: number | null;
+  uvIndex: number | null;
+  uvIndexClearSky: number | null;
+  hourly: AirQualityHourlyPoint[];
+}
+
+export interface MonthlyClimateSummary {
+  monthKey: string; // YYYY-MM
+  year: number;
+  month: number; // 1..12
+  label: string; // e.g. "Jan"
+  avgMaxC: number | null;
+  avgMinC: number | null;
+  avgMeanC: number | null;
+  totalPrecipMm: number;
+  rainyDays: number;
+  sampleDays: number;
+}
+
+export interface HistoricalClimateBundle {
+  municipality: MunicipalityName;
+  lat: number;
+  lng: number;
+  gridLat: number;
+  gridLng: number;
+  startDate: string;
+  endDate: string;
+  fetchedAtMs: number;
+  source: "Open-Meteo ERA5 Reanalysis";
+  dataKind: "historical_reanalysis";
+  monthly: MonthlyClimateSummary[];
+  recent12TotalRainMm: number;
+  prior12TotalRainMm: number | null;
+  recent12AvgMeanC: number | null;
+  prior12AvgMeanC: number | null;
+  hottestDay: { date: string; maxC: number } | null;
+  wettestDay: { date: string; precipMm: number } | null;
+}
+
+export interface CycloneTrackPoint {
+  dateIso: string;
+  timeMs: number;
+  lat: number;
+  lng: number;
+  windKts: number | null;
+  windKmh: number | null;
+}
+
+export interface TropicalCycloneItem {
+  id: string;
+  title: string;
+  sourceAgency: string;
+  sourceUrl: string;
+  eonetUrl: string;
+  categoryLabel: string;
+  latestLat: number;
+  latestLng: number;
+  latestTimeIso: string;
+  latestTimeMs: number;
+  maxWindKts: number | null;
+  maxWindKmh: number | null;
+  movementCompass: string | null;
+  movementKmh: number | null;
+  distanceFromMarinduqueKm: number;
+  inPar: boolean;
+  inWestPac: boolean;
+  track: CycloneTrackPoint[];
+  dataKind: "official_advisory";
+}
+
+export interface CycloneFeedState {
+  status: "idle" | "loading" | "ok" | "error" | "offline";
+  fetchedAtMs: number | null;
+  endpoint: string;
+  storms: TropicalCycloneItem[];
+  message: string | null;
+}
+
+export interface RainIntelligenceSummary {
+  headlineEn: string;
+  headlineFil: string;
+  detailEn: string;
+  detailFil: string;
+  currentIntensityLabel: string;
+  currentMm: number | null;
+  currentProbPct: number | null;
+  next6hAccumMm: number;
+  next12hAccumMm: number;
+  next24hAccumMm: number;
+  peakWindowLabel: string | null;
+  peakProbPct: number | null;
+  peakHourlyMm: number | null;
+  expectedPeriodLabelEn: string;
+  expectedPeriodLabelFil: string;
+  hasSufficientData: boolean;
 }

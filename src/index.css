@@ -2540,12 +2540,12 @@ button, input, select, textarea { font-family: inherit; }
   flex-shrink: 0;
 }
 
-/* 7-Day Forecast Rows with Thermal Range Bar */
+/* 7-Day Forecast Rows with Thermal Range Bar (6 columns: day, icon, rain%, min, bar, max) */
 .wx-day-row {
   display: grid;
-  grid-template-columns: minmax(86px, 1.15fr) 36px 46px minmax(64px, 1.2fr) auto;
+  grid-template-columns: minmax(78px, 1.15fr) 28px 46px 28px minmax(48px, 1.2fr) 30px;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 8px 0;
   border-bottom: 1px solid var(--line);
   font-size: 0.82rem;
@@ -2686,5 +2686,397 @@ button, input, select, textarea { font-family: inherit; }
   flex-direction: column;
   gap: 4px;
 }
+
+/* ==========================================================================
+   MoryonGo Weather Intelligence Center — 13-Section Extensions
+   ========================================================================== */
+
+.wx-kind-chip.reanalysis {
+  background: color-mix(in srgb, #7c3aed 14%, var(--surface));
+  color: #6d28d9;
+  border-color: color-mix(in srgb, #7c3aed 35%, transparent);
+}
+
+[data-theme="dark"] .wx-kind-chip.reanalysis {
+  color: #c4b5fd;
+}
+
+/* Scrollable 13-Section Tab Rail */
+.wx-section-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+  margin: 0 -2px 8px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.wx-section-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.wx-sec-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.wx-sec-tab:hover {
+  border-color: color-mix(in srgb, #0284c7 55%, var(--line));
+}
+
+.wx-sec-tab.active {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+.wx-sec-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.wx-sec-tab.active .wx-sec-badge {
+  background: #ffffff;
+  color: #0284c7;
+}
+
+/* Interactive Hourly Card Variants */
+.wx-hour-card.rich {
+  min-width: 82px;
+  padding: 9px 8px;
+  gap: 5px;
+}
+
+.wx-hour-card.now {
+  border-color: #0284c7;
+  background: color-mix(in srgb, #0284c7 11%, var(--surface));
+}
+
+/* Overview Quick Strip & Specialized Center Launcher */
+.wx-quick-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, #0284c7 30%, var(--line));
+  background: color-mix(in srgb, #0284c7 7%, var(--surface));
+  font-size: 0.82rem;
+}
+
+.wx-center-launcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 640px) {
+  .wx-center-launcher {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.wx-launcher-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  min-height: 68px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.wx-launcher-tile:hover {
+  border-color: #0284c7;
+  background: color-mix(in srgb, #0284c7 8%, var(--surface));
+}
+
+/* Interactive Zero-Dependency SVG Charts */
+.wx-chart-wrap {
+  width: 100%;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  padding: 10px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.wx-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.wx-chart-empty {
+  border-radius: 12px;
+  border: 1px dashed var(--line);
+  background: var(--surface-2);
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+/* Rain Intelligence Callout */
+.wx-rain-callout {
+  border-radius: 14px;
+  border: 1.5px solid color-mix(in srgb, #0284c7 40%, var(--line));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, #0284c7 11%, var(--surface)),
+    var(--surface-2)
+  );
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Expandable 7-Day Forecast Accordion */
+.wx-day-accordion {
+  border-bottom: 1px solid var(--line);
+}
+
+.wx-day-accordion:last-child {
+  border-bottom: none;
+}
+
+.wx-day-btn {
+  width: 100%;
+  min-height: 46px;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wx-day-btn .wx-day-row {
+  border-bottom: none;
+  padding: 6px 0;
+}
+
+.wx-day-detail {
+  padding: 0 4px 10px;
+}
+
+.wx-mini-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 0.76rem;
+}
+
+@media (min-width: 560px) {
+  .wx-mini-kv-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* Comparison Bar Rows (6-Town Rain / YoY Climate) */
+.wx-compare-bar-row {
+  display: grid;
+  grid-template-columns: minmax(82px, 0.9fr) minmax(80px, 1.8fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 0.79rem;
+}
+
+/* Radar & Himawari-9 Satellite Preview Frame */
+.wx-imagery-frame {
+  position: relative;
+  width: 100%;
+  max-width: 340px;
+  aspect-ratio: 1 / 1;
+  max-height: 340px;
+  margin: 0 auto;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #0f172a;
+}
+
+.wx-imagery-base,
+.wx-imagery-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wx-imagery-overlay {
+  pointer-events: none;
+}
+
+.wx-imagery-offline {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  font-size: 0.8rem;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.78);
+}
+
+.wx-imagery-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.wx-pin-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #ef4444;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.5);
+}
+
+.wx-pin-label {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #f8fafc;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.wx-imagery-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #f8fafc;
+  font-size: 0.69rem;
+  font-weight: 600;
+  max-width: calc(100% - 16px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wx-radar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+.wx-legend-swatch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #0f172a;
+}
+
+/* Municipality & Provider Responsive Data Table */
+.wx-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+.wx-table th,
+.wx-table td {
+  padding: 8px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.wx-table th {
+  font-weight: 700;
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.wx-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Philippine Area of Responsibility (PAR) Cyclone Map SVG */
+.wx-par-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #0b192c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wx-sec-tab,
+  .wx-launcher-tile,
+  .wx-muni-card {
+    transition: none;
+  }
+}
+
 
 

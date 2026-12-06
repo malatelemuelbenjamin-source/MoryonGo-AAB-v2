@@ -19,6 +19,16 @@ export const WeatherAdminPanel: React.FC = () => {
     municipalError,
     radar,
     pagasa,
+    cyclones,
+    loadCyclones,
+    marineFetchedAtMs,
+    marineWeather,
+    loadMarineWeather,
+    airQuality,
+    loadAirQualityForTarget,
+    historicalClimate,
+    notifications,
+    notifPrefs,
     refreshAllWeather,
     refreshRadarNow,
     adminAnnouncements,
@@ -37,6 +47,8 @@ export const WeatherAdminPanel: React.FC = () => {
   const loadedCount = MARINDUQUE_MUNICIPALITY_COORDS.filter(
     (m) => Boolean(municipalityWeather[m.name]?.current)
   ).length;
+  const marineCount = Object.keys(marineWeather).length;
+  const histCount = Object.keys(historicalClimate).length;
   const staleCount = MARINDUQUE_MUNICIPALITY_COORDS.filter(
     (m) => computeWeatherFreshness(municipalityWeather[m.name]?.fetchedAtMs ?? null) === "stale"
   ).length;
@@ -59,7 +71,7 @@ export const WeatherAdminPanel: React.FC = () => {
               style={{ width: "auto", minHeight: 36, padding: "0 12px" }}
               onClick={() => openSubScreen("weather_dashboard")}
             >
-              Open Dashboard
+              Open Portal
             </button>
             <button
               type="button"
@@ -85,8 +97,11 @@ export const WeatherAdminPanel: React.FC = () => {
             </div>
           </div>
           <div className="meter-metric-box">
-            <div className="label-xs">PAGASA ITEMS</div>
-            <div className="meter-metric-val">{pagasa.alerts.length}</div>
+            <div className="label-xs">ALERTS SENT</div>
+            <div className="meter-metric-val">{notifications.length}</div>
+            <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+              {notifPrefs.enabled ? (notifPrefs.quietHoursEnabled ? "Quiet hrs on" : "Active") : "Paused"}
+            </div>
           </div>
           <div className="meter-metric-box">
             <div className="label-xs">FAILED CALLS</div>
@@ -97,7 +112,7 @@ export const WeatherAdminPanel: React.FC = () => {
         </div>
 
         <div className="stack-8">
-          <div className="label-xs">PROVIDER CONNECTIVITY</div>
+          <div className="label-xs">PROVIDER CONNECTIVITY (8 VERIFIED SOURCES)</div>
           <div className="wx-provider-row">
             <div className="grow">
               <div className="title-sm">Open-Meteo (Current Model + 7-Day Forecast)</div>
@@ -123,7 +138,7 @@ export const WeatherAdminPanel: React.FC = () => {
               <div className="body-sm">
                 {radar.pastFrames.length > 0
                   ? `${radar.pastFrames.length} observed frames · Last sync: ${formatRelativeAge(radar.fetchedAtMs)}`
-                  : radar.error || "On-demand (enables when Rainfall Radar layer is turned on)"}
+                  : radar.error || "On-demand (loads when Radar layer or tab opens)"}
               </div>
             </div>
             <button
@@ -134,6 +149,19 @@ export const WeatherAdminPanel: React.FC = () => {
             >
               Test
             </button>
+          </div>
+
+          <div className="wx-provider-row">
+            <div className="grow">
+              <div className="title-sm">NASA GIBS / Himawari-9 IR Satellite (Max z6)</div>
+              <div className="label-xs" style={{ color: "var(--ink-soft)", wordBreak: "break-all" }}>
+                {providerEndpoints.gibsSatellite}
+              </div>
+              <div className="body-sm">On-demand WMTS PNG imagery (CORS enabled)</div>
+            </div>
+            <span className={`status-pill ${isOffline ? "stale" : "verified"}`}>
+              {isOffline ? "OFFLINE" : "READY"}
+            </span>
           </div>
 
           <div className="wx-provider-row">
@@ -161,6 +189,47 @@ export const WeatherAdminPanel: React.FC = () => {
                   ? "WEB CORS"
                   : pagasa.status.toUpperCase()}
             </span>
+          </div>
+
+          <div className="wx-provider-row">
+            <div className="grow">
+              <div className="title-sm">NASA EONET v3 (Tropical Cyclone Observed Tracks)</div>
+              <div className="body-sm">
+                {cyclones.fetchedAtMs
+                  ? `${cyclones.storms.length} global (${cyclones.storms.filter((s) => s.inPar).length} PAR) · ${formatRelativeAge(cyclones.fetchedAtMs)}`
+                  : "On-demand (loads in Typhoon Center)"}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="outline-btn"
+              style={{ width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.74rem" }}
+              onClick={() => void loadCyclones(true)}
+            >
+              Test
+            </button>
+          </div>
+
+          <div className="wx-provider-row">
+            <div className="grow">
+              <div className="title-sm">Open-Meteo Marine &amp; Air Quality / ERA5 Archive</div>
+              <div className="body-sm">
+                Marine: {marineCount}/6 coasts{marineFetchedAtMs ? ` (${formatRelativeAge(marineFetchedAtMs)})` : " · idle"} ·
+                UV/AQI: {airQuality ? `US AQI ${airQuality.usAqi ?? "—"}` : "idle"} ·
+                ERA5: {histCount}/6 towns cached
+              </div>
+            </div>
+            <button
+              type="button"
+              className="outline-btn"
+              style={{ width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.74rem" }}
+              onClick={() => {
+                void loadMarineWeather(true);
+                void loadAirQualityForTarget(true);
+              }}
+            >
+              Test
+            </button>
           </div>
         </div>
       </div>

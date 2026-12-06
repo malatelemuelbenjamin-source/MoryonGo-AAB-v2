@@ -108,6 +108,15 @@ export const MapLayersModal: React.FC = () => {
             : "Live obs"
     },
     {
+      key: "satelliteCloud",
+      icon: "🛰️",
+      titleEn: "Satellite IR Clouds (Himawari-9)",
+      titleFil: "Satellite Ulap (Himawari-9 IR)",
+      subEn: "NASA GIBS / JMA geostationary Band 13 Clean Infrared imagery (max zoom z6)",
+      subFil: "Larawan ng ulap mula sa satellite (Himawari-9 IR, max zoom z6)",
+      badge: "Satellite"
+    },
+    {
       key: "precipitationIntensity",
       icon: "🌧️",
       titleEn: "Precipitation Intensity",

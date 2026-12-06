@@ -1,8 +1,38 @@
 import React, { useMemo, useState } from "react";
 import { SubHeader } from "../../components/SubHeader";
 import { AnimatedWeatherIcon } from "../../components/weather/AnimatedWeatherIcon";
+import { RouteWeatherCard } from "../../components/weather/RouteWeatherCard";
+import {
+  ForecastCenterSection,
+  RainIntelligenceSection
+} from "../../components/weather/WeatherForecastAndRainSections";
+import {
+  AlertsCenterSection,
+  TyphoonTrackingSection,
+  WeatherNavigationSection
+} from "../../components/weather/WeatherHazardsAndNavSections";
+import {
+  HistoricalClimateSection,
+  MarineWeatherSection,
+  UvHeatEnvSection
+} from "../../components/weather/WeatherMarineEnvHistorySections";
+import {
+  DataTransparencySection,
+  NotificationsSection
+} from "../../components/weather/WeatherNotifAndTransparencySections";
+import {
+  MunicipalityIntelligenceSection,
+  RadarSatelliteSection
+} from "../../components/weather/WeatherRadarAndMuniSections";
 import { useMoryon } from "../../context/MoryonContext";
 import { useWeather } from "../../context/WeatherContext";
+import {
+  classifyUvIndex,
+  computeDetailedFreshnessStatus,
+  computeHeatIndexC,
+  computeRainIntelligence,
+  formatDaylightDuration
+} from "../../services/weatherAnalytics";
 import {
   MARINDUQUE_MUNICIPALITY_COORDS,
   PAGASA_OFFICIAL_URLS,
@@ -11,7 +41,28 @@ import {
   formatRelativeAge,
   parseIsoTimeMs
 } from "../../services/weatherValidation";
-import type { MunicipalityName } from "../../types/weather";
+import type { WeatherPortalSectionId } from "../../types/weather";
+
+const PORTAL_SECTIONS: {
+  id: WeatherPortalSectionId;
+  icon: string;
+  labelEn: string;
+  labelFil: string;
+}[] = [
+  { id: "overview", icon: "🌤️", labelEn: "Overview", labelFil: "Buod" },
+  { id: "radar_satellite", icon: "📡", labelEn: "Radar & Sat", labelFil: "Radar at Sat" },
+  { id: "forecast", icon: "📈", labelEn: "Forecast", labelFil: "Pagtataya" },
+  { id: "rain", icon: "🌧️", labelEn: "Rain Intel", labelFil: "Ulan" },
+  { id: "municipalities", icon: "🏘️", labelEn: "6 Towns & Brgy", labelFil: "6 Bayan" },
+  { id: "typhoon", icon: "🌀", labelEn: "Typhoon", labelFil: "Bagyo" },
+  { id: "alerts", icon: "⚠️", labelEn: "Alerts", labelFil: "Babala" },
+  { id: "navigation", icon: "🧭", labelEn: "Route Weather", labelFil: "Ruta" },
+  { id: "marine", icon: "🌊", labelEn: "Marine", labelFil: "Dagat" },
+  { id: "uv_heat", icon: "☀️", labelEn: "UV & Heat", labelFil: "UV at Init" },
+  { id: "history", icon: "📊", labelEn: "History", labelFil: "Kasaysayan" },
+  { id: "notifications", icon: "🔔", labelEn: "Notifications", labelFil: "Abiso" },
+  { id: "transparency", icon: "🔎", labelEn: "Transparency", labelFil: "Datos" }
+];
 
 function formatDayName(dateIso: string, idx: number, fil: boolean): string {
   if (idx === 0) return fil ? "Ngayon" : "Today";
@@ -36,6 +87,7 @@ export const WeatherDashboardScreen: React.FC = () => {
     isOffline,
     userLiveTelemetry,
     liveMeter,
+    activePlan,
     goBackFromSub,
     focusGeoPointOnMap,
     openSubScreen
@@ -50,23 +102,17 @@ export const WeatherDashboardScreen: React.FC = () => {
     isLoadingMunicipalities,
     isLoadingPoint,
     municipalError,
-    radar,
-    activeRadarFrame,
     pagasa,
-    weatherLayers,
+    airQuality,
     setWeatherLayer,
     refreshAllWeather,
-    notifPrefs,
-    updateNotifPrefs,
-    notifications,
     unreadNotificationCount,
     markAllNotificationsRead,
-    clearNotifications,
     adminAnnouncements
   } = useWeather();
 
   const fil = prefs.language === "fil";
-  const [showNotifPanel, setShowNotifPanel] = useState(false);
+  const [activeSection, setActiveSection] = useState<WeatherPortalSectionId>("overview");
 
   const hasLiveGps =
     (liveMeter.status !== "idle" && liveMeter.lastFixMs > 0) ||
@@ -75,12 +121,33 @@ export const WeatherDashboardScreen: React.FC = () => {
   const cur = activeBundle?.current ?? null;
   const nowMs = Date.now();
 
-  const next24Hourly = useMemo(() => {
+  const detailedFreshness = useMemo(
+    () =>
+      computeDetailedFreshnessStatus(
+        activeBundle?.fetchedAtMs,
+        Boolean(cur),
+        activeBundle?.isFromCache,
+        nowMs
+      ),
+    [activeBundle?.fetchedAtMs, activeBundle?.isFromCache, cur, nowMs]
+  );
+
+  const heatIndex = useMemo(
+    () => computeHeatIndexC(cur?.temperatureC, cur?.humidityPct),
+    [cur?.temperatureC, cur?.humidityPct]
+  );
+
+  const rainSummary = useMemo(
+    () => computeRainIntelligence(activeBundle, nowMs),
+    [activeBundle, nowMs]
+  );
+
+  const next12Hourly = useMemo(() => {
     const list = activeBundle?.hourly ?? [];
     if (!list.length) return [];
     const cutoff = nowMs - 45 * 60 * 1000;
     const future = list.filter((h) => h.timeMs >= cutoff);
-    return (future.length >= 6 ? future : list).slice(0, 24);
+    return (future.length >= 6 ? future : list).slice(0, 12);
   }, [activeBundle?.hourly, nowMs]);
 
   const dailyList = useMemo(() => (activeBundle?.daily ?? []).slice(0, 7), [activeBundle?.daily]);
@@ -104,6 +171,11 @@ export const WeatherDashboardScreen: React.FC = () => {
     return Math.max(0, Math.min(100, Math.round(((nowMs - sr) / (ss - sr)) * 100)));
   }, [activeBundle?.todaySunriseIso, activeBundle?.todaySunsetIso, nowMs]);
 
+  const daylightDur = useMemo(
+    () => formatDaylightDuration(activeBundle?.todaySunriseIso, activeBundle?.todaySunsetIso),
+    [activeBundle?.todaySunriseIso, activeBundle?.todaySunsetIso]
+  );
+
   const heroClass = useMemo(() => {
     if (!cur) return "wx-hero unavailable";
     if (cur.category === "thunderstorm") return "wx-hero storm";
@@ -120,20 +192,24 @@ export const WeatherDashboardScreen: React.FC = () => {
     [pagasa.alerts]
   );
 
-  const toggleMonitoredMuni = (muni: MunicipalityName) => {
-    const curList = notifPrefs.monitoredMunicipalities;
-    const next = curList.includes(muni) ? curList.filter((m) => m !== muni) : [...curList, muni];
-    updateNotifPrefs({ monitoredMunicipalities: next });
+  const uvDisplayVal = airQuality?.uvIndex ?? dailyList[0]?.uvIndexMax ?? null;
+  const uvDisplayMeta = classifyUvIndex(uvDisplayVal);
+
+  const handleSelectSection = (id: WeatherPortalSectionId) => {
+    setActiveSection(id);
+    if (id === "notifications" && unreadNotificationCount > 0) {
+      markAllNotificationsRead();
+    }
   };
 
   return (
     <>
       <SubHeader
-        title={fil ? "Panahon sa Marinduque" : "Weather Intelligence"}
+        title={fil ? "Sentro ng Panahon" : "Weather Intelligence Center"}
         subtitle={
           fil
-            ? "Tunay na datos · 6 Bayan · Open-Meteo, RainViewer & PAGASA"
-            : "Real weather data · 6 Municipalities · Open-Meteo, RainViewer & PAGASA"
+            ? "Marinduque · Open-Meteo, RainViewer, Himawari-9 & PAGASA"
+            : "Marinduque · Open-Meteo, RainViewer, Himawari-9 & PAGASA"
         }
         onBack={goBackFromSub}
         rightSlot={
@@ -151,7 +227,7 @@ export const WeatherDashboardScreen: React.FC = () => {
       />
 
       <div className="scroll-body" style={{ maxWidth: 980, margin: "0 auto", width: "100%" }}>
-        {/* Location & 6-Municipality Selector */}
+        {/* Location & 6-Municipality Quick Switcher */}
         <div className="chip-scroll" role="tablist" aria-label="Select weather location">
           {hasLiveGps && (
             <button
@@ -166,7 +242,7 @@ export const WeatherDashboardScreen: React.FC = () => {
           )}
           {selectedTarget.kind === "point" && (
             <button type="button" role="tab" aria-selected className="filter-chip active">
-              📍 {selectedTarget.label.slice(0, 22)}
+              📍 {selectedTarget.label.slice(0, 24)}
             </button>
           )}
           {MARINDUQUE_MUNICIPALITY_COORDS.map((def) => {
@@ -192,6 +268,39 @@ export const WeatherDashboardScreen: React.FC = () => {
             );
           })}
         </div>
+
+        {/* 13-Section Weather Intelligence Navigation Rail */}
+        <nav
+          className="wx-section-tabs"
+          role="tablist"
+          aria-label="Weather intelligence sections"
+          data-testid="weather_section_tabs"
+        >
+          {PORTAL_SECTIONS.map((sec) => {
+            const isSel = activeSection === sec.id;
+            const badge =
+              sec.id === "alerts" && marinduquePagasaAlerts.length > 0
+                ? String(marinduquePagasaAlerts.length)
+                : sec.id === "notifications" && unreadNotificationCount > 0
+                  ? String(unreadNotificationCount)
+                  : null;
+            return (
+              <button
+                key={sec.id}
+                type="button"
+                role="tab"
+                data-testid={`weather_tab_${sec.id}`}
+                aria-selected={isSel}
+                className={`wx-sec-tab${isSel ? " active" : ""}`}
+                onClick={() => handleSelectSection(sec.id)}
+              >
+                <span aria-hidden="true">{sec.icon}</span>
+                <span>{fil ? sec.labelFil : sec.labelEn}</span>
+                {badge && <span className="wx-sec-badge">{badge}</span>}
+              </button>
+            );
+          })}
+        </nav>
 
         {/* Stale / Offline / Error Banner */}
         {(isOffline || activeFreshness === "stale" || municipalError) && (
@@ -221,615 +330,591 @@ export const WeatherDashboardScreen: React.FC = () => {
           </div>
         )}
 
-        {/* Hero Current Weather Card */}
-        <div className={heroClass} data-testid="weather_hero_card">
-          <div className="row-between" style={{ alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
-            <div className="stack-4">
-              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                <span className="wx-hero-pill">
-                  {cur
-                    ? activeBundle?.isFromCache
-                      ? "CACHED · MODEL CURRENT"
-                      : "CURRENT · MODEL-DERIVED"
-                    : "UNAVAILABLE"}
-                </span>
-                <span className="wx-hero-pill">
-                  {activeFreshness === "fresh"
-                    ? "● Fresh"
-                    : activeFreshness === "aging"
-                      ? "◐ Aging"
-                      : activeFreshness === "stale"
-                        ? "⚠ Stale"
-                        : "○ No data"}
-                </span>
-              </div>
-              <h2 className="wx-hero-place">
-                {selectedTarget.label}
-                {isLoadingPoint ? " …" : ""}
-              </h2>
-              <div className="wx-hero-sub">
-                {selectedTarget.lat.toFixed(4)}° N, {selectedTarget.lng.toFixed(4)}° E
-                {activeBundle?.fetchedAtMs
-                  ? ` · ${fil ? "Na-update" : "Updated"} ${formatManilaTime(activeBundle.fetchedAtMs)} (${formatRelativeAge(activeBundle.fetchedAtMs)})`
-                  : ""}
-              </div>
-            </div>
-            <AnimatedWeatherIcon category={cur?.category ?? "unavailable"} isDay={cur?.isDay ?? true} size={74} />
-          </div>
-
-          <div className="row-between" style={{ alignItems: "flex-end", marginTop: 14, flexWrap: "wrap", gap: 12 }}>
-            <div>
-              <div className="wx-hero-temp">
-                {cur?.temperatureC !== null && cur?.temperatureC !== undefined
-                  ? `${Math.round(cur.temperatureC)}°C`
-                  : "—"}
-              </div>
-              <div className="wx-hero-cond">
-                {cur
-                  ? fil
-                    ? cur.conditionFil
-                    : cur.conditionEn
-                  : isLoadingMunicipalities
-                    ? fil
-                      ? "Kinukuha ang lagay ng panahon…"
-                      : "Loading real weather data…"
-                    : fil
-                      ? "Walang magagamit na ulat ng panahon"
-                      : "Weather data unavailable"}
-              </div>
-              <div className="wx-hero-sub" style={{ marginTop: 2 }}>
-                {cur?.apparentTemperatureC !== null && cur?.apparentTemperatureC !== undefined
-                  ? `${fil ? "Ramdam na init" : "Feels like"} ${Math.round(cur.apparentTemperatureC)}°C`
-                  : ""}
-                {dailyList[0]?.tempMaxC !== null &&
-                dailyList[0]?.tempMinC !== null &&
-                dailyList[0]
-                  ? ` · H ${Math.round(dailyList[0].tempMaxC!)}° / L ${Math.round(dailyList[0].tempMinC!)}°`
-                  : ""}
-              </div>
-            </div>
-            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className="wx-hero-btn"
-                onClick={() => {
-                  setWeatherLayer("animatedEffects", true);
-                  focusGeoPointOnMap(selectedTarget.lat, selectedTarget.lng, 12.6);
-                }}
-              >
-                🗺️ {fil ? "Tingnan sa Mapa" : "View Animated Map"}
-              </button>
-              <button
-                type="button"
-                className="wx-hero-btn"
-                onClick={() => {
-                  setWeatherLayer("rainfallRadar", true);
-                  focusGeoPointOnMap(selectedTarget.lat, selectedTarget.lng, 10.6);
-                }}
-              >
-                📡 {fil ? "Buksan Radar" : "Rain Radar"}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Weather Details Grid */}
-        <div className="wx-details-grid">
-          <div className="wx-detail-tile">
-            <div className="label-xs">💧 {fil ? "HALUMIGMIG" : "HUMIDITY"}</div>
-            <div className="wx-detail-val">
-              {cur?.humidityPct !== null && cur?.humidityPct !== undefined ? `${cur.humidityPct}%` : "Unavailable"}
-            </div>
-          </div>
-          <div className="wx-detail-tile">
-            <div className="label-xs">💨 {fil ? "HANGIN" : "WIND"}</div>
-            <div className="wx-detail-val">
-              {cur?.windSpeedKmh !== null && cur?.windSpeedKmh !== undefined
-                ? `${Math.round(cur.windSpeedKmh)} km/h ${cur.windCompass || ""}`
-                : "Unavailable"}
-            </div>
-            {cur?.windGustsKmh !== null && cur?.windGustsKmh !== undefined && (
-              <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                Gusts {Math.round(cur.windGustsKmh)} km/h
-                {cur.windDirectionDeg !== null ? ` · ${cur.windDirectionDeg}°` : ""}
-              </div>
-            )}
-          </div>
-          <div className="wx-detail-tile">
-            <div className="label-xs">🌧️ {fil ? "ULAN" : "RAINFALL"}</div>
-            <div className="wx-detail-val">
-              {cur?.precipitationMm !== null && cur?.precipitationMm !== undefined
-                ? `${cur.precipitationMm.toFixed(1)} mm`
-                : "Unavailable"}
-            </div>
-            <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-              {cur?.precipitationProbabilityPct !== null && cur?.precipitationProbabilityPct !== undefined
-                ? `${fil ? "Tsansa" : "Prob."}: ${cur.precipitationProbabilityPct}%`
-                : "Current model step"}
-            </div>
-          </div>
-          <div className="wx-detail-tile">
-            <div className="label-xs">☁️ {fil ? "ULAP" : "CLOUD COVER"}</div>
-            <div className="wx-detail-val">
-              {cur?.cloudCoverPct !== null && cur?.cloudCoverPct !== undefined ? `${cur.cloudCoverPct}%` : "Unavailable"}
-            </div>
-          </div>
-          <div className="wx-detail-tile">
-            <div className="label-xs">🧭 {fil ? "PRESYON" : "PRESSURE"}</div>
-            <div className="wx-detail-val">
-              {cur?.pressureMslHpa !== null && cur?.pressureMslHpa !== undefined
-                ? `${Math.round(cur.pressureMslHpa)} hPa`
-                : "Unavailable"}
-            </div>
-          </div>
-          <div className="wx-detail-tile">
-            <div className="label-xs">👁️ {fil ? "VISIBILITY" : "VISIBILITY"}</div>
-            <div className="wx-detail-val">
-              {cur?.visibilityMeters !== null && cur?.visibilityMeters !== undefined
-                ? `${(cur.visibilityMeters / 1000).toFixed(1)} km`
-                : "Unavailable"}
-            </div>
-          </div>
-        </div>
-
-        {/* Sunrise & Sunset */}
-        {(activeBundle?.todaySunriseIso || activeBundle?.todaySunsetIso) && (
-          <div className="moryon-card pad-14 stack-8">
-            <div className="row-between">
-              <div className="label-xs">🌅 {fil ? "SIKAT AT LUBOG NG ARAW" : "SUNRISE & SUNSET"}</div>
-              <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                Asia/Manila (PHT)
-              </span>
-            </div>
-            <div className="row-between">
-              <div>
-                <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                  {fil ? "Sikat ng Araw" : "Sunrise"}
-                </div>
-                <div className="title-sm">{formatManilaTime(activeBundle.todaySunriseIso)}</div>
-              </div>
-              <div className="grow" style={{ padding: "0 14px" }}>
-                <div className="wx-sun-track">
-                  <div
-                    className="wx-sun-fill"
-                    style={{ width: `${daylightPct ?? 50}%` }}
-                  />
-                </div>
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                  {fil ? "Lubog ng Araw" : "Sunset"}
-                </div>
-                <div className="title-sm">{formatManilaTime(activeBundle.todaySunsetIso)}</div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Official DOST-PAGASA Advisories */}
-        <div className="moryon-card pad-14 stack-10">
-          <div className="row-between" style={{ flexWrap: "wrap", gap: 6 }}>
-            <div>
-              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                <span className="title-md">DOST-PAGASA Official Advisories</span>
-                <span className="wx-kind-chip official">OFFICIAL</span>
-              </div>
-              <div className="body-sm">
-                WMO Alerting Authority #608 · Tropical cyclone, heavy rainfall &amp; storm warnings
-              </div>
-            </div>
-            <span
-              className={`status-pill ${
-                marinduquePagasaAlerts.length > 0
-                  ? "rejected"
-                  : pagasa.status === "ok"
-                    ? "verified"
-                    : "stale"
-              }`}
-            >
-              {marinduquePagasaAlerts.length > 0
-                ? `${marinduquePagasaAlerts.length} ALERT${marinduquePagasaAlerts.length === 1 ? "" : "S"}`
-                : pagasa.status === "ok"
-                  ? "NO ACTIVE WARNING"
-                  : pagasa.status === "cors_blocked"
-                    ? "PORTAL LINK"
-                    : pagasa.status.toUpperCase()}
-            </span>
-          </div>
-
-          {pagasa.alerts.length > 0 ? (
-            <div className="stack-8">
-              {pagasa.alerts.slice(0, 5).map((al) => (
-                <a
-                  key={al.id}
-                  href={al.link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="wx-alert-item"
-                  style={{
-                    borderLeftColor:
-                      al.severity === "emergency" || al.severity === "warning"
-                        ? "var(--primary)"
-                        : "#D97706"
-                  }}
-                >
-                  <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
-                    <span className="label-xs" style={{ fontWeight: 800, color: al.affectsMarinduque ? "var(--primary)" : "var(--ink-soft)" }}>
-                      {al.affectsMarinduque ? "MARINDUQUE / MIMAROPA" : "NATIONAL BULLETIN"} · {al.severity.toUpperCase()}
+        {/* Section 1: OVERVIEW */}
+        {activeSection === "overview" && (
+          <div className="stack-12">
+            {/* Hero Current Weather Card */}
+            <div className={heroClass} data-testid="weather_hero_card">
+              <div className="row-between" style={{ alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+                <div className="stack-4">
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="wx-hero-pill">
+                      {cur
+                        ? activeBundle?.isFromCache
+                          ? "CACHED · MODEL CURRENT"
+                          : "OPEN-METEO · MODEL CURRENT"
+                        : "UNAVAILABLE"}
                     </span>
-                    <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                      {al.issuedAtMs ? formatManilaTime(al.issuedAtMs, true) : "See bulletin"}
+                    <span className="wx-hero-pill">
+                      {detailedFreshness.label === "Current"
+                        ? "● Current"
+                        : detailedFreshness.label === "Updated"
+                          ? "● Updated"
+                          : detailedFreshness.label === "Delayed"
+                            ? "◐ Delayed"
+                            : detailedFreshness.label === "Stale"
+                              ? "⚠ Stale"
+                              : "○ Unavailable"}
                     </span>
+                    {selectedTarget.barangayName && (
+                      <span className="wx-hero-pill">~9–11 km grid</span>
+                    )}
                   </div>
-                  <div className="title-sm" style={{ marginTop: 2 }}>
-                    {al.headline}
-                  </div>
-                  <div className="body-sm" style={{ marginTop: 2 }}>
-                    {al.description}
-                  </div>
-                  <div className="label-xs" style={{ color: "var(--ink-soft)", marginTop: 4 }}>
-                    Authority: {al.authority} · Tap for official CAP bulletin ↗
-                  </div>
-                </a>
-              ))}
-            </div>
-          ) : (
-            <div className="body-sm" style={{ color: "var(--ink-soft)" }}>
-              {pagasa.message || "No active warnings reported in the official DOST-PAGASA CAP feed."}
-            </div>
-          )}
-
-          <div className="chip-scroll">
-            <a
-              href={PAGASA_OFFICIAL_URLS.capPortal}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="filter-chip"
-            >
-              PAGASA Public Alerts ↗
-            </a>
-            <a
-              href={PAGASA_OFFICIAL_URLS.severeBulletin}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="filter-chip"
-            >
-              Tropical Cyclone Bulletins ↗
-            </a>
-            <a
-              href={PAGASA_OFFICIAL_URLS.weatherAdvisory}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="filter-chip"
-            >
-              Weather Advisories ↗
-            </a>
-          </div>
-
-          {adminAnnouncements.length > 0 && (
-            <div className="stack-6" style={{ paddingTop: 6, borderTop: "1px dashed var(--line)" }}>
-              <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                LOCAL ADMIN ANNOUNCEMENTS (SEPARATE FROM OFFICIAL WEATHER DATA)
-              </div>
-              {adminAnnouncements.slice(0, 3).map((an) => (
-                <div key={an.id} className="body-sm" style={{ padding: "8px 10px", borderRadius: 10, background: "var(--surface-2)" }}>
-                  <div className="row-between">
-                    <strong>{an.title}</strong>
-                    <span className="label-xs">{an.municipality}</span>
-                  </div>
-                  <div>{an.message}</div>
-                  <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                    Admin Notice · {an.author} · {formatManilaTime(an.createdAtMs, true)}
+                  <h2 className="wx-hero-place">
+                    {selectedTarget.label}
+                    {isLoadingPoint ? " …" : ""}
+                  </h2>
+                  <div className="wx-hero-sub">
+                    {selectedTarget.lat.toFixed(4)}° N, {selectedTarget.lng.toFixed(4)}° E
+                    {cur?.observationTimeIso
+                      ? ` · Step: ${formatManilaTime(cur.observationTimeIso)}`
+                      : ""}
+                    {activeBundle?.fetchedAtMs
+                      ? ` · ${fil ? "Na-update" : "Synced"} ${formatManilaTime(activeBundle.fetchedAtMs)} (${formatRelativeAge(activeBundle.fetchedAtMs)})`
+                      : ""}
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* 24-Hour Forecast Strip */}
-        <div className="moryon-card pad-14 stack-10">
-          <div className="row-between">
-            <div className="row" style={{ gap: 6 }}>
-              <span className="title-md">{fil ? "Susunod na 24 Oras" : "24-Hour Forecast"}</span>
-              <span className="wx-kind-chip forecast">FORECAST</span>
-            </div>
-            <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
-              Open-Meteo hourly model
-            </span>
-          </div>
-          {next24Hourly.length === 0 ? (
-            <div className="body-sm" style={{ color: "var(--ink-soft)" }}>
-              Hourly forecast unavailable.
-            </div>
-          ) : (
-            <div className="wx-hourly-strip">
-              {next24Hourly.map((hp, i) => (
-                <div key={hp.timeIso} className={`wx-hour-card${i === 0 ? " now" : ""}`}>
-                  <div className="label-xs">{i === 0 ? (fil ? "Ngayon" : "Now") : formatManilaTime(hp.timeMs)}</div>
-                  <div style={{ fontSize: "1.35rem", margin: "4px 0" }}>{hp.icon}</div>
-                  <div style={{ fontWeight: 800, fontSize: "0.92rem" }}>
-                    {hp.temperatureC !== null ? `${Math.round(hp.temperatureC)}°` : "—"}
-                  </div>
-                  <div className="label-xs" style={{ color: "#0284C7" }}>
-                    💧{hp.precipitationProbabilityPct !== null ? `${hp.precipitationProbabilityPct}%` : "—"}
-                  </div>
-                  {hp.precipitationMm !== null && hp.precipitationMm > 0 && (
-                    <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                      {hp.precipitationMm.toFixed(1)}mm
-                    </div>
-                  )}
-                  <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                    {hp.windSpeedKmh !== null ? `${Math.round(hp.windSpeedKmh)}kph` : ""}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* 7-Day Forecast */}
-        <div className="moryon-card pad-14 stack-10">
-          <div className="row-between">
-            <div className="row" style={{ gap: 6 }}>
-              <span className="title-md">{fil ? "7-Araw na Pagtataya" : "7-Day Forecast"}</span>
-              <span className="wx-kind-chip forecast">FORECAST</span>
-            </div>
-            <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
-              Min / Max °C &amp; rain %
-            </span>
-          </div>
-          {dailyList.length === 0 ? (
-            <div className="body-sm" style={{ color: "var(--ink-soft)" }}>
-              7-day forecast unavailable.
-            </div>
-          ) : (
-            <div className="stack-6">
-              {dailyList.map((d, i) => {
-                const span = Math.max(1, weekTempBounds.max - weekTempBounds.min);
-                const leftPct =
-                  d.tempMinC !== null ? ((d.tempMinC - weekTempBounds.min) / span) * 100 : 0;
-                const widthPct =
-                  d.tempMinC !== null && d.tempMaxC !== null
-                    ? Math.max(10, ((d.tempMaxC - d.tempMinC) / span) * 100)
-                    : 20;
-                return (
-                  <div key={d.dateIso} className="wx-day-row">
-                    <div style={{ minWidth: 96, fontWeight: i === 0 ? 800 : 600, fontSize: "0.84rem" }}>
-                      {formatDayName(d.dateIso, i, fil)}
-                    </div>
-                    <span style={{ fontSize: "1.2rem", width: 26, textAlign: "center" }}>{d.icon}</span>
-                    <div className="label-xs" style={{ width: 42, color: "#0284C7", fontWeight: 700 }}>
-                      {d.precipitationProbabilityMaxPct !== null
-                        ? `💧${d.precipitationProbabilityMaxPct}%`
-                        : "—"}
-                    </div>
-                    <div className="label-xs" style={{ width: 28, textAlign: "right", color: "var(--ink-soft)" }}>
-                      {d.tempMinC !== null ? `${Math.round(d.tempMinC)}°` : "—"}
-                    </div>
-                    <div className="wx-range-track grow">
-                      <div
-                        className="wx-range-bar"
-                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                      />
-                    </div>
-                    <div style={{ width: 30, fontWeight: 800, fontSize: "0.84rem" }}>
-                      {d.tempMaxC !== null ? `${Math.round(d.tempMaxC)}°` : "—"}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Six-Municipality Comparison Grid */}
-        <div className="moryon-card pad-14 stack-10">
-          <div className="row-between">
-            <div>
-              <div className="title-md">
-                {fil ? "6 Bayan ng Marinduque" : "All 6 Marinduque Municipalities"}
-              </div>
-              <div className="body-sm">
-                {fil
-                  ? "Hiwalay na real-time coordinate weather bawat bayan"
-                  : "Independent coordinate-specific weather per municipality"}
-              </div>
-            </div>
-          </div>
-          <div className="wx-muni-grid">
-            {MARINDUQUE_MUNICIPALITY_COORDS.map((def) => {
-              const b = municipalityWeather[def.name];
-              const c = b?.current;
-              const fresh = computeWeatherFreshness(b?.fetchedAtMs ?? null);
-              const isSel =
-                selectedTarget.kind === "municipality" && selectedTarget.municipality === def.name;
-              return (
-                <button
-                  key={def.name}
-                  type="button"
-                  className={`wx-muni-card${isSel ? " active" : ""}`}
-                  onClick={() => selectMunicipality(def.name)}
-                >
-                  <div className="row-between">
-                    <strong style={{ fontSize: "0.9rem" }}>{def.name}</strong>
-                    <span style={{ fontSize: "1.3rem" }}>{c?.icon ?? "—"}</span>
-                  </div>
-                  <div style={{ fontSize: "1.35rem", fontWeight: 800, margin: "2px 0" }}>
-                    {c?.temperatureC !== null && c?.temperatureC !== undefined
-                      ? `${Math.round(c.temperatureC)}°C`
-                      : "—"}
-                  </div>
-                  <div className="body-sm" style={{ fontSize: "0.74rem", textAlign: "left" }}>
-                    {c ? (fil ? c.conditionFil : c.conditionEn) : "Unavailable"}
-                  </div>
-                  <div className="label-xs" style={{ color: "var(--ink-soft)", marginTop: 4, textAlign: "left" }}>
-                    💧{c?.precipitationProbabilityPct ?? "—"}% ·{" "}
-                    {c?.precipitationMm !== null && c?.precipitationMm !== undefined
-                      ? `${c.precipitationMm.toFixed(1)}mm`
-                      : "—"}{" "}
-                    · 💨{c?.windSpeedKmh !== null && c?.windSpeedKmh !== undefined ? `${Math.round(c.windSpeedKmh)}` : "—"}
-                  </div>
-                  <div className="label-xs" style={{ color: fresh === "stale" ? "#B45309" : "var(--ink-soft)", textAlign: "left" }}>
-                    {b ? formatRelativeAge(b.fetchedAtMs) : "Pending"}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Weather Notifications & Preferences */}
-        <div className="moryon-card pad-14 stack-10">
-          <div className="row-between">
-            <div>
-              <div className="row" style={{ gap: 6 }}>
-                <span className="title-md">
-                  {fil ? "Mga Abiso sa Panahon" : "Weather Alerts & Notifications"}
-                </span>
-                {unreadNotificationCount > 0 && (
-                  <span className="status-pill active">{unreadNotificationCount} NEW</span>
-                )}
-              </div>
-              <div className="body-sm">
-                Data-backed, deduplicated alerts (never generates fake emergencies)
-              </div>
-            </div>
-            <button
-              type="button"
-              className="outline-btn"
-              style={{ width: "auto", minHeight: 34, padding: "0 12px", fontSize: "0.76rem" }}
-              onClick={() => {
-                setShowNotifPanel((v) => !v);
-                if (unreadNotificationCount > 0) markAllNotificationsRead();
-              }}
-            >
-              {showNotifPanel ? "Hide" : "Manage"}
-            </button>
-          </div>
-
-          {showNotifPanel && (
-            <div className="stack-10">
-              <div className="row-between">
-                <span className="title-sm">Enable Weather Notifications</span>
-                <button
-                  type="button"
-                  className={`switch${notifPrefs.enabled ? " on" : ""}`}
-                  aria-label="Enable weather notifications"
-                  onClick={() => updateNotifPrefs({ enabled: !notifPrefs.enabled })}
+                <AnimatedWeatherIcon
+                  category={cur?.category ?? "unavailable"}
+                  isDay={cur?.isDay ?? true}
+                  size={74}
                 />
               </div>
-              <div className="stack-6">
-                <div className="label-xs">MONITORED MUNICIPALITIES</div>
-                <div className="chip-wrap">
-                  {MARINDUQUE_MUNICIPALITY_COORDS.map((m) => {
-                    const on = notifPrefs.monitoredMunicipalities.includes(m.name);
-                    return (
-                      <button
-                        key={m.name}
-                        type="button"
-                        className={`filter-chip${on ? " active" : ""}`}
-                        onClick={() => toggleMonitoredMuni(m.name)}
-                      >
-                        {m.name}
-                      </button>
-                    );
-                  })}
+
+              <div
+                className="row-between"
+                style={{ alignItems: "flex-end", marginTop: 14, flexWrap: "wrap", gap: 12 }}
+              >
+                <div>
+                  <div className="wx-hero-temp">
+                    {cur?.temperatureC !== null && cur?.temperatureC !== undefined
+                      ? `${Math.round(cur.temperatureC)}°C`
+                      : "—"}
+                  </div>
+                  <div className="wx-hero-cond">
+                    {cur
+                      ? fil
+                        ? cur.conditionFil
+                        : cur.conditionEn
+                      : isLoadingMunicipalities
+                        ? fil
+                          ? "Kinukuha ang lagay ng panahon…"
+                          : "Loading real weather data…"
+                        : fil
+                          ? "Walang magagamit na ulat ng panahon"
+                          : "Weather data unavailable"}
+                  </div>
+                  <div className="wx-hero-sub" style={{ marginTop: 2 }}>
+                    {cur?.apparentTemperatureC !== null && cur?.apparentTemperatureC !== undefined
+                      ? `${fil ? "Ramdam na init" : "Feels like"} ${Math.round(cur.apparentTemperatureC)}°C`
+                      : ""}
+                    {heatIndex ? ` · Heat Index ${heatIndex.valueC.toFixed(1)}°C` : ""}
+                    {dailyList[0]?.tempMaxC !== null &&
+                    dailyList[0]?.tempMinC !== null &&
+                    dailyList[0]
+                      ? ` · H ${Math.round(dailyList[0].tempMaxC!)}° / L ${Math.round(dailyList[0].tempMinC!)}°`
+                      : ""}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="wx-hero-btn"
+                    onClick={() => {
+                      setWeatherLayer("animatedEffects", true);
+                      focusGeoPointOnMap(selectedTarget.lat, selectedTarget.lng, 12.6);
+                    }}
+                  >
+                    🗺️ {fil ? "Animated Mapa" : "Animated Map"}
+                  </button>
+                  <button
+                    type="button"
+                    className="wx-hero-btn"
+                    onClick={() => handleSelectSection("radar_satellite")}
+                  >
+                    📡 {fil ? "Radar at Sat" : "Radar & Sat"}
+                  </button>
                 </div>
               </div>
-              <div className="chip-wrap">
-                {(
-                  [
-                    ["rainAlert", "Rain expected"],
-                    ["heavyRainAlert", "Heavy rainfall"],
-                    ["thunderstormAlert", "Thunderstorm"],
-                    ["cycloneAlert", "PAGASA bulletins"],
-                    ["strongWindAlert", "Strong winds"],
-                    ["significantChangeAlert", "Weather changes"]
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`filter-chip secondary${notifPrefs[key] ? " active" : ""}`}
-                    onClick={() => updateNotifPrefs({ [key]: !notifPrefs[key] })}
-                  >
-                    {notifPrefs[key] ? "✓ " : ""}
-                    {label}
-                  </button>
-                ))}
+            </div>
+
+            {/* Active Route Weather Banner (when user has planned a trip) */}
+            {activePlan && <RouteWeatherCard compact />}
+
+            {/* Quick "When Will It Rain?" Strip */}
+            <button
+              type="button"
+              className="moryon-card pad-12 wx-quick-strip"
+              onClick={() => handleSelectSection("rain")}
+            >
+              <span style={{ fontSize: "1.35rem" }}>🌧️</span>
+              <div className="grow" style={{ textAlign: "left" }}>
+                <div className="label-xs" style={{ color: "#0284C7", fontWeight: 800 }}>
+                  {fil ? "KAILAN UULAN? · RAIN INTELLIGENCE" : "WHEN WILL IT RAIN? · RAIN INTELLIGENCE"}
+                </div>
+                <div className="title-sm">{fil ? rainSummary.headlineFil : rainSummary.headlineEn}</div>
+                <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                  24h est: {rainSummary.next24hAccumMm.toFixed(1)} mm · Peak:{" "}
+                  {rainSummary.peakProbPct !== null ? `${Math.round(rainSummary.peakProbPct)}%` : "—"}
+                </div>
               </div>
-              <div className="h-divider" />
-              <div className="row-between">
-                <span className="label-xs">NOTIFICATION HISTORY ({notifications.length})</span>
-                {notifications.length > 0 && (
-                  <button
-                    type="button"
-                    className="gps-meta-pill"
-                    style={{ cursor: "pointer" }}
-                    onClick={clearNotifications}
-                  >
-                    Clear all
-                  </button>
+              <span className="label-xs" style={{ color: "var(--ink-soft)" }}>Open ›</span>
+            </button>
+
+            {/* Complete 8-Tile Weather Details Grid (incl. UV & Heat Index) */}
+            <div className="wx-details-grid">
+              <div className="wx-detail-tile">
+                <div className="label-xs">💧 {fil ? "HALUMIGMIG" : "HUMIDITY"}</div>
+                <div className="wx-detail-val">
+                  {cur?.humidityPct !== null && cur?.humidityPct !== undefined
+                    ? `${cur.humidityPct}%`
+                    : "Unavailable"}
+                </div>
+              </div>
+              <div className="wx-detail-tile">
+                <div className="label-xs">💨 {fil ? "HANGIN" : "WIND"}</div>
+                <div className="wx-detail-val">
+                  {cur?.windSpeedKmh !== null && cur?.windSpeedKmh !== undefined
+                    ? `${Math.round(cur.windSpeedKmh)} km/h ${cur.windCompass || ""}`
+                    : "Unavailable"}
+                </div>
+                {cur?.windGustsKmh !== null && cur?.windGustsKmh !== undefined && (
+                  <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                    Gusts {Math.round(cur.windGustsKmh)} km/h
+                    {cur.windDirectionDeg !== null ? ` · ${cur.windDirectionDeg}°` : ""}
+                  </div>
                 )}
               </div>
-              {notifications.length === 0 ? (
+              <div className="wx-detail-tile">
+                <div className="label-xs">🌧️ {fil ? "ULAN" : "RAINFALL"}</div>
+                <div className="wx-detail-val">
+                  {cur?.precipitationMm !== null && cur?.precipitationMm !== undefined
+                    ? `${cur.precipitationMm.toFixed(1)} mm`
+                    : "Unavailable"}
+                </div>
+                <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                  {cur?.precipitationProbabilityPct !== null &&
+                  cur?.precipitationProbabilityPct !== undefined
+                    ? `${fil ? "Tsansa" : "Prob."}: ${cur.precipitationProbabilityPct}%`
+                    : "Current model step"}
+                </div>
+              </div>
+              <div className="wx-detail-tile">
+                <div className="label-xs">☁️ {fil ? "ULAP" : "CLOUD COVER"}</div>
+                <div className="wx-detail-val">
+                  {cur?.cloudCoverPct !== null && cur?.cloudCoverPct !== undefined
+                    ? `${cur.cloudCoverPct}%`
+                    : "Unavailable"}
+                </div>
+              </div>
+              <div className="wx-detail-tile">
+                <div className="label-xs">🧭 {fil ? "PRESYON" : "PRESSURE"}</div>
+                <div className="wx-detail-val">
+                  {cur?.pressureMslHpa !== null && cur?.pressureMslHpa !== undefined
+                    ? `${Math.round(cur.pressureMslHpa)} hPa`
+                    : "Unavailable"}
+                </div>
+              </div>
+              <div className="wx-detail-tile">
+                <div className="label-xs">👁️ VISIBILITY</div>
+                <div className="wx-detail-val">
+                  {cur?.visibilityMeters !== null && cur?.visibilityMeters !== undefined
+                    ? `${(cur.visibilityMeters / 1000).toFixed(1)} km`
+                    : "Unavailable"}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="wx-detail-tile"
+                style={{ cursor: "pointer", textAlign: "left" }}
+                onClick={() => handleSelectSection("uv_heat")}
+              >
+                <div className="label-xs">☀️ UV INDEX</div>
+                <div className="wx-detail-val" style={{ color: uvDisplayMeta.color }}>
+                  {uvDisplayVal !== null ? uvDisplayVal.toFixed(1) : "—"}
+                </div>
+                <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                  {uvDisplayMeta.label} {airQuality?.uvIndex === undefined ? "(day max)" : ""}
+                </div>
+              </button>
+              <button
+                type="button"
+                className="wx-detail-tile"
+                style={{ cursor: "pointer", textAlign: "left" }}
+                onClick={() => handleSelectSection("uv_heat")}
+              >
+                <div className="label-xs">🌡️ HEAT INDEX</div>
+                <div
+                  className="wx-detail-val"
+                  style={{ color: heatIndex?.color ?? "var(--ink)" }}
+                >
+                  {heatIndex ? `${heatIndex.valueC.toFixed(1)}°C` : "—"}
+                </div>
+                <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                  {heatIndex ? heatIndex.category : "Estimated"}
+                </div>
+              </button>
+            </div>
+
+            {/* Sunrise, Sunset & Daylight Duration */}
+            {(activeBundle?.todaySunriseIso || activeBundle?.todaySunsetIso) && (
+              <div className="moryon-card pad-14 stack-8">
+                <div className="row-between">
+                  <div className="label-xs">
+                    🌅 {fil ? "SIKAT AT LUBOG NG ARAW" : "SUNRISE & SUNSET"}
+                  </div>
+                  <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                    {daylightDur ? `Daylight: ${daylightDur} · ` : ""}PHT
+                  </span>
+                </div>
+                <div className="row-between">
+                  <div>
+                    <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                      {fil ? "Sikat ng Araw" : "Sunrise"}
+                    </div>
+                    <div className="title-sm">{formatManilaTime(activeBundle.todaySunriseIso)}</div>
+                  </div>
+                  <div className="grow" style={{ padding: "0 14px" }}>
+                    <div className="wx-sun-track">
+                      <div className="wx-sun-fill" style={{ width: `${daylightPct ?? 50}%` }} />
+                    </div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                      {fil ? "Lubog ng Araw" : "Sunset"}
+                    </div>
+                    <div className="title-sm">{formatManilaTime(activeBundle.todaySunsetIso)}</div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Quick Access Specialized Intelligence Centers */}
+            <div className="wx-center-launcher">
+              {(
+                [
+                  ["marine", "🌊", "Marine & Sea", "6 coastal wave grids"],
+                  ["typhoon", "🌀", "Typhoon & PAR", "Cyclone tracks & signals"],
+                  ["history", "📊", "Climate Archive", "ERA5 24-mo reanalysis"],
+                  ["navigation", "🧭", "Route Weather", "ETA journey forecast"]
+                ] as const
+              ).map(([secId, ico, title, sub]) => (
+                <button
+                  key={secId}
+                  type="button"
+                  className="wx-launcher-tile"
+                  onClick={() => handleSelectSection(secId)}
+                >
+                  <span style={{ fontSize: "1.35rem" }}>{ico}</span>
+                  <div>
+                    <div className="title-sm">{title}</div>
+                    <div className="label-xs" style={{ color: "var(--ink-soft)" }}>{sub}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            {/* Official DOST-PAGASA Summary */}
+            <div className="moryon-card pad-14 stack-10">
+              <div className="row-between" style={{ flexWrap: "wrap", gap: 6 }}>
+                <div>
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="title-md">DOST-PAGASA Official Advisories</span>
+                    <span className="wx-kind-chip official">OFFICIAL</span>
+                  </div>
+                  <div className="body-sm">
+                    WMO #608 · Tropical cyclone, heavy rainfall &amp; storm warnings
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="gps-meta-pill"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => handleSelectSection("alerts")}
+                >
+                  {marinduquePagasaAlerts.length > 0
+                    ? `${marinduquePagasaAlerts.length} Alert(s) ›`
+                    : "Alerts Center ›"}
+                </button>
+              </div>
+              {pagasa.alerts.length > 0 ? (
+                pagasa.alerts.slice(0, 2).map((al) => (
+                  <a
+                    key={al.id}
+                    href={al.link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="wx-alert-item"
+                  >
+                    <div className="label-xs" style={{ color: "var(--primary)", fontWeight: 800 }}>
+                      {al.affectsMarinduque ? "MARINDUQUE / MIMAROPA" : "NATIONAL"} ·{" "}
+                      {al.severity.toUpperCase()}
+                    </div>
+                    <div className="title-sm">{al.headline}</div>
+                    <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                      {al.authority} · Tap for official bulletin ↗
+                    </div>
+                  </a>
+                ))
+              ) : (
                 <div className="body-sm" style={{ color: "var(--ink-soft)" }}>
-                  No triggered weather alerts yet. Alerts fire automatically when real conditions meet your selected thresholds.
+                  {pagasa.message || "No active warnings reported in the official DOST-PAGASA CAP feed."}
+                </div>
+              )}
+              <div className="chip-scroll">
+                <a
+                  href={PAGASA_OFFICIAL_URLS.capPortal}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="filter-chip"
+                >
+                  PAGASA Public Alerts ↗
+                </a>
+                <a
+                  href={PAGASA_OFFICIAL_URLS.severeBulletin}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="filter-chip"
+                >
+                  Cyclone Bulletins ↗
+                </a>
+              </div>
+              {adminAnnouncements.length > 0 && (
+                <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                  + {adminAnnouncements.length} local admin notice(s) (view in Alerts tab)
+                </div>
+              )}
+            </div>
+
+            {/* Compact 12h Hourly Strip (links to full 24h interactive charts) */}
+            <div className="moryon-card pad-14 stack-10">
+              <div className="row-between">
+                <div className="row" style={{ gap: 6 }}>
+                  <span className="title-md">{fil ? "Susunod na Oras" : "Hourly Forecast"}</span>
+                  <span className="wx-kind-chip forecast">FORECAST</span>
+                </div>
+                <button
+                  type="button"
+                  className="gps-meta-pill"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => handleSelectSection("forecast")}
+                >
+                  24h Charts ›
+                </button>
+              </div>
+              {next12Hourly.length === 0 ? (
+                <div className="body-sm" style={{ color: "var(--ink-soft)" }}>
+                  Hourly forecast unavailable.
                 </div>
               ) : (
-                <div className="stack-6">
-                  {notifications.slice(0, 12).map((n) => (
-                    <div
-                      key={n.id}
-                      style={{
-                        padding: "8px 10px",
-                        borderRadius: 10,
-                        background: "var(--surface-2)",
-                        borderLeft: `3px solid ${n.severity === "warning" || n.severity === "emergency" ? "var(--primary)" : "#0284C7"}`
-                      }}
-                    >
-                      <div className="row-between">
-                        <strong style={{ fontSize: "0.8rem" }}>{n.title}</strong>
-                        <span className="label-xs">{n.municipality}</span>
+                <div className="wx-hourly-strip">
+                  {next12Hourly.map((hp, i) => (
+                    <div key={hp.timeIso} className={`wx-hour-card${i === 0 ? " now" : ""}`}>
+                      <div className="label-xs">
+                        {i === 0 ? (fil ? "Ngayon" : "Now") : formatManilaTime(hp.timeMs)}
                       </div>
-                      <div className="body-sm" style={{ fontSize: "0.74rem" }}>
-                        {n.message}
+                      <div style={{ fontSize: "1.3rem" }}>{hp.icon}</div>
+                      <div style={{ fontWeight: 800, fontSize: "0.92rem" }}>
+                        {hp.temperatureC !== null ? `${Math.round(hp.temperatureC)}°` : "—"}
+                      </div>
+                      <div className="label-xs" style={{ color: "#0284C7" }}>
+                        💧{hp.precipitationProbabilityPct !== null ? `${hp.precipitationProbabilityPct}%` : "—"}
                       </div>
                       <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                        {n.authority} · {formatManilaTime(n.createdAtMs, true)}
+                        {hp.windSpeedKmh !== null ? `${Math.round(hp.windSpeedKmh)}kph` : ""}
                       </div>
                     </div>
                   ))}
                 </div>
               )}
             </div>
-          )}
-        </div>
 
-        {/* Data Sources, Provenance & Admin Link */}
-        <div className="moryon-card pad-14 stack-6" style={{ background: "var(--surface-2)" }}>
-          <div className="row-between">
-            <span className="label-xs">WEATHER DATA SOURCES &amp; INTEGRITY</span>
-            <button
-              type="button"
-              className="gps-meta-pill"
-              style={{ cursor: "pointer" }}
-              onClick={() => openSubScreen("live_dashboard")}
-            >
-              Weather Admin Ops ›
-            </button>
+            {/* Compact 7-Day Forecast */}
+            <div className="moryon-card pad-14 stack-10">
+              <div className="row-between">
+                <div className="row" style={{ gap: 6 }}>
+                  <span className="title-md">{fil ? "7-Araw na Pagtataya" : "7-Day Forecast"}</span>
+                  <span className="wx-kind-chip forecast">FORECAST</span>
+                </div>
+                <button
+                  type="button"
+                  className="gps-meta-pill"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => handleSelectSection("forecast")}
+                >
+                  Details ›
+                </button>
+              </div>
+              {dailyList.length === 0 ? (
+                <div className="body-sm" style={{ color: "var(--ink-soft)" }}>
+                  7-day forecast unavailable.
+                </div>
+              ) : (
+                <div className="stack-2">
+                  {dailyList.map((d, i) => {
+                    const span = Math.max(1, weekTempBounds.max - weekTempBounds.min);
+                    const leftPct =
+                      d.tempMinC !== null ? ((d.tempMinC - weekTempBounds.min) / span) * 100 : 0;
+                    const widthPct =
+                      d.tempMinC !== null && d.tempMaxC !== null
+                        ? Math.max(12, ((d.tempMaxC - d.tempMinC) / span) * 100)
+                        : 20;
+                    return (
+                      <div key={d.dateIso} className="wx-day-row">
+                        <div style={{ fontWeight: i === 0 ? 800 : 600 }}>
+                          {formatDayName(d.dateIso, i, fil)}
+                        </div>
+                        <span style={{ fontSize: "1.15rem", textAlign: "center" }}>{d.icon}</span>
+                        <div className="label-xs" style={{ color: "#0284C7", fontWeight: 700, textAlign: "center" }}>
+                          {d.precipitationProbabilityMaxPct !== null
+                            ? `💧${d.precipitationProbabilityMaxPct}%`
+                            : "—"}
+                        </div>
+                        <div className="label-xs" style={{ textAlign: "right", color: "var(--ink-soft)" }}>
+                          {d.tempMinC !== null ? `${Math.round(d.tempMinC)}°` : "—"}
+                        </div>
+                        <div className="wx-range-track">
+                          <div className="wx-range-bar" style={{ left: `${leftPct}%`, width: `${widthPct}%` }} />
+                        </div>
+                        <div style={{ fontWeight: 800, textAlign: "right" }}>
+                          {d.tempMaxC !== null ? `${Math.round(d.tempMaxC)}°` : "—"}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Six-Municipality Overview Grid */}
+            <div className="moryon-card pad-14 stack-10">
+              <div className="row-between">
+                <div>
+                  <div className="title-md">
+                    {fil ? "6 Bayan ng Marinduque" : "All 6 Marinduque Municipalities"}
+                  </div>
+                  <div className="body-sm">Independent coordinate weather per town</div>
+                </div>
+                <button
+                  type="button"
+                  className="gps-meta-pill"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => handleSelectSection("municipalities")}
+                >
+                  Compare / Brgy ›
+                </button>
+              </div>
+              <div className="wx-muni-grid">
+                {MARINDUQUE_MUNICIPALITY_COORDS.map((def) => {
+                  const b = municipalityWeather[def.name];
+                  const c = b?.current;
+                  const fresh = computeWeatherFreshness(b?.fetchedAtMs ?? null);
+                  const isSel =
+                    selectedTarget.kind === "municipality" &&
+                    selectedTarget.municipality === def.name;
+                  return (
+                    <button
+                      key={def.name}
+                      type="button"
+                      className={`wx-muni-card${isSel ? " active" : ""}`}
+                      onClick={() => selectMunicipality(def.name)}
+                    >
+                      <div className="row-between">
+                        <strong style={{ fontSize: "0.9rem" }}>{def.name}</strong>
+                        <span style={{ fontSize: "1.3rem" }}>{c?.icon ?? "—"}</span>
+                      </div>
+                      <div style={{ fontSize: "1.35rem", fontWeight: 800 }}>
+                        {c?.temperatureC !== null && c?.temperatureC !== undefined
+                          ? `${Math.round(c.temperatureC)}°C`
+                          : "—"}
+                      </div>
+                      <div className="body-sm" style={{ fontSize: "0.74rem" }}>
+                        {c ? (fil ? c.conditionFil : c.conditionEn) : "Unavailable"}
+                      </div>
+                      <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                        💧{c?.precipitationProbabilityPct ?? "—"}% ·{" "}
+                        {c?.precipitationMm !== null && c?.precipitationMm !== undefined
+                          ? `${c.precipitationMm.toFixed(1)}mm`
+                          : "—"}{" "}
+                        · 💨
+                        {c?.windSpeedKmh !== null && c?.windSpeedKmh !== undefined
+                          ? Math.round(c.windSpeedKmh)
+                          : "—"}
+                      </div>
+                      <div
+                        className="label-xs"
+                        style={{ color: fresh === "stale" ? "#B45309" : "var(--ink-soft)" }}
+                      >
+                        {b ? formatRelativeAge(b.fetchedAtMs) : "Pending"}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Footer Transparency & Admin Link */}
+            <div className="moryon-card pad-12 row-between" style={{ background: "var(--surface-2)", flexWrap: "wrap", gap: 8 }}>
+              <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                8 verified sources · Zero fabricated readings · {isOffline ? "Offline cache" : "Online"}
+              </span>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="gps-meta-pill"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => handleSelectSection("transparency")}
+                >
+                  Data Sources ›
+                </button>
+                <button
+                  type="button"
+                  className="gps-meta-pill"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => openSubScreen("live_dashboard")}
+                >
+                  Admin Ops ›
+                </button>
+              </div>
+            </div>
           </div>
-          <div className="body-sm" style={{ fontSize: "0.74rem" }}>
-            • <strong>Current &amp; Forecasts:</strong> Open-Meteo (<code>api.open-meteo.com</code>) — numerical weather model &amp; blended analysis (refreshed every 10 min; not a ground station sensor).
-            <br />• <strong>Precipitation Radar:</strong> RainViewer v2 (<code>api.rainviewer.com</code>) — actual past radar mosaic observations (last 2 hrs, max zoom z{radar.maxZoom} Universal Blue).
-            {weatherLayers.rainfallRadar && activeRadarFrame
-              ? ` Active frame: ${formatManilaTime(activeRadarFrame.timeSec * 1000)}.`
-              : ""}
-            <br />• <strong>Official Warnings:</strong> DOST-PAGASA CAP v1.2 (<code>publicalert.pagasa.dost.gov.ph/feeds/</code>, WMO #608).
-            <br />• <strong>Connection:</strong> {isOffline ? "Offline (using validated cache)" : "Online"}.
-          </div>
-        </div>
+        )}
+
+        {/* Section 2: RADAR & SATELLITE */}
+        {activeSection === "radar_satellite" && <RadarSatelliteSection />}
+
+        {/* Section 3: HOURLY & DAILY FORECAST CENTER */}
+        {activeSection === "forecast" && <ForecastCenterSection />}
+
+        {/* Section 4: RAIN INTELLIGENCE */}
+        {activeSection === "rain" && <RainIntelligenceSection />}
+
+        {/* Section 5: SIX-MUNICIPALITY & 218 BARANGAY CENTER */}
+        {activeSection === "municipalities" && <MunicipalityIntelligenceSection />}
+
+        {/* Section 6: TROPICAL CYCLONE & TYPHOON TRACKING */}
+        {activeSection === "typhoon" && <TyphoonTrackingSection />}
+
+        {/* Section 7: OFFICIAL WEATHER ALERTS & EMERGENCY CENTER */}
+        {activeSection === "alerts" && <AlertsCenterSection />}
+
+        {/* Section 8: WEATHER-AWARE NAVIGATION */}
+        {activeSection === "navigation" && <WeatherNavigationSection />}
+
+        {/* Section 9: MARINE & COASTAL WEATHER */}
+        {activeSection === "marine" && <MarineWeatherSection />}
+
+        {/* Section 10: UV INDEX, HEAT INDEX & AIR QUALITY */}
+        {activeSection === "uv_heat" && <UvHeatEnvSection />}
+
+        {/* Section 11: HISTORICAL WEATHER & CLIMATE (ERA5) */}
+        {activeSection === "history" && <HistoricalClimateSection />}
+
+        {/* Section 12: NOTIFICATIONS & QUIET HOURS */}
+        {activeSection === "notifications" && <NotificationsSection />}
+
+        {/* Section 13: DATA TRANSPARENCY & RELIABILITY */}
+        {activeSection === "transparency" && <DataTransparencySection />}
       </div>
     </>
   );

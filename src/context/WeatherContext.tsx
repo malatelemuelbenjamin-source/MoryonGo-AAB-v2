@@ -28,14 +28,37 @@ import {
   pickForecastForTimestamp,
   validateWeatherCoord
 } from "../services/weatherValidation";
+import {
+  GIBS_HIMAWARI_LAYER,
+  GIBS_HIMAWARI_MAX_ZOOM,
+  buildRecentSatelliteDates,
+  isInQuietHours
+} from "../services/weatherAnalytics";
+import {
+  NASA_EONET_STORMS_ENDPOINT,
+  NASA_GIBS_SATELLITE_ENDPOINT,
+  OPEN_METEO_AIR_QUALITY_ENDPOINT,
+  OPEN_METEO_ARCHIVE_ENDPOINT,
+  OPEN_METEO_MARINE_ENDPOINT,
+  fetchActiveTropicalCyclones,
+  fetchAllSixMarineWeather,
+  fetchMunicipalityHistoricalClimate,
+  fetchPointAirQuality
+} from "../services/weatherExtendedService";
 import type {
+  AirQualityBundle,
+  AlertHistoryEntry,
+  CycloneFeedState,
+  HistoricalClimateBundle,
   LocationWeatherBundle,
+  MarineWeatherBundle,
   MunicipalityName,
   PagasaFeedState,
   RainViewerRadarFrame,
   RainViewerRadarState,
   RouteWeatherReport,
   RouteWeatherSample,
+  SatelliteImageryState,
   WeatherAdminAnnouncement,
   WeatherApiLogEntry,
   WeatherFreshness,
@@ -50,6 +73,7 @@ import { useMoryon } from "./MoryonContext";
 const DEFAULT_WEATHER_LAYERS: WeatherLayerState = {
   animatedEffects: true,
   rainfallRadar: false,
+  satelliteCloud: false,
   precipitationIntensity: false,
   cloudCoverage: false,
   temperature: false,
@@ -66,7 +90,10 @@ const DEFAULT_WEATHER_NOTIF_PREFS: WeatherNotificationPrefs = {
   thunderstormAlert: true,
   cycloneAlert: true,
   strongWindAlert: true,
-  significantChangeAlert: true
+  significantChangeAlert: true,
+  quietHoursEnabled: false,
+  quietStartHour: 22,
+  quietEndHour: 6
 };
 
 interface PersistedWeatherCache {
@@ -91,6 +118,7 @@ interface WeatherContextValue {
   selectMunicipality: (muni: MunicipalityName) => void;
   selectGpsWeather: () => void;
   inspectWeatherAtPoint: (lat: number, lng: number, label: string, openDashboard?: boolean) => Promise<void>;
+  inspectBarangayWeather: (barangayName: string, municipality: MunicipalityName, lat: number, lng: number) => Promise<void>;
   activeBundle: LocationWeatherBundle | null;
   activeFreshness: WeatherFreshness;
   gpsPointWeather: LocationWeatherBundle | null;
@@ -104,7 +132,26 @@ interface WeatherContextValue {
   setRadarFrameIndex: (idx: number) => void;
   toggleRadarPlayback: () => void;
   refreshRadarNow: () => Promise<void>;
+  satellite: SatelliteImageryState;
+  setSatelliteDate: (dateIso: string) => void;
   pagasa: PagasaFeedState;
+  alertHistory: AlertHistoryEntry[];
+  clearExpiredAlertHistory: () => void;
+  cyclones: CycloneFeedState;
+  loadCyclones: (force?: boolean) => Promise<void>;
+  marineWeather: Partial<Record<MunicipalityName, MarineWeatherBundle>>;
+  marineLoading: boolean;
+  marineError: string | null;
+  marineFetchedAtMs: number | null;
+  loadMarineWeather: (force?: boolean) => Promise<void>;
+  airQuality: AirQualityBundle | null;
+  airQualityLoading: boolean;
+  airQualityError: string | null;
+  loadAirQualityForTarget: (force?: boolean) => Promise<void>;
+  historicalClimate: Partial<Record<MunicipalityName, HistoricalClimateBundle>>;
+  historicalLoading: boolean;
+  historicalError: string | null;
+  loadHistoricalClimate: (muni: MunicipalityName, force?: boolean) => Promise<void>;
   weatherLayers: WeatherLayerState;
   setWeatherLayer: (key: keyof WeatherLayerState, enabled: boolean) => void;
   clearOptionalWeatherLayers: () => void;
@@ -126,6 +173,11 @@ interface WeatherContextValue {
     openMeteo: string;
     rainViewer: string;
     pagasaCap: string;
+    marine: string;
+    airQuality: string;
+    archive: string;
+    gibsSatellite: string;
+    nasaEonet: string;
   };
 }
 
@@ -258,6 +310,45 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return Array.isArray(saved) ? saved.slice(0, 40) : [];
   });
 
+  const [satellite, setSatellite] = useState<SatelliteImageryState>(() => ({
+    provider: "NASA GIBS / JMA Himawari-9",
+    layerId: GIBS_HIMAWARI_LAYER,
+    selectedDateIso: "default",
+    availableDates: buildRecentSatelliteDates(Date.now(), 5),
+    maxZoom: GIBS_HIMAWARI_MAX_ZOOM,
+    opacity: 0.48
+  }));
+
+  const [alertHistory, setAlertHistory] = useState<AlertHistoryEntry[]>(() => {
+    const saved = readJson<AlertHistoryEntry[]>(STORAGE_KEYS.weatherAlertHistory, []);
+    return Array.isArray(saved) ? saved.slice(0, 60) : [];
+  });
+
+  const [cyclones, setCyclones] = useState<CycloneFeedState>({
+    status: "idle",
+    fetchedAtMs: null,
+    endpoint: NASA_EONET_STORMS_ENDPOINT,
+    storms: [],
+    message: null
+  });
+
+  const [marineWeather, setMarineWeather] = useState<
+    Partial<Record<MunicipalityName, MarineWeatherBundle>>
+  >({});
+  const [marineLoading, setMarineLoading] = useState(false);
+  const [marineError, setMarineError] = useState<string | null>(null);
+  const [marineFetchedAtMs, setMarineFetchedAtMs] = useState<number | null>(null);
+
+  const [airQuality, setAirQuality] = useState<AirQualityBundle | null>(null);
+  const [airQualityLoading, setAirQualityLoading] = useState(false);
+  const [airQualityError, setAirQualityError] = useState<string | null>(null);
+
+  const [historicalClimate, setHistoricalClimate] = useState<
+    Partial<Record<MunicipalityName, HistoricalClimateBundle>>
+  >({});
+  const [historicalLoading, setHistoricalLoading] = useState(false);
+  const [historicalError, setHistoricalError] = useState<string | null>(null);
+
   const [apiLogs, setApiLogs] = useState<WeatherApiLogEntry[]>([]);
   const [routeWeather, setRouteWeather] = useState<RouteWeatherReport | null>(null);
   const lastManualRefreshRef = useRef<number>(0);
@@ -306,18 +397,174 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
         existingDedupeKeys: existingKeys
       });
       if (!created.length) return;
-      const merged = [...created, ...notificationsRef.current].slice(0, 60);
+      const nowMs = Date.now();
+      const quiet = isInQuietHours(notifPrefsRef.current, nowMs);
+      const allowed = quiet
+        ? created.filter((n) => n.severity === "emergency" || n.kind === "tropical_cyclone")
+        : created;
+      if (!allowed.length) return;
+      const merged = [...allowed, ...notificationsRef.current].slice(0, 60);
       notificationsRef.current = merged;
       setNotifications(merged);
       writeJson(STORAGE_KEYS.weatherNotifications, merged);
-      const urgent = created.find(
+      const urgent = allowed.find(
         (n) => n.severity === "emergency" || n.severity === "warning"
       );
-      if (urgent) {
+      if (urgent && (!quiet || urgent.severity === "emergency")) {
         showToast(`⚠️ ${urgent.title}`);
       }
     },
     [showToast]
+  );
+
+  const syncAlertHistory = useCallback((activeAlerts: PagasaFeedState["alerts"], nowMs: number) => {
+    setAlertHistory((prev) => {
+      const activeIds = new Set(activeAlerts.map((a) => a.id));
+      const map = new Map<string, AlertHistoryEntry>();
+      for (const old of prev) {
+        const expMs = old.expiresAtIso ? Date.parse(old.expiresAtIso) : NaN;
+        const expired = !activeIds.has(old.id) || (Number.isFinite(expMs) && expMs < nowMs);
+        map.set(old.id, { ...old, status: expired ? "expired" : "active" });
+      }
+      for (const a of activeAlerts) {
+        const existing = map.get(a.id);
+        map.set(a.id, {
+          ...a,
+          firstSeenAtMs: existing?.firstSeenAtMs ?? nowMs,
+          lastSeenAtMs: nowMs,
+          status: "active"
+        });
+      }
+      const next = Array.from(map.values())
+        .sort((a, b) => {
+          if (a.status !== b.status) return a.status === "active" ? -1 : 1;
+          return (b.issuedAtMs ?? b.lastSeenAtMs) - (a.issuedAtMs ?? a.lastSeenAtMs);
+        })
+        .slice(0, 60);
+      writeJson(STORAGE_KEYS.weatherAlertHistory, next);
+      return next;
+    });
+  }, []);
+
+  const clearExpiredAlertHistory = useCallback(() => {
+    setAlertHistory((prev) => {
+      const next = prev.filter((a) => a.status === "active");
+      writeJson(STORAGE_KEYS.weatherAlertHistory, next);
+      return next;
+    });
+    showToast("Cleared expired alert history");
+  }, [showToast]);
+
+  const setSatelliteDate = useCallback((dateIso: string) => {
+    const clean = dateIso.trim();
+    if (clean !== "default" && !/^\d{4}-\d{2}-\d{2}$/.test(clean)) return;
+    setSatellite((prev) => ({ ...prev, selectedDateIso: clean }));
+  }, []);
+
+  const loadMarineWeather = useCallback(
+    async (force = false) => {
+      if (isOfflineRef.current) {
+        setMarineError("Offline — marine wave forecasts require internet connection");
+        return;
+      }
+      setMarineLoading(true);
+      setMarineError(null);
+      const res = await fetchAllSixMarineWeather(force);
+      appendLog(res.log);
+      if (res.ok) {
+        setMarineWeather((prev) => ({ ...prev, ...res.bundles }));
+        setMarineFetchedAtMs(res.fetchedAtMs);
+        setMarineError(null);
+      } else {
+        setMarineError(res.error || "Marine wave data unavailable");
+      }
+      setMarineLoading(false);
+    },
+    [appendLog]
+  );
+
+  const selectedTargetRef = useRef(selectedTarget);
+  useEffect(() => {
+    selectedTargetRef.current = selectedTarget;
+  }, [selectedTarget]);
+
+  const loadAirQualityForTarget = useCallback(
+    async (force = false) => {
+      if (isOfflineRef.current) {
+        setAirQualityError("Offline — air quality & live UV index require internet");
+        return;
+      }
+      const tgt = selectedTargetRef.current;
+      setAirQualityLoading(true);
+      setAirQualityError(null);
+      const res = await fetchPointAirQuality(tgt.lat, tgt.lng, tgt.label, force);
+      appendLog(res.log);
+      if (res.bundle) {
+        setAirQuality(res.bundle);
+      }
+      if (!res.ok) {
+        setAirQualityError(res.error || "Air quality data unavailable");
+      }
+      setAirQualityLoading(false);
+    },
+    [appendLog]
+  );
+
+  const loadHistoricalClimate = useCallback(
+    async (muni: MunicipalityName, force = false) => {
+      if (isOfflineRef.current) {
+        setHistoricalError("Offline — ERA5 historical reanalysis requires internet");
+        return;
+      }
+      setHistoricalLoading(true);
+      setHistoricalError(null);
+      const res = await fetchMunicipalityHistoricalClimate(muni, force);
+      appendLog(res.log);
+      if (res.bundle) {
+        setHistoricalClimate((prev) => ({ ...prev, [muni]: res.bundle! }));
+      }
+      if (!res.ok) {
+        setHistoricalError(res.error || "Historical climate data unavailable");
+      }
+      setHistoricalLoading(false);
+    },
+    [appendLog]
+  );
+
+  const loadCyclones = useCallback(
+    async (force = false) => {
+      if (isOfflineRef.current) {
+        setCyclones((prev) => ({
+          ...prev,
+          status: prev.storms.length ? "ok" : "offline",
+          message: "Offline — unable to refresh NASA EONET severe storm tracks."
+        }));
+        return;
+      }
+      setCyclones((prev) => ({ ...prev, status: "loading", message: null }));
+      const res = await fetchActiveTropicalCyclones(force);
+      appendLog(res.log);
+      if (res.ok) {
+        const parCount = res.storms.filter((s) => s.inPar).length;
+        setCyclones({
+          status: "ok",
+          fetchedAtMs: res.fetchedAtMs,
+          endpoint: NASA_EONET_STORMS_ENDPOINT,
+          storms: res.storms,
+          message:
+            parCount > 0
+              ? `${parCount} active cyclone(s) tracked inside the Philippine Area of Responsibility (PAR). Verify official PAGASA bulletins.`
+              : "No active tropical cyclone currently tracked inside the Philippine Area of Responsibility (PAR)."
+        });
+      } else {
+        setCyclones((prev) => ({
+          ...prev,
+          status: "error",
+          message: res.error || "Unable to load NASA EONET severe storm feed."
+        }));
+      }
+    },
+    [appendLog]
   );
 
   const refreshRadarNow = useCallback(async () => {
@@ -419,6 +666,10 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pagasaRef.current = nextPagasa;
       setPagasa(nextPagasa);
 
+      if (pagasaRes.status === "ok") {
+        syncAlertHistory(pagasaRes.alerts, pagasaRes.fetchedAtMs);
+      }
+
       if (sixRes.ok || pagasaRes.status === "ok") {
         persistCache(
           mergedMunis,
@@ -442,7 +693,7 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
       }
     },
-    [appendLog, persistCache, refreshRadarNow, runNotificationCheck, showToast, weatherLayers.rainfallRadar]
+    [appendLog, persistCache, refreshRadarNow, runNotificationCheck, showToast, syncAlertHistory, weatherLayers.rainfallRadar]
   );
 
   // Initial fetch (uses fresh cache if < 10 min old) + 10-minute auto-refresh only while visible & online
@@ -762,6 +1013,40 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [appendLog, openSubScreen, showToast]
   );
 
+  const inspectBarangayWeather = useCallback(
+    async (barangayName: string, municipality: MunicipalityName, lat: number, lng: number) => {
+      if (!validateWeatherCoord(lat, lng).valid) {
+        showToast("Invalid barangay coordinates");
+        return;
+      }
+      const label = `Brgy. ${barangayName}, ${municipality}`;
+      setSelectedTarget({
+        kind: "point",
+        municipality,
+        label,
+        lat,
+        lng,
+        barangayName
+      });
+      setIsLoadingPoint(true);
+      const res = await fetchPointWeather(lat, lng, label, municipality);
+      appendLog(res.log);
+      setIsLoadingPoint(false);
+      if (res.bundle) {
+        setCustomPointWeather(res.bundle);
+      } else if (municipalityWeatherRef.current[municipality]) {
+        setCustomPointWeather({
+          ...municipalityWeatherRef.current[municipality]!,
+          label: `${label} (municipal grid: ${municipality})`,
+          isFromCache: true
+        });
+      } else {
+        showToast("Weather unavailable for this barangay right now");
+      }
+    },
+    [appendLog, showToast]
+  );
+
   const activeBundle = useMemo<LocationWeatherBundle | null>(() => {
     if (selectedTarget.kind === "gps") {
       return gpsPointWeather ?? municipalityWeather[selectedTarget.municipality] ?? null;
@@ -790,6 +1075,7 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const next: WeatherLayerState = {
       animatedEffects: false,
       rainfallRadar: false,
+      satelliteCloud: false,
       precipitationIntensity: false,
       cloudCoverage: false,
       temperature: false,
@@ -912,6 +1198,7 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       selectMunicipality,
       selectGpsWeather,
       inspectWeatherAtPoint,
+      inspectBarangayWeather,
       activeBundle,
       activeFreshness,
       gpsPointWeather,
@@ -925,7 +1212,26 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setRadarFrameIndex,
       toggleRadarPlayback,
       refreshRadarNow,
+      satellite,
+      setSatelliteDate,
       pagasa,
+      alertHistory,
+      clearExpiredAlertHistory,
+      cyclones,
+      loadCyclones,
+      marineWeather,
+      marineLoading,
+      marineError,
+      marineFetchedAtMs,
+      loadMarineWeather,
+      airQuality,
+      airQualityLoading,
+      airQualityError,
+      loadAirQualityForTarget,
+      historicalClimate,
+      historicalLoading,
+      historicalError,
+      loadHistoricalClimate,
       weatherLayers,
       setWeatherLayer,
       clearOptionalWeatherLayers,
@@ -946,7 +1252,12 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       providerEndpoints: {
         openMeteo: OPEN_METEO_ENDPOINT,
         rainViewer: RAINVIEWER_ENDPOINT,
-        pagasaCap: PAGASA_OFFICIAL_URLS.capFeed
+        pagasaCap: PAGASA_OFFICIAL_URLS.capFeed,
+        marine: OPEN_METEO_MARINE_ENDPOINT,
+        airQuality: OPEN_METEO_AIR_QUALITY_ENDPOINT,
+        archive: OPEN_METEO_ARCHIVE_ENDPOINT,
+        gibsSatellite: NASA_GIBS_SATELLITE_ENDPOINT,
+        nasaEonet: NASA_EONET_STORMS_ENDPOINT
       }
     }),
     [
@@ -955,6 +1266,7 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       selectMunicipality,
       selectGpsWeather,
       inspectWeatherAtPoint,
+      inspectBarangayWeather,
       activeBundle,
       activeFreshness,
       gpsPointWeather,
@@ -968,7 +1280,26 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setRadarFrameIndex,
       toggleRadarPlayback,
       refreshRadarNow,
+      satellite,
+      setSatelliteDate,
       pagasa,
+      alertHistory,
+      clearExpiredAlertHistory,
+      cyclones,
+      loadCyclones,
+      marineWeather,
+      marineLoading,
+      marineError,
+      marineFetchedAtMs,
+      loadMarineWeather,
+      airQuality,
+      airQualityLoading,
+      airQualityError,
+      loadAirQualityForTarget,
+      historicalClimate,
+      historicalLoading,
+      historicalError,
+      loadHistoricalClimate,
       weatherLayers,
       setWeatherLayer,
       clearOptionalWeatherLayers,

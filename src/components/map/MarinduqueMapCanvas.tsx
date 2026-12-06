@@ -16,6 +16,7 @@ import {
   MARINDUQUE_MUNICIPALITY_COORDS,
   buildRainViewerTileUrl
 } from "../../services/weatherValidation";
+import { buildGibsHimawariTileUrl } from "../../services/weatherAnalytics";
 import type {
   MarinduquePlace,
   OsmBuilding,
@@ -216,7 +217,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     tileCacheClearTick,
     showToast
   } = useMoryon();
-  const { municipalityWeather, weatherLayers, radar, activeRadarFrame, pagasa } = useWeather();
+  const { municipalityWeather, weatherLayers, radar, satellite, activeRadarFrame, pagasa } =
+    useWeather();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tileCacheRef = useRef<Map<string, CachedTileImg>>(new Map());
@@ -1090,6 +1092,96 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       ctx.restore();
     }
 
+    // Real NASA GIBS WMTS JMA Himawari-9 Band 13 Clean Infrared satellite cloud overlay (max zoom z6)
+    // Uses exact Mercator sub-tile cropping & gesture-gated fetch so mobile panning stays 60fps.
+    if (weatherLayers.satelliteCloud) {
+      const sz = Math.max(1, Math.min(satellite.maxZoom || 6, Math.floor(zoom)));
+      const sScale = Math.pow(2, zoom - sz);
+      const sTileDrawSize = 256 * sScale;
+      const sN = Math.pow(2, sz);
+      const sCenterX = lngToWorldX(lng, sz) / 256;
+      const sCenterY = latToWorldY(lat, sz) / 256;
+      const effHalfHS = h / (2 * Math.max(0.55, tiltScale));
+      const halfSpanXS = bearing === 0 ? w / 2 : Math.hypot(w / 2, effHalfHS);
+      const halfSpanYS = bearing === 0 ? effHalfHS : halfSpanXS;
+      const sStartX = Math.floor(sCenterX - halfSpanXS / sTileDrawSize);
+      const sEndX = Math.ceil(sCenterX + halfSpanXS / sTileDrawSize);
+      const sStartY = Math.floor(sCenterY - halfSpanYS / sTileDrawSize);
+      const sEndY = Math.ceil(sCenterY + halfSpanYS / sTileDrawSize);
+      const rCache = radarTileCacheRef.current;
+      const dateIso = satellite.selectedDateIso || "default";
+
+      const scheduleSatRedraw = () => {
+        if (!drawRafRef.current) {
+          drawRafRef.current = requestAnimationFrame(() => {
+            drawRafRef.current = null;
+            drawCanvasRef.current();
+          });
+        }
+      };
+
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      if (tilt > 0) ctx.scale(1, tiltScale);
+      if (bearing !== 0) ctx.rotate((-bearing * Math.PI) / 180);
+      ctx.globalCompositeOperation = "screen";
+      ctx.globalAlpha = Math.max(0.15, Math.min(0.85, satellite.opacity || 0.48));
+      ctx.imageSmoothingEnabled = true;
+
+      for (let sx = sStartX; sx <= sEndX; sx++) {
+        for (let sy = sStartY; sy <= sEndY; sy++) {
+          if (sx < 0 || sy < 0 || sx >= sN || sy >= sN) continue;
+          const sKey = `gibs:${dateIso}/${sz}/${sx}/${sy}`;
+          let sImg = rCache.get(sKey);
+          if (!sImg && !isGestureActive) {
+            const sUrl = buildGibsHimawariTileUrl(dateIso, sz, sx, sy);
+            if (sUrl) {
+              const img = new Image() as HTMLImageElement & { _failed?: boolean };
+              img.crossOrigin = "anonymous";
+              img.decoding = "async";
+              img._failed = false;
+              img.onload = scheduleSatRedraw;
+              img.onerror = () => {
+                img._failed = true;
+              };
+              img.src = sUrl;
+              rCache.set(sKey, img);
+              sImg = img;
+            }
+          }
+          if (sImg && sImg.complete && sImg.naturalWidth > 0 && !sImg._failed) {
+            rCache.delete(sKey);
+            rCache.set(sKey, sImg);
+
+            const tileLeft = (sx - sCenterX) * sTileDrawSize;
+            const tileTop = (sy - sCenterY) * sTileDrawSize;
+            const clipLeft = Math.max(tileLeft, -halfSpanXS - 2);
+            const clipTop = Math.max(tileTop, -halfSpanYS - 2);
+            const clipRight = Math.min(tileLeft + sTileDrawSize, halfSpanXS + 2);
+            const clipBottom = Math.min(tileTop + sTileDrawSize, halfSpanYS + 2);
+            if (clipRight <= clipLeft || clipBottom <= clipTop) continue;
+
+            const srcX = ((clipLeft - tileLeft) / sTileDrawSize) * sImg.naturalWidth;
+            const srcY = ((clipTop - tileTop) / sTileDrawSize) * sImg.naturalHeight;
+            const srcW = ((clipRight - clipLeft) / sTileDrawSize) * sImg.naturalWidth;
+            const srcH = ((clipBottom - clipTop) / sTileDrawSize) * sImg.naturalHeight;
+            ctx.drawImage(
+              sImg,
+              srcX,
+              srcY,
+              Math.max(1, srcW),
+              Math.max(1, srcH),
+              clipLeft,
+              clipTop,
+              clipRight - clipLeft + 0.5,
+              clipBottom - clipTop + 0.5
+            );
+          }
+        }
+      }
+      ctx.restore();
+    }
+
     // Real RainViewer v2 observed radar tile overlay (past frames only; max zoom z7 on 2026 free tier)
     // Uses exact Mercator sub-tile cropping so Android WebView GPUs stay fast even at street zoom z15+.
     if (weatherLayers.rainfallRadar && radar.host && activeRadarFrame) {
@@ -1177,9 +1269,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         }
       }
       ctx.restore();
+    }
 
-      // Strict cap (24 radar bitmaps max) so playback never leaks decoded PNG memory on mobile
-      while (rCache.size > 24) {
+    // Strict LRU cap on shared weather overlay bitmaps so playback/satellite never leaks mobile RAM
+    if (weatherLayers.rainfallRadar || weatherLayers.satelliteCloud) {
+      const rCache = radarTileCacheRef.current;
+      const cap = weatherLayers.rainfallRadar && weatherLayers.satelliteCloud ? 32 : 24;
+      while (rCache.size > cap) {
         const oldestKey = rCache.keys().next().value;
         if (!oldestKey) break;
         const oldImg = rCache.get(oldestKey);
@@ -2789,6 +2885,9 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     weatherLayers,
     radar.host,
     radar.maxZoom,
+    satellite.selectedDateIso,
+    satellite.maxZoom,
+    satellite.opacity,
     activeRadarFrame,
     pagasa.alerts
   ]);

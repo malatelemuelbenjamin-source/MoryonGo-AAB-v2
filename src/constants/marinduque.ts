@@ -39,7 +39,8 @@ export const STORAGE_KEYS = {
   weatherNotifPrefs: "moryongo.weatherNotifPrefs.v1",
   weatherNotifications: "moryongo.weatherNotifications.v1",
   weatherAdminNotices: "moryongo.weatherAdminNotices.v1",
-  weatherSelectedMuni: "moryongo.weatherSelectedMuni.v1"
+  weatherSelectedMuni: "moryongo.weatherSelectedMuni.v1",
+  weatherAlertHistory: "moryongo.weatherAlertHistory.v1"
 } as const;
 
 export const DEFAULT_PREFS: UserPrefs = {
