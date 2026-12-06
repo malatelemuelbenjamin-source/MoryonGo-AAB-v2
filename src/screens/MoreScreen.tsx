@@ -1,8 +1,17 @@
 import React from "react";
 import { MUNI_CENTERS, OFFLINE_REGIONS_DEF, modeLabel } from "../constants/marinduque";
 import { useMoryon } from "../context/MoryonContext";
+import { useNightVision } from "../context/NightVisionContext";
 import { useWeather } from "../context/WeatherContext";
+import { describeSolarPhase } from "../services/nightVisionEngine";
+import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
 import type { UserPrefs } from "../types/moryon";
+import type {
+  NightAnimationIntensity,
+  NightVisionMode,
+  SunriseAnimationIntensity,
+  SunriseTimingPreset
+} from "../types/nightVision";
 
 export const MoreScreen: React.FC = () => {
   const {
@@ -15,6 +24,14 @@ export const MoreScreen: React.FC = () => {
     openSubScreen
   } = useMoryon();
   const { activeBundle, selectedTarget, pagasa, unreadNotificationCount } = useWeather();
+  const {
+    nightPrefs,
+    setNightMode,
+    updateNightPrefs,
+    resetNightPrefs,
+    solarState,
+    morningState
+  } = useNightVision();
   const activeCur = activeBundle?.current ?? null;
   const activeAlertCount = pagasa.alerts.filter((a) => a.affectsMarinduque).length;
   const fil = prefs.language === "fil";
@@ -196,6 +213,363 @@ export const MoreScreen: React.FC = () => {
                 updatePrefs({ recordRecentDestinations: !(prefs.recordRecentDestinations !== false) })
               }
             />
+          </div>
+
+          <div className="h-divider" />
+          <div className="row-between">
+            <div className="label-xs">
+              {fil ? "NIGHT VISION AT SMART NIGHT MAP" : "NIGHT VISION & SMART NIGHT MAP"}
+            </div>
+            <button
+              type="button"
+              className="outline-btn"
+              data-testid="more_night_vision_reset_btn"
+              style={{ width: "auto", minHeight: 28, padding: "0 10px", fontSize: "0.7rem" }}
+              onClick={resetNightPrefs}
+            >
+              {fil ? "I-reset" : "Reset"}
+            </button>
+          </div>
+
+          <div className="stack-8">
+            <div className="label-xs">{fil ? "NIGHT MAP MODE" : "NIGHT MAP MODE"}</div>
+            <div className="pref-pill-group">
+              {(
+                [
+                  ["auto", fil ? "Auto" : "Auto"],
+                  ["night", fil ? "Gabi" : "Night"],
+                  ["day", fil ? "Araw" : "Day"]
+                ] as readonly [NightVisionMode, string][]
+              ).map(([val, title]) => (
+                <button
+                  key={val}
+                  data-testid={`more_night_mode_${val}`}
+                  className={`pref-pill${nightPrefs.mode === val ? " active" : ""}`}
+                  type="button"
+                  onClick={() => setNightMode(val)}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+            <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+              {describeSolarPhase(solarState.phase, fil)} · 🌅 {solarState.sunriseLabelPht} · 🌇{" "}
+              {solarState.sunsetLabelPht} PHT (
+              {solarState.source === "open_meteo_daily" ? "Open-Meteo" : "NOAA offline"})
+            </div>
+          </div>
+
+          <div className="row-between">
+            <div>
+              <div style={{ fontSize: "0.9rem" }}>
+                {fil ? "Gamitin ang live sunrise/sunset" : "Use live sunrise & sunset"}
+              </div>
+              <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                {fil
+                  ? "May offline NOAA fallback kapag walang internet"
+                  : "Falls back automatically to offline NOAA solar calculation"}
+              </div>
+            </div>
+            <button
+              className={`switch${nightPrefs.useLiveSunriseSunset ? " on" : ""}`}
+              type="button"
+              aria-label="Use live sunrise and sunset"
+              onClick={() =>
+                updateNightPrefs({ useLiveSunriseSunset: !nightPrefs.useLiveSunriseSunset })
+              }
+            />
+          </div>
+
+          <div className="row-between">
+            <div>
+              <div style={{ fontSize: "0.9rem" }}>
+                {fil ? "Smart lighting layer" : "Smart lighting layer"}
+              </div>
+              <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                {fil
+                  ? "Verified streetlights at estimated ambient glow ng barangay"
+                  : "Verified streetlights & estimated ambient barangay glow"}
+              </div>
+            </div>
+            <button
+              className={`switch${nightPrefs.lightingEnabled ? " on" : ""}`}
+              type="button"
+              aria-label="Smart lighting layer"
+              onClick={() => updateNightPrefs({ lightingEnabled: !nightPrefs.lightingEnabled })}
+            />
+          </div>
+
+          <div className="stack-8">
+            <div className="label-xs">
+              {fil ? "LAKAS NG NIGHT ANIMATION" : "NIGHT ANIMATION INTENSITY"}
+            </div>
+            <div className="pref-pill-group">
+              {(
+                [
+                  ["off", fil ? "Off" : "Off"],
+                  ["subtle", fil ? "Pino" : "Subtle"],
+                  ["standard", fil ? "Standard" : "Standard"]
+                ] as readonly [NightAnimationIntensity, string][]
+              ).map(([val, title]) => {
+                const isSelected =
+                  val === "off"
+                    ? !nightPrefs.animationsEnabled || nightPrefs.animationIntensity === "off"
+                    : nightPrefs.animationsEnabled && nightPrefs.animationIntensity === val;
+                return (
+                  <button
+                    key={val}
+                    className={`pref-pill${isSelected ? " active" : ""}`}
+                    type="button"
+                    onClick={() =>
+                      updateNightPrefs(
+                        val === "off"
+                          ? { animationsEnabled: false, animationIntensity: "off" }
+                          : { animationsEnabled: true, animationIntensity: val }
+                      )
+                    }
+                  >
+                    {title}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="row-between">
+            <div>
+              <div style={{ fontSize: "0.9rem" }}>
+                {fil ? "Igalang ang Reduced Motion" : "Respect system reduced motion"}
+              </div>
+              <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                {fil
+                  ? "Walang ambient breathing kapag naka-on sa device"
+                  : "Disables breathing glow when OS accessibility requests less motion"}
+              </div>
+            </div>
+            <button
+              className={`switch${nightPrefs.respectReducedMotion ? " on" : ""}`}
+              type="button"
+              aria-label="Respect system reduced motion"
+              onClick={() =>
+                updateNightPrefs({ respectReducedMotion: !nightPrefs.respectReducedMotion })
+              }
+            />
+          </div>
+
+          <div className="nv-brightness-row">
+            <div className="row-between">
+              <span style={{ fontSize: "0.88rem" }}>
+                {fil ? "Liwanag ng night map" : "Night map brightness"}
+              </span>
+              <strong style={{ fontSize: "0.82rem", color: "var(--primary)" }}>
+                {Math.round(nightPrefs.nightBrightness * 100)}%
+              </strong>
+            </div>
+            <input
+              type="range"
+              min={75}
+              max={130}
+              step={5}
+              value={Math.round(nightPrefs.nightBrightness * 100)}
+              aria-label="Night map brightness"
+              data-testid="more_night_brightness_slider"
+              onChange={(e) => {
+                const pct = Number(e.target.value);
+                if (Number.isFinite(pct)) {
+                  updateNightPrefs({ nightBrightness: Math.min(1.3, Math.max(0.75, pct / 100)) });
+                }
+              }}
+            />
+          </div>
+
+          <div className="h-divider" />
+
+          <div className="stack-10" data-testid="more_morning_atmosphere_section">
+            <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+              <div className="label-xs">
+                🌅 {fil ? "AUTOMATIC SUNRISE AT UMAGA" : "AUTOMATIC SUNRISE & MORNING ATMOSPHERE"}
+              </div>
+              <span className="layer-count-pill">
+                {describeMorningStage(morningState.stage, fil)}
+              </span>
+            </div>
+            <div className="label-xs" style={{ color: "var(--ink-soft)", lineHeight: 1.4 }}>
+              {fil ? morningState.statusSummaryFil : morningState.statusSummaryEn}
+            </div>
+
+            <div className="row-between">
+              <div>
+                <div style={{ fontSize: "0.9rem" }}>
+                  {fil ? "Automatic Sunrise" : "Automatic Sunrise"}
+                </div>
+                <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                  {fil
+                    ? `Banayad na pagliwanag sa umaga (${morningState.activeMunicipality}: ${morningState.activeSunriseLabelPht} PHT)`
+                    : `Smooth dawn-to-daylight curve in Auto mode (${morningState.activeMunicipality}: ${morningState.activeSunriseLabelPht} PHT)`}
+                </div>
+              </div>
+              <button
+                className={`switch${nightPrefs.autoSunriseEnabled ? " on" : ""}`}
+                type="button"
+                data-testid="more_auto_sunrise_switch"
+                aria-label="Automatic Sunrise"
+                onClick={() =>
+                  updateNightPrefs({ autoSunriseEnabled: !nightPrefs.autoSunriseEnabled })
+                }
+              />
+            </div>
+
+            {nightPrefs.autoSunriseEnabled && (
+              <>
+                <div className="row-between">
+                  <div>
+                    <div style={{ fontSize: "0.88rem" }}>
+                      {fil ? "Morning Atmosphere" : "Morning atmosphere"}
+                    </div>
+                    <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                      {fil
+                        ? "Mainit na kulay ng umaga na nakabase sa live weather"
+                        : "Weather-adapted dawn & golden morning tint"}
+                    </div>
+                  </div>
+                  <button
+                    className={`switch${nightPrefs.morningAtmosphereEnabled ? " on" : ""}`}
+                    type="button"
+                    data-testid="more_morning_atmosphere_switch"
+                    aria-label="Morning atmosphere"
+                    onClick={() =>
+                      updateNightPrefs({
+                        morningAtmosphereEnabled: !nightPrefs.morningAtmosphereEnabled
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="row-between">
+                  <div>
+                    <div style={{ fontSize: "0.88rem" }}>
+                      {fil ? "Sunrise Animation" : "Sunrise animation"}
+                    </div>
+                    <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                      {fil
+                        ? "Banayad na liwanag sa silangan (off kapag maulap/maulan)"
+                        : "Subtle eastern-horizon glow (auto-muted when overcast/rainy)"}
+                    </div>
+                  </div>
+                  <button
+                    className={`switch${nightPrefs.sunriseAnimationEnabled ? " on" : ""}`}
+                    type="button"
+                    data-testid="more_sunrise_anim_switch"
+                    aria-label="Sunrise animation"
+                    onClick={() =>
+                      updateNightPrefs({
+                        sunriseAnimationEnabled: !nightPrefs.sunriseAnimationEnabled
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="row-between">
+                  <div>
+                    <div style={{ fontSize: "0.88rem" }}>
+                      {fil ? "Soft Morning Light" : "Soft morning light"}
+                    </div>
+                    <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                      {fil
+                        ? "Malinaw pa rin ang kalsada at mga label"
+                        : "Low-glare ambient illumination keeping map labels sharp"}
+                    </div>
+                  </div>
+                  <button
+                    className={`switch${nightPrefs.softMorningLightEnabled ? " on" : ""}`}
+                    type="button"
+                    data-testid="more_soft_morning_light_switch"
+                    aria-label="Soft morning light"
+                    onClick={() =>
+                      updateNightPrefs({
+                        softMorningLightEnabled: !nightPrefs.softMorningLightEnabled
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="row-between">
+                  <div>
+                    <div style={{ fontSize: "0.88rem" }}>
+                      {fil ? "Morning Mist (Weather-Gated)" : "Morning mist (weather-gated)"}
+                    </div>
+                    <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                      {morningState.mistSupportedByWeather
+                        ? fil
+                          ? "Suportado ngayon ng live visibility/fog data"
+                          : "Supported now by live fog/visibility data"
+                        : fil
+                          ? "Maaliwalas ngayon · lalabas lang kung fog o visibility ≤ 5 km"
+                          : "Clear right now · only shown when fog or visibility ≤ 5 km"}
+                    </div>
+                  </div>
+                  <button
+                    className={`switch${nightPrefs.morningMistEnabled ? " on" : ""}`}
+                    type="button"
+                    data-testid="more_morning_mist_switch"
+                    aria-label="Morning mist"
+                    onClick={() =>
+                      updateNightPrefs({ morningMistEnabled: !nightPrefs.morningMistEnabled })
+                    }
+                  />
+                </div>
+
+                <div className="stack-6">
+                  <div className="label-xs">
+                    {fil ? "TINDI NG SUNRISE ANIMATION" : "SUNRISE INTENSITY"}
+                  </div>
+                  <div className="pref-pill-group">
+                    {(
+                      [
+                        ["low", fil ? "Mahina" : "Low"],
+                        ["normal", fil ? "Normal" : "Normal"],
+                        ["high", fil ? "Mataas" : "High"]
+                      ] as readonly [SunriseAnimationIntensity, string][]
+                    ).map(([val, title]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`more_sunrise_intensity_${val}`}
+                        className={`pref-pill${nightPrefs.sunriseIntensity === val ? " active" : ""}`}
+                        onClick={() => updateNightPrefs({ sunriseIntensity: val })}
+                      >
+                        {title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="stack-6">
+                  <div className="label-xs">
+                    {fil ? "HABA NG SUNRISE TRANSITION" : "TRANSITION WINDOW"}
+                  </div>
+                  <div className="pref-pill-group">
+                    {(
+                      [
+                        ["compact", fil ? "Compact 60m" : "Compact 60m"],
+                        ["standard", fil ? "Standard 97m" : "Standard 97m"],
+                        ["extended", fil ? "Extended 130m" : "Extended 130m"]
+                      ] as readonly [SunriseTimingPreset, string][]
+                    ).map(([val, title]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`more_sunrise_timing_${val}`}
+                        className={`pref-pill${nightPrefs.sunriseTimingPreset === val ? " active" : ""}`}
+                        onClick={() => updateNightPrefs({ sunriseTimingPreset: val })}
+                      >
+                        {title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
 

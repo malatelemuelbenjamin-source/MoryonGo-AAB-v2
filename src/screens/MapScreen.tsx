@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { MarinduqueMapCanvas } from "../components/map/MarinduqueMapCanvas";
 import { MapErrorBoundary } from "../components/map/MapErrorBoundary";
 import { WeatherAnimationOverlay } from "../components/map/WeatherAnimationOverlay";
+import { RouteNightLightingBadge } from "../components/night/RouteNightLightingBadge";
 import { RouteWeatherCard } from "../components/weather/RouteWeatherCard";
 import {
   MAP_LAYER_DEFS,
@@ -13,9 +14,11 @@ import {
   placeStatusLabel
 } from "../constants/marinduque";
 import { useMoryon } from "../context/MoryonContext";
+import { useNightVision } from "../context/NightVisionContext";
 import { useWeather } from "../context/WeatherContext";
 import { buildBilingualNavStep, formatShareableTripSteps, latestDriverFare } from "../engines/tripPlanner";
 import { searchMarinduqueOnline } from "../services/osmService";
+import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
 import { formatManilaTime } from "../services/weatherValidation";
 import type { MarinduquePlace, SearchHit } from "../types/moryon";
 import {
@@ -192,6 +195,16 @@ export const MapScreen: React.FC = () => {
     pagasa,
     unreadNotificationCount
   } = useWeather();
+
+  const {
+    nightPrefs,
+    solarState,
+    morningState,
+    isNightActive,
+    isTransitioning: isNightTransitioning,
+    effectiveReducedMotion,
+    cycleNightMode
+  } = useNightVision();
 
   const [showRawCoords, setShowRawCoords] = useState(false);
   const [mapPose, setMapPose] = useState<{ bearing: number; tilt: number }>({ bearing: 0, tilt: 0 });
@@ -827,6 +840,7 @@ export const MapScreen: React.FC = () => {
             </div>
           )}
           <RouteWeatherCard compact />
+          <RouteNightLightingBadge compact />
           <div className="row">
             <button
               className="outline-btn"
@@ -931,6 +945,7 @@ export const MapScreen: React.FC = () => {
           </div>
 
           <RouteWeatherCard />
+          <RouteNightLightingBadge />
 
           <div className="row">
             <button
@@ -1329,6 +1344,9 @@ export const MapScreen: React.FC = () => {
         enabled={weatherLayers.animatedEffects}
         showWindFlow={weatherLayers.windDirection || weatherLayers.windSpeed}
         visible={!subScreen && tab === "map"}
+        effectiveIsNight={isNightActive}
+        morningAtmosphere={morningState}
+        reducedMotionOverride={effectiveReducedMotion}
       />
 
       {isPickingOnMap && (
@@ -1379,6 +1397,49 @@ export const MapScreen: React.FC = () => {
               <div className="greeting-title">{getGreeting(prefs.language)}</div>
               <div className="greeting-sub">{weatherStr}</div>
             </div>
+            <button
+              className={`circle-btn nv-toggle-btn${isNightActive ? " is-night" : ""}${
+                nightPrefs.mode === "auto" && morningState.isActive
+                  ? " is-sunrise"
+                  : isNightTransitioning
+                    ? " is-twilight"
+                    : ""
+              }`}
+              type="button"
+              data-testid="map_night_vision_toggle"
+              title={
+                nightPrefs.mode === "auto" && morningState.isActive
+                  ? fil
+                    ? `${describeMorningStage(morningState.stage, true)} · Pagsikat ${morningState.activeSunriseLabelPht} PHT (${morningState.activeMunicipality}) · Pindutin para palitan`
+                    : `${describeMorningStage(morningState.stage, false)} · Sunrise ${morningState.activeSunriseLabelPht} PHT (${morningState.activeMunicipality}) · Tap to switch Auto / Night / Day`
+                  : fil
+                    ? `Night Vision: ${nightPrefs.mode.toUpperCase()} · Pagsikat ${solarState.sunriseLabelPht} · Paglubog ${solarState.sunsetLabelPht} PHT (Pindutin para palitan)`
+                    : `Night Vision: ${nightPrefs.mode.toUpperCase()} · Sunrise ${solarState.sunriseLabelPht} · Sunset ${solarState.sunsetLabelPht} PHT (Tap to switch Auto / Night / Day)`
+              }
+              aria-label={
+                fil
+                  ? `Palitan ang Night Vision mode (kasalukuyan: ${nightPrefs.mode})`
+                  : `Switch Night Vision mode (current: ${nightPrefs.mode})`
+              }
+              onClick={cycleNightMode}
+            >
+              <span className="nv-toggle-glyph" aria-hidden="true">
+                {nightPrefs.mode === "day"
+                  ? "☀️"
+                  : nightPrefs.mode === "night"
+                    ? "🌙"
+                    : morningState.isActive
+                      ? "🌅"
+                      : isNightTransitioning
+                        ? "🌇"
+                        : isNightActive
+                          ? "🌙"
+                          : "🌤️"}
+              </span>
+              <span className="nv-toggle-tag">
+                {nightPrefs.mode === "auto" ? "A" : nightPrefs.mode === "night" ? "N" : "D"}
+              </span>
+            </button>
             <button
               className="circle-btn"
               type="button"

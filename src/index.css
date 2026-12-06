@@ -3073,10 +3073,323 @@ button, input, select, textarea { font-family: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .wx-sec-tab,
   .wx-launcher-tile,
-  .wx-muni-card {
+  .wx-muni-card,
+  .nv-toggle-btn {
     transition: none;
   }
 }
+
+/* ==========================================================================
+   NIGHT VISION & SMART NIGHT MAP SYSTEM
+   ========================================================================== */
+
+.nv-toggle-btn {
+  position: relative;
+  min-width: 44px;
+  min-height: 44px;
+  transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
+}
+
+.nv-toggle-btn.is-night {
+  background: #0f1b33;
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.nv-toggle-btn.is-twilight {
+  background: #2b1f3b;
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.45);
+}
+
+.nv-toggle-glyph {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.nv-toggle-tag {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 0.56rem;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
+  border: 1.5px solid var(--surface);
+  pointer-events: none;
+}
+
+.nv-toggle-btn.is-night .nv-toggle-tag {
+  background: #f59e0b;
+  color: #0f172a;
+  border-color: #0f1b33;
+}
+
+.nv-solar-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+[data-theme="dark"] .nv-solar-banner {
+  background: rgba(15, 27, 51, 0.65);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.nv-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+.nv-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.nv-legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.nv-legend-dot.verified {
+  background: #fff3b0;
+  box-shadow: 0 0 6px #facc15;
+  border: 1px solid #d97706;
+}
+
+.nv-legend-dot.estimated {
+  background: #f59e0b;
+  opacity: 0.85;
+}
+
+.nv-legend-dot.coastal {
+  background: #38bdf8;
+  box-shadow: 0 0 5px rgba(56, 189, 248, 0.7);
+}
+
+.nv-legend-dot.unavailable {
+  background: transparent;
+  border: 1.5px dashed var(--ink-soft);
+}
+
+.nv-route-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  color: var(--ink);
+}
+
+.nv-route-card.compact {
+  padding: 8px 10px;
+  gap: 4px;
+}
+
+[data-theme="dark"] .nv-route-card {
+  background: rgba(15, 27, 51, 0.78);
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+.nv-route-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.nv-mini-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+.nv-mini-stats strong {
+  color: var(--ink);
+}
+
+.nv-brightness-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nv-brightness-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.nv-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.nv-admin-kpi {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nv-admin-kpi-val {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.15;
+}
+
+.nv-admin-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.nv-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.nv-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-soft);
+}
+
+.nv-status-badge.verified {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+  border-color: rgba(22, 163, 74, 0.35);
+}
+
+[data-theme="dark"] .nv-status-badge.verified {
+  color: #4ade80;
+}
+
+.nv-status-badge.pending_review {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+[data-theme="dark"] .nv-status-badge.pending_review {
+  color: #fbbf24;
+}
+
+.nv-status-badge.needs_recheck {
+  background: rgba(3, 105, 161, 0.14);
+  color: #0369a1;
+  border-color: rgba(3, 105, 161, 0.35);
+}
+
+[data-theme="dark"] .nv-status-badge.needs_recheck {
+  color: #38bdf8;
+}
+
+.nv-status-badge.rejected,
+.nv-status-badge.retired {
+  background: rgba(220, 38, 38, 0.12);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+[data-theme="dark"] .nv-status-badge.rejected,
+[data-theme="dark"] .nv-status-badge.retired {
+  color: #f87171;
+}
+
+.nv-toggle-btn.is-sunrise {
+  background: linear-gradient(145deg, #fff3e0 0%, #fde68a 100%);
+  color: #9a3412;
+  border-color: rgba(234, 88, 12, 0.48);
+}
+
+[data-theme="dark"] .nv-toggle-btn.is-sunrise {
+  background: linear-gradient(145deg, #3b2618 0%, #4a2e1a 100%);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+.nv-toggle-btn.is-sunrise .nv-toggle-tag {
+  background: #d97706;
+  color: #ffffff;
+  border-color: var(--surface);
+}
+
+.nv-morning-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid rgba(217, 119, 6, 0.34);
+  color: var(--ink);
+}
+
+[data-theme="dark"] .nv-morning-banner {
+  background: rgba(45, 31, 19, 0.45);
+  border-color: rgba(251, 191, 36, 0.3);
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .nv-route-card,
+  .nv-solar-banner,
+  .nv-morning-banner,
+  .nv-admin-kpi,
+  .nv-legend-row {
+    border-width: 2px;
+  }
+}
+
 
 
 

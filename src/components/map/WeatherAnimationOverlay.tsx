@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import type { MorningAtmosphereState } from "../../types/nightVision";
 import type { CurrentWeatherReading, WeatherCategory } from "../../types/weather";
 
 export interface WeatherAnimationOverlayProps {
@@ -10,6 +11,12 @@ export interface WeatherAnimationOverlayProps {
   showWindFlow?: boolean;
   /** Pause loop completely when the map tab is hidden or unmounted. */
   visible?: boolean;
+  /** Optional Night Vision override to keep clear/cloudy/rainy night sky atmosphere in sync. */
+  effectiveIsNight?: boolean;
+  /** Optional Automatic Sunrise & Morning Atmosphere state for weather-aware dawn lighting. */
+  morningAtmosphere?: MorningAtmosphereState | null;
+  /** Optional explicit reduced-motion override combining user settings & OS preference. */
+  reducedMotionOverride?: boolean;
 }
 
 interface RainDrop {
@@ -111,15 +118,35 @@ function hasCloudDeck(cat: WeatherCategory): boolean {
  * Every visual effect maps strictly to real validated Open-Meteo WMO conditions.
  */
 export const WeatherAnimationOverlay: React.FC<WeatherAnimationOverlayProps> = React.memo(
-  ({ current, enabled, showWindFlow = false, visible = true }) => {
+  ({
+    current,
+    enabled,
+    showWindFlow = false,
+    visible = true,
+    effectiveIsNight,
+    morningAtmosphere = null,
+    reducedMotionOverride
+  }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
     const category: WeatherCategory = current?.category ?? "unavailable";
-    const isDay = current?.isDay ?? true;
+    const isDay =
+      typeof effectiveIsNight === "boolean" ? !effectiveIsNight : (current?.isDay ?? true);
     const precipMm = typeof current?.precipitationMm === "number" ? current.precipitationMm : 0;
     const cloudPct = typeof current?.cloudCoverPct === "number" ? current.cloudCoverPct : 0;
     const windSpeedKmh = typeof current?.windSpeedKmh === "number" ? current.windSpeedKmh : 0;
     const windDirDeg = typeof current?.windDirectionDeg === "number" ? current.windDirectionDeg : 70;
+
+    const mActive = Boolean(morningAtmosphere?.isActive);
+    const mSunElev = morningAtmosphere?.sunElevationProgress ?? 0;
+    const mSunAlpha = morningAtmosphere?.sunGlowAlpha ?? 0;
+    const mCloudGlow = morningAtmosphere?.cloudIlluminationStrength ?? 0;
+    const mMist =
+      morningAtmosphere?.mistSupportedByWeather && morningAtmosphere.mistStrength > 0
+        ? morningAtmosphere.mistStrength
+        : 0;
+    const mStage = morningAtmosphere?.stage ?? "daylight";
+    const mStageProgress = morningAtmosphere?.stageProgress ?? 0;
 
     const shouldRender = enabled && visible && current !== null && category !== "unavailable";
 
@@ -135,7 +162,10 @@ export const WeatherAnimationOverlay: React.FC<WeatherAnimationOverlayProps> = R
       }
 
       const perf = detectOverlayPerf();
-      const reducedMotion = prefersReducedMotion();
+      const reducedMotion =
+        typeof reducedMotionOverride === "boolean"
+          ? reducedMotionOverride
+          : prefersReducedMotion();
       let width = 0;
       let height = 0;
       let dpr = 1;
@@ -300,7 +330,62 @@ export const WeatherAnimationOverlay: React.FC<WeatherAnimationOverlayProps> = R
         const tSec = nowMs * 0.001;
 
         // 1. Subtle atmospheric tint (never obscures streets, labels, or markers)
-        if (category === "sunny" && isDay) {
+        if (category === "sunny" && mActive && mSunAlpha > 0.02) {
+          // Gently fade out remaining pre-dawn stars as eastern dawn emerges
+          if (mStage === "pre_sunrise" && stars.length > 0) {
+            const starFade = Math.max(0, 1 - mStageProgress);
+            if (starFade > 0.04) {
+              for (const st of stars) {
+                const twinkle = reducedMotion
+                  ? 0.42
+                  : 0.22 + 0.34 * (0.5 + 0.5 * Math.sin(tSec * 1.4 + st.phase));
+                ctx.fillStyle = `rgba(224, 242, 254, ${(twinkle * starFade).toFixed(3)})`;
+                ctx.beginPath();
+                ctx.arc(st.xFrac * width, st.yFrac * height, st.r, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+          }
+          // Restrained warm rising eastern-horizon ambient glow (replaces midday burst during sunrise)
+          const sx = width * (0.94 - mSunElev * 0.08);
+          const sy = height * (0.36 - mSunElev * 0.22);
+          const rad = Math.min(width, height) * 0.44;
+          const grad = ctx.createRadialGradient(sx, sy, 4, sx, sy, rad);
+          const peak = Math.min(0.24, mSunAlpha * 0.28);
+          grad.addColorStop(0, `rgba(255, 224, 150, ${peak.toFixed(3)})`);
+          grad.addColorStop(0.45, `rgba(253, 186, 116, ${(peak * 0.48).toFixed(3)})`);
+          grad.addColorStop(1, "rgba(251, 146, 60, 0)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, width, height * 0.72);
+
+          if (mStage !== "pre_sunrise") {
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.rotate(reducedMotion ? -0.35 : -0.35 + Math.sin(tSec * 0.14) * 0.06);
+            ctx.fillStyle = `rgba(254, 215, 140, ${Math.min(0.055, mSunAlpha * 0.065).toFixed(3)})`;
+            for (let i = 0; i < 4; i++) {
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.arc(0, 0, rad * 0.92, -0.075, 0.075);
+              ctx.closePath();
+              ctx.fill();
+              ctx.rotate(Math.PI / 5);
+            }
+            ctx.restore();
+          }
+        } else if (category === "partly_cloudy" && mActive && mSunAlpha > 0.02) {
+          // Softer warm rising eastern-horizon glow when real partial clouds are present
+          const sx = width * (0.94 - mSunElev * 0.07);
+          const sy = height * (0.38 - mSunElev * 0.20);
+          const rad = Math.min(width, height) * 0.36;
+          const peak = Math.min(0.16, mSunAlpha * 0.20);
+          const grad = ctx.createRadialGradient(sx, sy, 4, sx, sy, rad);
+          grad.addColorStop(0, `rgba(254, 215, 148, ${peak.toFixed(3)})`);
+          grad.addColorStop(0.52, `rgba(253, 186, 116, ${(peak * 0.42).toFixed(3)})`);
+          grad.addColorStop(1, "rgba(253, 186, 116, 0)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, width, height * 0.62);
+        } else if (category === "sunny" && isDay) {
           const sx = width * 0.86;
           const sy = Math.min(96, height * 0.16);
           const rad = Math.min(width, height) * 0.42;
@@ -376,17 +461,33 @@ export const WeatherAnimationOverlay: React.FC<WeatherAnimationOverlayProps> = R
           ctx.fillRect(0, 0, width, height);
         }
 
-        // 2. Drifting translucent clouds / mist bands
+        // Optional verified morning mist veil (ONLY when real weather observation reports fog or visibility <= 5 km)
+        if (mActive && mMist > 0.02 && category !== "fog") {
+          const mfg = ctx.createLinearGradient(0, 0, 0, height);
+          mfg.addColorStop(0, `rgba(226, 232, 240, ${Math.min(0.14, mMist * 0.22).toFixed(3)})`);
+          mfg.addColorStop(0.6, `rgba(226, 232, 240, ${Math.min(0.07, mMist * 0.11).toFixed(3)})`);
+          mfg.addColorStop(1, "rgba(226, 232, 240, 0)");
+          ctx.fillStyle = mfg;
+          ctx.fillRect(0, 0, width, height);
+        }
+
+        // 2. Drifting translucent clouds / mist bands (warm golden illumination when sunrise meets real cloud cover)
         if (clouds.length > 0) {
           const isStormCloud = category === "thunderstorm" || category === "heavy_rain";
           const isDarkCloud = !isDay || isStormCloud;
+          const isWarmMorningCloud =
+            mActive && !isStormCloud && mCloudGlow > 0.08 && category !== "fog";
           const rgb = isStormCloud
             ? "51, 65, 85"
-            : isDarkCloud
-              ? "100, 116, 139"
-              : category === "fog"
-                ? "226, 232, 240"
-                : "248, 250, 252";
+            : isWarmMorningCloud
+              ? mStage === "pre_sunrise"
+                ? "244, 198, 178"
+                : "254, 226, 186"
+              : isDarkCloud
+                ? "100, 116, 139"
+                : category === "fog"
+                  ? "226, 232, 240"
+                  : "248, 250, 252";
           const dirSign = windUx < -0.15 ? -1 : 1;
 
           for (const c of clouds) {
@@ -552,7 +653,24 @@ export const WeatherAnimationOverlay: React.FC<WeatherAnimationOverlayProps> = R
         document.removeEventListener("visibilitychange", onVisibility);
         ro?.disconnect();
       };
-    }, [shouldRender, category, isDay, precipMm, cloudPct, windSpeedKmh, windDirDeg, showWindFlow]);
+    }, [
+      shouldRender,
+      category,
+      isDay,
+      precipMm,
+      cloudPct,
+      windSpeedKmh,
+      windDirDeg,
+      showWindFlow,
+      mActive,
+      mSunElev,
+      mSunAlpha,
+      mCloudGlow,
+      mMist,
+      mStage,
+      mStageProgress,
+      reducedMotionOverride
+    ]);
 
     if (!shouldRender) return null;
 

@@ -40,7 +40,11 @@ export const STORAGE_KEYS = {
   weatherNotifications: "moryongo.weatherNotifications.v1",
   weatherAdminNotices: "moryongo.weatherAdminNotices.v1",
   weatherSelectedMuni: "moryongo.weatherSelectedMuni.v1",
-  weatherAlertHistory: "moryongo.weatherAlertHistory.v1"
+  weatherAlertHistory: "moryongo.weatherAlertHistory.v1",
+  nightVisionPrefs: "moryongo.nightVisionPrefs.v1",
+  nightLightingRecords: "moryongo.nightLightingRecords.v1",
+  nightLightingLogs: "moryongo.nightLightingLogs.v1",
+  nightOsmLampsCache: "moryongo.nightOsmLampsCache.v1"
 } as const;
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -273,8 +277,8 @@ export const TRES_REYES: [number, number][] = [
 
 export const OVERPASS_ENDPOINTS: string[] = [
   "https://overpass-api.de/api/interpreter",
-  "https://overpass.private.coffee/api/interpreter",
-  "https://lz4.overpass-api.de/api/interpreter"
+  "https://lz4.overpass-api.de/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter"
 ];
 
 export const OSM_CELL_SIZE = 0.0045;

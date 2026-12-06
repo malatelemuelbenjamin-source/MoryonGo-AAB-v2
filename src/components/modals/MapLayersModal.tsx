@@ -6,11 +6,22 @@ import {
   getMapBaseStyleDef
 } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
+import { useNightVision } from "../../context/NightVisionContext";
 import { useWeather } from "../../context/WeatherContext";
 import { findBaselineBarangayCoord } from "../../data/marinduqueSettlements";
+import { describeSolarPhase } from "../../services/nightVisionEngine";
 import { getOfflineAvailabilityInfo } from "../../services/offlineService";
+import {
+  describeMorningStage,
+  describeMorningWeatherProfile
+} from "../../services/sunriseAtmosphereEngine";
 import { formatManilaTime } from "../../services/weatherValidation";
 import type { MarinduquePlace } from "../../types/moryon";
+import type {
+  NightVisionMode,
+  SunriseAnimationIntensity,
+  SunriseTimingPreset
+} from "../../types/nightVision";
 import type { WeatherLayerState } from "../../types/weather";
 import { deriveLiveSessionState, formatCoordPair, normalizeSearchToken } from "../../utils/geoMath";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
@@ -70,8 +81,26 @@ export const MapLayersModal: React.FC = () => {
     pagasa,
     municipalityWeather
   } = useWeather();
+  const {
+    nightPrefs,
+    setNightMode,
+    updateNightPrefs,
+    solarState,
+    morningState,
+    isNightActive,
+    displayNightFactor,
+    lightingRecords,
+    osmLampsCache,
+    osmSyncLoading,
+    syncOsmStreetLamps
+  } = useNightVision();
 
   const fil = prefs.language === "fil";
+  const verifiedAdminLightsCount = useMemo(
+    () => lightingRecords.filter((r) => r.verificationStatus === "verified").length,
+    [lightingRecords]
+  );
+  const osmLampCount = osmLampsCache?.lampNodes.length ?? 0;
   const loadedMuniCount = Object.keys(municipalityWeather).length;
   const marinduqueAlertCount = pagasa.alerts.filter((a) => a.affectsMarinduque).length;
 
@@ -350,13 +379,473 @@ export const MapLayersModal: React.FC = () => {
 
         <div className="h-divider" />
 
+        <div className="stack-8" data-testid="map_layers_night_vision_section">
+          <div className="row-between">
+            <div className="label-xs">
+              {fil ? "NIGHT VISION AT SMART LIGHTING" : "NIGHT VISION & SMART LIGHTING"}
+            </div>
+            <span className={`status-pill ${isNightActive ? "verified" : "draft"}`}>
+              {isNightActive
+                ? fil
+                  ? "GABI AKTIBO"
+                  : "NIGHT ACTIVE"
+                : displayNightFactor > 0.02
+                  ? fil
+                    ? "TAKIPSILIM"
+                    : "TRANSITION"
+                  : fil
+                    ? "ARAW"
+                    : "DAY"}
+            </span>
+          </div>
+
+          <div className="nv-solar-banner">
+            <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+              <div className="row" style={{ gap: 6 }}>
+                <span aria-hidden="true">
+                  {solarState.phase === "night"
+                    ? "🌙"
+                    : solarState.phase === "day"
+                      ? "☀️"
+                      : "🌇"}
+                </span>
+                <strong style={{ fontSize: "0.82rem" }}>
+                  {describeSolarPhase(solarState.phase, fil)}
+                </strong>
+              </div>
+              <span className="layer-count-pill">
+                {solarState.source === "open_meteo_daily" ? "Open-Meteo live" : "NOAA offline"}
+              </span>
+            </div>
+            <div className="body-sm" style={{ fontSize: "0.75rem" }}>
+              Marinduque (PHT): 🌅 {solarState.sunriseLabelPht} · 🌇 {solarState.sunsetLabelPht} ·{" "}
+              {fil ? "Oras:" : "Now:"} {solarState.manilaTimeLabel}
+            </div>
+            <div className="pref-pill-group">
+              {(
+                [
+                  ["auto", fil ? "Auto (Araw/Gabi)" : "Auto (Solar)"],
+                  ["night", fil ? "Gabi" : "Force Night"],
+                  ["day", fil ? "Araw" : "Force Day"]
+                ] as readonly [NightVisionMode, string][]
+              ).map(([modeVal, label]) => (
+                <button
+                  key={modeVal}
+                  type="button"
+                  data-testid={`night_mode_pill_${modeVal}`}
+                  className={`pref-pill${nightPrefs.mode === modeVal ? " active" : ""}`}
+                  onClick={() => setNightMode(modeVal)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label
+            className={`layer-toggle-row ${nightPrefs.lightingEnabled ? "on" : ""}`}
+            data-testid="night_toggle_lighting_master"
+          >
+            <span className="layer-toggle-icon">💡</span>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-sm">
+                  {fil ? "Smart Night Lighting Layer" : "Smart Night Lighting Layer"}
+                </span>
+                <span className="layer-count-pill">
+                  {nightPrefs.lightingEnabled ? "ON" : "OFF"}
+                </span>
+              </div>
+              <div className="body-sm">
+                {fil
+                  ? "Zoom-adaptive na glow ng bayan, barangay, at verified streetlights sa gabi"
+                  : "Zoom-adaptive nighttime town, barangay, facility & verified streetlight glow"}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={nightPrefs.lightingEnabled}
+              onChange={(e) => updateNightPrefs({ lightingEnabled: e.target.checked })}
+            />
+          </label>
+
+          {nightPrefs.lightingEnabled && (
+            <>
+              <label className={`layer-toggle-row ${nightPrefs.showStreetlights ? "on" : ""}`}>
+                <span className="layer-toggle-icon">🔆</span>
+                <div className="grow">
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="title-sm">
+                      {fil ? "Verified Streetlights" : "Verified Streetlights"}
+                    </span>
+                    <span className="layer-count-pill">
+                      {verifiedAdminLightsCount + osmLampCount} verified
+                    </span>
+                  </div>
+                  <div className="body-sm">
+                    {fil
+                      ? "Kumpirmadong tala ng admin at totoong OpenStreetMap street_lamp data"
+                      : "Admin-verified records + real OpenStreetMap street_lamp tags (never invented)"}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={nightPrefs.showStreetlights}
+                  onChange={(e) => updateNightPrefs({ showStreetlights: e.target.checked })}
+                />
+              </label>
+
+              <label className={`layer-toggle-row ${nightPrefs.showBarangayLighting ? "on" : ""}`}>
+                <span className="layer-toggle-icon">🏘️</span>
+                <div className="grow">
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="title-sm">
+                      {fil ? "Barangay Ambient Lighting" : "Barangay Ambient Lighting"}
+                    </span>
+                    <span className="layer-count-pill">Est. · 218 PSGC</span>
+                  </div>
+                  <div className="body-sm">
+                    {fil
+                      ? "Tinatayang liwanag sa poblacion, baybayin, at sentro ng 6 na bayan"
+                      : "Estimated ambient glow from 6 town centers & PSGC barangays (not lamp pins)"}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={nightPrefs.showBarangayLighting}
+                  onChange={(e) => updateNightPrefs({ showBarangayLighting: e.target.checked })}
+                />
+              </label>
+
+              <label className={`layer-toggle-row ${nightPrefs.showFacilityLighting ? "on" : ""}`}>
+                <span className="layer-toggle-icon">🏛️</span>
+                <div className="grow">
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="title-sm">
+                      {fil ? "Pampublikong Pasilidad at Port" : "Public Facilities & Ports"}
+                    </span>
+                    <span className="layer-count-pill">Est. · {stops.length} hubs</span>
+                  </div>
+                  <div className="body-sm">
+                    {fil
+                      ? "Hospital, munisipyo, palengke, terminal, simbahan at pantalan (z ≥ 12.9)"
+                      : "Mapped hospitals, halls, markets, churches, terminals & ports (z ≥ 12.9)"}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={nightPrefs.showFacilityLighting}
+                  onChange={(e) => updateNightPrefs({ showFacilityLighting: e.target.checked })}
+                />
+              </label>
+
+              <label className={`layer-toggle-row ${nightPrefs.showEstimatedAmbient ? "on" : ""}`}>
+                <span className="layer-toggle-icon">✨</span>
+                <div className="grow">
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="title-sm">
+                      {fil ? "Ipakita ang Estimated Ambient" : "Show Estimated Ambient Glow"}
+                    </span>
+                    <span className="layer-count-pill">
+                      {nightPrefs.showEstimatedAmbient ? "Est. + Verified" : "Verified only"}
+                    </span>
+                  </div>
+                  <div className="body-sm">
+                    {fil
+                      ? "I-off para verified streetlights at admin records lang ang makita"
+                      : "Turn off to show strictly verified streetlight & survey points only"}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={nightPrefs.showEstimatedAmbient}
+                  onChange={(e) => updateNightPrefs({ showEstimatedAmbient: e.target.checked })}
+                />
+              </label>
+            </>
+          )}
+
+          <label className={`layer-toggle-row ${nightPrefs.animationsEnabled ? "on" : ""}`}>
+            <span className="layer-toggle-icon">🌌</span>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-sm">
+                  {fil ? "Banayad na Night Animations" : "Subtle Nighttime Animations"}
+                </span>
+                <span className="layer-count-pill">
+                  {nightPrefs.animationsEnabled ? nightPrefs.animationIntensity : "Static"}
+                </span>
+              </div>
+              <div className="body-sm">
+                {fil
+                  ? "Pino at tipid sa baterya (hihinto kapag ginagalaw ang mapa)"
+                  : "Smooth sunset fade & gentle glow breathing (pauses during pan/zoom & background)"}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={nightPrefs.animationsEnabled}
+              onChange={(e) => updateNightPrefs({ animationsEnabled: e.target.checked })}
+            />
+          </label>
+
+          {/* Automatic Sunrise & Morning Atmosphere subsection */}
+          <div className="nv-morning-banner" data-testid="map_layers_morning_section">
+            <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+              <span className="label-xs">
+                🌅 {fil ? "AUTOMATIC SUNRISE AT UMAGA" : "AUTOMATIC SUNRISE & MORNING"}
+              </span>
+              <span className="layer-count-pill">
+                {describeMorningStage(morningState.stage, fil)} ·{" "}
+                {describeMorningWeatherProfile(morningState.weatherProfile, fil)}
+              </span>
+            </div>
+            <div className="body-sm" style={{ fontSize: "0.74rem" }}>
+              {fil ? morningState.statusSummaryFil : morningState.statusSummaryEn}
+            </div>
+
+            <label className={`layer-toggle-row ${nightPrefs.autoSunriseEnabled ? "on" : ""}`}>
+              <span className="layer-toggle-icon">🌅</span>
+              <div className="grow">
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <span className="title-sm">
+                    {fil ? "Automatic Sunrise" : "Automatic Sunrise"}
+                  </span>
+                  <span className="layer-count-pill">
+                    {morningState.activeMunicipality} · {morningState.activeSunriseLabelPht} PHT
+                  </span>
+                </div>
+                <div className="body-sm">
+                  {fil
+                    ? "Awtomatikong paglipat mula gabi patungong umaga sa Auto mode"
+                    : "Gradual 4-stage dawn-to-daylight transition (active in Auto mode only)"}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="map_layers_auto_sunrise_toggle"
+                checked={nightPrefs.autoSunriseEnabled}
+                onChange={(e) => updateNightPrefs({ autoSunriseEnabled: e.target.checked })}
+              />
+            </label>
+
+            {nightPrefs.autoSunriseEnabled && (
+              <>
+                <label
+                  className={`layer-toggle-row ${nightPrefs.morningAtmosphereEnabled ? "on" : ""}`}
+                >
+                  <span className="layer-toggle-icon">🌤️</span>
+                  <div className="grow">
+                    <span className="title-sm">
+                      {fil ? "Morning Atmosphere" : "Morning Atmosphere"}
+                    </span>
+                    <div className="body-sm">
+                      {fil
+                        ? "Mainit na kulay ng umaga na nakabase sa totoong panahon"
+                        : "East-to-west dawn wash adapted to live weather conditions"}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    data-testid="map_layers_morning_atmosphere_toggle"
+                    checked={nightPrefs.morningAtmosphereEnabled}
+                    onChange={(e) =>
+                      updateNightPrefs({ morningAtmosphereEnabled: e.target.checked })
+                    }
+                  />
+                </label>
+
+                <label
+                  className={`layer-toggle-row ${nightPrefs.sunriseAnimationEnabled ? "on" : ""}`}
+                >
+                  <span className="layer-toggle-icon">✨</span>
+                  <div className="grow">
+                    <span className="title-sm">
+                      {fil ? "Sunrise Animation" : "Sunrise Glow Animation"}
+                    </span>
+                    <div className="body-sm">
+                      {fil
+                        ? "Banayad na liwanag mula silangan (kusang off kapag maulap/maulan)"
+                        : "Restrained eastern-horizon rising glow (auto-muted when overcast/rainy)"}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    data-testid="map_layers_sunrise_anim_toggle"
+                    checked={nightPrefs.sunriseAnimationEnabled}
+                    onChange={(e) =>
+                      updateNightPrefs({ sunriseAnimationEnabled: e.target.checked })
+                    }
+                  />
+                </label>
+
+                <label
+                  className={`layer-toggle-row ${nightPrefs.softMorningLightEnabled ? "on" : ""}`}
+                >
+                  <span className="layer-toggle-icon">🔆</span>
+                  <div className="grow">
+                    <span className="title-sm">
+                      {fil ? "Soft Morning Light" : "Soft Morning Light"}
+                    </span>
+                    <div className="body-sm">
+                      {fil
+                        ? "Dahan-dahang liwanag nang hindi nakakasilaw sa mga label"
+                        : "Low-glare ambient illumination preserving map & road readability"}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    data-testid="map_layers_soft_morning_light_toggle"
+                    checked={nightPrefs.softMorningLightEnabled}
+                    onChange={(e) =>
+                      updateNightPrefs({ softMorningLightEnabled: e.target.checked })
+                    }
+                  />
+                </label>
+
+                <label className={`layer-toggle-row ${nightPrefs.morningMistEnabled ? "on" : ""}`}>
+                  <span className="layer-toggle-icon">🌫️</span>
+                  <div className="grow">
+                    <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                      <span className="title-sm">
+                        {fil ? "Morning Mist (Weather-Gated)" : "Morning Mist (Weather-Gated)"}
+                      </span>
+                      <span className="layer-count-pill">
+                        {morningState.mistSupportedByWeather
+                          ? fil
+                            ? "Napatunayang may hamog"
+                            : "Supported"
+                          : fil
+                            ? "Maaliwalas ngayon"
+                            : "Clear right now"}
+                      </span>
+                    </div>
+                    <div className="body-sm">
+                      {fil
+                        ? "Lalabas lamang kung may totoong fog o visibility ≤ 5 km"
+                        : "Shown strictly when live weather reports fog or visibility ≤ 5 km"}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    data-testid="map_layers_morning_mist_toggle"
+                    checked={nightPrefs.morningMistEnabled}
+                    onChange={(e) => updateNightPrefs({ morningMistEnabled: e.target.checked })}
+                  />
+                </label>
+
+                <div className="stack-6">
+                  <div className="label-xs">
+                    {fil ? "TINDI NG SUNRISE ANIMATION" : "ANIMATION INTENSITY"}
+                  </div>
+                  <div className="pref-pill-group">
+                    {(
+                      [
+                        ["low", fil ? "Mahina" : "Low"],
+                        ["normal", fil ? "Normal" : "Normal"],
+                        ["high", fil ? "Mataas" : "High"]
+                      ] as readonly [SunriseAnimationIntensity, string][]
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`map_layers_sunrise_intensity_${val}`}
+                        className={`pref-pill${nightPrefs.sunriseIntensity === val ? " active" : ""}`}
+                        onClick={() => updateNightPrefs({ sunriseIntensity: val })}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="stack-6">
+                  <div className="label-xs">
+                    {fil ? "HABA NG TRANSISYON SA UMAGA" : "TRANSITION DURATION"}
+                  </div>
+                  <div className="pref-pill-group">
+                    {(
+                      [
+                        ["compact", fil ? "Maikli (60m)" : "Compact (60m)"],
+                        ["standard", fil ? "Standard (97m)" : "Standard (97m)"],
+                        ["extended", fil ? "Mahaba (130m)" : "Extended (130m)"]
+                      ] as readonly [SunriseTimingPreset, string][]
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`map_layers_sunrise_timing_${val}`}
+                        className={`pref-pill${nightPrefs.sunriseTimingPreset === val ? " active" : ""}`}
+                        onClick={() => updateNightPrefs({ sunriseTimingPreset: val })}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="nv-legend-row">
+            <span className="nv-legend-item">
+              <span className="nv-legend-dot verified" />
+              {fil ? "Verified (OSM/Admin)" : "Verified (OSM/Admin)"}
+            </span>
+            <span className="nv-legend-item">
+              <span className="nv-legend-dot estimated" />
+              {fil ? "Est. Ambient" : "Est. Ambient"}
+            </span>
+            <span className="nv-legend-item">
+              <span className="nv-legend-dot coastal" />
+              {fil ? "Port/Coastal" : "Port/Coastal"}
+            </span>
+            <span className="nv-legend-item">
+              <span className="nv-legend-dot unavailable" />
+              {fil ? "Walang data" : "No lamp data"}
+            </span>
+          </div>
+
+          <div className="row" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className="outline-btn"
+              data-testid="map_layers_sync_osm_lamps_btn"
+              disabled={osmSyncLoading}
+              style={{ minHeight: 36, flex: 1, fontSize: "0.78rem" }}
+              onClick={() => void syncOsmStreetLamps(true)}
+            >
+              {osmSyncLoading
+                ? fil
+                  ? "Kinukuha sa OSM…"
+                  : "Syncing OSM lamps…"
+                : osmLampCount > 0
+                  ? fil
+                    ? `↻ I-sync ang OSM Streetlights (${osmLampCount})`
+                    : `↻ Refresh OSM Streetlights (${osmLampCount})`
+                  : fil
+                    ? "🗺️ Kunin ang OSM Streetlights (On-demand)"
+                    : "🗺️ Sync OSM Streetlights (On-demand)"}
+            </button>
+          </div>
+          {osmLampsCache?.status === "error" && osmLampsCache.errorMessage && (
+            <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+              OSM Overpass: {osmLampsCache.errorMessage}
+            </div>
+          )}
+        </div>
+
+        <div className="h-divider" />
+
         <div className="stack-8">
           <div className="row-between">
             <div className="label-xs">
               {fil ? "PANAHON AT RADAR OVERLAYS" : "WEATHER & RADAR OVERLAYS"}
             </div>
             <div className="row" style={{ gap: 8 }}>
-              <span className="body-sm">{activeWeatherLayerCount}/8 on</span>
+              <span className="body-sm">
+                {activeWeatherLayerCount}/{weatherLayerDefs.length} on
+              </span>
               <button
                 type="button"
                 className="outline-btn"

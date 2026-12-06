@@ -2,6 +2,7 @@ import React from "react";
 import { BottomNav } from "./components/BottomNav";
 import { ModalHost } from "./components/modals/ModalHost";
 import { MoryonProvider, useMoryon } from "./context/MoryonContext";
+import { NightVisionProvider } from "./context/NightVisionContext";
 import { WeatherProvider } from "./context/WeatherContext";
 import { CommunityScreen } from "./screens/CommunityScreen";
 import { MapScreen } from "./screens/MapScreen";
@@ -100,7 +101,9 @@ export const App: React.FC = () => {
   return (
     <MoryonProvider>
       <WeatherProvider>
-        <AppShellContent />
+        <NightVisionProvider>
+          <AppShellContent />
+        </NightVisionProvider>
       </WeatherProvider>
     </MoryonProvider>
   );

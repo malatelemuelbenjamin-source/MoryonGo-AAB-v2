@@ -39,10 +39,12 @@ export const RadarSatelliteSection: React.FC = () => {
   }, [isOffline, radar.status, radar.pastFrames.length, refreshRadarNow]);
 
   // Regional Mercator tile covering Marinduque (13.45°N, 121.84°E):
-  // z7: x=107, y=59 (RainViewer max free-tier zoom)
-  // z6: x=53, y=29 (NASA GIBS Himawari-9 max zoom; WMTS uses z/y/x)
-  const osmRadarBase = "https://tile.openstreetmap.org/7/107/59.png";
-  const osmSatBase = "https://tile.openstreetmap.org/6/53/29.png";
+  // z7: x=107, y=59 (RainViewer max free-tier zoom; Esri uses z/y/x, keyless & WebView-safe)
+  // z6: x=53, y=29 (NASA GIBS Himawari-9 max zoom; WMTS & Esri use z/y/x)
+  const osmRadarBase =
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/7/59/107";
+  const osmSatBase =
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/6/29/53";
 
   const radarTileUrl = useMemo(() => {
     if (!radar.host || !activeRadarFrame) return null;

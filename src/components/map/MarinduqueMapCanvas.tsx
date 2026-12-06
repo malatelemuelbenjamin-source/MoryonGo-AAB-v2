@@ -11,12 +11,21 @@ import {
   getPlaceCategoryDef
 } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
+import { useNightVision } from "../../context/NightVisionContext";
 import { useWeather } from "../../context/WeatherContext";
 import {
   MARINDUQUE_MUNICIPALITY_COORDS,
   buildRainViewerTileUrl
 } from "../../services/weatherValidation";
 import { buildGibsHimawariTileUrl } from "../../services/weatherAnalytics";
+import {
+  drawNightLightingLayer,
+  drawTwilightAtmosphereWash
+} from "../../utils/nightGlowRenderer";
+import {
+  disposeSunriseSprites,
+  drawSunriseBaseAtmosphere
+} from "../../utils/sunriseAtmosphereRenderer";
 import type {
   MarinduquePlace,
   OsmBuilding,
@@ -217,8 +226,15 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     tileCacheClearTick,
     showToast
   } = useMoryon();
-  const { municipalityWeather, weatherLayers, radar, satellite, activeRadarFrame, pagasa } =
+  const { municipalityWeather, weatherLayers, radar, satellite, activeRadarFrame, pagasa, activeBundle } =
     useWeather();
+  const {
+    nightPrefs,
+    displayNightFactor,
+    effectiveReducedMotion,
+    ambientLightNodes,
+    morningState
+  } = useNightVision();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tileCacheRef = useRef<Map<string, CachedTileImg>>(new Map());
@@ -702,9 +718,25 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       return;
     }
     const style = prefs.mapStyle || "osm";
-    const isNight = style === "night";
+    const effectiveNightFactor =
+      style === "night"
+        ? nightPrefs.mode === "day"
+          ? 0
+          : 1
+        : displayNightFactor;
+    const isSunriseOn = morningState.isActive && style !== "night";
+    const effectiveStreetlightFactor =
+      style === "night"
+        ? nightPrefs.mode === "day"
+          ? 0
+          : 1
+        : isSunriseOn
+          ? Math.min(effectiveNightFactor, morningState.streetlightFadeFactor)
+          : effectiveNightFactor;
+    const isNight = effectiveNightFactor >= 0.45;
     const isIsland = style === "parchment";
-    const isDarkSurface = style === "night" || style === "satellite";
+    const isDarkSurface = isNight || style === "satellite";
+    const nightWeatherCat = activeBundle?.current?.category ?? null;
     const tiltScale = getTiltScale(tilt);
     const isFastMoving =
       inertiaRef.current.active &&
@@ -723,14 +755,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         tilt
       );
 
-    // Backdrop ocean
+    // Backdrop ocean (smoothly deepens to rich dark navy during night/sunset transition)
     ctx.fillStyle =
       style === "satellite"
-        ? "#0B2336"
-        : style === "osm"
-          ? "#AAD3DF"
-          : style === "night"
-            ? "#0C1520"
+        ? "#081A2A"
+        : isNight
+          ? "#0A1422"
+          : style === "osm"
+            ? "#AAD3DF"
             : "#C9E0DC";
     ctx.fillRect(0, 0, w, h);
 
@@ -749,8 +781,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.lineWidth = lw;
         ctx.stroke();
       };
-      const landFill = darkMode ? "#17202A" : "#EFE6D1";
-      const landStroke = darkMode ? "#2E4052" : "#B8A27A";
+      const landFill = darkMode ? "#14202E" : "#EFE6D1";
+      const landStroke = darkMode ? "#2B4058" : "#B8A27A";
       drawPoly(MARINDUQUE_COASTLINE, landFill, landStroke, darkMode ? 1.8 : 2.6);
       drawPoly(MANIWAYA_ISLAND, landFill, landStroke, 1.8);
       TRES_REYES.forEach(([lo, la]) => {
@@ -1020,33 +1052,49 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       if (tilt > 0) ctx.scale(1, tiltScale);
       if (bearing !== 0) ctx.rotate((-bearing * Math.PI) / 180);
 
-      drawTileLayer(
-        style,
-        (z, x, y, step) => {
-          if (style === "satellite") {
+      const nightTileUrlBuilder = (z: number, x: number, y: number, step: number) => {
+        if (step === 0) return `https://a.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
+        if (step === 1) return `https://b.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
+        if (step === 2)
+          return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
+        return null;
+      };
+      const dayStreetUrlBuilder = (z: number, x: number, y: number, step: number) => {
+        if (step === 0)
+          return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+        if (step === 1)
+          return `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+        if (step === 2)
+          return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`;
+        return null;
+      };
+
+      if (style === "satellite") {
+        drawTileLayer(
+          "satellite",
+          (z, x, y, step) => {
             if (step === 0)
               return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
             if (step === 1)
               return `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
             return null;
-          }
-          if (style === "night") {
-            if (step === 0) return `https://a.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
-            if (step === 1) return `https://b.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
-            if (step === 2)
-              return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
-            return null;
-          }
-          if (step === 0)
-            return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
-          if (step === 1)
-            return `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
-          if (step === 2)
-            return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`;
-          return null;
-        },
-        true
-      );
+          },
+          true
+        );
+      } else if (effectiveNightFactor >= 0.99) {
+        // Full Night Vision: single-pass dark CARTO tiles (same GPU cost as day mode)
+        drawTileLayer("night", nightTileUrlBuilder, true);
+      } else if (effectiveNightFactor <= 0.01) {
+        // Full Daytime: original daytime street tiles untouched
+        drawTileLayer("osm", dayStreetUrlBuilder, true);
+      } else {
+        // Smooth zero-reload day <-> night transition cross-fade (preserves cached tiles)
+        drawTileLayer("osm", dayStreetUrlBuilder, effectiveNightFactor < 0.5);
+        ctx.save();
+        ctx.globalAlpha = effectiveNightFactor;
+        drawTileLayer("night", nightTileUrlBuilder, effectiveNightFactor >= 0.5);
+        ctx.restore();
+      }
 
       if (style === "satellite" && satelliteLabelsEnabled) {
         drawTileLayer(
@@ -1064,6 +1112,30 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
       ctx.restore();
 
+      // Subtle sunset twilight wash, satellite night shading & user brightness balance
+      if (effectiveNightFactor > 0.005) {
+        drawTwilightAtmosphereWash(
+          ctx,
+          w,
+          h,
+          effectiveNightFactor,
+          nightPrefs.nightBrightness,
+          style === "satellite",
+          nightWeatherCat,
+          isSunriseOn
+        );
+      }
+      // Automatic Sunrise & Soft Morning Atmosphere (drawn BELOW roads, routes, GPS, and labels)
+      if (isSunriseOn) {
+        drawSunriseBaseAtmosphere(ctx, w, h, morningState, {
+          isSatelliteBase: style === "satellite",
+          isLowEnd: perf.tier === "mobile_low_end",
+          nowMs: Date.now(),
+          reducedMotion: effectiveReducedMotion,
+          animationsEnabled: nightPrefs.animationsEnabled && nightPrefs.sunriseAnimationEnabled
+        });
+      }
+
       // Strict LRU eviction to keep decoded WebView bitmap memory bounded on lower-end Android phones
       if (cache.size > tileCacheLimitRef.current) {
         pruneLruCache(cache, tileCacheLimitRef.current, disposeTileImage);
@@ -1078,15 +1150,36 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       reportTileHealth(nextStatus, loadedCount, failedCount, pendingCount);
     } else {
       reportTileHealth("ready", 0, 0, 0);
+      if (effectiveNightFactor > 0.005) {
+        drawTwilightAtmosphereWash(
+          ctx,
+          w,
+          h,
+          effectiveNightFactor,
+          nightPrefs.nightBrightness,
+          false,
+          nightWeatherCat,
+          isSunriseOn
+        );
+      }
+      if (isSunriseOn) {
+        drawSunriseBaseAtmosphere(ctx, w, h, morningState, {
+          isSatelliteBase: false,
+          isLowEnd: perf.tier === "mobile_low_end",
+          nowMs: Date.now(),
+          reducedMotion: effectiveReducedMotion,
+          animationsEnabled: nightPrefs.animationsEnabled && nightPrefs.sunriseAnimationEnabled
+        });
+      }
       ctx.save();
       ctx.font = "700 11px 'Plus Jakarta Sans', -apple-system, sans-serif";
       ctx.textAlign = "center";
       for (const [mName, mLat, mLng] of MUNI_CENTERS) {
         const [mx, my] = toScreen(mLng, mLat);
-        ctx.strokeStyle = "rgba(246,239,225,0.92)";
+        ctx.strokeStyle = isNight ? "rgba(10,20,34,0.92)" : "rgba(246,239,225,0.92)";
         ctx.lineWidth = 3;
         ctx.strokeText(mName.toUpperCase(), mx, my - 10);
-        ctx.fillStyle = "#5F4A32";
+        ctx.fillStyle = isNight ? "#E2E8F0" : "#5F4A32";
         ctx.fillText(mName.toUpperCase(), mx, my - 10);
       }
       ctx.restore();
@@ -1528,6 +1621,38 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       ctx.restore();
     }
 
+    // Smart Night Vision Lighting Layer (drawn BELOW routes, GPS dot, and place labels; fades gently at sunrise)
+    if (effectiveStreetlightFactor > 0.04 && nightPrefs.lightingEnabled && ambientLightNodes.length > 0) {
+      const diagPx = bearing === 0 ? Math.max(w, h) : Math.hypot(w, h);
+      const degPerPxLng = 360 / worldSize;
+      const degPerPxLat = degPerPxLng * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+      const halfLng = (diagPx / 2) * degPerPxLng;
+      const halfLat = ((diagPx / 2) / Math.max(0.55, tiltScale)) * degPerPxLat;
+      drawNightLightingLayer(ctx, {
+        w,
+        h,
+        zoom,
+        nightFactor: effectiveStreetlightFactor,
+        nightBrightness: nightPrefs.nightBrightness,
+        allNodes: ambientLightNodes,
+        toScreen,
+        viewportBounds: {
+          minLat: lat - halfLat,
+          maxLat: lat + halfLat,
+          minLng: lng - halfLng,
+          maxLng: lng + halfLng
+        },
+        isMobile: perf.isMobile,
+        isLowEnd: perf.tier === "mobile_low_end",
+        isGestureActive,
+        animationsEnabled: nightPrefs.animationsEnabled,
+        animationIntensity: nightPrefs.animationIntensity,
+        reducedMotion: effectiveReducedMotion,
+        nowMs: Date.now(),
+        weatherCategory: nightWeatherCat
+      });
+    }
+
     // Jeepney / Ferry Routes (zOrder 20) — precomputed Mercator + mobile-only screen-space decimation
     const activeIds =
       showActiveJourney && activePlan
@@ -1571,7 +1696,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       for (let i = 1; i < vertCount; i++) {
         ctx.lineTo(scratch[i * 2], scratch[i * 2 + 1]);
       }
-      ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.85)" : "rgba(255,255,255,0.88)";
+      // Subtle luminous outer glow for active navigation route at night so guidance stands out cleanly
+      if (isNight && focused && !isMobileGesture) {
+        ctx.strokeStyle = r.color || "#38BDF8";
+        ctx.globalAlpha = 0.28 * Math.min(1, effectiveNightFactor);
+        ctx.lineWidth = 14.0;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.88)" : "rgba(255,255,255,0.88)";
       ctx.globalAlpha = dimmed ? 0.16 : focused ? 0.96 : 0.72;
       ctx.lineWidth = focused ? 8.2 : 5.2;
       ctx.stroke();
@@ -2839,6 +2971,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     }
   }, [
     prefs.mapStyle,
+    activeBundle,
     satelliteLabelsEnabled,
     mapLayers,
     mergedRoutes,
@@ -2889,7 +3022,76 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     satellite.maxZoom,
     satellite.opacity,
     activeRadarFrame,
-    pagasa.alerts
+    pagasa.alerts,
+    nightPrefs.mode,
+    nightPrefs.lightingEnabled,
+    nightPrefs.nightBrightness,
+    nightPrefs.animationsEnabled,
+    nightPrefs.animationIntensity,
+    nightPrefs.sunriseAnimationEnabled,
+    displayNightFactor,
+    effectiveReducedMotion,
+    ambientLightNodes,
+    morningState
+  ]);
+
+  // Gentle, visibility- & gesture-paused ambient night glow breathing timer (zero GPU churn on mobile)
+  useEffect(() => {
+    const activeFactor =
+      (prefs.mapStyle || "osm") === "night"
+        ? nightPrefs.mode === "day"
+          ? 0
+          : 1
+        : displayNightFactor;
+    const hasNightPulse =
+      activeFactor > 0.08 &&
+      nightPrefs.lightingEnabled &&
+      nightPrefs.animationIntensity !== "off" &&
+      ambientLightNodes.length > 0;
+    const hasSunriseShimmer =
+      morningState.isActive &&
+      (prefs.mapStyle || "osm") !== "night" &&
+      nightPrefs.sunriseAnimationEnabled &&
+      morningState.sunGlowAlpha > 0.02;
+    if (
+      !nightPrefs.animationsEnabled ||
+      effectiveReducedMotion ||
+      (!hasNightPulse && !hasSunriseShimmer)
+    ) {
+      return;
+    }
+    const perf = perfProfileRef.current;
+    // On low-end phones, skip purely decorative sunrise shimmer ticks unless night lights are pulsing
+    if (perf.tier === "mobile_low_end" && !hasNightPulse) {
+      return;
+    }
+    const intervalMs = perf.tier === "mobile_low_end" ? 280 : perf.isMobile ? 180 : 120;
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      if (isUserInteracting() || inertiaRef.current.active) return;
+      const el = canvasRef.current;
+      if (!el || el.offsetWidth === 0 || el.offsetHeight === 0) return;
+      if (!drawRafRef.current) {
+        drawRafRef.current = requestAnimationFrame(() => {
+          drawRafRef.current = null;
+          drawCanvasRef.current();
+        });
+      }
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [
+    prefs.mapStyle,
+    nightPrefs.mode,
+    nightPrefs.lightingEnabled,
+    nightPrefs.animationsEnabled,
+    nightPrefs.animationIntensity,
+    nightPrefs.sunriseAnimationEnabled,
+    displayNightFactor,
+    effectiveReducedMotion,
+    ambientLightNodes.length,
+    morningState.isActive,
+    morningState.sunGlowAlpha,
+    isUserInteracting
   ]);
 
   const drawCanvasRef = useRef(drawCanvas);
@@ -2959,6 +3161,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       tiles.forEach((img) => disposeTileImage(img));
       tiles.clear();
       remoteKalman.clear();
+      disposeSunriseSprites();
       inFlightTilesRef.current = 0;
     };
   }, [disposeTileImage]);
