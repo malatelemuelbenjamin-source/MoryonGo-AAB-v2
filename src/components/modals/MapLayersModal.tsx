@@ -6,9 +6,12 @@ import {
   getMapBaseStyleDef
 } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
+import { useWeather } from "../../context/WeatherContext";
 import { findBaselineBarangayCoord } from "../../data/marinduqueSettlements";
 import { getOfflineAvailabilityInfo } from "../../services/offlineService";
+import { formatManilaTime } from "../../services/weatherValidation";
 import type { MarinduquePlace } from "../../types/moryon";
+import type { WeatherLayerState } from "../../types/weather";
 import { deriveLiveSessionState, formatCoordPair, normalizeSearchToken } from "../../utils/geoMath";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
 
@@ -55,8 +58,110 @@ export const MapLayersModal: React.FC = () => {
     openSubScreen,
     showToast
   } = useMoryon();
+  const {
+    weatherLayers,
+    setWeatherLayer,
+    clearOptionalWeatherLayers,
+    activeWeatherLayerCount,
+    radar,
+    activeRadarFrame,
+    toggleRadarPlayback,
+    refreshRadarNow,
+    pagasa,
+    municipalityWeather
+  } = useWeather();
 
   const fil = prefs.language === "fil";
+  const loadedMuniCount = Object.keys(municipalityWeather).length;
+  const marinduqueAlertCount = pagasa.alerts.filter((a) => a.affectsMarinduque).length;
+
+  const weatherLayerDefs: {
+    key: keyof WeatherLayerState;
+    icon: string;
+    titleEn: string;
+    titleFil: string;
+    subEn: string;
+    subFil: string;
+    badge: string;
+  }[] = [
+    {
+      key: "animatedEffects",
+      icon: "✨",
+      titleEn: "Animated Weather Effects",
+      titleFil: "Animated na Panahon",
+      subEn: "Live real-data sun, cloud, fog, wind & rain overlay (throttled for mobile battery)",
+      subFil: "Araw, ulap, hamog, hangin at ulan batay sa totoong datos",
+      badge: "GPU-light"
+    },
+    {
+      key: "rainfallRadar",
+      icon: "📡",
+      titleEn: "Rainfall Radar (RainViewer)",
+      titleFil: "Rainfall Radar (RainViewer)",
+      subEn: "Observed past 2h precipitation radar tiles (free tier max zoom z7, Scheme 2)",
+      subFil: "Aktwal na radar ng ulan sa nakalipas na 2 oras (max zoom z7)",
+      badge:
+        radar.status === "loading"
+          ? "Loading…"
+          : radar.pastFrames.length
+            ? `${radar.pastFrames.length} frames`
+            : "Live obs"
+    },
+    {
+      key: "precipitationIntensity",
+      icon: "🌧️",
+      titleEn: "Precipitation Intensity",
+      titleFil: "Lakas ng Ulan",
+      subEn: "6-municipality rain rate (mm/h) & probability halos",
+      subFil: "Antas ng ulan (mm/h) at tsansa sa 6 na bayan",
+      badge: `${loadedMuniCount}/6 towns`
+    },
+    {
+      key: "cloudCoverage",
+      icon: "☁️",
+      titleEn: "Cloud Coverage",
+      titleFil: "Dami ng Ulap",
+      subEn: "Soft translucent cloud cover shading (%) per municipality",
+      subFil: "Lawak ng ulap (%) sa bawat bayan",
+      badge: `${loadedMuniCount}/6 towns`
+    },
+    {
+      key: "temperature",
+      icon: "🌡️",
+      titleEn: "Temperature Layer",
+      titleFil: "Temperatura",
+      subEn: "Color-coded current temperature pills (°C) at each town center",
+      subFil: "Kasalukuyang temperatura (°C) sa bawat bayan",
+      badge: `${loadedMuniCount}/6 towns`
+    },
+    {
+      key: "windDirection",
+      icon: "🧭",
+      titleEn: "Wind Direction Arrows",
+      titleFil: "Direksyon ng Hangin",
+      subEn: "Compass-aligned wind vectors & flow streamlines",
+      subFil: "Direksyon ng ihip ng hangin sa mapa",
+      badge: "Blow-to"
+    },
+    {
+      key: "windSpeed",
+      icon: "💨",
+      titleEn: "Wind Speed Layer",
+      titleFil: "Bilis ng Hangin",
+      subEn: "Live wind speed readouts (km/h) for all 6 municipalities",
+      subFil: "Bilis ng hangin (km/h) sa 6 na bayan",
+      badge: "km/h"
+    },
+    {
+      key: "weatherAlerts",
+      icon: "⚠️",
+      titleEn: "Weather Alerts & PAGASA",
+      titleFil: "Mga Babala ng Panahon",
+      subEn: "Highlights active DOST-PAGASA warnings & severe WMO cells only",
+      subFil: "Aktibong babala mula sa DOST-PAGASA at malakas na ulan",
+      badge: marinduqueAlertCount > 0 ? `${marinduqueAlertCount} active` : "Official"
+    }
+  ];
   const curStyle = getMapBaseStyleDef(prefs.mapStyle);
   const offlineInfo = getOfflineAvailabilityInfo(offlineRegionState, offlineDirectoryMeta, fil);
   const [brgySearch, setBrgySearch] = useState("");
@@ -230,6 +335,98 @@ export const MapLayersModal: React.FC = () => {
                   ? "Malinaw na kalsada, sakayan, at 3D na gusali kapag naka-zoom in (z ≥ 14.8)."
                   : "Clear road hierarchy, clustered stops, and OSM 3D buildings when zoomed in (z ≥ 14.8)."}
               </div>
+            </div>
+          )}
+        </div>
+
+        <div className="h-divider" />
+
+        <div className="stack-8">
+          <div className="row-between">
+            <div className="label-xs">
+              {fil ? "PANAHON AT RADAR OVERLAYS" : "WEATHER & RADAR OVERLAYS"}
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <span className="body-sm">{activeWeatherLayerCount}/8 on</span>
+              <button
+                type="button"
+                className="outline-btn"
+                style={{ width: "auto", minHeight: 28, padding: "0 9px", fontSize: "0.7rem" }}
+                onClick={() => {
+                  closeModal();
+                  openSubScreen("weather_dashboard");
+                }}
+              >
+                {fil ? "Dashboard" : "Dashboard ›"}
+              </button>
+            </div>
+          </div>
+
+          {weatherLayerDefs.map((def) => {
+            const on = !!weatherLayers[def.key];
+            return (
+              <label
+                key={def.key}
+                className={`layer-toggle-row ${on ? "on" : ""}`}
+                data-testid={`weather_layer_toggle_${def.key}`}
+              >
+                <span className="layer-toggle-icon">{def.icon}</span>
+                <div className="grow">
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="title-sm">{fil ? def.titleFil : def.titleEn}</span>
+                    <span className="layer-count-pill">{def.badge}</span>
+                  </div>
+                  <div className="body-sm">{fil ? def.subFil : def.subEn}</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={on}
+                  onChange={(e) => setWeatherLayer(def.key, e.target.checked)}
+                />
+              </label>
+            );
+          })}
+
+          {weatherLayers.rainfallRadar && (
+            <div className="moryon-card pad-12 stack-8" style={{ background: "var(--surface-2)" }}>
+              <div className="row-between">
+                <div className="label-xs">RAINVIEWER RADAR OBSERVATION</div>
+                <span className="body-sm">
+                  {activeRadarFrame
+                    ? formatManilaTime(activeRadarFrame.timeSec * 1000)
+                    : radar.status === "loading"
+                      ? "Loading…"
+                      : "Unavailable"}
+                </span>
+              </div>
+              <div className="row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="outline-btn"
+                  style={{ minHeight: 34, flex: 1 }}
+                  disabled={radar.pastFrames.length < 2}
+                  onClick={toggleRadarPlayback}
+                >
+                  {radar.playing ? "⏸ Pause Loop" : "▶ Play Radar Loop"}
+                </button>
+                <button
+                  type="button"
+                  className="outline-btn"
+                  style={{ minHeight: 34, width: "auto", padding: "0 12px" }}
+                  onClick={() => void refreshRadarNow()}
+                >
+                  ↻ Sync
+                </button>
+              </div>
+              {radar.error ? (
+                <div className="body-sm" style={{ color: "var(--primary)" }}>
+                  {radar.error}
+                </div>
+              ) : (
+                <div className="body-sm">
+                  Real observed radar echoes (Universal Blue, max zoom z7 oversampled smoothly). Light blue = light rain; dark blue/purple = heavy precipitation.
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -551,7 +748,8 @@ export const MapLayersModal: React.FC = () => {
             style={{ minHeight: 40 }}
             onClick={() => {
               clearOptionalMapLayers();
-              showToast(fil ? "Inalis ang optional layers" : "Cleared optional layers");
+              clearOptionalWeatherLayers();
+              showToast(fil ? "Inalis ang optional layers" : "Cleared optional & weather layers");
             }}
           >
             {fil ? "Alisin ang Optional" : "Clear Optional"}

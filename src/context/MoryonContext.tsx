@@ -787,6 +787,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const locateWatchIdRef = useRef<number | null>(null);
   const locateTickTimerRef = useRef<number | null>(null);
   const locateNotifiedRef = useRef<boolean>(false);
+  const walkWatchActiveRef = useRef<boolean>(false);
+  const walkWatchTokenRef = useRef<number>(0);
+  const meterWatchActiveRef = useRef<boolean>(false);
+  const meterWatchTokenRef = useRef<number>(0);
   const meterFilterRef = useRef<GpsFilterState>(createInitialGpsFilterState());
   const walkFilterRef = useRef<GpsFilterState>(createInitialGpsFilterState());
   const nativeWatchModeRef = useRef<"none" | "meter" | "walk">("none");
@@ -1866,6 +1870,13 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const stopLocateWatch = useCallback(() => {
+    const wasActive =
+      walkWatchActiveRef.current ||
+      userLiveTelemetryRef.current.watching ||
+      locateWatchIdRef.current !== null ||
+      nativeWatchModeRef.current === "walk";
+    walkWatchActiveRef.current = false;
+    walkWatchTokenRef.current += 1;
     if (locateWatchIdRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(locateWatchIdRef.current);
       locateWatchIdRef.current = null;
@@ -1877,18 +1888,18 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     stopNativeWatchIfMode("walk");
     walkFilterRef.current = createInitialGpsFilterState();
     locateNotifiedRef.current = false;
-    setUserLiveTelemetry((prev) => ({
-      ...prev,
-      watching: false,
-      stale: false,
-      trail: [],
-      distanceMeters: 0,
-      speedKmh: null,
-      speedSource: "unavailable",
-      qualityWarning: null,
-      error: null
-    }));
-  }, [stopNativeWatchIfMode]);
+    setFollowUserLocation(false);
+    const cleared: UserLiveTelemetry = {
+      ...INITIAL_USER_TELEMETRY,
+      permissionState: gpsPermissionRef.current,
+      gpsProviderEnabled: gpsProviderEnabledRef.current
+    };
+    userLiveTelemetryRef.current = cleared;
+    setUserLiveTelemetry(cleared);
+    if (wasActive) {
+      showToast("Live GPS tracking stopped");
+    }
+  }, [setFollowUserLocation, stopNativeWatchIfMode, showToast]);
 
   const stopGpsTimers = useCallback(() => {
     if (gpsWatchIdRef.current !== null && navigator.geolocation) {
@@ -1904,6 +1915,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   useEffect(() => {
     return () => {
+      walkWatchActiveRef.current = false;
+      walkWatchTokenRef.current += 1;
+      meterWatchActiveRef.current = false;
+      meterWatchTokenRef.current += 1;
       stopGpsTimers();
       if (locateWatchIdRef.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(locateWatchIdRef.current);
@@ -1954,7 +1969,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const processMeterGpsInput = useCallback(
     (payload: NativeGpsFixPayload) => {
       const cur = liveMeterRef.current;
-      if (cur.status === "paused" || cur.status === "idle") return;
+      if (!meterWatchActiveRef.current || cur.status === "paused" || cur.status === "idle") return;
 
       const evalRes = evaluateGpsFix(
         {
@@ -1986,10 +2001,19 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ? [...cur.rawPoints, evalRes.raw].slice(-400)
         : cur.rawPoints;
 
-      // Rejected jumps, invalid coords, outdated/out-of-order fixes: NEVER overwrite trusted marker or falsely refresh stale timer!
+      // Rejected jumps, invalid coords, outdated/out-of-order fixes: NEVER overwrite trusted marker, HUD accuracy, or falsely refresh stale timer!
       if (!evalRes.accepted) {
         const incJump = evalRes.status === "jump_rejected" ? 1 : 0;
         const incDrift = evalRes.status === "stationary_drift" ? 1 : 0;
+        const preserveTrustedReadout =
+          cur.points.length > 0 && evalRes.status !== "stationary_drift";
+        const hasFreshTrustedFix =
+          cur.points.length > 0 && cur.lastFixMs > 0 && now - cur.lastFixMs < 15_000;
+        const suppressTransientWarning =
+          hasFreshTrustedFix &&
+          (evalRes.status === "low_confidence" ||
+            evalRes.status === "out_of_order" ||
+            evalRes.status === "stale_timestamp");
         const nextFixMs = evalRes.updateLastFixTimestamp ? now : cur.lastFixMs;
         const nextDeviceMs =
           evalRes.updateLastFixTimestamp && evalRes.raw
@@ -2006,15 +2030,32 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const updated: LiveMeterState = {
           ...cur,
           status: nextStatus,
-          accuracyM: evalRes.accuracy.meters ?? cur.accuracyM,
-          accuracyTier: evalRes.accuracy.meters !== null ? evalRes.accuracy.tier : cur.accuracyTier,
-          speedKmh: evalRes.speedSource === "gps" ? evalRes.speedKmh : evalRes.status === "stationary_drift" ? 0 : cur.speedKmh,
-          speedSource: evalRes.speedSource === "gps" ? "gps" : cur.speedSource,
-          rawLocation: evalRes.raw ?? cur.rawLocation,
+          accuracyM: preserveTrustedReadout ? cur.accuracyM : (evalRes.accuracy.meters ?? cur.accuracyM),
+          accuracyTier: preserveTrustedReadout
+            ? cur.accuracyTier
+            : evalRes.accuracy.meters !== null
+              ? evalRes.accuracy.tier
+              : cur.accuracyTier,
+          speedKmh:
+            preserveTrustedReadout
+              ? cur.speedKmh
+              : evalRes.speedSource === "gps"
+                ? evalRes.speedKmh
+                : evalRes.status === "stationary_drift"
+                  ? 0
+                  : cur.speedKmh,
+          speedSource: preserveTrustedReadout
+            ? cur.speedSource
+            : evalRes.speedSource === "gps"
+              ? "gps"
+              : cur.speedSource,
+          rawLocation: preserveTrustedReadout ? cur.rawLocation : (evalRes.raw ?? cur.rawLocation),
           rawPoints: nextRawPoints,
-          qualityStatus: evalRes.status,
-          qualityWarning: evalRes.warning,
-          outsideOperatingArea: evalRes.outsideOperatingArea || cur.outsideOperatingArea,
+          qualityStatus: suppressTransientWarning ? cur.qualityStatus : evalRes.status,
+          qualityWarning: suppressTransientWarning ? cur.qualityWarning : evalRes.warning,
+          outsideOperatingArea: preserveTrustedReadout
+            ? cur.outsideOperatingArea
+            : evalRes.outsideOperatingArea || cur.outsideOperatingArea,
           rejectedJumpCount: cur.rejectedJumpCount + incJump,
           driftSuppressedCount: cur.driftSuppressedCount + incDrift,
           lastFixMs: nextFixMs,
@@ -2176,8 +2217,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       // Update presentation marker with display location (raw location preserved inside state!)
       setUserLocation({ name: "Live GPS", lat: display.lat, lng: display.lng });
-      setUserLiveTelemetry((prev) => ({
-        ...prev,
+      const mirroredTel: UserLiveTelemetry = {
+        ...userLiveTelemetryRef.current,
         watching: true,
         hasRealFix: true,
         accuracyM: evalRes.accuracy.meters,
@@ -2199,7 +2240,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         gpsProviderEnabled: gpsProviderEnabledRef.current,
         stale: false,
         error: null
-      }));
+      };
+      userLiveTelemetryRef.current = mirroredTel;
+      setUserLiveTelemetry(mirroredTel);
 
       if (followUserRef.current && !evalRes.outsideOperatingArea) {
         window.dispatchEvent(
@@ -2219,6 +2262,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Shared validated fix processor for passive Live Walking GPS watch
   const processWalkGpsInput = useCallback(
     (payload: NativeGpsFixPayload, isInitialSnap: boolean) => {
+      if (!walkWatchActiveRef.current) return;
       const prevTel = userLiveTelemetryRef.current;
       const evalRes = evaluateGpsFix(
         {
@@ -2246,33 +2290,58 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const now = Date.now();
       if (!evalRes.accepted) {
-        setUserLiveTelemetry((prev) => ({
-          ...prev,
+        if (!walkWatchActiveRef.current) return;
+        const preserveTrustedReadout =
+          prevTel.hasRealFix && evalRes.status !== "stationary_drift";
+        const hasFreshTrustedFix =
+          prevTel.hasRealFix && prevTel.lastFixMs > 0 && now - prevTel.lastFixMs < 15_000;
+        const suppressTransientWarning =
+          hasFreshTrustedFix &&
+          (evalRes.status === "low_confidence" ||
+            evalRes.status === "out_of_order" ||
+            evalRes.status === "stale_timestamp");
+        const nextRejectedTel: UserLiveTelemetry = {
+          ...prevTel,
           watching: true,
-          accuracyM: evalRes.accuracy.meters ?? prev.accuracyM,
-          accuracyTier: evalRes.accuracy.meters !== null ? evalRes.accuracy.tier : prev.accuracyTier,
-          rawLocation: evalRes.raw ?? prev.rawLocation,
-          qualityStatus: evalRes.status,
-          qualityWarning: evalRes.warning,
-          outsideOperatingArea: evalRes.outsideOperatingArea || prev.outsideOperatingArea,
-          rejectedJumpCount: prev.rejectedJumpCount + (evalRes.status === "jump_rejected" ? 1 : 0),
-          driftSuppressedCount: prev.driftSuppressedCount + (evalRes.status === "stationary_drift" ? 1 : 0),
-          lastFixMs: evalRes.updateLastFixTimestamp ? now : prev.lastFixMs,
+          accuracyM: preserveTrustedReadout
+            ? prevTel.accuracyM
+            : (evalRes.accuracy.meters ?? prevTel.accuracyM),
+          accuracyTier: preserveTrustedReadout
+            ? prevTel.accuracyTier
+            : evalRes.accuracy.meters !== null
+              ? evalRes.accuracy.tier
+              : prevTel.accuracyTier,
+          rawLocation: preserveTrustedReadout ? prevTel.rawLocation : (evalRes.raw ?? prevTel.rawLocation),
+          qualityStatus: suppressTransientWarning ? prevTel.qualityStatus : evalRes.status,
+          qualityWarning: suppressTransientWarning ? prevTel.qualityWarning : evalRes.warning,
+          outsideOperatingArea: preserveTrustedReadout
+            ? prevTel.outsideOperatingArea
+            : evalRes.outsideOperatingArea || prevTel.outsideOperatingArea,
+          rejectedJumpCount: prevTel.rejectedJumpCount + (evalRes.status === "jump_rejected" ? 1 : 0),
+          driftSuppressedCount: prevTel.driftSuppressedCount + (evalRes.status === "stationary_drift" ? 1 : 0),
+          lastFixMs: evalRes.updateLastFixTimestamp ? now : prevTel.lastFixMs,
           lastDeviceFixMs:
             evalRes.updateLastFixTimestamp && evalRes.raw
               ? evalRes.raw.deviceTimestamp
-              : prev.lastDeviceFixMs,
-          stale: evalRes.updateLastFixTimestamp ? false : prev.stale,
-          speedKmh:
-            evalRes.speedSource === "gps"
+              : prevTel.lastDeviceFixMs,
+          stale: evalRes.updateLastFixTimestamp ? false : prevTel.stale,
+          speedKmh: preserveTrustedReadout
+            ? prevTel.speedKmh
+            : evalRes.speedSource === "gps"
               ? evalRes.speedKmh
               : evalRes.status === "stationary_drift"
                 ? 0
-                : prev.speedKmh,
-          speedSource: evalRes.speedSource === "gps" ? "gps" : prev.speedSource,
+                : prevTel.speedKmh,
+          speedSource: preserveTrustedReadout
+            ? prevTel.speedSource
+            : evalRes.speedSource === "gps"
+              ? "gps"
+              : prevTel.speedSource,
           permissionState: "granted",
           gpsProviderEnabled: gpsProviderEnabledRef.current
-        }));
+        };
+        userLiveTelemetryRef.current = nextRejectedTel;
+        setUserLiveTelemetry(nextRejectedTel);
         return;
       }
 
@@ -2292,7 +2361,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const geoPt: GeoPoint = { name: "Live Walking GPS", lat: display.lat, lng: display.lng };
       setUserLocation(geoPt);
       setOriginPoint(geoPt);
-      setUserLiveTelemetry({
+      const nextAcceptedTel: UserLiveTelemetry = {
         watching: true,
         hasRealFix: true,
         accuracyM: evalRes.accuracy.meters,
@@ -2319,7 +2388,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         gapCount: prevTel.gapCount + (evalRes.isGap ? 1 : 0),
         trail: nextTrail,
         error: null
-      });
+      };
+      userLiveTelemetryRef.current = nextAcceptedTel;
+      setUserLiveTelemetry(nextAcceptedTel);
 
       if (followUserRef.current && !evalRes.outsideOperatingArea) {
         window.dispatchEvent(
@@ -2350,10 +2421,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const onNativeFix = (evt: Event) => {
       const detail = (evt as CustomEvent<NativeGpsFixPayload>).detail;
       if (!detail || typeof detail.latitude !== "number" || typeof detail.longitude !== "number") return;
-      lastNativeFixAtRef.current = Date.now();
-      if (nativeWatchModeRef.current === "meter") {
+      if (nativeWatchModeRef.current === "meter" && meterWatchActiveRef.current) {
+        lastNativeFixAtRef.current = Date.now();
         processMeterGpsInput(detail);
-      } else if (nativeWatchModeRef.current === "walk") {
+      } else if (nativeWatchModeRef.current === "walk" && walkWatchActiveRef.current) {
+        lastNativeFixAtRef.current = Date.now();
         const isInitial = !userLiveTelemetryRef.current.hasRealFix;
         processWalkGpsInput(detail, isInitial);
       }
@@ -2384,6 +2456,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       stopGpsTimers();
+      walkWatchActiveRef.current = false;
+      walkWatchTokenRef.current += 1;
+      walkFilterRef.current = createInitialGpsFilterState();
+      locateNotifiedRef.current = false;
       if (locateWatchIdRef.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(locateWatchIdRef.current);
         locateWatchIdRef.current = null;
@@ -2392,6 +2468,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         window.clearInterval(locateTickTimerRef.current);
         locateTickTimerRef.current = null;
       }
+      meterWatchActiveRef.current = true;
+      const myMeterToken = ++meterWatchTokenRef.current;
       const mode: TransportMode = isAllowedMode(cfg.mode) ? cfg.mode : "jeepney";
       const baseFare = Math.max(0, Number(cfg.baseFare) || 13);
       const baseKm = Math.max(0, Number(cfg.baseKm) || 4);
@@ -2464,8 +2542,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       // Start foreground native Android LocationManager stream when inside the APK
       const prof = batteryProfileRef.current;
-      const minTimeMs = prof === "high_accuracy" ? 1000 : prof === "battery_saver" ? 4000 : 2000;
-      const minDistM = prof === "battery_saver" ? 3 : 1;
+      const minTimeMs = prof === "high_accuracy" ? 1000 : prof === "battery_saver" ? 4000 : 1500;
+      const minDistM = prof === "battery_saver" ? 2 : 0;
       if (nativeBridge?.startForegroundWatch) {
         try {
           nativeWatchModeRef.current = "meter";
@@ -2479,6 +2557,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (navigator.geolocation) {
         gpsWatchIdRef.current = navigator.geolocation.watchPosition(
           (pos) => {
+            if (!meterWatchActiveRef.current || meterWatchTokenRef.current !== myMeterToken) return;
             // Avoid double-feeding duplicate fixes when native Android LocationManager emitted within 2.5s
             if (nativeWatchModeRef.current === "meter" && Date.now() - lastNativeFixAtRef.current < 2500) {
               return;
@@ -2497,6 +2576,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             });
           },
           (err) => {
+            if (!meterWatchActiveRef.current || meterWatchTokenRef.current !== myMeterToken) return;
             if (err?.code === 1) {
               gpsPermissionRef.current = "denied";
               setGpsPermissionState("denied");
@@ -2511,23 +2591,29 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 : err?.code === 2
                   ? "GPS position unavailable. Check that device Location/GPS is enabled outdoors."
                   : "Waiting for GPS satellite lock — step toward open sky for better accuracy.";
-            setLiveMeter((prev) => ({
-              ...prev,
-              status: err?.code === 1 ? "error" : prev.points.length > 0 ? prev.status : "acquiring",
-              permissionState: err?.code === 1 ? "denied" : prev.permissionState,
-              error: errMsg
-            }));
+            setLiveMeter((prev) => {
+              if (!meterWatchActiveRef.current || prev.status === "idle") return prev;
+              const next: LiveMeterState = {
+                ...prev,
+                status: err?.code === 1 ? "error" : prev.points.length > 0 ? prev.status : "acquiring",
+                permissionState: err?.code === 1 ? "denied" : prev.permissionState,
+                error: errMsg
+              };
+              liveMeterRef.current = next;
+              return next;
+            });
             if (err?.code === 1) showToast(errMsg);
           },
           {
             enableHighAccuracy: prof !== "battery_saver",
-            maximumAge: 0,
-            timeout: 15000
+            maximumAge: 2000,
+            timeout: 25000
           }
         );
       }
 
       gpsTickTimerRef.current = window.setInterval(() => {
+        if (!meterWatchActiveRef.current || meterWatchTokenRef.current !== myMeterToken) return;
         setLiveMeter((prev) => {
           if (!["tracking", "acquiring", "stale", "disconnected"].includes(prev.status)) return prev;
           const nowT = Date.now();
@@ -2542,7 +2628,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             nextElapsed >= 5 && prev.distanceMeters >= 10
               ? Math.round((prev.distanceMeters / nextElapsed) * 3.6 * 10) / 10
               : prev.avgSpeedKmh;
-          return { ...prev, elapsedSec: nextElapsed, avgSpeedKmh: nextAvg, status: nextStatus };
+          const next: LiveMeterState = { ...prev, elapsedSec: nextElapsed, avgSpeedKmh: nextAvg, status: nextStatus };
+          liveMeterRef.current = next;
+          return next;
         });
       }, 1000);
 
@@ -2570,6 +2658,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setLiveMeter((prev) => {
       if (!["tracking", "stale", "acquiring", "disconnected"].includes(prev.status)) return prev;
       const next: LiveMeterState = { ...prev, status: "paused" };
+      liveMeterRef.current = next;
       saveCheckpointToStorage(next);
       return next;
     });
@@ -2586,6 +2675,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         status: isOfflineRef.current ? "disconnected" : "acquiring",
         qualityWarning: "Resumed — acquiring fresh GPS fix (gap will be marked cleanly)."
       };
+      liveMeterRef.current = next;
       saveCheckpointToStorage(next);
       return next;
     });
@@ -2619,7 +2709,23 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const stopLiveMeter = useCallback(
     (saveTrip = true) => {
+      meterWatchActiveRef.current = false;
+      meterWatchTokenRef.current += 1;
+      walkWatchActiveRef.current = false;
+      walkWatchTokenRef.current += 1;
       stopGpsTimers();
+      if (locateWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(locateWatchIdRef.current);
+        locateWatchIdRef.current = null;
+      }
+      if (locateTickTimerRef.current !== null) {
+        window.clearInterval(locateTickTimerRef.current);
+        locateTickTimerRef.current = null;
+      }
+      stopNativeWatchIfMode("all");
+      setFollowUserLocation(false);
+      walkFilterRef.current = createInitialGpsFilterState();
+      locateNotifiedRef.current = false;
       const m = liveMeterRef.current;
       if (m.sessionId) removeLiveSessionUpdate(m.sessionId);
       flushOfflineLocationQueue();
@@ -2707,10 +2813,17 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       liveMeterRef.current = resetState;
       setLiveMeter(resetState);
+      const clearedTelemetry: UserLiveTelemetry = {
+        ...INITIAL_USER_TELEMETRY,
+        permissionState: gpsPermissionRef.current,
+        gpsProviderEnabled: gpsProviderEnabledRef.current
+      };
+      userLiveTelemetryRef.current = clearedTelemetry;
+      setUserLiveTelemetry(clearedTelemetry);
       setPendingSessionCheckpoint(null);
       writeJson(STORAGE_KEYS.liveSessionCheckpoint, null);
     },
-    [driverProfile, stopGpsTimers, showToast]
+    [driverProfile, setFollowUserLocation, stopGpsTimers, stopNativeWatchIfMode, showToast]
   );
 
   const purgeExpiredTrackingHistory = useCallback(() => {
@@ -2763,7 +2876,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     // If live meter is already running, re-center smoothly on last real live GPS fix
-    if (gpsWatchIdRef.current !== null || nativeWatchModeRef.current === "meter") {
+    if (
+      meterWatchActiveRef.current &&
+      (gpsWatchIdRef.current !== null || nativeWatchModeRef.current === "meter")
+    ) {
       if (liveMeterRef.current.lastFixMs > 0) {
         const targetLat = liveMeterRef.current.displayLocation?.lat ?? userLocation.lat;
         const targetLng = liveMeterRef.current.displayLocation?.lng ?? userLocation.lng;
@@ -2780,6 +2896,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // If passive walking GPS watch is already running with a real fix, re-center without restarting watcher
     if (
+      walkWatchActiveRef.current &&
       (locateWatchIdRef.current !== null || nativeWatchModeRef.current === "walk") &&
       userLiveTelemetryRef.current.hasRealFix
     ) {
@@ -2801,22 +2918,26 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       window.clearInterval(locateTickTimerRef.current);
       locateTickTimerRef.current = null;
     }
+    walkWatchActiveRef.current = true;
+    const myToken = ++walkWatchTokenRef.current;
     walkFilterRef.current = createInitialGpsFilterState();
     locateNotifiedRef.current = false;
 
-    setUserLiveTelemetry((prev) => ({
-      ...prev,
+    const startingTel: UserLiveTelemetry = {
+      ...INITIAL_USER_TELEMETRY,
       watching: true,
       stale: false,
       permissionState: gpsPermissionRef.current,
       gpsProviderEnabled: gpsProviderEnabledRef.current,
       error: null
-    }));
+    };
+    userLiveTelemetryRef.current = startingTel;
+    setUserLiveTelemetry(startingTel);
 
     if (nativeBridge?.startForegroundWatch) {
       try {
         nativeWatchModeRef.current = "walk";
-        nativeBridge.startForegroundWatch(1500, 1);
+        nativeBridge.startForegroundWatch(1000, 0);
       } catch {
         nativeWatchModeRef.current = "none";
       }
@@ -2824,6 +2945,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     if (navigator.geolocation) {
       const handleBrowserWalk = (pos: GeolocationPosition, isInitialSnap: boolean) => {
+        if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
         if (nativeWatchModeRef.current === "walk" && Date.now() - lastNativeFixAtRef.current < 2500) {
           return;
         }
@@ -2846,13 +2968,27 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       navigator.geolocation.getCurrentPosition(
         (pos) => handleBrowserWalk(pos, true),
-        () => {},
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
+        (err) => {
+          if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
+          if (err?.code === 1 || userLiveTelemetryRef.current.hasRealFix) return;
+          // Fast indoor warm fallback while high-accuracy watchPosition keeps locking GNSS satellites
+          navigator.geolocation.getCurrentPosition(
+            (fallbackPos) => {
+              if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
+              if (userLiveTelemetryRef.current.hasRealFix) return;
+              handleBrowserWalk(fallbackPos, true);
+            },
+            () => {},
+            { enableHighAccuracy: false, maximumAge: 15000, timeout: 8000 }
+          );
+        },
+        { enableHighAccuracy: true, maximumAge: 2000, timeout: 8000 }
       );
 
       locateWatchIdRef.current = navigator.geolocation.watchPosition(
-        (pos) => handleBrowserWalk(pos, false),
+        (pos) => handleBrowserWalk(pos, !userLiveTelemetryRef.current.hasRealFix),
         (err) => {
+          if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
           if (err?.code === 1) {
             gpsPermissionRef.current = "denied";
             setGpsPermissionState("denied");
@@ -2866,30 +3002,52 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               : err?.code === 2
                 ? "GPS signal unavailable. Check that Location/GPS is enabled on your device."
                 : "Waiting for GPS signal… step outdoors for accurate tracking.";
-          setUserLiveTelemetry((prev) => ({
-            ...prev,
-            watching: err?.code !== 1,
-            permissionState: err?.code === 1 ? "denied" : prev.permissionState,
-            error: msg
-          }));
           if (err?.code === 1) {
+            walkWatchActiveRef.current = false;
+            walkWatchTokenRef.current += 1;
+            setFollowUserLocation(false);
             if (locateWatchIdRef.current !== null) {
               navigator.geolocation.clearWatch(locateWatchIdRef.current);
               locateWatchIdRef.current = null;
             }
+            if (locateTickTimerRef.current !== null) {
+              window.clearInterval(locateTickTimerRef.current);
+              locateTickTimerRef.current = null;
+            }
             stopNativeWatchIfMode("walk");
+            const deniedTel: UserLiveTelemetry = {
+              ...INITIAL_USER_TELEMETRY,
+              watching: false,
+              permissionState: "denied",
+              gpsProviderEnabled: gpsProviderEnabledRef.current,
+              error: msg
+            };
+            userLiveTelemetryRef.current = deniedTel;
+            setUserLiveTelemetry(deniedTel);
             showToast(msg);
+            return;
           }
+          const updatedErrTel: UserLiveTelemetry = {
+            ...userLiveTelemetryRef.current,
+            watching: true,
+            error: msg
+          };
+          userLiveTelemetryRef.current = updatedErrTel;
+          setUserLiveTelemetry(updatedErrTel);
         },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+        { enableHighAccuracy: true, maximumAge: 2000, timeout: 25000 }
       );
     }
 
     locateTickTimerRef.current = window.setInterval(() => {
+      if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
       setUserLiveTelemetry((prev) => {
-        if (!prev.watching || !prev.hasRealFix || prev.lastFixMs <= 0) return prev;
+        if (!walkWatchActiveRef.current || !prev.watching || !prev.hasRealFix || prev.lastFixMs <= 0) return prev;
         const isStale = Date.now() - prev.lastFixMs > CANONICAL_SESSION_THRESHOLDS.staleMs;
-        return isStale === prev.stale ? prev : { ...prev, stale: isStale };
+        if (isStale === prev.stale) return prev;
+        const next = { ...prev, stale: isStale };
+        userLiveTelemetryRef.current = next;
+        return next;
       });
     }, 3000);
   }, [userLocation.lat, userLocation.lng, processWalkGpsInput, setFollowUserLocation, stopNativeWatchIfMode, showToast]);

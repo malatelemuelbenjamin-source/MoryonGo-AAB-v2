@@ -2233,3 +2233,458 @@ button, input, select, textarea { font-family: inherit; }
   }
 }
 
+/* ============================================================================
+ * REAL-TIME WEATHER INTELLIGENCE, ANIMATED MAP & WEATHER-AWARE NAVIGATION
+ * ============================================================================ */
+
+.wx-map-anim-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  touch-action: none;
+  z-index: 2;
+  display: block;
+}
+
+/* Lightweight GPU-friendly SVG weather icon animations */
+.wx-svg-icon {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.wx-sun-spin {
+  transform-origin: 32px 32px;
+  animation: wxSpin 22s linear infinite;
+}
+
+.wx-cloud-drift {
+  animation: wxDrift 5.4s ease-in-out infinite;
+}
+
+.wx-rain-drop {
+  animation: wxFall 1.15s linear infinite;
+}
+
+.wx-rain-drop:nth-child(even) {
+  animation-delay: 0.45s;
+}
+
+.wx-bolt-pulse {
+  animation: wxBolt 5s ease-in-out infinite;
+}
+
+.wx-twinkle {
+  animation: wxTwinkle 3.2s ease-in-out infinite;
+}
+
+.wx-twinkle-delay {
+  animation: wxTwinkle 3.2s ease-in-out 1.4s infinite;
+}
+
+@keyframes wxSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes wxDrift {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(2.4px); }
+}
+
+@keyframes wxFall {
+  0% { transform: translateY(-2px); opacity: 0.25; }
+  40% { opacity: 0.95; }
+  100% { transform: translateY(6px); opacity: 0.1; }
+}
+
+@keyframes wxBolt {
+  0%, 84%, 100% { opacity: 0.35; }
+  88% { opacity: 1; }
+  92% { opacity: 0.45; }
+}
+
+@keyframes wxTwinkle {
+  0%, 100% { opacity: 0.35; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wx-sun-spin,
+  .wx-cloud-drift,
+  .wx-rain-drop,
+  .wx-bolt-pulse,
+  .wx-twinkle,
+  .wx-twinkle-delay {
+    animation: none !important;
+  }
+}
+
+/* Data provenance chips (CURRENT MODEL vs FORECAST vs RADAR vs OFFICIAL) */
+.wx-kind-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.wx-kind-chip.forecast {
+  background: rgba(3, 105, 161, 0.12);
+  color: #0369a1;
+  border-color: rgba(3, 105, 161, 0.28);
+}
+
+.wx-kind-chip.official {
+  background: rgba(179, 18, 44, 0.12);
+  color: var(--primary);
+  border-color: rgba(179, 18, 44, 0.32);
+}
+
+.wx-kind-chip.radar {
+  background: rgba(13, 148, 136, 0.14);
+  color: #0f766e;
+  border-color: rgba(13, 148, 136, 0.3);
+}
+
+[data-theme="dark"] .wx-kind-chip.forecast { color: #7dd3fc; }
+[data-theme="dark"] .wx-kind-chip.radar { color: #5eead4; }
+
+/* Weather Dashboard Hero Card */
+.wx-hero {
+  border-radius: 22px;
+  padding: 18px;
+  color: #ffffff;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.wx-hero.sunny {
+  background: linear-gradient(135deg, #0284c7 0%, #0ea5e9 52%, #f59e0b 100%);
+}
+
+.wx-hero.night {
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #1e3a5f 100%);
+}
+
+.wx-hero.cloudy {
+  background: linear-gradient(135deg, #475569 0%, #64748b 60%, #334155 100%);
+}
+
+.wx-hero.rain {
+  background: linear-gradient(135deg, #1e3a5f 0%, #1d4ed8 58%, #0f172a 100%);
+}
+
+.wx-hero.storm {
+  background: linear-gradient(135deg, #0f172a 0%, #312e81 55%, #1e1b4b 100%);
+}
+
+.wx-hero.unavailable {
+  background: linear-gradient(135deg, #334155 0%, #475569 100%);
+}
+
+.wx-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  backdrop-filter: blur(6px);
+}
+
+.wx-hero-place {
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #ffffff;
+}
+
+.wx-hero-sub {
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.88);
+  line-height: 1.35;
+}
+
+.wx-hero-temp {
+  font-size: 3.1rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+}
+
+.wx-hero-cond {
+  font-size: 1rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.wx-hero-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wx-hero-btn:active {
+  transform: scale(0.97);
+}
+
+/* 6-Metric Weather Details Grid */
+.wx-details-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 640px) {
+  .wx-details-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.wx-detail-tile {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wx-detail-val {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+/* Sunrise / Sunset Daylight Progress */
+.wx-sun-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.wx-sun-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b, #f97316);
+  transition: width 0.3s ease;
+}
+
+/* Official PAGASA / Advisory Items */
+.wx-alert-item {
+  border-radius: 14px;
+  padding: 11px 12px;
+  border: 1px solid rgba(179, 18, 44, 0.32);
+  background: rgba(179, 18, 44, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 24-Hour Horizontal Forecast Strip */
+.wx-hourly-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.wx-hour-card {
+  min-width: 74px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  padding: 9px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+/* 7-Day Forecast Rows with Thermal Range Bar */
+.wx-day-row {
+  display: grid;
+  grid-template-columns: minmax(86px, 1.15fr) 36px 46px minmax(64px, 1.2fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.82rem;
+}
+
+.wx-day-row:last-child {
+  border-bottom: none;
+}
+
+.wx-range-track {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.wx-range-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9, #f59e0b, #dc2626);
+}
+
+/* Six-Municipality Comparison Grid */
+.wx-muni-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 720px) {
+  .wx-muni-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.wx-muni-card {
+  border-radius: 14px;
+  border: 1.5px solid var(--line);
+  background: var(--surface-2);
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.wx-muni-card.active {
+  border-color: #0284c7;
+  background: color-mix(in srgb, #0284c7 10%, var(--surface));
+}
+
+/* Weather-Aware Navigation Route Card */
+.wx-route-card {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wx-route-toggle {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wx-route-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.wx-route-icon {
+  font-size: 1.15rem;
+  width: 24px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+/* Compact Floating RainViewer Radar Scrubber on Map */
+.wx-radar-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid rgba(2, 132, 199, 0.42);
+  box-shadow: var(--shadow-md);
+  margin-bottom: 6px;
+}
+
+.wx-radar-bar input[type="range"] {
+  flex: 1;
+  min-width: 60px;
+  accent-color: #0284c7;
+}
+
+/* Admin Weather Monitoring Panel */
+.wx-admin-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 720px) {
+  .wx-admin-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.wx-provider-row {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+

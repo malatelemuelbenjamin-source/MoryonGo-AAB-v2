@@ -554,17 +554,6 @@ export function resolveMarinduqueAreaContext(params: {
     }
   }
 
-  if (!matchedMuni && !matchedBrgy) {
-    return {
-      municipality: null,
-      barangay: null,
-      confidence: "unavailable",
-      boundaryDistanceMeters: null,
-      outsideOperatingArea: false,
-      label: "Location area unavailable"
-    };
-  }
-
   const accUnc = typeof accuracyMeters === "number" && Number.isFinite(accuracyMeters) ? accuracyMeters : 0;
   const isNearBoundary =
     minBoundaryDist !== null && accUnc > 0 && minBoundaryDist < Math.max(25, accUnc);
@@ -582,15 +571,90 @@ export function resolveMarinduqueAreaContext(params: {
     };
   }
 
+  // Keep honest boundary uncertainty when standing near a polygon edge
+  if (matchedMuni && isNearBoundary) {
+    return {
+      municipality: matchedMuni,
+      barangay: null,
+      confidence: "near_boundary",
+      boundaryDistanceMeters: minBoundaryDist,
+      outsideOperatingArea: false,
+      label: `Near ${matchedMuni} boundary (±${Math.round(accUnc)} m)`
+    };
+  }
+
+  // Verified PSGC/PhilAtlas barangay centroid fallback when barangay polygons are not loaded (offline/initial load)
+  const MAX_CENTROID_RADIUS_M = 8_000;
+  let bestSameMuni: { st: IslandSettlement; distM: number } | null = null;
+  let bestAnyMuni: { st: IslandSettlement; distM: number } | null = null;
+  for (const st of settlements || []) {
+    if (st.kind !== "barangay") continue;
+    // Skip barangays whose polygon was already loaded and rejected this coordinate
+    if (st.polygon && st.polygon.length >= 3) continue;
+    if (typeof st.lat !== "number" || typeof st.lng !== "number" || !Number.isFinite(st.lat) || !Number.isFinite(st.lng)) {
+      continue;
+    }
+    const distM = calculateDistance(lat, lng, st.lat, st.lng);
+    if (distM === null || !Number.isFinite(distM) || distM > MAX_CENTROID_RADIUS_M) continue;
+    if (matchedMuni && st.municipality === matchedMuni) {
+      if (!bestSameMuni || distM < bestSameMuni.distM) {
+        bestSameMuni = { st, distM };
+      }
+    }
+    if (!bestAnyMuni || distM < bestAnyMuni.distM) {
+      bestAnyMuni = { st, distM };
+    }
+  }
+
+  const chosen = bestSameMuni || (!matchedMuni ? bestAnyMuni : null);
+  if (chosen) {
+    const resolvedMuni = matchedMuni || chosen.st.municipality || null;
+    if (accUnc > 250 && resolvedMuni) {
+      return {
+        municipality: resolvedMuni,
+        barangay: null,
+        confidence: "centroid_nearest",
+        boundaryDistanceMeters: minBoundaryDist,
+        outsideOperatingArea: false,
+        label: `Near ${resolvedMuni}, Marinduque (±${Math.round(accUnc)} m)`
+      };
+    }
+    const isCloseAccurate = chosen.distM <= 450 && accUnc > 0 && accUnc <= 35;
+    const label = resolvedMuni
+      ? isCloseAccurate
+        ? `Brgy. ${chosen.st.name}, ${resolvedMuni}`
+        : `Near Brgy. ${chosen.st.name}, ${resolvedMuni}`
+      : isCloseAccurate
+        ? `Brgy. ${chosen.st.name}`
+        : `Near Brgy. ${chosen.st.name}`;
+    return {
+      municipality: resolvedMuni,
+      barangay: chosen.st.name,
+      confidence: "centroid_nearest",
+      boundaryDistanceMeters: minBoundaryDist,
+      outsideOperatingArea: false,
+      label
+    };
+  }
+
+  if (matchedMuni) {
+    return {
+      municipality: matchedMuni,
+      barangay: null,
+      confidence: "polygon_verified",
+      boundaryDistanceMeters: minBoundaryDist,
+      outsideOperatingArea: false,
+      label: `${matchedMuni}, Marinduque`
+    };
+  }
+
   return {
-    municipality: matchedMuni,
+    municipality: null,
     barangay: null,
-    confidence: isNearBoundary ? "near_boundary" : "polygon_verified",
-    boundaryDistanceMeters: minBoundaryDist,
+    confidence: "unavailable",
+    boundaryDistanceMeters: null,
     outsideOperatingArea: false,
-    label: isNearBoundary
-      ? `Near ${matchedMuni} boundary (±${Math.round(accUnc)} m)`
-      : `${matchedMuni}, Marinduque`
+    label: "Location area unavailable"
   };
 }
 
@@ -883,10 +947,8 @@ export function evaluateGpsFix(
       isGap: false,
       gapSeconds: 0,
       impliedSpeedMps: null,
-      nextState: {
-        ...prevState,
-        lastSeenDeviceTimestamp: raw.deviceTimestamp
-      }
+      // Do NOT advance lastSeenDeviceTimestamp on hard-rejected coarse fixes so an ahead-of-GNSS network clock never blocks the next accurate GPS fix as out_of_order
+      nextState: prevState
     };
   }
 

@@ -7,6 +7,7 @@ export type SubScreen =
   | "fare_guide"
   | "driver_portal"
   | "live_dashboard"
+  | "weather_dashboard"
   | "offline_maps"
   | "sani"
   | "report_ride"
@@ -322,7 +323,7 @@ export interface DisplayGpsPosition {
 export interface SpatialAreaContext {
   municipality: string | null;
   barangay: string | null;
-  confidence: "polygon_verified" | "near_boundary" | "unavailable";
+  confidence: "polygon_verified" | "near_boundary" | "centroid_nearest" | "unavailable";
   boundaryDistanceMeters: number | null;
   outsideOperatingArea: boolean;
   label: string;

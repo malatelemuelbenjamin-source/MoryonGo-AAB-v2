@@ -2,6 +2,7 @@ import React from "react";
 import { BottomNav } from "./components/BottomNav";
 import { ModalHost } from "./components/modals/ModalHost";
 import { MoryonProvider, useMoryon } from "./context/MoryonContext";
+import { WeatherProvider } from "./context/WeatherContext";
 import { CommunityScreen } from "./screens/CommunityScreen";
 import { MapScreen } from "./screens/MapScreen";
 import { MoreScreen } from "./screens/MoreScreen";
@@ -11,6 +12,7 @@ import { DriverPortalScreen } from "./screens/sub/DriverPortalScreen";
 import { FareGuideScreen } from "./screens/sub/FareGuideScreen";
 import { LiveDashboardScreen } from "./screens/sub/LiveDashboardScreen";
 import { OfflineMapsScreen } from "./screens/sub/OfflineMapsScreen";
+import { WeatherDashboardScreen } from "./screens/sub/WeatherDashboardScreen";
 import {
   InfoPageScreen,
   ReportIssueScreen,
@@ -23,7 +25,7 @@ const AppShellContent: React.FC = () => {
 
   const isSub = !!subScreen;
   const isMap = !isSub && tab === "map";
-  const isDash = subScreen === "live_dashboard";
+  const isDash = subScreen === "live_dashboard" || subScreen === "weather_dashboard";
   const hideNav = isSub || (isMap && isMapFullscreen);
 
   const shellClass = `app-shell${isMap ? " map-wide" : ""}${isDash ? " dashboard-wide" : ""}`;
@@ -49,6 +51,7 @@ const AppShellContent: React.FC = () => {
     if (subScreen === "fare_guide") return <FareGuideScreen />;
     if (subScreen === "driver_portal") return <DriverPortalScreen />;
     if (subScreen === "live_dashboard") return <LiveDashboardScreen />;
+    if (subScreen === "weather_dashboard") return <WeatherDashboardScreen />;
     if (subScreen === "offline_maps") return <OfflineMapsScreen />;
     if (subScreen === "sani") return <SaniScreen />;
     if (subScreen === "report_ride") return <ReportRideScreen />;
@@ -96,7 +99,9 @@ const AppShellContent: React.FC = () => {
 export const App: React.FC = () => {
   return (
     <MoryonProvider>
-      <AppShellContent />
+      <WeatherProvider>
+        <AppShellContent />
+      </WeatherProvider>
     </MoryonProvider>
   );
 };

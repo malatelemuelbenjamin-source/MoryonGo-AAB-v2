@@ -1,0 +1,1000 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from "react";
+import { STORAGE_KEYS } from "../constants/marinduque";
+import {
+  OPEN_METEO_ENDPOINT,
+  RAINVIEWER_ENDPOINT,
+  fetchAllSixMunicipalitiesWeather,
+  fetchPagasaOfficialAlerts,
+  fetchPointWeather,
+  fetchRainViewerRadarMetadata
+} from "../services/weatherService";
+import {
+  MARINDUQUE_MUNICIPALITY_COORDS,
+  PAGASA_OFFICIAL_URLS,
+  WEATHER_CACHE_POLICY,
+  buildRouteWeatherReport,
+  computeWeatherFreshness,
+  evaluateWeatherNotifications,
+  findNearestMunicipalityDef,
+  haversineKm,
+  pickForecastForTimestamp,
+  validateWeatherCoord
+} from "../services/weatherValidation";
+import type {
+  LocationWeatherBundle,
+  MunicipalityName,
+  PagasaFeedState,
+  RainViewerRadarFrame,
+  RainViewerRadarState,
+  RouteWeatherReport,
+  RouteWeatherSample,
+  WeatherAdminAnnouncement,
+  WeatherApiLogEntry,
+  WeatherFreshness,
+  WeatherLayerState,
+  WeatherNotificationItem,
+  WeatherNotificationPrefs,
+  WeatherSelectionTarget
+} from "../types/weather";
+import { readJson, writeJson } from "../utils/storage";
+import { useMoryon } from "./MoryonContext";
+
+const DEFAULT_WEATHER_LAYERS: WeatherLayerState = {
+  animatedEffects: true,
+  rainfallRadar: false,
+  precipitationIntensity: false,
+  cloudCoverage: false,
+  temperature: false,
+  windDirection: false,
+  windSpeed: false,
+  weatherAlerts: true
+};
+
+const DEFAULT_WEATHER_NOTIF_PREFS: WeatherNotificationPrefs = {
+  enabled: true,
+  monitoredMunicipalities: ["Boac", "Mogpog", "Gasan", "Buenavista", "Torrijos", "Santa Cruz"],
+  rainAlert: true,
+  heavyRainAlert: true,
+  thunderstormAlert: true,
+  cycloneAlert: true,
+  strongWindAlert: true,
+  significantChangeAlert: true
+};
+
+interface PersistedWeatherCache {
+  savedAtMs: number;
+  municipalities: Partial<Record<MunicipalityName, LocationWeatherBundle>>;
+  pagasa?: {
+    fetchedAtMs: number;
+    alerts: PagasaFeedState["alerts"];
+  };
+}
+
+function isValidMuniName(val: unknown): val is MunicipalityName {
+  return (
+    typeof val === "string" &&
+    MARINDUQUE_MUNICIPALITY_COORDS.some((m) => m.name === val)
+  );
+}
+
+interface WeatherContextValue {
+  municipalityWeather: Partial<Record<MunicipalityName, LocationWeatherBundle>>;
+  selectedTarget: WeatherSelectionTarget;
+  selectMunicipality: (muni: MunicipalityName) => void;
+  selectGpsWeather: () => void;
+  inspectWeatherAtPoint: (lat: number, lng: number, label: string, openDashboard?: boolean) => Promise<void>;
+  activeBundle: LocationWeatherBundle | null;
+  activeFreshness: WeatherFreshness;
+  gpsPointWeather: LocationWeatherBundle | null;
+  customPointWeather: LocationWeatherBundle | null;
+  isLoadingMunicipalities: boolean;
+  isLoadingPoint: boolean;
+  lastMunicipalSyncMs: number | null;
+  municipalError: string | null;
+  radar: RainViewerRadarState;
+  activeRadarFrame: RainViewerRadarFrame | null;
+  setRadarFrameIndex: (idx: number) => void;
+  toggleRadarPlayback: () => void;
+  refreshRadarNow: () => Promise<void>;
+  pagasa: PagasaFeedState;
+  weatherLayers: WeatherLayerState;
+  setWeatherLayer: (key: keyof WeatherLayerState, enabled: boolean) => void;
+  clearOptionalWeatherLayers: () => void;
+  activeWeatherLayerCount: number;
+  routeWeather: RouteWeatherReport | null;
+  refreshAllWeather: (manual?: boolean) => Promise<void>;
+  notifPrefs: WeatherNotificationPrefs;
+  updateNotifPrefs: (patch: Partial<WeatherNotificationPrefs>) => void;
+  notifications: WeatherNotificationItem[];
+  unreadNotificationCount: number;
+  markAllNotificationsRead: () => void;
+  clearNotifications: () => void;
+  adminAnnouncements: WeatherAdminAnnouncement[];
+  addAdminAnnouncement: (title: string, message: string, municipality: MunicipalityName | "All") => void;
+  deleteAdminAnnouncement: (id: string) => void;
+  apiLogs: WeatherApiLogEntry[];
+  clearApiLogs: () => void;
+  providerEndpoints: {
+    openMeteo: string;
+    rainViewer: string;
+    pagasaCap: string;
+  };
+}
+
+const WeatherContext = createContext<WeatherContextValue | null>(null);
+
+export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    isOffline,
+    userLiveTelemetry,
+    liveMeter,
+    activePlan,
+    originPoint,
+    destinationPoint,
+    driverProfile,
+    monitorRole,
+    openSubScreen,
+    showToast
+  } = useMoryon();
+
+  // Hydrate validated persisted cache immediately (honestly flagged `isFromCache: true`)
+  const initialCache = useMemo(() => {
+    const raw = readJson<PersistedWeatherCache | null>(STORAGE_KEYS.weatherCache, null);
+    if (!raw || typeof raw !== "object" || !raw.municipalities) return null;
+    const marked: Partial<Record<MunicipalityName, LocationWeatherBundle>> = {};
+    for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+      const b = raw.municipalities[def.name];
+      if (b && typeof b.fetchedAtMs === "number" && b.fetchedAtMs > 0) {
+        marked[def.name] = { ...b, isFromCache: true };
+      }
+    }
+    return {
+      savedAtMs: typeof raw.savedAtMs === "number" ? raw.savedAtMs : 0,
+      municipalities: marked,
+      pagasa: raw.pagasa
+    };
+  }, []);
+
+  const [municipalityWeather, setMunicipalityWeather] = useState<
+    Partial<Record<MunicipalityName, LocationWeatherBundle>>
+  >(() => initialCache?.municipalities ?? {});
+  const municipalityWeatherRef = useRef(municipalityWeather);
+  useEffect(() => {
+    municipalityWeatherRef.current = municipalityWeather;
+  }, [municipalityWeather]);
+
+  const [lastMunicipalSyncMs, setLastMunicipalSyncMs] = useState<number | null>(() => {
+    if (!initialCache) return null;
+    const times = Object.values(initialCache.municipalities)
+      .map((b) => b?.fetchedAtMs ?? 0)
+      .filter((t) => t > 0);
+    return times.length ? Math.max(...times) : null;
+  });
+  const [isLoadingMunicipalities, setIsLoadingMunicipalities] = useState(false);
+  const [municipalError, setMunicipalError] = useState<string | null>(null);
+
+  const [selectedTarget, setSelectedTarget] = useState<WeatherSelectionTarget>(() => {
+    const saved = readJson<string>(STORAGE_KEYS.weatherSelectedMuni, "Boac");
+    const muni: MunicipalityName = isValidMuniName(saved) ? saved : "Boac";
+    const def = MARINDUQUE_MUNICIPALITY_COORDS.find((m) => m.name === muni) ?? MARINDUQUE_MUNICIPALITY_COORDS[0];
+    return {
+      kind: "municipality",
+      municipality: def.name,
+      label: `${def.name}, Marinduque`,
+      lat: def.lat,
+      lng: def.lng
+    };
+  });
+
+  const [gpsPointWeather, setGpsPointWeather] = useState<LocationWeatherBundle | null>(null);
+  const [customPointWeather, setCustomPointWeather] = useState<LocationWeatherBundle | null>(null);
+  const [isLoadingPoint, setIsLoadingPoint] = useState(false);
+
+  const [weatherLayers, setWeatherLayersState] = useState<WeatherLayerState>(() => {
+    const stored = readJson<Partial<WeatherLayerState> | null>(STORAGE_KEYS.weatherLayers, null);
+    return { ...DEFAULT_WEATHER_LAYERS, ...(stored || {}) };
+  });
+
+  const [radar, setRadar] = useState<RainViewerRadarState>({
+    host: null,
+    generatedSec: null,
+    fetchedAtMs: null,
+    pastFrames: [],
+    activeFrameIndex: 0,
+    playing: false,
+    maxZoom: WEATHER_CACHE_POLICY.rainViewerMaxZoom,
+    colorScheme: WEATHER_CACHE_POLICY.rainViewerColorScheme,
+    status: "idle",
+    error: null
+  });
+
+  const [pagasa, setPagasa] = useState<PagasaFeedState>(() => ({
+    status: initialCache?.pagasa?.alerts?.length ? "ok" : "idle",
+    fetchedAtMs: initialCache?.pagasa?.fetchedAtMs ?? null,
+    endpoint: PAGASA_OFFICIAL_URLS.capFeed,
+    alerts: initialCache?.pagasa?.alerts ?? [],
+    message: null,
+    transport: initialCache?.pagasa?.alerts?.length ? "cache" : "none"
+  }));
+  const pagasaRef = useRef(pagasa);
+  useEffect(() => {
+    pagasaRef.current = pagasa;
+  }, [pagasa]);
+
+  const [notifPrefs, setNotifPrefs] = useState<WeatherNotificationPrefs>(() => {
+    const saved = readJson<Partial<WeatherNotificationPrefs> | null>(STORAGE_KEYS.weatherNotifPrefs, null);
+    return {
+      ...DEFAULT_WEATHER_NOTIF_PREFS,
+      ...(saved || {}),
+      monitoredMunicipalities: Array.isArray(saved?.monitoredMunicipalities)
+        ? saved.monitoredMunicipalities.filter(isValidMuniName)
+        : DEFAULT_WEATHER_NOTIF_PREFS.monitoredMunicipalities
+    };
+  });
+  const notifPrefsRef = useRef(notifPrefs);
+  useEffect(() => {
+    notifPrefsRef.current = notifPrefs;
+  }, [notifPrefs]);
+
+  const [notifications, setNotifications] = useState<WeatherNotificationItem[]>(() => {
+    const saved = readJson<WeatherNotificationItem[]>(STORAGE_KEYS.weatherNotifications, []);
+    return Array.isArray(saved) ? saved.slice(0, 60) : [];
+  });
+  const notificationsRef = useRef(notifications);
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+
+  const [adminAnnouncements, setAdminAnnouncements] = useState<WeatherAdminAnnouncement[]>(() => {
+    const saved = readJson<WeatherAdminAnnouncement[]>(STORAGE_KEYS.weatherAdminNotices, []);
+    return Array.isArray(saved) ? saved.slice(0, 40) : [];
+  });
+
+  const [apiLogs, setApiLogs] = useState<WeatherApiLogEntry[]>([]);
+  const [routeWeather, setRouteWeather] = useState<RouteWeatherReport | null>(null);
+  const lastManualRefreshRef = useRef<number>(0);
+  const lastGpsFetchCoordRef = useRef<{ lat: number; lng: number; atMs: number } | null>(null);
+  const isOfflineRef = useRef(isOffline);
+  useEffect(() => {
+    isOfflineRef.current = isOffline;
+  }, [isOffline]);
+
+  const appendLog = useCallback((entry: WeatherApiLogEntry | null) => {
+    if (!entry) return;
+    setApiLogs((prev) => [entry, ...prev].slice(0, 80));
+  }, []);
+
+  const persistCache = useCallback(
+    (
+      nextMunis: Partial<Record<MunicipalityName, LocationWeatherBundle>>,
+      nextPagasa?: { fetchedAtMs: number; alerts: PagasaFeedState["alerts"] }
+    ) => {
+      const payload: PersistedWeatherCache = {
+        savedAtMs: Date.now(),
+        municipalities: nextMunis,
+        pagasa:
+          nextPagasa ??
+          (pagasaRef.current.fetchedAtMs
+            ? { fetchedAtMs: pagasaRef.current.fetchedAtMs, alerts: pagasaRef.current.alerts }
+            : undefined)
+      };
+      writeJson(STORAGE_KEYS.weatherCache, payload);
+    },
+    []
+  );
+
+  const runNotificationCheck = useCallback(
+    (
+      prevBundles: Partial<Record<MunicipalityName, LocationWeatherBundle>>,
+      nextBundles: Partial<Record<MunicipalityName, LocationWeatherBundle>>,
+      alerts: PagasaFeedState["alerts"]
+    ) => {
+      const existingKeys = new Set(notificationsRef.current.map((n) => n.dedupeKey));
+      const created = evaluateWeatherNotifications({
+        prevBundles,
+        nextBundles,
+        officialAlerts: alerts,
+        prefs: notifPrefsRef.current,
+        existingDedupeKeys: existingKeys
+      });
+      if (!created.length) return;
+      const merged = [...created, ...notificationsRef.current].slice(0, 60);
+      notificationsRef.current = merged;
+      setNotifications(merged);
+      writeJson(STORAGE_KEYS.weatherNotifications, merged);
+      const urgent = created.find(
+        (n) => n.severity === "emergency" || n.severity === "warning"
+      );
+      if (urgent) {
+        showToast(`⚠️ ${urgent.title}`);
+      }
+    },
+    [showToast]
+  );
+
+  const refreshRadarNow = useCallback(async () => {
+    if (isOfflineRef.current) {
+      setRadar((prev) => ({
+        ...prev,
+        status: prev.pastFrames.length ? "ok" : "offline",
+        error: "Offline — radar tiles require internet connection"
+      }));
+      return;
+    }
+    setRadar((prev) => ({ ...prev, status: "loading", error: null }));
+    const res = await fetchRainViewerRadarMetadata();
+    appendLog(res.log);
+    if (res.ok && res.host && res.pastFrames.length) {
+      setRadar((prev) => ({
+        ...prev,
+        host: res.host,
+        generatedSec: res.generatedSec,
+        fetchedAtMs: res.fetchedAtMs,
+        pastFrames: res.pastFrames,
+        activeFrameIndex: res.pastFrames.length - 1, // Latest real observed frame
+        status: "ok",
+        error: null
+      }));
+    } else {
+      setRadar((prev) => ({
+        ...prev,
+        status: prev.pastFrames.length ? "ok" : "error",
+        error: res.error || "RainViewer radar unavailable"
+      }));
+    }
+  }, [appendLog]);
+
+  const refreshAllWeather = useCallback(
+    async (manual = false) => {
+      const nowMs = Date.now();
+      if (manual) {
+        const elapsed = nowMs - lastManualRefreshRef.current;
+        if (elapsed < WEATHER_CACHE_POLICY.manualRefreshCooldownMs) {
+          const waitSec = Math.ceil((WEATHER_CACHE_POLICY.manualRefreshCooldownMs - elapsed) / 1000);
+          showToast(`Weather refreshed recently — retry in ${waitSec}s`);
+          return;
+        }
+        lastManualRefreshRef.current = nowMs;
+      }
+
+      if (isOfflineRef.current) {
+        setMunicipalError("Offline — showing last cached weather data where available");
+        setPagasa((prev) => ({
+          ...prev,
+          status: prev.alerts.length ? "ok" : "offline",
+          message: "Offline — unable to refresh official DOST-PAGASA feed."
+        }));
+        if (manual) showToast("Offline — displaying cached weather");
+        return;
+      }
+
+      setIsLoadingMunicipalities(true);
+      setMunicipalError(null);
+      setPagasa((prev) => ({ ...prev, status: "loading" }));
+
+      const [sixRes, pagasaRes] = await Promise.all([
+        fetchAllSixMunicipalitiesWeather(),
+        fetchPagasaOfficialAlerts()
+      ]);
+      appendLog(sixRes.log);
+      appendLog(pagasaRes.log);
+
+      const prevMunis = municipalityWeatherRef.current;
+      let mergedMunis = prevMunis;
+      if (sixRes.ok) {
+        mergedMunis = { ...prevMunis, ...sixRes.bundles };
+        municipalityWeatherRef.current = mergedMunis;
+        setMunicipalityWeather(mergedMunis);
+        setLastMunicipalSyncMs(sixRes.fetchedAtMs);
+        setMunicipalError(null);
+      } else {
+        setMunicipalError(sixRes.error || "Weather provider unavailable");
+      }
+
+      const nextPagasa: PagasaFeedState =
+        pagasaRes.status === "ok"
+          ? {
+              status: "ok",
+              fetchedAtMs: pagasaRes.fetchedAtMs,
+              endpoint: PAGASA_OFFICIAL_URLS.capFeed,
+              alerts: pagasaRes.alerts,
+              message: pagasaRes.message,
+              transport: pagasaRes.transport
+            }
+          : {
+              ...pagasaRef.current,
+              status: pagasaRes.status,
+              endpoint: PAGASA_OFFICIAL_URLS.capFeed,
+              message: pagasaRes.message,
+              transport: pagasaRes.transport
+            };
+      pagasaRef.current = nextPagasa;
+      setPagasa(nextPagasa);
+
+      if (sixRes.ok || pagasaRes.status === "ok") {
+        persistCache(
+          mergedMunis,
+          pagasaRes.status === "ok"
+            ? { fetchedAtMs: pagasaRes.fetchedAtMs, alerts: pagasaRes.alerts }
+            : undefined
+        );
+        runNotificationCheck(prevMunis, mergedMunis, nextPagasa.alerts);
+      }
+
+      if (weatherLayers.rainfallRadar) {
+        await refreshRadarNow();
+      }
+
+      setIsLoadingMunicipalities(false);
+      if (manual) {
+        showToast(
+          sixRes.ok
+            ? "Updated weather for all 6 Marinduque municipalities"
+            : "Weather refresh failed — showing cached data"
+        );
+      }
+    },
+    [appendLog, persistCache, refreshRadarNow, runNotificationCheck, showToast, weatherLayers.rainfallRadar]
+  );
+
+  // Initial fetch (uses fresh cache if < 10 min old) + 10-minute auto-refresh only while visible & online
+  useEffect(() => {
+    const cacheAge = lastMunicipalSyncMs ? Date.now() - lastMunicipalSyncMs : Infinity;
+    const hasAllSix = MARINDUQUE_MUNICIPALITY_COORDS.every((m) => Boolean(municipalityWeatherRef.current[m.name]));
+    if (!hasAllSix || cacheAge >= WEATHER_CACHE_POLICY.openMeteoTtlMs) {
+      const defer = window.setTimeout(() => {
+        void refreshAllWeather(false);
+      }, 350);
+      return () => window.clearTimeout(defer);
+    }
+    return undefined;
+    // Run only once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (isOfflineRef.current) return;
+      void refreshAllWeather(false);
+    }, WEATHER_CACHE_POLICY.openMeteoTtlMs);
+
+    const onOnline = () => {
+      void refreshAllWeather(false);
+    };
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [refreshAllWeather]);
+
+  // Load RainViewer radar metadata lazily when the user enables the Rainfall Radar layer + 5-min auto-refresh
+  useEffect(() => {
+    if (!weatherLayers.rainfallRadar) {
+      setRadar((prev) => (prev.playing ? { ...prev, playing: false } : prev));
+      return;
+    }
+    const age = radar.fetchedAtMs ? Date.now() - radar.fetchedAtMs : Infinity;
+    if (radar.pastFrames.length === 0 || age >= WEATHER_CACHE_POLICY.rainViewerTtlMs) {
+      void refreshRadarNow();
+    }
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (isOfflineRef.current) return;
+      void refreshRadarNow();
+    }, WEATHER_CACHE_POLICY.rainViewerTtlMs);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [weatherLayers.rainfallRadar]);
+
+  // Lightweight radar frame playback loop (only when layer on, playing, and page visible)
+  useEffect(() => {
+    if (!weatherLayers.rainfallRadar || !radar.playing || radar.pastFrames.length < 2) return;
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setRadar((prev) => {
+        if (prev.pastFrames.length < 2) return prev;
+        return {
+          ...prev,
+          activeFrameIndex: (prev.activeFrameIndex + 1) % prev.pastFrames.length
+        };
+      });
+    }, 950);
+    return () => window.clearInterval(id);
+  }, [weatherLayers.rainfallRadar, radar.playing, radar.pastFrames.length]);
+
+  // Track real live device GPS coordinates for location-specific weather (debounced by 1.2 km / 10 min)
+  const activeGpsLat =
+    liveMeter.status !== "idle" && liveMeter.lastFixMs > 0
+      ? liveMeter.rawLocation?.latitude ?? liveMeter.displayLocation?.lat ?? null
+      : userLiveTelemetry.watching && userLiveTelemetry.hasRealFix
+        ? userLiveTelemetry.rawLocation?.latitude ?? userLiveTelemetry.displayLocation?.lat ?? null
+        : null;
+  const activeGpsLng =
+    liveMeter.status !== "idle" && liveMeter.lastFixMs > 0
+      ? liveMeter.rawLocation?.longitude ?? liveMeter.displayLocation?.lng ?? null
+      : userLiveTelemetry.watching && userLiveTelemetry.hasRealFix
+        ? userLiveTelemetry.rawLocation?.longitude ?? userLiveTelemetry.displayLocation?.lng ?? null
+        : null;
+  const activeGpsAreaLabel =
+    liveMeter.status !== "idle" && liveMeter.lastFixMs > 0
+      ? liveMeter.areaContext?.label || "My GPS Location"
+      : userLiveTelemetry.watching && userLiveTelemetry.hasRealFix
+        ? userLiveTelemetry.areaContext?.label || "My GPS Location"
+        : null;
+
+  useEffect(() => {
+    if (activeGpsLat === null || activeGpsLng === null) return;
+    if (!validateWeatherCoord(activeGpsLat, activeGpsLng).valid) return;
+    if (isOfflineRef.current) return;
+    const prev = lastGpsFetchCoordRef.current;
+    const nowMs = Date.now();
+    if (
+      prev &&
+      haversineKm(prev.lat, prev.lng, activeGpsLat, activeGpsLng) < 1.2 &&
+      nowMs - prev.atMs < WEATHER_CACHE_POLICY.pointTtlMs
+    ) {
+      return;
+    }
+    lastGpsFetchCoordRef.current = { lat: activeGpsLat, lng: activeGpsLng, atMs: nowMs };
+    const nearMuni = findNearestMunicipalityDef(activeGpsLat, activeGpsLng);
+    let cancelled = false;
+    void fetchPointWeather(
+      activeGpsLat,
+      activeGpsLng,
+      activeGpsAreaLabel || `Near ${nearMuni.name}`,
+      nearMuni.name
+    ).then((res) => {
+      if (cancelled) return;
+      appendLog(res.log);
+      if (res.bundle) setGpsPointWeather(res.bundle);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGpsLat, activeGpsLng, activeGpsAreaLabel, appendLog]);
+
+  // Weather-Aware Navigation: automatically compute route weather whenever activePlan changes
+  useEffect(() => {
+    if (!activePlan) {
+      setRouteWeather(null);
+      return;
+    }
+    const geom = activePlan.geometry || [];
+    const origLat = originPoint?.lat ?? (geom[0]?.[1] ?? null);
+    const origLng = originPoint?.lng ?? (geom[0]?.[0] ?? null);
+    const destLat = destinationPoint?.lat ?? (geom[geom.length - 1]?.[1] ?? null);
+    const destLng = destinationPoint?.lng ?? (geom[geom.length - 1]?.[0] ?? null);
+    if (origLat === null || origLng === null || destLat === null || destLng === null) {
+      setRouteWeather(null);
+      return;
+    }
+
+    const etaMin = Math.max(1, Math.round(activePlan.totalMinutes || 0));
+    const routeKey = `${origLat.toFixed(3)},${origLng.toFixed(3)}->${destLat.toFixed(3)},${destLng.toFixed(3)}:${etaMin}`;
+
+    // Pick 1–2 intermediate points for longer inter-municipality journeys
+    const midSpecs: { lat: number; lng: number; fraction: number; label: string }[] = [];
+    if (geom.length >= 6 && activePlan.totalDistanceKm >= 8) {
+      const fractions = activePlan.totalDistanceKm >= 24 ? [0.35, 0.7] : [0.5];
+      for (const frac of fractions) {
+        const pt = geom[Math.min(geom.length - 1, Math.max(1, Math.floor(geom.length * frac)))];
+        if (pt && Number.isFinite(pt[1]) && Number.isFinite(pt[0])) {
+          const near = findNearestMunicipalityDef(pt[1], pt[0]);
+          midSpecs.push({ lat: pt[1], lng: pt[0], fraction: frac, label: `Along ${near.name}` });
+        }
+      }
+    }
+
+    let cancelled = false;
+    const resolveBundleForCoord = async (
+      lat: number,
+      lng: number,
+      label: string
+    ): Promise<LocationWeatherBundle | null> => {
+      const near = findNearestMunicipalityDef(lat, lng);
+      const cachedMuni = municipalityWeatherRef.current[near.name];
+      // Reuse fresh verified municipality bundle if within 3.5 km (avoids extra API calls & instant display!)
+      if (
+        cachedMuni &&
+        haversineKm(lat, lng, near.lat, near.lng) <= 3.5 &&
+        Date.now() - cachedMuni.fetchedAtMs < WEATHER_CACHE_POLICY.openMeteoTtlMs
+      ) {
+        return cachedMuni;
+      }
+      if (isOfflineRef.current) {
+        return cachedMuni ?? null;
+      }
+      const res = await fetchPointWeather(lat, lng, label, near.name);
+      if (res.log) appendLog(res.log);
+      return res.bundle ?? cachedMuni ?? null;
+    };
+
+    const run = async () => {
+      const nowMs = Date.now();
+      setRouteWeather((prev) =>
+        prev && prev.routeKey === routeKey
+          ? prev
+          : buildRouteWeatherReport({
+              routeKey,
+              etaMinutes: etaMin,
+              origin: null,
+              intermediates: [],
+              destination: null,
+              officialAlerts: pagasaRef.current.alerts,
+              nowMs,
+              isLoading: true
+            })
+      );
+
+      const [origBundle, destBundle, ...midBundles] = await Promise.all([
+        resolveBundleForCoord(origLat, origLng, activePlan.fromName || "Start"),
+        resolveBundleForCoord(destLat, destLng, activePlan.toName || "Destination"),
+        ...midSpecs.map((ms) => resolveBundleForCoord(ms.lat, ms.lng, ms.label))
+      ]);
+      if (cancelled) return;
+
+      const toSample = (
+        role: RouteWeatherSample["role"],
+        label: string,
+        lat: number,
+        lng: number,
+        etaOffsetMin: number,
+        b: LocationWeatherBundle | null
+      ): RouteWeatherSample => ({
+        role,
+        label,
+        municipality: b?.municipality ?? findNearestMunicipalityDef(lat, lng).name,
+        lat,
+        lng,
+        current: b?.current ?? null,
+        etaForecast: b ? pickForecastForTimestamp(b.hourly, nowMs + etaOffsetMin * 60_000) : null,
+        etaOffsetMin,
+        fetchedAtMs: b?.fetchedAtMs ?? null,
+        source: b?.source ?? "Open-Meteo"
+      });
+
+      const originSample = toSample("origin", activePlan.fromName || "Starting location", origLat, origLng, 0, origBundle);
+      const destSample = toSample("destination", activePlan.toName || "Destination", destLat, destLng, etaMin, destBundle);
+      const interSamples = midSpecs.map((ms, i) =>
+        toSample(
+          "intermediate",
+          ms.label,
+          ms.lat,
+          ms.lng,
+          Math.round(etaMin * ms.fraction),
+          midBundles[i] ?? null
+        )
+      );
+
+      const report = buildRouteWeatherReport({
+        routeKey,
+        etaMinutes: etaMin,
+        origin: originSample,
+        intermediates: interSamples,
+        destination: destSample,
+        officialAlerts: pagasaRef.current.alerts,
+        nowMs: Date.now(),
+        isLoading: false,
+        error:
+          !origBundle && !destBundle
+            ? "Weather data unavailable for this route (check connection)."
+            : null
+      });
+      setRouteWeather(report);
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [activePlan, originPoint, destinationPoint, lastMunicipalSyncMs, pagasa.alerts, appendLog]);
+
+  const selectMunicipality = useCallback((muni: MunicipalityName) => {
+    const def =
+      MARINDUQUE_MUNICIPALITY_COORDS.find((m) => m.name === muni) ??
+      MARINDUQUE_MUNICIPALITY_COORDS[0];
+    setSelectedTarget({
+      kind: "municipality",
+      municipality: def.name,
+      label: `${def.name}, Marinduque`,
+      lat: def.lat,
+      lng: def.lng
+    });
+    writeJson(STORAGE_KEYS.weatherSelectedMuni, def.name);
+  }, []);
+
+  const selectGpsWeather = useCallback(() => {
+    if (activeGpsLat === null || activeGpsLng === null) {
+      showToast("Start Live GPS on the map to monitor exact device weather");
+      return;
+    }
+    const near = findNearestMunicipalityDef(activeGpsLat, activeGpsLng);
+    setSelectedTarget({
+      kind: "gps",
+      municipality: near.name,
+      label: activeGpsAreaLabel || `My GPS (${near.name})`,
+      lat: activeGpsLat,
+      lng: activeGpsLng
+    });
+  }, [activeGpsLat, activeGpsLng, activeGpsAreaLabel, showToast]);
+
+  const inspectWeatherAtPoint = useCallback(
+    async (lat: number, lng: number, label: string, openDashboard = true) => {
+      if (!validateWeatherCoord(lat, lng).valid) {
+        showToast("Invalid coordinates for weather lookup");
+        return;
+      }
+      const near = findNearestMunicipalityDef(lat, lng);
+      setSelectedTarget({
+        kind: "point",
+        municipality: near.name,
+        label,
+        lat,
+        lng
+      });
+      if (openDashboard) openSubScreen("weather_dashboard");
+      setIsLoadingPoint(true);
+      const res = await fetchPointWeather(lat, lng, label, near.name);
+      appendLog(res.log);
+      setIsLoadingPoint(false);
+      if (res.bundle) {
+        setCustomPointWeather(res.bundle);
+      } else if (municipalityWeatherRef.current[near.name]) {
+        setCustomPointWeather({
+          ...municipalityWeatherRef.current[near.name]!,
+          label: `${label} (nearest: ${near.name})`,
+          isFromCache: true
+        });
+      } else {
+        showToast("Weather unavailable for this location right now");
+      }
+    },
+    [appendLog, openSubScreen, showToast]
+  );
+
+  const activeBundle = useMemo<LocationWeatherBundle | null>(() => {
+    if (selectedTarget.kind === "gps") {
+      return gpsPointWeather ?? municipalityWeather[selectedTarget.municipality] ?? null;
+    }
+    if (selectedTarget.kind === "point") {
+      return customPointWeather ?? municipalityWeather[selectedTarget.municipality] ?? null;
+    }
+    return municipalityWeather[selectedTarget.municipality] ?? municipalityWeather.Boac ?? null;
+  }, [selectedTarget, gpsPointWeather, customPointWeather, municipalityWeather]);
+
+  const activeFreshness = useMemo<WeatherFreshness>(
+    () => computeWeatherFreshness(activeBundle?.fetchedAtMs ?? null),
+    [activeBundle?.fetchedAtMs]
+  );
+
+  const setWeatherLayer = useCallback((key: keyof WeatherLayerState, enabled: boolean) => {
+    setWeatherLayersState((prev) => {
+      if (prev[key] === enabled) return prev;
+      const next = { ...prev, [key]: enabled };
+      writeJson(STORAGE_KEYS.weatherLayers, next);
+      return next;
+    });
+  }, []);
+
+  const clearOptionalWeatherLayers = useCallback(() => {
+    const next: WeatherLayerState = {
+      animatedEffects: false,
+      rainfallRadar: false,
+      precipitationIntensity: false,
+      cloudCoverage: false,
+      temperature: false,
+      windDirection: false,
+      windSpeed: false,
+      weatherAlerts: false
+    };
+    setWeatherLayersState(next);
+    writeJson(STORAGE_KEYS.weatherLayers, next);
+    setRadar((prev) => ({ ...prev, playing: false }));
+  }, []);
+
+  const activeWeatherLayerCount = useMemo(
+    () => Object.values(weatherLayers).filter(Boolean).length,
+    [weatherLayers]
+  );
+
+  const activeRadarFrame = useMemo<RainViewerRadarFrame | null>(() => {
+    if (!radar.pastFrames.length) return null;
+    const idx = Math.max(0, Math.min(radar.pastFrames.length - 1, radar.activeFrameIndex));
+    return radar.pastFrames[idx] ?? null;
+  }, [radar.pastFrames, radar.activeFrameIndex]);
+
+  const setRadarFrameIndex = useCallback((idx: number) => {
+    setRadar((prev) => {
+      if (!prev.pastFrames.length) return prev;
+      const clamped = Math.max(0, Math.min(prev.pastFrames.length - 1, idx));
+      return { ...prev, activeFrameIndex: clamped, playing: false };
+    });
+  }, []);
+
+  const toggleRadarPlayback = useCallback(() => {
+    setRadar((prev) => {
+      if (prev.pastFrames.length < 2) return prev;
+      return { ...prev, playing: !prev.playing };
+    });
+  }, []);
+
+  const updateNotifPrefs = useCallback((patch: Partial<WeatherNotificationPrefs>) => {
+    setNotifPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      notifPrefsRef.current = next;
+      writeJson(STORAGE_KEYS.weatherNotifPrefs, next);
+      return next;
+    });
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setNotifications((prev) => {
+      const next = prev.map((n) => (n.read ? n : { ...n, read: true }));
+      notificationsRef.current = next;
+      writeJson(STORAGE_KEYS.weatherNotifications, next);
+      return next;
+    });
+  }, []);
+
+  const clearNotifications = useCallback(() => {
+    notificationsRef.current = [];
+    setNotifications([]);
+    writeJson(STORAGE_KEYS.weatherNotifications, []);
+    showToast("Cleared weather notifications");
+  }, [showToast]);
+
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const addAdminAnnouncement = useCallback(
+    (title: string, message: string, municipality: MunicipalityName | "All") => {
+      if (monitorRole !== "authorized_monitor") {
+        showToast("Switch to Authorized Monitor mode to post admin announcements");
+        return;
+      }
+      const cleanTitle = title.trim().slice(0, 120);
+      const cleanMsg = message.trim().slice(0, 360);
+      if (!cleanTitle || !cleanMsg) {
+        showToast("Enter both a title and announcement message");
+        return;
+      }
+      const entry: WeatherAdminAnnouncement = {
+        id: `wadm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: cleanTitle,
+        message: cleanMsg,
+        municipality,
+        createdAtMs: Date.now(),
+        author: driverProfile?.driverName || "Authorized Monitor",
+        isOfficialWeather: false
+      };
+      setAdminAnnouncements((prev) => {
+        const next = [entry, ...prev].slice(0, 40);
+        writeJson(STORAGE_KEYS.weatherAdminNotices, next);
+        return next;
+      });
+      showToast("Posted admin notice (separate from official weather data)");
+    },
+    [driverProfile?.driverName, monitorRole, showToast]
+  );
+
+  const deleteAdminAnnouncement = useCallback(
+    (id: string) => {
+      setAdminAnnouncements((prev) => {
+        const next = prev.filter((a) => a.id !== id);
+        writeJson(STORAGE_KEYS.weatherAdminNotices, next);
+        return next;
+      });
+      showToast("Removed admin announcement");
+    },
+    [showToast]
+  );
+
+  const clearApiLogs = useCallback(() => {
+    setApiLogs([]);
+  }, []);
+
+  const value = useMemo<WeatherContextValue>(
+    () => ({
+      municipalityWeather,
+      selectedTarget,
+      selectMunicipality,
+      selectGpsWeather,
+      inspectWeatherAtPoint,
+      activeBundle,
+      activeFreshness,
+      gpsPointWeather,
+      customPointWeather,
+      isLoadingMunicipalities,
+      isLoadingPoint,
+      lastMunicipalSyncMs,
+      municipalError,
+      radar,
+      activeRadarFrame,
+      setRadarFrameIndex,
+      toggleRadarPlayback,
+      refreshRadarNow,
+      pagasa,
+      weatherLayers,
+      setWeatherLayer,
+      clearOptionalWeatherLayers,
+      activeWeatherLayerCount,
+      routeWeather,
+      refreshAllWeather,
+      notifPrefs,
+      updateNotifPrefs,
+      notifications,
+      unreadNotificationCount,
+      markAllNotificationsRead,
+      clearNotifications,
+      adminAnnouncements,
+      addAdminAnnouncement,
+      deleteAdminAnnouncement,
+      apiLogs,
+      clearApiLogs,
+      providerEndpoints: {
+        openMeteo: OPEN_METEO_ENDPOINT,
+        rainViewer: RAINVIEWER_ENDPOINT,
+        pagasaCap: PAGASA_OFFICIAL_URLS.capFeed
+      }
+    }),
+    [
+      municipalityWeather,
+      selectedTarget,
+      selectMunicipality,
+      selectGpsWeather,
+      inspectWeatherAtPoint,
+      activeBundle,
+      activeFreshness,
+      gpsPointWeather,
+      customPointWeather,
+      isLoadingMunicipalities,
+      isLoadingPoint,
+      lastMunicipalSyncMs,
+      municipalError,
+      radar,
+      activeRadarFrame,
+      setRadarFrameIndex,
+      toggleRadarPlayback,
+      refreshRadarNow,
+      pagasa,
+      weatherLayers,
+      setWeatherLayer,
+      clearOptionalWeatherLayers,
+      activeWeatherLayerCount,
+      routeWeather,
+      refreshAllWeather,
+      notifPrefs,
+      updateNotifPrefs,
+      notifications,
+      unreadNotificationCount,
+      markAllNotificationsRead,
+      clearNotifications,
+      adminAnnouncements,
+      addAdminAnnouncement,
+      deleteAdminAnnouncement,
+      apiLogs,
+      clearApiLogs
+    ]
+  );
+
+  return <WeatherContext.Provider value={value}>{children}</WeatherContext.Provider>;
+};
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useWeather(): WeatherContextValue {
+  const ctx = useContext(WeatherContext);
+  if (!ctx) throw new Error("useWeather must be used inside WeatherProvider");
+  return ctx;
+}

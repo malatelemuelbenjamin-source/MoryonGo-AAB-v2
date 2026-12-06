@@ -33,7 +33,13 @@ export const STORAGE_KEYS = {
   liveSessionCheckpoint: "moryongo.liveSessionCheckpoint.v1",
   trackingHistory: "moryongo.trackingHistory.v1",
   trackingPrefs: "moryongo.trackingPrefs.v1",
-  monitorRole: "moryongo.monitorRole.v1"
+  monitorRole: "moryongo.monitorRole.v1",
+  weatherCache: "moryongo.weatherCache.v1",
+  weatherLayers: "moryongo.weatherLayers.v1",
+  weatherNotifPrefs: "moryongo.weatherNotifPrefs.v1",
+  weatherNotifications: "moryongo.weatherNotifications.v1",
+  weatherAdminNotices: "moryongo.weatherAdminNotices.v1",
+  weatherSelectedMuni: "moryongo.weatherSelectedMuni.v1"
 } as const;
 
 export const DEFAULT_PREFS: UserPrefs = {

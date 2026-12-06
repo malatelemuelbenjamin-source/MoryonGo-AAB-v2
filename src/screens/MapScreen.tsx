@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MarinduqueMapCanvas } from "../components/map/MarinduqueMapCanvas";
 import { MapErrorBoundary } from "../components/map/MapErrorBoundary";
+import { WeatherAnimationOverlay } from "../components/map/WeatherAnimationOverlay";
+import { RouteWeatherCard } from "../components/weather/RouteWeatherCard";
 import {
   MAP_LAYER_DEFS,
   MUNI_CENTERS,
@@ -11,8 +13,10 @@ import {
   placeStatusLabel
 } from "../constants/marinduque";
 import { useMoryon } from "../context/MoryonContext";
+import { useWeather } from "../context/WeatherContext";
 import { buildBilingualNavStep, formatShareableTripSteps, latestDriverFare } from "../engines/tripPlanner";
 import { searchMarinduqueOnline } from "../services/osmService";
+import { formatManilaTime } from "../services/weatherValidation";
 import type { MarinduquePlace, SearchHit } from "../types/moryon";
 import {
   applyFareType,
@@ -165,6 +169,8 @@ export const MapScreen: React.FC = () => {
     openDeviceLocationSettings,
     locateUserOnMap,
     stopLocateWatch,
+    tab,
+    subScreen,
     setActiveModal,
     navigateTab,
     openSubScreen,
@@ -172,6 +178,20 @@ export const MapScreen: React.FC = () => {
     shareTextOrCopy,
     showToast
   } = useMoryon();
+
+  const {
+    activeBundle: wxActiveBundle,
+    activeFreshness: wxFreshness,
+    selectedTarget: wxTarget,
+    weatherLayers,
+    setWeatherLayer,
+    radar,
+    activeRadarFrame,
+    setRadarFrameIndex,
+    toggleRadarPlayback,
+    pagasa,
+    unreadNotificationCount
+  } = useWeather();
 
   const [showRawCoords, setShowRawCoords] = useState(false);
   const [mapPose, setMapPose] = useState<{ bearing: number; tilt: number }>({ bearing: 0, tilt: 0 });
@@ -689,10 +709,20 @@ export const MapScreen: React.FC = () => {
     ? mergedRoutes.find((r) => r.id === highlightedRouteId) || null
     : null;
 
-  const weatherStr =
-    weather.tempC !== null
-      ? `${Math.round(weather.tempC)}°C · ${weather.condition || "Clear"}`
-      : "Marinduque commute";
+  const wxCur = wxActiveBundle?.current ?? null;
+  const wxAlertCount = pagasa.alerts.filter((a) => a.affectsMarinduque).length;
+  const weatherStr = useMemo(() => {
+    const alertPrefix = wxAlertCount > 0 ? "⚠️ " : unreadNotificationCount > 0 ? "● " : "";
+    const staleTag = wxFreshness === "stale" ? " (stale)" : "";
+    if (wxCur && wxCur.temperatureC !== null) {
+      const cond = fil ? wxCur.conditionFil : wxCur.conditionEn;
+      return `${alertPrefix}${wxCur.icon} ${Math.round(wxCur.temperatureC)}°C · ${cond} · ${wxTarget.municipality}${staleTag}`;
+    }
+    if (weather.tempC !== null) {
+      return `${alertPrefix}${Math.round(weather.tempC)}°C · ${weather.condition || "Clear"}`;
+    }
+    return "Marinduque commute";
+  }, [wxAlertCount, unreadNotificationCount, wxFreshness, wxCur, fil, wxTarget.municipality, weather.tempC, weather.condition]);
   const layerTag = getMapBaseStyleDef(prefs.mapStyle).tag;
   const styleDef = getMapBaseStyleDef(prefs.mapStyle);
   const attrText =
@@ -796,6 +826,7 @@ export const MapScreen: React.FC = () => {
               </div>
             </div>
           )}
+          <RouteWeatherCard compact />
           <div className="row">
             <button
               className="outline-btn"
@@ -898,6 +929,8 @@ export const MapScreen: React.FC = () => {
               )
             )}
           </div>
+
+          <RouteWeatherCard />
 
           <div className="row">
             <button
@@ -1290,6 +1323,13 @@ export const MapScreen: React.FC = () => {
           showRawUserMarker={showRawCoords}
         />
       </MapErrorBoundary>
+
+      <WeatherAnimationOverlay
+        current={wxCur}
+        enabled={weatherLayers.animatedEffects}
+        showWindFlow={weatherLayers.windDirection || weatherLayers.windSpeed}
+        visible={!subScreen && tab === "map"}
+      />
 
       {isPickingOnMap && (
         <div className="pin-crosshair-wrap">
@@ -2530,6 +2570,49 @@ export const MapScreen: React.FC = () => {
                 Use Island Map
               </button>
             </div>
+          </div>
+        )}
+
+        {weatherLayers.rainfallRadar && (
+          <div className="wx-radar-bar" data-testid="map_radar_scrubber">
+            <button
+              type="button"
+              className="tile-status-btn primary"
+              aria-label={radar.playing ? "Pause radar playback" : "Play radar playback"}
+              disabled={radar.pastFrames.length < 2}
+              onClick={toggleRadarPlayback}
+            >
+              {radar.playing ? "⏸" : "▶"}
+            </button>
+            <span className="wx-kind-chip radar">
+              {activeRadarFrame
+                ? `RADAR · ${formatManilaTime(activeRadarFrame.timeSec * 1000)}`
+                : radar.status === "loading"
+                  ? "RADAR · Loading…"
+                  : "RADAR · N/A"}
+            </span>
+            {radar.pastFrames.length > 1 ? (
+              <input
+                type="range"
+                aria-label="Radar observation frame"
+                min={0}
+                max={radar.pastFrames.length - 1}
+                value={Math.min(radar.activeFrameIndex, radar.pastFrames.length - 1)}
+                onChange={(e) => setRadarFrameIndex(Number(e.target.value))}
+              />
+            ) : (
+              <span className="grow body-sm" style={{ fontSize: "0.7rem" }}>
+                {radar.error || "RainViewer past 2h (max z7)"}
+              </span>
+            )}
+            <button
+              type="button"
+              className="tile-status-btn"
+              aria-label="Close rainfall radar layer"
+              onClick={() => setWeatherLayer("rainfallRadar", false)}
+            >
+              ✕
+            </button>
           </div>
         )}
 

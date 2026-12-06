@@ -1,6 +1,7 @@
 import React from "react";
 import { MUNI_CENTERS, OFFLINE_REGIONS_DEF, modeLabel } from "../constants/marinduque";
 import { useMoryon } from "../context/MoryonContext";
+import { useWeather } from "../context/WeatherContext";
 import type { UserPrefs } from "../types/moryon";
 
 export const MoreScreen: React.FC = () => {
@@ -13,6 +14,10 @@ export const MoreScreen: React.FC = () => {
     isOffline,
     openSubScreen
   } = useMoryon();
+  const { activeBundle, selectedTarget, pagasa, unreadNotificationCount } = useWeather();
+  const activeCur = activeBundle?.current ?? null;
+  const activeAlertCount = pagasa.alerts.filter((a) => a.affectsMarinduque).length;
+  const fil = prefs.language === "fil";
 
   const downloadedCount = OFFLINE_REGIONS_DEF.filter(
     (r) => offlineRegionState[r.id]?.status === "downloaded"
@@ -191,6 +196,56 @@ export const MoreScreen: React.FC = () => {
                 updatePrefs({ recordRecentDestinations: !(prefs.recordRecentDestinations !== false) })
               }
             />
+          </div>
+        </div>
+
+        <div
+          className="moryon-card clickable pad-14"
+          style={{ border: "1.5px solid rgba(3,105,161,0.48)" }}
+          data-testid="more_weather_dashboard_card"
+          onClick={() => openSubScreen("weather_dashboard")}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: "50%",
+                background: "rgba(3,105,161,0.14)",
+                color: "#0369a1",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: "1.3rem",
+                flexShrink: 0
+              }}
+            >
+              {activeCur?.icon || "🌤️"}
+            </div>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-md">
+                  {fil ? "Panahon sa Marinduque" : "Weather Intelligence"}
+                </span>
+                {activeAlertCount > 0 ? (
+                  <span className="status-pill rejected">
+                    {activeAlertCount} PAGASA ALERT{activeAlertCount === 1 ? "" : "S"}
+                  </span>
+                ) : unreadNotificationCount > 0 ? (
+                  <span className="status-pill stale">{unreadNotificationCount} NEW</span>
+                ) : activeCur?.temperatureC !== null && activeCur?.temperatureC !== undefined ? (
+                  <span className="status-pill verified">
+                    {Math.round(activeCur.temperatureC)}°C
+                  </span>
+                ) : null}
+              </div>
+              <div className="body-sm">
+                {activeCur
+                  ? `${selectedTarget.municipality}: ${fil ? activeCur.conditionFil : activeCur.conditionEn} · 6-town forecast, RainViewer radar & PAGASA advisories`
+                  : "Live 6-municipality forecast, animated weather map, RainViewer radar & PAGASA advisories"}
+              </div>
+            </div>
+            <span style={{ color: "#0369a1", fontSize: "1.2rem" }}>›</span>
           </div>
         </div>
 

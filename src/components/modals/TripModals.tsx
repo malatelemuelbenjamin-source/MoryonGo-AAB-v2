@@ -1,10 +1,17 @@
 import React, { useState } from "react";
 import { modeLabel, statusLabel } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
+import { useWeather } from "../../context/WeatherContext";
 import { latestDriverFare, nearestStops } from "../../engines/tripPlanner";
+import {
+  MARINDUQUE_MUNICIPALITY_COORDS,
+  formatRelativeAge,
+  isRainCategory
+} from "../../services/weatherValidation";
 import type { GeoPoint, MarinduquePlace } from "../../types/moryon";
 import { applyFareType, formatPeso } from "../../utils/geoMath";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
+import { AnimatedWeatherIcon } from "../weather/AnimatedWeatherIcon";
 
 export const TripPlannerModal: React.FC = () => {
   const {
@@ -368,60 +375,222 @@ export const NearbyModal: React.FC = () => {
 };
 
 export const WeatherModal: React.FC = () => {
-  const { prefs, weather, closeModal } = useMoryon();
+  const { prefs, weather, openSubScreen, closeModal } = useMoryon();
+  const {
+    activeBundle,
+    activeFreshness,
+    selectedTarget,
+    selectMunicipality,
+    selectGpsWeather,
+    municipalityWeather,
+    pagasa,
+    weatherLayers,
+    setWeatherLayer,
+    refreshAllWeather,
+    isLoadingMunicipalities,
+    unreadNotificationCount
+  } = useWeather();
+
   const fil = prefs.language === "fil";
-  const cond = weather.condition || "Marinduque Weather";
-  const isRainy = /rain|drizzle|shower|storm/i.test(cond);
+  const cur = activeBundle?.current ?? null;
+  const displayTemp = cur?.temperatureC ?? weather.tempC;
+  const displayCond = cur
+    ? fil
+      ? cur.conditionFil
+      : cur.conditionEn
+    : weather.condition || (fil ? "Walang datos" : "Weather unavailable");
+  const isRainy = cur ? isRainCategory(cur.category) : /rain|drizzle|shower|storm/i.test(displayCond);
+  const marinduqueAlerts = pagasa.alerts.filter((a) => a.affectsMarinduque);
 
   return (
     <ModalSheet onClose={closeModal}>
       <ModalHeader
         title={fil ? "Lagay ng Panahon · Marinduque" : "Marinduque Live Weather"}
+        subtitle={`${selectedTarget.label} · ${
+          activeBundle ? formatRelativeAge(activeBundle.fetchedAtMs) : "Syncing…"
+        }`}
         onClose={closeModal}
       />
-      <div className="moryon-card pad-14 row" style={{ gap: 12 }}>
-        <div
-          style={{
-            width: 48,
-            height: 48,
-            borderRadius: 14,
-            background: isRainy
-              ? "linear-gradient(135deg,#1F4E79,#3A7CA5)"
-              : "linear-gradient(135deg,var(--primary-bright),var(--primary))",
-            color: "#fff",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontSize: "1.5rem"
+
+      <div className="stack-10">
+        <div className="chip-scroll">
+          {MARINDUQUE_MUNICIPALITY_COORDS.map((m) => {
+            const b = municipalityWeather[m.name];
+            const active = selectedTarget.kind === "municipality" && selectedTarget.municipality === m.name;
+            const t = b?.current?.temperatureC;
+            return (
+              <button
+                key={m.name}
+                type="button"
+                className={`filter-chip${active ? " active" : ""}`}
+                onClick={() => selectMunicipality(m.name)}
+              >
+                {m.name}
+                {typeof t === "number" ? ` ${Math.round(t)}°` : ""}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className={`filter-chip secondary${selectedTarget.kind === "gps" ? " active" : ""}`}
+            onClick={selectGpsWeather}
+          >
+            ◎ {fil ? "Aking GPS" : "My GPS"}
+          </button>
+        </div>
+
+        <div className="moryon-card pad-14 row" style={{ gap: 12 }}>
+          <div
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: 16,
+              background:
+                cur?.category === "thunderstorm"
+                  ? "linear-gradient(135deg,#1E293B,#334155)"
+                  : isRainy
+                    ? "linear-gradient(135deg,#1F4E79,#3A7CA5)"
+                    : cur && !cur.isDay
+                      ? "linear-gradient(135deg,#0F172A,#1E3A5F)"
+                      : "linear-gradient(135deg,#F59E0B,#D97706)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0
+            }}
+          >
+            <AnimatedWeatherIcon
+              category={cur?.category ?? "unavailable"}
+              isDay={cur?.isDay ?? true}
+              size={44}
+            />
+          </div>
+          <div className="grow">
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <span className="title-md">
+                {displayTemp !== null ? `${Math.round(displayTemp)}°C · ${displayCond}` : displayCond}
+              </span>
+              {activeFreshness === "stale" ? (
+                <span className="status-pill stale">STALE</span>
+              ) : cur ? (
+                <span className="wx-kind-chip">CURRENT (MODEL)</span>
+              ) : null}
+            </div>
+            <div className="body-sm" style={{ marginTop: 2 }}>
+              {cur?.apparentTemperatureC !== null && cur?.apparentTemperatureC !== undefined
+                ? `Feels ${Math.round(cur.apparentTemperatureC)}°C · `
+                : ""}
+              Humidity {cur?.humidityPct ?? weather.humidity ?? "—"}% · Wind{" "}
+              {cur?.windSpeedKmh !== null && cur?.windSpeedKmh !== undefined
+                ? `${Math.round(cur.windSpeedKmh)} km/h ${cur.windCompass || ""}`
+                : weather.windKmh !== null
+                  ? `${Math.round(weather.windKmh)} km/h`
+                  : "—"}
+            </div>
+            {cur && (cur.precipitationProbabilityPct !== null || cur.precipitationMm !== null) ? (
+              <div className="body-sm">
+                Rain chance: {cur.precipitationProbabilityPct ?? "—"}% · Rate:{" "}
+                {cur.precipitationMm !== null ? `${cur.precipitationMm.toFixed(1)} mm` : "—"}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {marinduqueAlerts.length > 0 ? (
+          <div className="moryon-card pad-12" style={{ background: "rgba(179,18,44,0.1)", border: "1px solid rgba(179,18,44,0.35)" }}>
+            <div className="row-between">
+              <span className="title-sm" style={{ color: "var(--primary)" }}>
+                ⚠️ DOST-PAGASA Official Advisory ({marinduqueAlerts.length})
+              </span>
+              <span className="wx-kind-chip official">OFFICIAL</span>
+            </div>
+            <p className="body-sm" style={{ color: "var(--ink)", marginTop: 4 }}>
+              {marinduqueAlerts[0].headline}
+            </p>
+          </div>
+        ) : (
+          <div
+            className="moryon-card pad-12"
+            style={{ background: isRainy ? "var(--primary-soft)" : "var(--leaf-soft)" }}
+          >
+            <div className="row-between">
+              <span className="title-sm" style={{ color: isRainy ? "var(--primary)" : "var(--leaf)" }}>
+                {cur?.category === "thunderstorm"
+                  ? fil
+                    ? "Babala: May Kidlat at Pag-ulan"
+                    : "Thunderstorm Detected (Model)"
+                  : isRainy
+                    ? fil
+                      ? "Paalala sa Maulang Biyahe"
+                      : "Rainy Commute Note"
+                    : cur
+                      ? fil
+                        ? "Maayos ang Panahon"
+                        : "Dry / Fair Commuting Conditions"
+                      : fil
+                        ? "Walang Live Datos"
+                        : "Live Data Unavailable"}
+              </span>
+              <span className="label-xs">
+                {pagasa.status === "ok"
+                  ? "PAGASA: 0 alerts"
+                  : pagasa.status === "cors_blocked"
+                    ? "PAGASA: Portal"
+                    : "PAGASA"}
+              </span>
+            </div>
+            <p className="body-sm" style={{ color: "var(--ink)", marginTop: 4 }}>
+              {cur?.category === "thunderstorm"
+                ? "Model indicates thunderstorm activity. Delay non-essential coastal/exposed rides if lightning is nearby and check DOST-PAGASA bulletins."
+                : isRainy
+                  ? "Bring rain gear, expect slower jeepney/tricycle boarding, and watch for wet curves."
+                  : cur
+                    ? `Current Open-Meteo model shows ${cur.conditionEn.toLowerCase()} for ${selectedTarget.municipality}. Always verify sudden coastal squalls.`
+                    : "Connect to the internet and tap Refresh to load live weather for all 6 municipalities."}
+            </p>
+          </div>
+        )}
+
+        <div className="row" style={{ gap: 8 }}>
+          <button
+            type="button"
+            className={`filter-chip${weatherLayers.animatedEffects ? " active" : ""}`}
+            style={{ flex: 1, justifyContent: "center", minHeight: 36 }}
+            onClick={() => setWeatherLayer("animatedEffects", !weatherLayers.animatedEffects)}
+          >
+            ✨ {weatherLayers.animatedEffects ? "Anim: ON" : "Anim: OFF"}
+          </button>
+          <button
+            type="button"
+            className={`filter-chip${weatherLayers.rainfallRadar ? " active" : ""}`}
+            style={{ flex: 1, justifyContent: "center", minHeight: 36 }}
+            onClick={() => setWeatherLayer("rainfallRadar", !weatherLayers.rainfallRadar)}
+          >
+            📡 {weatherLayers.rainfallRadar ? "Radar: ON" : "Radar: OFF"}
+          </button>
+          <button
+            type="button"
+            className="outline-btn"
+            style={{ width: "auto", minHeight: 36, padding: "0 12px" }}
+            disabled={isLoadingMunicipalities}
+            onClick={() => void refreshAllWeather(true)}
+          >
+            {isLoadingMunicipalities ? "…" : "↻"}
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className="crimson-btn"
+          data-testid="open_full_weather_dashboard_btn"
+          onClick={() => {
+            closeModal();
+            openSubScreen("weather_dashboard");
           }}
         >
-          {isRainy ? "🌧️" : "☀️"}
-        </div>
-        <div className="grow">
-          <div className="title-md">
-            {weather.tempC !== null ? `${Math.round(weather.tempC)}°C · ${cond}` : cond}
-          </div>
-          <div className="body-sm">
-            Humidity: {weather.humidity ?? "—"}% · Wind:{" "}
-            {weather.windKmh !== null ? `${Math.round(weather.windKmh)} km/h` : "—"}
-          </div>
-        </div>
-      </div>
-      <div className="moryon-card pad-14" style={{ background: isRainy ? "var(--primary-soft)" : "var(--leaf-soft)" }}>
-        <div className="title-sm" style={{ color: isRainy ? "var(--primary)" : "var(--leaf)" }}>
-          {isRainy
-            ? fil
-              ? "Paalala sa Maulang Biyahe"
-              : "Rainy Commute Advisory"
-            : fil
-              ? "Maayos ang Biyahe"
-              : "Good Commuting Conditions"}
-        </div>
-        <p className="body-sm" style={{ color: "var(--ink)", marginTop: 4 }}>
-          {isRainy
-            ? "Carry rain gear and allow extra boarding time along Boac, Gasan, Mogpog, and Santa Cruz."
-            : "Clear conditions for jeepney and tricycle travel across Marinduque and Balanacan Port."}
-        </p>
+          {fil ? "Buksan ang Buong Weather Dashboard" : "Open Full Weather Dashboard"}
+          {unreadNotificationCount > 0 ? ` (${unreadNotificationCount})` : ""}
+        </button>
       </div>
     </ModalSheet>
   );
@@ -554,6 +723,7 @@ export const PlaceDetailsModal: React.FC<{ place: MarinduquePlace }> = ({ place 
     setActiveModal,
     closeModal
   } = useMoryon();
+  const { inspectWeatherAtPoint } = useWeather();
 
   return (
     <ModalSheet onClose={closeModal}>
@@ -561,7 +731,7 @@ export const PlaceDetailsModal: React.FC<{ place: MarinduquePlace }> = ({ place 
       <div className="body-sm">
         {place.subCategory} · {place.lat.toFixed(5)}° N, {place.lng.toFixed(5)}° E
       </div>
-      <div className="row" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <button
           className="crimson-btn grow"
           type="button"
@@ -571,6 +741,18 @@ export const PlaceDetailsModal: React.FC<{ place: MarinduquePlace }> = ({ place 
           }}
         >
           Navigate Here
+        </button>
+        <button
+          className="outline-btn"
+          type="button"
+          style={{ width: "auto", padding: "0 12px" }}
+          data-testid="place_weather_btn"
+          onClick={() => {
+            closeModal();
+            void inspectWeatherAtPoint(place.lat, place.lng, place.name, true);
+          }}
+        >
+          🌤️ Weather
         </button>
         <button
           className="outline-btn"

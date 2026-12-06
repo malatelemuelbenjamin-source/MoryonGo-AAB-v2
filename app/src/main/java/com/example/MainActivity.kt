@@ -15,8 +15,13 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
@@ -238,6 +243,8 @@ private fun MoryonGoWebHost() {
         )
     }
 
+    val nativeWeather = remember { NativeWeatherBridge() }
+
     val webView = remember(context) {
         WebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -347,6 +354,8 @@ private fun MoryonGoWebHost() {
 
             addJavascriptInterface(nativeGps, "MoryonNativeGps")
             nativeGps.attachWebView(this)
+            addJavascriptInterface(nativeWeather, "MoryonNativeWeather")
+            nativeWeather.attachWebView(this)
             loadUrl(APP_START_URL)
         }
     }
@@ -377,12 +386,14 @@ private fun MoryonGoWebHost() {
             mainActivity?.setActiveWebView(null)
             nativeGps.destroy()
             nativeGpsRef = null
+            nativeWeather.destroy()
             val stale = pendingGeoRequests.toList()
             pendingGeoRequests.clear()
             stale.forEach { pending ->
                 runCatching { pending.callback.invoke(pending.origin, false, false) }
             }
             webView.removeJavascriptInterface("MoryonNativeGps")
+            webView.removeJavascriptInterface("MoryonNativeWeather")
             webView.stopLoading()
             webView.webChromeClient = null
             webView.destroy()
@@ -596,18 +607,24 @@ private class NativeGpsController(
     private var minTimeMs = 2000L
 
     @Volatile
-    private var minDistanceM = 1f
+    private var minDistanceM = 0f
+
+    private val watchGeneration = AtomicLong(0L)
+    private var currentLocSignal: CancellationSignal? = null
+    private var lastGoodFixTimeMs = 0L
+    private var lastGoodAccuracyM = Float.MAX_VALUE
+    private var lastGoodProvider: String? = null
 
     private var isListening = false
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            emitLocation(location)
+            emitLocation(location, watchGeneration.get())
         }
 
         override fun onProviderEnabled(provider: String) {
             emitStatusChanged()
-            if (watchRequested && isResumed && hasLocationPermission(context)) {
+            if (!isDestroyed && watchRequested && isResumed && hasLocationPermission(context)) {
                 registerListenersLocked()
             }
         }
@@ -660,9 +677,17 @@ private class NativeGpsController(
         isDestroyed = true
         watchRequested = false
         isResumed = false
+        watchGeneration.incrementAndGet()
         mainHandler.removeCallbacksAndMessages(null)
+        resetQualityArbitrationLocked()
         unregisterListenersLocked()
         webView = null
+    }
+
+    private fun resetQualityArbitrationLocked() {
+        lastGoodFixTimeMs = 0L
+        lastGoodAccuracyM = Float.MAX_VALUE
+        lastGoodProvider = null
     }
 
     @JavascriptInterface
@@ -697,13 +722,18 @@ private class NativeGpsController(
         val clampedDist = if (requestedMinDistanceM.isFinite()) {
             requestedMinDistanceM.coerceIn(0f, 50f)
         } else {
-            1f
+            0f
         }
+        val gen = watchGeneration.incrementAndGet()
         mainHandler.post {
-            if (isDestroyed || !isTrustedOrigin()) return@post
+            if (isDestroyed || watchGeneration.get() != gen || !isTrustedOrigin()) return@post
+            val wasWatching = watchRequested
             minTimeMs = clampedTime
             minDistanceM = clampedDist
             watchRequested = true
+            if (!wasWatching) {
+                resetQualityArbitrationLocked()
+            }
             if (!hasLocationPermission(context)) {
                 runCatching { onRequestPermission() }
                 return@post
@@ -716,8 +746,10 @@ private class NativeGpsController(
 
     @JavascriptInterface
     fun stopForegroundWatch() {
+        watchRequested = false
+        watchGeneration.incrementAndGet()
         mainHandler.post {
-            watchRequested = false
+            resetQualityArbitrationLocked()
             unregisterListenersLocked()
         }
     }
@@ -743,9 +775,10 @@ private class NativeGpsController(
     @SuppressLint("MissingPermission")
     private fun registerListenersLocked() {
         val lm = locationManager ?: return
-        if (!hasLocationPermission(context) || isDestroyed) return
+        if (!watchRequested || !hasLocationPermission(context) || isDestroyed) return
         unregisterListenersLocked()
 
+        val activeGen = watchGeneration.get()
         val allProviders = runCatching { lm.allProviders }.getOrDefault(emptyList())
         val candidates = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -762,17 +795,25 @@ private class NativeGpsController(
         }
 
         var attachedAny = false
+        var preferredSingleShotProvider: String? = null
         val nowMs = System.currentTimeMillis()
-        var freshestWarmLoc: Location? = null
+        var bestWarmLoc: Location? = null
 
         for (provider in candidates) {
             val enabled = runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false)
             if (!enabled) continue
+            val isHighQualityProvider =
+                provider == LocationManager.GPS_PROVIDER ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && provider == LocationManager.FUSED_PROVIDER)
+            val providerMinTime =
+                if (provider == LocationManager.NETWORK_PROVIDER) maxOf(minTimeMs, 4000L) else minTimeMs
+            // Allow 0m distance on GNSS/Fused so stationary cold starts refine accuracy (e.g. 80m -> 6m)
+            val providerMinDist = if (isHighQualityProvider) 0f else minDistanceM
             val ok = runCatching {
                 lm.requestLocationUpdates(
                     provider,
-                    minTimeMs,
-                    minDistanceM,
+                    providerMinTime,
+                    providerMinDist,
                     locationListener,
                     Looper.getMainLooper()
                 )
@@ -780,33 +821,97 @@ private class NativeGpsController(
             }.getOrDefault(false)
             if (ok) {
                 attachedAny = true
-                // Only reuse a warm cached fix if strictly recent (<= 15 seconds old)
+                if (preferredSingleShotProvider == null && isHighQualityProvider) {
+                    preferredSingleShotProvider = provider
+                }
+                // Only reuse a warm cached fix when recent (<= 30s) and accurate (<= 65m), preferring accuracy over raw recency
                 val last = runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
-                if (last != null && last.time > 0 && (nowMs - last.time) in 0..15_000L && last.hasAccuracy()) {
-                    if (freshestWarmLoc == null || last.time > freshestWarmLoc.time) {
-                        freshestWarmLoc = last
+                if (last != null &&
+                    last.time > 0 &&
+                    (nowMs - last.time) in 0..30_000L &&
+                    last.hasAccuracy() &&
+                    last.accuracy.isFinite() &&
+                    last.accuracy in 0.1f..65f
+                ) {
+                    val prev = bestWarmLoc
+                    if (prev == null ||
+                        last.accuracy < prev.accuracy - 2f ||
+                        (kotlin.math.abs(last.accuracy - prev.accuracy) <= 2f && last.time > prev.time)
+                    ) {
+                        bestWarmLoc = last
                     }
                 }
             }
         }
         isListening = attachedAny
-        freshestWarmLoc?.let { emitLocation(it) }
+        bestWarmLoc?.let { emitLocation(it, activeGen) }
+
+        // Trigger a one-shot API 30+ getCurrentLocation kick to speed up initial GNSS/Fused lock
+        if (attachedAny && preferredSingleShotProvider != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val signal = CancellationSignal()
+            currentLocSignal = signal
+            runCatching {
+                lm.getCurrentLocation(preferredSingleShotProvider, signal, context.mainExecutor) { loc ->
+                    if (loc != null) {
+                        emitLocation(loc, activeGen)
+                    }
+                }
+            }
+        }
         emitStatusChanged()
     }
 
     private fun unregisterListenersLocked() {
+        currentLocSignal?.let { signal ->
+            runCatching { signal.cancel() }
+        }
+        currentLocSignal = null
         if (!isListening) return
         runCatching { locationManager?.removeUpdates(locationListener) }
         isListening = false
     }
 
-    private fun emitLocation(loc: Location) {
-        if (isDestroyed) return
+    private fun emitLocation(loc: Location, expectedGen: Long) {
+        if (isDestroyed || !watchRequested || !isListening || expectedGen != watchGeneration.get()) return
         val lat = loc.latitude
         val lng = loc.longitude
         if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
             return
         }
+
+        val nowMs = System.currentTimeMillis()
+        val provider = loc.provider ?: "android"
+        val acc = if (loc.hasAccuracy() && loc.accuracy.isFinite() && loc.accuracy > 0f) {
+            loc.accuracy
+        } else {
+            Float.MAX_VALUE
+        }
+        val isHighQualityProvider =
+            provider == LocationManager.GPS_PROVIDER ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && provider == LocationManager.FUSED_PROVIDER)
+        val recentGoodHighQuality =
+            lastGoodFixTimeMs > 0L &&
+                (nowMs - lastGoodFixTimeMs) in 0..15_000L &&
+                lastGoodAccuracyM <= 35f &&
+                (lastGoodProvider == LocationManager.GPS_PROVIDER ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lastGoodProvider == LocationManager.FUSED_PROVIDER))
+
+        // Prevent coarse cell-tower/network fixes from poisoning an active GNSS/Fused lock
+        if (provider == LocationManager.NETWORK_PROVIDER && recentGoodHighQuality) {
+            if (acc > 65f || acc > lastGoodAccuracyM * 2.5f) {
+                return
+            }
+        }
+        if (acc <= 35f && (isHighQualityProvider || !recentGoodHighQuality)) {
+            lastGoodFixTimeMs = nowMs
+            lastGoodAccuracyM = acc
+            lastGoodProvider = provider
+        } else if (isHighQualityProvider && acc < lastGoodAccuracyM && (nowMs - lastGoodFixTimeMs) in 0..15_000L) {
+            lastGoodFixTimeMs = nowMs
+            lastGoodAccuracyM = acc
+            lastGoodProvider = provider
+        }
+
         val isMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             loc.isMock
         } else {
@@ -863,7 +968,7 @@ private class NativeGpsController(
         val js = "window.dispatchEvent(new CustomEvent('moryongo:native-gps',{detail:$payload}));"
         mainHandler.post {
             val view = webView ?: return@post
-            if (!isDestroyed && isTrustedOrigin()) {
+            if (!isDestroyed && watchRequested && isListening && expectedGen == watchGeneration.get() && isTrustedOrigin()) {
                 runCatching { view.evaluateJavascript(js, null) }
             }
         }
@@ -878,6 +983,125 @@ private class NativeGpsController(
                 runCatching { view.evaluateJavascript(js, null) }
             }
         }
+    }
+}
+
+/**
+ * Strictly allow-listed HTTPS bridge (`window.MoryonNativeWeather`) for fetching the official
+ * DOST-PAGASA CAP v1.2 Atom/RSS feed without WebView cross-origin (CORS) blocks.
+ * Hardcodes the exact HTTPS URL (no user-supplied URLs) and enforces timeout & byte size caps.
+ */
+private class NativeWeatherBridge {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "moryongo-pagasa-fetch").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var webView: WebView? = null
+
+    @Volatile
+    private var isDestroyed = false
+
+    fun attachWebView(view: WebView) {
+        webView = view
+    }
+
+    fun destroy() {
+        isDestroyed = true
+        webView = null
+        mainHandler.removeCallbacksAndMessages(null)
+        runCatching { executor.shutdownNow() }
+    }
+
+    @JavascriptInterface
+    fun fetchPagasaFeedAsync(requestId: String) {
+        if (isDestroyed) return
+        val safeId = requestId.take(64).filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+        if (safeId.isEmpty()) return
+        mainHandler.post {
+            if (isDestroyed || !isTrustedOrigin()) return@post
+            runCatching {
+                executor.execute {
+                    val result = fetchOfficialPagasaXml()
+                    if (isDestroyed) return@execute
+                    val payload = JSONObject().apply {
+                        put("requestId", safeId)
+                        put("ok", result.first)
+                        put("statusCode", result.second)
+                        if (result.first) {
+                            put("body", result.third)
+                        } else {
+                            put("error", result.third)
+                        }
+                    }.toString()
+                        .replace("\u2028", "\\u2028")
+                        .replace("\u2029", "\\u2029")
+                    val js =
+                        "window.dispatchEvent(new CustomEvent('moryongo:native-pagasa-feed',{detail:$payload}));"
+                    mainHandler.post {
+                        val view = webView ?: return@post
+                        if (!isDestroyed && isTrustedOrigin()) {
+                            runCatching { view.evaluateJavascript(js, null) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isTrustedOrigin(): Boolean {
+        val currentUrl = webView?.url ?: return false
+        return currentUrl.startsWith(APP_START_URL)
+    }
+
+    private fun fetchOfficialPagasaXml(): Triple<Boolean, Int, String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL(PAGASA_CAP_FEED_URL)
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "application/atom+xml, application/xml, text/xml;q=0.9")
+                setRequestProperty("User-Agent", "MoryonGo/1.1 (Marinduque Commuter App)")
+            }
+            val code = conn.responseCode
+            val finalUrl = conn.url
+            val finalHost = finalUrl?.host?.lowercase(Locale.ROOT).orEmpty()
+            val isOfficialPagasaHost =
+                finalUrl?.protocol == "https" &&
+                    (finalHost == "publicalert.pagasa.dost.gov.ph" ||
+                        finalHost.endsWith(".pagasa.dost.gov.ph"))
+            if (!isOfficialPagasaHost) {
+                Triple(false, code, "Unexpected redirect host")
+            } else if (code !in 200..299) {
+                Triple(false, code, "DOST-PAGASA HTTP $code")
+            } else {
+                val maxBytes = 512 * 1024
+                val buf = ByteArray(8192)
+                val out = java.io.ByteArrayOutputStream()
+                conn.inputStream.use { input ->
+                    var total = 0
+                    while (total < maxBytes) {
+                        val n = input.read(buf, 0, minOf(buf.size, maxBytes - total))
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        total += n
+                    }
+                }
+                Triple(true, code, out.toString(Charsets.UTF_8.name()))
+            }
+        } catch (e: Exception) {
+            Triple(false, 0, e.message?.take(120) ?: "Unable to reach DOST-PAGASA feed")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    companion object {
+        private const val PAGASA_CAP_FEED_URL = "https://publicalert.pagasa.dost.gov.ph/feeds/"
     }
 }
 

@@ -405,6 +405,42 @@ describe("TEST C — Movement Filtering, Drift, Jump Rejection & Recovery, Raw v
     assert.equal(ev.accepted, false);
     assert.equal(ev.appendToPath, false);
   });
+
+  it("does not let a rejected coarse network fix with ahead clock block the next accurate GNSS fix", () => {
+    const s0 = evaluateGpsFilterStateWithBoac(T0);
+    // Coarse cell-tower reading arrives with device clock 4s ahead
+    const coarse = evaluateGpsFix(
+      {
+        latitude: BOAC_TOWN.lat + 0.004,
+        longitude: BOAC_TOWN.lng + 0.004,
+        accuracy: DEFAULT_TRACKING_POLICIES.walking.maxHardRejectAccuracyM + 400,
+        deviceTimestamp: T0 + 4000,
+        receivedTimestamp: T0 + 2000,
+        provider: "network"
+      },
+      s0,
+      { mode: "walking" }
+    );
+    assert.equal(coarse.accepted, false);
+    assert.equal(coarse.status, "low_confidence");
+    assert.equal(coarse.nextState.lastSeenDeviceTimestamp, T0);
+
+    // Accurate GNSS fix with timestamp T0 + 2000 must still be accepted (NOT dropped as out_of_order)
+    const gnss = evaluateGpsFix(
+      {
+        latitude: BOAC_TOWN.lat + 0.00005,
+        longitude: BOAC_TOWN.lng,
+        accuracy: 6,
+        deviceTimestamp: T0 + 2000,
+        receivedTimestamp: T0 + 2100,
+        provider: "gps"
+      },
+      coarse.nextState,
+      { mode: "walking" }
+    );
+    assert.equal(gnss.accepted, true);
+    assert.equal(gnss.status, "accepted");
+  });
 });
 
 function evaluateGpsFilterStateWithBoac(ts) {
@@ -555,6 +591,47 @@ describe("TEST D — Geodesic Distance, Bearing, Gap Segmentation, Thinning & Sp
     });
     assert.equal(noPolys.confidence, "unavailable");
     assert.equal(noPolys.label, "Location area unavailable");
+
+    // Offline / un-polygonized verified PSGC barangay centroid fallback
+    const offlineSettlements = [
+      { id: "brgy_boac_sm", name: "San Miguel (Pob.)", municipality: "Boac", kind: "barangay", lat: 13.4463, lng: 121.8404 },
+      { id: "brgy_mogpog_bal", name: "Balanacan", municipality: "Mogpog", kind: "barangay", lat: 13.5326, lng: 121.8603 }
+    ];
+    const closeBoac = resolveMarinduqueAreaContext({
+      lat: 13.4466,
+      lng: 121.841,
+      accuracyMeters: 12,
+      municipalityBoundaries: [],
+      settlements: offlineSettlements
+    });
+    assert.equal(closeBoac.confidence, "centroid_nearest");
+    assert.equal(closeBoac.municipality, "Boac");
+    assert.equal(closeBoac.barangay, "San Miguel (Pob.)");
+    assert.equal(closeBoac.label, "Brgy. San Miguel (Pob.), Boac");
+
+    const nearBalanacan = resolveMarinduqueAreaContext({
+      lat: 13.5385,
+      lng: 121.861,
+      accuracyMeters: 20,
+      municipalityBoundaries: [],
+      settlements: offlineSettlements
+    });
+    assert.equal(nearBalanacan.confidence, "centroid_nearest");
+    assert.equal(nearBalanacan.municipality, "Mogpog");
+    assert.equal(nearBalanacan.barangay, "Balanacan");
+    assert.equal(nearBalanacan.label, "Near Brgy. Balanacan, Mogpog");
+
+    const coarseOffline = resolveMarinduqueAreaContext({
+      lat: 13.4466,
+      lng: 121.841,
+      accuracyMeters: 420,
+      municipalityBoundaries: [],
+      settlements: offlineSettlements
+    });
+    assert.equal(coarseOffline.confidence, "centroid_nearest");
+    assert.equal(coarseOffline.municipality, "Boac");
+    assert.equal(coarseOffline.barangay, null);
+    assert.equal(coarseOffline.label, "Near Boac, Marinduque (±420 m)");
   });
 });
 

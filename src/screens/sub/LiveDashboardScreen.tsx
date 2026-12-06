@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { SubHeader } from "../../components/SubHeader";
+import { WeatherAdminPanel } from "../../components/weather/WeatherAdminPanel";
 import {
   MANIWAYA_ISLAND,
   MARINDUQUE_COASTLINE,
@@ -23,7 +24,7 @@ import {
 } from "../../utils/gpsEngine";
 import type { CanonicalSessionState } from "../../utils/gpsEngine";
 
-type DashTab = "vehicles" | "trips" | "admin" | "places_qa" | "audit";
+type DashTab = "vehicles" | "trips" | "admin" | "places_qa" | "weather_admin" | "audit";
 type DerivedSessionState = CanonicalSessionState;
 
 function formatDuration(sec: number): string {
@@ -1276,6 +1277,7 @@ export const LiveDashboardScreen: React.FC = () => {
                 ["trips", `Journey History (${trackingHistory.length})`],
                 ["admin", "Routes & Terminals"],
                 ["places_qa", `Places & QA (${pendingCorrections.length})`],
+                ["weather_admin", "🌤️ Weather Ops"],
                 ["audit", "Audit Log"]
               ] as const
             ).map(([k, lbl]) => (
@@ -1283,6 +1285,7 @@ export const LiveDashboardScreen: React.FC = () => {
                 key={k}
                 className={`filter-chip${dashTab === k ? " active" : ""}`}
                 type="button"
+                data-testid={`dash_tab_${k}`}
                 onClick={() => setDashTab(k)}
               >
                 {lbl}
@@ -1291,25 +1294,29 @@ export const LiveDashboardScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="dash-two-pane">
-          <div className="stack-12">
-            {vehiclesBlock}
-            {dashTab === "trips" || isDesktopWide ? tripsBlock : null}
+        {dashTab === "weather_admin" ? (
+          <WeatherAdminPanel />
+        ) : (
+          <div className="dash-two-pane">
+            <div className="stack-12">
+              {vehiclesBlock}
+              {dashTab === "trips" || isDesktopWide ? tripsBlock : null}
+            </div>
+            <div className="stack-12">
+              {dashTab === "audit"
+                ? auditBlock
+                : dashTab === "places_qa"
+                ? placesQaBlock
+                : dashTab === "admin" || isDesktopWide
+                ? adminDbBlock
+                : dashTab === "trips"
+                ? tripsBlock
+                : adminDbBlock}
+              {isDesktopWide && dashTab !== "places_qa" ? placesQaBlock : null}
+              {isDesktopWide && dashTab !== "audit" ? auditBlock : null}
+            </div>
           </div>
-          <div className="stack-12">
-            {dashTab === "audit"
-              ? auditBlock
-              : dashTab === "places_qa"
-              ? placesQaBlock
-              : dashTab === "admin" || isDesktopWide
-              ? adminDbBlock
-              : dashTab === "trips"
-              ? tripsBlock
-              : adminDbBlock}
-            {isDesktopWide && dashTab !== "places_qa" ? placesQaBlock : null}
-            {isDesktopWide && dashTab !== "audit" ? auditBlock : null}
-          </div>
-        </div>
+        )}
       </div>
     </>
   );

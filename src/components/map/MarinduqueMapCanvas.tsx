@@ -11,6 +11,11 @@ import {
   getPlaceCategoryDef
 } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
+import { useWeather } from "../../context/WeatherContext";
+import {
+  MARINDUQUE_MUNICIPALITY_COORDS,
+  buildRainViewerTileUrl
+} from "../../services/weatherValidation";
 import type {
   MarinduquePlace,
   OsmBuilding,
@@ -211,9 +216,11 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     tileCacheClearTick,
     showToast
   } = useMoryon();
+  const { municipalityWeather, weatherLayers, radar, activeRadarFrame, pagasa } = useWeather();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tileCacheRef = useRef<Map<string, CachedTileImg>>(new Map());
+  const radarTileCacheRef = useRef<Map<string, HTMLImageElement & { _failed?: boolean }>>(new Map());
   const inFlightTilesRef = useRef<number>(0);
   const lastHealthSigRef = useRef<string>("");
   const lastPoseEmitRef = useRef<{ bearing: number; tilt: number }>({ bearing: 0, tilt: 0 });
@@ -273,12 +280,12 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   }, [meterPoints, replayedTripId, recordedGpsTrips, trackingHistory]);
 
   const walkTrailSegmented = useMemo(() => {
-    if (meterStatus !== "idle" || userLiveTelemetry.trail.length < 2) return null;
+    if (meterStatus !== "idle" || !userLiveTelemetry.watching || userLiveTelemetry.trail.length < 2) return null;
     return segmentJourneyPath(userLiveTelemetry.trail, {
       gapTimeSeconds: 60,
       gapDistanceMeters: 350
     });
-  }, [meterStatus, userLiveTelemetry.trail]);
+  }, [meterStatus, userLiveTelemetry.watching, userLiveTelemetry.trail]);
   const smoothUserRef = useRef<{ lat: number | null; lng: number | null; rafId: number | null }>({
     lat: null,
     lng: null,
@@ -1081,6 +1088,108 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.fillText(mName.toUpperCase(), mx, my - 10);
       }
       ctx.restore();
+    }
+
+    // Real RainViewer v2 observed radar tile overlay (past frames only; max zoom z7 on 2026 free tier)
+    // Uses exact Mercator sub-tile cropping so Android WebView GPUs stay fast even at street zoom z15+.
+    if (weatherLayers.rainfallRadar && radar.host && activeRadarFrame) {
+      const rz = Math.max(1, Math.min(radar.maxZoom || 7, Math.floor(zoom)));
+      const rScale = Math.pow(2, zoom - rz);
+      const rTileDrawSize = 256 * rScale;
+      const rN = Math.pow(2, rz);
+      const rCenterX = lngToWorldX(lng, rz) / 256;
+      const rCenterY = latToWorldY(lat, rz) / 256;
+      const effHalfHR = h / (2 * Math.max(0.55, tiltScale));
+      const halfSpanXR = bearing === 0 ? w / 2 : Math.hypot(w / 2, effHalfHR);
+      const halfSpanYR = bearing === 0 ? effHalfHR : halfSpanXR;
+      const rStartX = Math.floor(rCenterX - halfSpanXR / rTileDrawSize);
+      const rEndX = Math.ceil(rCenterX + halfSpanXR / rTileDrawSize);
+      const rStartY = Math.floor(rCenterY - halfSpanYR / rTileDrawSize);
+      const rEndY = Math.ceil(rCenterY + halfSpanYR / rTileDrawSize);
+      const rCache = radarTileCacheRef.current;
+
+      const scheduleRadarRedraw = () => {
+        if (!drawRafRef.current) {
+          drawRafRef.current = requestAnimationFrame(() => {
+            drawRafRef.current = null;
+            drawCanvasRef.current();
+          });
+        }
+      };
+
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      if (tilt > 0) ctx.scale(1, tiltScale);
+      if (bearing !== 0) ctx.rotate((-bearing * Math.PI) / 180);
+      ctx.globalAlpha = 0.56;
+      ctx.imageSmoothingEnabled = true;
+
+      for (let rx = rStartX; rx <= rEndX; rx++) {
+        for (let ry = rStartY; ry <= rEndY; ry++) {
+          if (rx < 0 || ry < 0 || rx >= rN || ry >= rN) continue;
+          const rKey = `${activeRadarFrame.path}/${rz}/${rx}/${ry}`;
+          let rImg = rCache.get(rKey);
+          if (!rImg && !isGestureActive) {
+            const rUrl = buildRainViewerTileUrl(radar.host, activeRadarFrame.path, rz, rx, ry);
+            if (rUrl) {
+              const img = new Image() as HTMLImageElement & { _failed?: boolean };
+              img.crossOrigin = "anonymous";
+              img.decoding = "async";
+              img._failed = false;
+              img.onload = scheduleRadarRedraw;
+              img.onerror = () => {
+                img._failed = true;
+              };
+              img.src = rUrl;
+              rCache.set(rKey, img);
+              rImg = img;
+            }
+          }
+          if (rImg && rImg.complete && rImg.naturalWidth > 0 && !rImg._failed) {
+            // LRU touch
+            rCache.delete(rKey);
+            rCache.set(rKey, rImg);
+
+            const tileLeft = (rx - rCenterX) * rTileDrawSize;
+            const tileTop = (ry - rCenterY) * rTileDrawSize;
+            const clipLeft = Math.max(tileLeft, -halfSpanXR - 2);
+            const clipTop = Math.max(tileTop, -halfSpanYR - 2);
+            const clipRight = Math.min(tileLeft + rTileDrawSize, halfSpanXR + 2);
+            const clipBottom = Math.min(tileTop + rTileDrawSize, halfSpanYR + 2);
+            if (clipRight <= clipLeft || clipBottom <= clipTop) continue;
+
+            const srcX = ((clipLeft - tileLeft) / rTileDrawSize) * rImg.naturalWidth;
+            const srcY = ((clipTop - tileTop) / rTileDrawSize) * rImg.naturalHeight;
+            const srcW = ((clipRight - clipLeft) / rTileDrawSize) * rImg.naturalWidth;
+            const srcH = ((clipBottom - clipTop) / rTileDrawSize) * rImg.naturalHeight;
+            ctx.drawImage(
+              rImg,
+              srcX,
+              srcY,
+              Math.max(1, srcW),
+              Math.max(1, srcH),
+              clipLeft,
+              clipTop,
+              clipRight - clipLeft + 0.5,
+              clipBottom - clipTop + 0.5
+            );
+          }
+        }
+      }
+      ctx.restore();
+
+      // Strict cap (24 radar bitmaps max) so playback never leaks decoded PNG memory on mobile
+      while (rCache.size > 24) {
+        const oldestKey = rCache.keys().next().value;
+        if (!oldestKey) break;
+        const oldImg = rCache.get(oldestKey);
+        if (oldImg) {
+          oldImg.onload = null;
+          oldImg.onerror = null;
+          oldImg.src = "";
+        }
+        rCache.delete(oldestKey);
+      }
     }
 
     const layers = mapLayers || defaultMapLayersState();
@@ -2209,10 +2318,210 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       }
     }
 
+    // Six-municipality real-data geographic weather overlays (non-blocking, drawn under live GPS marker)
+    const anyGeoWeatherLayer =
+      weatherLayers.cloudCoverage ||
+      weatherLayers.precipitationIntensity ||
+      weatherLayers.temperature ||
+      weatherLayers.windDirection ||
+      weatherLayers.windSpeed ||
+      weatherLayers.weatherAlerts;
+
+    if (anyGeoWeatherLayer) {
+      const hasIslandPagasaAlert = pagasa.alerts.some((a) => a.affectsMarinduque);
+      const baseHaloR = Math.max(24, Math.min(68, 22 + (zoom - 9.5) * 9));
+
+      ctx.save();
+      for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+        const bundle = municipalityWeather[def.name];
+        const cur = bundle?.current ?? null;
+        if (!cur && !hasIslandPagasaAlert) continue;
+
+        const [wx, wy] = toScreen(def.lng, def.lat);
+        if (wx < -110 || wx > w + 110 || wy < -110 || wy > h + 110) continue;
+
+        // 1. Cloud coverage translucent disk (scales strictly with real cloudCoverPct)
+        if (weatherLayers.cloudCoverage && cur && typeof cur.cloudCoverPct === "number" && cur.cloudCoverPct >= 10) {
+          const frac = Math.min(1, Math.max(0, cur.cloudCoverPct / 100));
+          const cr = baseHaloR * (0.75 + frac * 0.65);
+          const cg = ctx.createRadialGradient(wx, wy, 4, wx, wy, cr);
+          const col = isDarkSurface ? "203,213,225" : "100,116,139";
+          cg.addColorStop(0, `rgba(${col},${(0.1 + frac * 0.24).toFixed(3)})`);
+          cg.addColorStop(0.7, `rgba(${col},${(0.04 + frac * 0.1).toFixed(3)})`);
+          cg.addColorStop(1, `rgba(${col},0)`);
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.arc(wx, wy, cr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 2. Precipitation intensity concentric halo (only when real rain > 0 or prob >= 35%)
+        if (weatherLayers.precipitationIntensity && cur) {
+          const mm = cur.precipitationMm ?? 0;
+          const prob = cur.precipitationProbabilityPct ?? 0;
+          if (mm > 0 || prob >= 35) {
+            const pr = baseHaloR * (mm >= 7.5 ? 1.15 : mm >= 2.5 ? 0.95 : 0.78);
+            const pRgb =
+              mm >= 7.5 || cur.category === "thunderstorm"
+                ? "124,58,237"
+                : mm >= 2.5
+                  ? "29,78,216"
+                  : mm > 0
+                    ? "2,132,199"
+                    : "56,189,248";
+            const pg = ctx.createRadialGradient(wx, wy, 4, wx, wy, pr);
+            pg.addColorStop(0, `rgba(${pRgb},${mm > 0 ? 0.34 : 0.18})`);
+            pg.addColorStop(1, `rgba(${pRgb},0)`);
+            ctx.fillStyle = pg;
+            ctx.beginPath();
+            ctx.arc(wx, wy, pr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = `rgba(${pRgb},0.55)`;
+            ctx.lineWidth = 1.25;
+            ctx.stroke();
+          }
+        }
+
+        // 3. Weather alerts ring (strictly active PAGASA alerts or severe WMO warning/watch codes)
+        if (weatherLayers.weatherAlerts) {
+          const muniAlert = pagasa.alerts.find(
+            (a) =>
+              a.affectsMarinduque &&
+              (a.affectedAreas.length === 0 ||
+                a.affectedAreas.some((ar) => {
+                  const low = ar.toLowerCase();
+                  return low.includes(def.name.toLowerCase()) || low.includes("marinduque");
+                }))
+          );
+          const severeWmo =
+            cur &&
+            (cur.severity === "emergency" ||
+              cur.severity === "warning" ||
+              cur.category === "thunderstorm" ||
+              cur.category === "heavy_rain");
+          if (muniAlert || severeWmo) {
+            const isCrit =
+              muniAlert?.severity === "emergency" ||
+              muniAlert?.severity === "warning" ||
+              cur?.category === "thunderstorm";
+            const aCol = isCrit ? "#DC2626" : "#D97706";
+            ctx.beginPath();
+            ctx.arc(wx, wy, Math.max(22, baseHaloR * 0.58), 0, Math.PI * 2);
+            ctx.fillStyle = isCrit ? "rgba(220,38,38,0.12)" : "rgba(217,119,6,0.12)";
+            ctx.fill();
+            ctx.setLineDash([5, 3]);
+            ctx.strokeStyle = aCol;
+            ctx.lineWidth = 1.9;
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+        }
+
+        // 4. Wind direction arrow (rotated to blow-to bearing with map rotation compensation)
+        if (
+          weatherLayers.windDirection &&
+          cur &&
+          typeof cur.windDirectionDeg === "number"
+        ) {
+          const blowRad = (((cur.windDirectionDeg + 180 - bearing) % 360) - 90) * (Math.PI / 180);
+          const spd = cur.windSpeedKmh ?? 8;
+          const arrowLen = Math.max(15, Math.min(30, 13 + spd * 0.35));
+          const ax0 = wx - Math.cos(blowRad) * (arrowLen * 0.45);
+          const ay0 = wy - Math.sin(blowRad) * (arrowLen * 0.45) - 18;
+          const ax1 = wx + Math.cos(blowRad) * (arrowLen * 0.55);
+          const ay1 = wy + Math.sin(blowRad) * (arrowLen * 0.55) - 18;
+          ctx.strokeStyle = isDarkSurface ? "#38BDF8" : "#0369A1";
+          ctx.fillStyle = isDarkSurface ? "#38BDF8" : "#0369A1";
+          ctx.lineWidth = 2;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(ax0, ay0);
+          ctx.lineTo(ax1, ay1);
+          ctx.stroke();
+          // Arrowhead
+          const head = 5.5;
+          ctx.beginPath();
+          ctx.moveTo(ax1, ay1);
+          ctx.lineTo(ax1 - head * Math.cos(blowRad - 0.52), ay1 - head * Math.sin(blowRad - 0.52));
+          ctx.lineTo(ax1 - head * Math.cos(blowRad + 0.52), ay1 - head * Math.sin(blowRad + 0.52));
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 5. Compact stacked telemetry badge (temperature / rain mm / wind km/h / cloud %)
+        const parts: string[] = [];
+        let badgeBg = isDarkSurface ? "rgba(15,23,42,0.88)" : "rgba(255,255,255,0.92)";
+        let badgeBorder = isDarkSurface ? "rgba(148,163,184,0.45)" : "rgba(15,23,42,0.18)";
+        let badgeFg = isDarkSurface ? "#F8FAFC" : "#0F172A";
+
+        if (weatherLayers.temperature && cur && typeof cur.temperatureC === "number") {
+          const tc = Math.round(cur.temperatureC);
+          parts.push(`${cur.icon} ${tc}°C`);
+          if (tc >= 33) {
+            badgeBg = "rgba(185,28,28,0.9)";
+            badgeBorder = "#FCA5A5";
+            badgeFg = "#FFFFFF";
+          } else if (tc >= 29) {
+            badgeBg = "rgba(180,83,9,0.9)";
+            badgeBorder = "#FDE68A";
+            badgeFg = "#FFFFFF";
+          } else if (tc >= 24) {
+            badgeBg = "rgba(4,120,87,0.88)";
+            badgeBorder = "#A7F3D0";
+            badgeFg = "#FFFFFF";
+          } else {
+            badgeBg = "rgba(3,105,161,0.9)";
+            badgeBorder = "#BAE6FD";
+            badgeFg = "#FFFFFF";
+          }
+        }
+        if (weatherLayers.precipitationIntensity && cur) {
+          if (typeof cur.precipitationMm === "number" && cur.precipitationMm > 0) {
+            parts.push(`${cur.precipitationMm.toFixed(1)}mm`);
+          } else if (typeof cur.precipitationProbabilityPct === "number") {
+            parts.push(`${Math.round(cur.precipitationProbabilityPct)}%`);
+          }
+        }
+        if (weatherLayers.windSpeed && cur && typeof cur.windSpeedKmh === "number") {
+          parts.push(`${Math.round(cur.windSpeedKmh)}km/h${cur.windCompass ? ` ${cur.windCompass}` : ""}`);
+        }
+        if (
+          weatherLayers.cloudCoverage &&
+          !weatherLayers.temperature &&
+          cur &&
+          typeof cur.cloudCoverPct === "number"
+        ) {
+          parts.push(`☁ ${Math.round(cur.cloudCoverPct)}%`);
+        }
+
+        if (parts.length > 0 && !isGestureActive) {
+          const pillText = `${def.name} · ${parts.join(" · ")}`;
+          ctx.font = "700 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
+          const tw = ctx.measureText(pillText).width;
+          const pw = tw + 12;
+          const ph = 19;
+          const px = wx - pw / 2;
+          const py = wy + 12;
+          ctx.fillStyle = badgeBg;
+          ctx.beginPath();
+          ctx.roundRect(px, py, pw, ph, 999);
+          ctx.fill();
+          ctx.strokeStyle = badgeBorder;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = badgeFg;
+          ctx.textAlign = "center";
+          ctx.fillText(pillText, wx, py + 12.8);
+        }
+      }
+      ctx.restore();
+    }
+
     // Real-Fix-Only Smooth Live User GPS Marker (never renders default Boac fallback as a live GPS fix)
     const isMeterLive = meterStatus !== "idle";
     const hasRealUserFix =
-      (isMeterLive && meterLastFixMs > 0) || userLiveTelemetry.hasRealFix;
+      (isMeterLive && meterLastFixMs > 0) ||
+      (userLiveTelemetry.watching && userLiveTelemetry.hasRealFix);
     const hasValidOverride =
       userDisplayOverride !== null &&
       validateCoordinate(
@@ -2475,7 +2784,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     isUserInteracting,
     setTileHealth,
     measureCanvasSize,
-    disposeTileImage
+    disposeTileImage,
+    municipalityWeather,
+    weatherLayers,
+    radar.host,
+    radar.maxZoom,
+    activeRadarFrame,
+    pagasa.alerts
   ]);
 
   const drawCanvasRef = useRef(drawCanvas);
@@ -3382,12 +3697,23 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       }
     };
 
+    const clearRadarCache = () => {
+      const rCache = radarTileCacheRef.current;
+      rCache.forEach((img) => {
+        img.onload = null;
+        img.onerror = null;
+        img.src = "";
+      });
+      rCache.clear();
+    };
+
     const onTrimMemory = () => {
       pruneLruCache(
         tileCacheRef.current,
         perfProfileRef.current.trimMemoryTileLimit,
         disposeTileImage
       );
+      clearRadarCache();
     };
 
     const onVisibilityChange = () => {
@@ -3399,6 +3725,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
             perfProfileRef.current.trimMemoryTileLimit,
             disposeTileImage
           );
+          clearRadarCache();
         }
       } else {
         scheduleDirectDraw();
@@ -3420,6 +3747,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
     return () => {
       stopAllCameraMotion();
+      clearRadarCache();
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("touchstart", onTouchStart);
       canvas.removeEventListener("touchmove", onTouchMove);
