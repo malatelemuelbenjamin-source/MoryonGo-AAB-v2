@@ -108,6 +108,22 @@ import {
 import type { GpsPermissionState } from "../types/moryon";
 import { readJson, writeJson } from "../utils/storage";
 import { resolveMapPerfProfile } from "../utils/mapCameraMath";
+import type {
+  TricycleFareAuditEntry,
+  TricycleFareMutationResult,
+  TricycleFareRecord,
+  TricycleFareRecordInput,
+  TricycleFareRecordPatch,
+  TricycleFareZone
+} from "../types/tricycleFareMatrix";
+import {
+  createTricycleFareRecord as createMatrixRecord,
+  deleteTricycleFareRecord as deleteMatrixRecord,
+  getActiveFareZones,
+  normalizeFareRecordsNonDestructive,
+  normalizeZonesNonDestructive,
+  updateTricycleFareRecord as updateMatrixRecord
+} from "../services/tricycleFareMatrixService";
 
 function readContextPerfProfile() {
   const hasWindow = typeof window !== "undefined";
@@ -329,6 +345,9 @@ function parseUrlLocation(): { tab: MainTab; subScreen: SubScreen } {
   if (p === "saved") return { tab: "saved", subScreen: null };
   if (p === "more") return { tab: "more", subScreen: null };
   if (p === "fare") return { tab: "more", subScreen: "fare_guide" };
+  if (p === "tricycle-fare-matrix" || p === "ilaya-ii-zone") {
+    return { tab: "more", subScreen: "tricycle_fare_matrix" };
+  }
   if (p === "driver" || p === "driver-portal") return { tab: "more", subScreen: "driver_portal" };
   if (p === "dashboard" || p === "live-dashboard") return { tab: "more", subScreen: "live_dashboard" };
   if (p === "offline" || p === "offline-maps") return { tab: "more", subScreen: "offline_maps" };
@@ -550,6 +569,20 @@ interface MoryonContextValue {
   submitPlaceCorrection: (place: MarinduquePlace, issueType: string, notes: string) => void;
   resolvePlaceCorrection: (corrId: string, decision: "approved" | "rejected") => void;
 
+  // Tricycle Fare Matrix Portal (Multi-Zone)
+  tricycleFareZones: TricycleFareZone[];
+  activeTricycleFareZones: TricycleFareZone[];
+  tricycleFareRecords: TricycleFareRecord[];
+  tricycleFareAuditLogs: TricycleFareAuditEntry[];
+  selectedFareRecordId: string | null;
+  setSelectedFareRecordId: (id: string | null) => void;
+  addTricycleFareRecord: (input: TricycleFareRecordInput) => TricycleFareMutationResult;
+  updateTricycleFareRecord: (
+    recordId: string,
+    patch: TricycleFareRecordPatch
+  ) => TricycleFareMutationResult;
+  deleteTricycleFareRecord: (recordId: string) => TricycleFareMutationResult;
+
   // Reports & SANI
   rideReports: RideReport[];
   addRideReport: (rep: Omit<RideReport, "id" | "createdAtMs">) => void;
@@ -643,6 +676,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     readJson<PlaceCorrection[]>(STORAGE_KEYS.placeCorrections, [])
   );
   const [selectedPlace, setSelectedPlace] = useState<MarinduquePlace | null>(null);
+  const [selectedFareRecordId, setSelectedFareRecordId] = useState<string | null>(null);
   const [isLoadingPlaces, setIsLoadingPlaces] = useState(false);
   const [placesError, setPlacesError] = useState<string | null>(null);
   const [placesLoadedOnce, setPlacesLoadedOnce] = useState(false);
@@ -698,6 +732,32 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
     readJson<AuditLogEntry[]>(STORAGE_KEYS.auditLogs, [])
+  );
+  const [tricycleFareZones] = useState<TricycleFareZone[]>(() => {
+    const raw = readJson<TricycleFareZone[] | null>(STORAGE_KEYS.tricycleFareZones, null);
+    const normalized = normalizeZonesNonDestructive(raw);
+    if (!raw || raw.length === 0) {
+      writeJson(STORAGE_KEYS.tricycleFareZones, normalized);
+    }
+    return normalized;
+  });
+  const [tricycleFareRecords, setTricycleFareRecords] = useState<TricycleFareRecord[]>(() => {
+    const raw = readJson<Array<Partial<TricycleFareRecord>> | null>(
+      STORAGE_KEYS.tricycleFareRecords,
+      null
+    );
+    const normalized = normalizeFareRecordsNonDestructive(raw);
+    const needsGeoBackfill =
+      !raw ||
+      raw.length === 0 ||
+      raw.some((r) => r && r.latitude === undefined && r.longitude === undefined);
+    if (needsGeoBackfill) {
+      writeJson(STORAGE_KEYS.tricycleFareRecords, normalized);
+    }
+    return normalized;
+  });
+  const [tricycleFareAuditLogs, setTricycleFareAuditLogs] = useState<TricycleFareAuditEntry[]>(() =>
+    readJson<TricycleFareAuditEntry[]>(STORAGE_KEYS.tricycleFareAudit, []) || []
   );
   const [offlineDirectoryMeta, setOfflineDirectoryMeta] = useState<OfflineDirectoryMeta | null>(() => {
     const snap = readJson<{ syncedAtMs?: number; routes?: RouteData[]; stops?: StopData[]; municipalities?: MunicipalityData[] } | null>(
@@ -1434,6 +1494,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (topic) setInfoTopic(topic);
     const slugMap: Record<string, string> = {
       fare_guide: "/fare",
+      tricycle_fare_matrix: "/tricycle-fare-matrix",
       driver_portal: "/driver",
       live_dashboard: "/dashboard",
       offline_maps: "/offline",
@@ -3501,6 +3562,101 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [appendAuditLog, showToast]
   );
 
+  // Tricycle Fare Matrix Portal CRUD (Authorized Monitor only)
+  const activeTricycleFareZones = useMemo(
+    () => getActiveFareZones(tricycleFareZones),
+    [tricycleFareZones]
+  );
+
+  const addTricycleFareRecord = useCallback(
+    (input: TricycleFareRecordInput): TricycleFareMutationResult => {
+      const actor = driverProfile ? driverProfile.driverName : "Authorized Monitor";
+      const res = createMatrixRecord({
+        role: monitorRole,
+        actor,
+        input,
+        zones: tricycleFareZones,
+        records: tricycleFareRecords
+      });
+      if (!res.ok || !res.nextRecords || !res.auditEntry) {
+        showToast(res.error || "Unable to add fare record");
+        return res;
+      }
+      setTricycleFareRecords(res.nextRecords);
+      writeJson(STORAGE_KEYS.tricycleFareRecords, res.nextRecords);
+      setTricycleFareAuditLogs((prev) => {
+        const next = [res.auditEntry!, ...prev].slice(0, 200);
+        writeJson(STORAGE_KEYS.tricycleFareAudit, next);
+        return next;
+      });
+      appendAuditLog("CREATE_FARE_MATRIX", "tricycle_fare", res.record!.id, res.auditEntry.summary);
+      showToast(`Added ${res.record!.destination}`);
+      return res;
+    },
+    [driverProfile, monitorRole, tricycleFareZones, tricycleFareRecords, appendAuditLog, showToast]
+  );
+
+  const updateTricycleFareRecord = useCallback(
+    (
+      recordId: string,
+      patch: TricycleFareRecordPatch
+    ): TricycleFareMutationResult => {
+      const actor = driverProfile ? driverProfile.driverName : "Authorized Monitor";
+      const res = updateMatrixRecord({
+        role: monitorRole,
+        actor,
+        recordId,
+        patch,
+        zones: tricycleFareZones,
+        records: tricycleFareRecords
+      });
+      if (!res.ok || !res.nextRecords || !res.auditEntry) {
+        showToast(res.error || "Unable to update fare record");
+        return res;
+      }
+      setTricycleFareRecords(res.nextRecords);
+      writeJson(STORAGE_KEYS.tricycleFareRecords, res.nextRecords);
+      setTricycleFareAuditLogs((prev) => {
+        const next = [res.auditEntry!, ...prev].slice(0, 200);
+        writeJson(STORAGE_KEYS.tricycleFareAudit, next);
+        return next;
+      });
+      appendAuditLog("UPDATE_FARE_MATRIX", "tricycle_fare", res.record!.id, res.auditEntry.summary);
+      showToast(`Updated ${res.record!.destination}`);
+      return res;
+    },
+    [driverProfile, monitorRole, tricycleFareZones, tricycleFareRecords, appendAuditLog, showToast]
+  );
+
+  const deleteTricycleFareRecord = useCallback(
+    (recordId: string): TricycleFareMutationResult => {
+      const actor = driverProfile ? driverProfile.driverName : "Authorized Monitor";
+      const res = deleteMatrixRecord({
+        role: monitorRole,
+        actor,
+        recordId,
+        zones: tricycleFareZones,
+        records: tricycleFareRecords
+      });
+      if (!res.ok || !res.nextRecords || !res.auditEntry) {
+        showToast(res.error || "Unable to delete fare record");
+        return res;
+      }
+      setTricycleFareRecords(res.nextRecords);
+      writeJson(STORAGE_KEYS.tricycleFareRecords, res.nextRecords);
+      setSelectedFareRecordId((cur) => (cur === recordId ? null : cur));
+      setTricycleFareAuditLogs((prev) => {
+        const next = [res.auditEntry!, ...prev].slice(0, 200);
+        writeJson(STORAGE_KEYS.tricycleFareAudit, next);
+        return next;
+      });
+      appendAuditLog("DELETE_FARE_MATRIX", "tricycle_fare", recordId, res.auditEntry.summary);
+      showToast(`Deleted ${res.record!.destination}`);
+      return res;
+    },
+    [driverProfile, monitorRole, tricycleFareZones, tricycleFareRecords, appendAuditLog, showToast]
+  );
+
   // Reports & SANI
   const addRideReport = useCallback(
     (rep: Omit<RideReport, "id" | "createdAtMs">) => {
@@ -3754,6 +3910,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     verifyOsmPlace,
     submitPlaceCorrection,
     resolvePlaceCorrection,
+    tricycleFareZones,
+    activeTricycleFareZones,
+    tricycleFareRecords,
+    tricycleFareAuditLogs,
+    selectedFareRecordId,
+    setSelectedFareRecordId,
+    addTricycleFareRecord,
+    updateTricycleFareRecord,
+    deleteTricycleFareRecord,
     rideReports,
     addRideReport,
     routeIssues,

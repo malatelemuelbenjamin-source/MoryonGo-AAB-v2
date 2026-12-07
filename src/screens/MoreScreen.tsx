@@ -749,6 +749,20 @@ export const MoreScreen: React.FC = () => {
             <span style={{ color: "var(--ink-soft)" }}>›</span>
           </button>
           <div className="h-divider" />
+          <button
+            className="more-row"
+            type="button"
+            data-testid="more_tricycle_fare_matrix_btn"
+            onClick={() => openSubScreen("tricycle_fare_matrix")}
+          >
+            <span className="more-row-icon">🛺</span>
+            <div className="grow">
+              <div className="title-sm">Tricycle Fare Matrix</div>
+              <div className="body-sm">ILAYA II ZONE · Official regular &amp; Senior Citizen/PWD Student fares</div>
+            </div>
+            <span style={{ color: "var(--ink-soft)" }}>›</span>
+          </button>
+          <div className="h-divider" />
           <button className="more-row" type="button" onClick={() => openSubScreen("sani")}>
             <span className="more-row-icon">🤖</span>
             <div className="grow">

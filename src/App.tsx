@@ -13,6 +13,7 @@ import { DriverPortalScreen } from "./screens/sub/DriverPortalScreen";
 import { FareGuideScreen } from "./screens/sub/FareGuideScreen";
 import { LiveDashboardScreen } from "./screens/sub/LiveDashboardScreen";
 import { OfflineMapsScreen } from "./screens/sub/OfflineMapsScreen";
+import { TricycleFareMatrixScreen } from "./screens/sub/TricycleFareMatrixScreen";
 import { WeatherDashboardScreen } from "./screens/sub/WeatherDashboardScreen";
 import {
   InfoPageScreen,
@@ -50,6 +51,7 @@ const AppShellContent: React.FC = () => {
 
   const renderNonMapContent = () => {
     if (subScreen === "fare_guide") return <FareGuideScreen />;
+    if (subScreen === "tricycle_fare_matrix") return <TricycleFareMatrixScreen />;
     if (subScreen === "driver_portal") return <DriverPortalScreen />;
     if (subScreen === "live_dashboard") return <LiveDashboardScreen />;
     if (subScreen === "weather_dashboard") return <WeatherDashboardScreen />;

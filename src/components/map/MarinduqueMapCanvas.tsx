@@ -82,6 +82,12 @@ import type {
   PrecomputedMercatorPolyline,
   VelocitySample
 } from "../../utils/mapCameraMath";
+import {
+  findMatchingFareRecordForPoint,
+  formatMatrixPeso,
+  getActivePlottableFareRecords
+} from "../../services/tricycleFareMatrixService";
+import type { ActivePlottableFarePin } from "../../services/tricycleFareMatrixService";
 
 function readDevicePerfProfile(): MapPerfProfile {
   const hasWindow = typeof window !== "undefined";
@@ -163,6 +169,16 @@ interface HitBuilding {
   extrudePx: number;
 }
 
+interface HitFarePin {
+  pin: ActivePlottableFarePin;
+  x: number;
+  y: number;
+  boxX: number;
+  boxY: number;
+  boxW: number;
+  boxH: number;
+}
+
 export interface MarinduqueMapCanvasProps {
   /** Presentation-only Kalman-smoothed user position from MapScreen (never mutates raw records). */
   userDisplayOverride?: {
@@ -208,6 +224,10 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     setSelectedStop,
     selectedPlace,
     setSelectedPlace,
+    selectedFareRecordId,
+    setSelectedFareRecordId,
+    activeTricycleFareZones,
+    tricycleFareRecords,
     selectedBuilding,
     setSelectedBuilding,
     savedPlaces,
@@ -427,6 +447,12 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   const muniHitsRef = useRef<HitMuni[]>([]);
   const routeHitsRef = useRef<HitRoute[]>([]);
   const buildingHitsRef = useRef<HitBuilding[]>([]);
+  const fareHitsRef = useRef<HitFarePin[]>([]);
+
+  const activeFarePins = useMemo(
+    () => getActivePlottableFareRecords(tricycleFareRecords, activeTricycleFareZones),
+    [tricycleFareRecords, activeTricycleFareZones]
+  );
 
   // Touch multi-finger & Mouse drag refs (kept separate so touch capture quirks never break 2-finger pinch/rotate/tilt)
   const touchRef = useRef<{
@@ -1386,6 +1412,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const showStopsLayer = !!layers.all_stops;
     const showMuniBoundaries = !!layers.municipality_boundaries;
     const showBrgyInfo = !!layers.barangay_info;
+    const showTricycleFares = layers.tricycle_fare_pins !== false;
     const showPortsTerminals = !!layers.ports_terminals;
     const showActiveJourney = !!layers.active_journey;
     const showSavedPlaces = !!layers.saved_places;
@@ -1760,6 +1787,22 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         for (const st of settlements) {
           const isBrgy = st.kind === "barangay";
           if (!isBrgy && zoom < 14.4) continue;
+          // Prevent duplicate label when a verified Tricycle Fare pin/pill renders at this exact barangay
+          if (
+            isBrgy &&
+            showTricycleFares &&
+            zoom >= 12.2 &&
+            activeFarePins.length > 0 &&
+            findMatchingFareRecordForPoint(
+              tricycleFareRecords,
+              activeTricycleFareZones,
+              st.lat,
+              st.lng,
+              0.45
+            )
+          ) {
+            continue;
+          }
           const [bx, by] = toScreen(st.lng, st.lat);
           if (bx < 10 || bx > w - 10 || by < 10 || by > h - 10) continue;
           if (placed.some(([px, py]) => Math.hypot(px - bx, py - by) < minDist)) continue;
@@ -2004,6 +2047,93 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.fillText(lbl, x + 9, y + 4);
       }
       stopHits.push({ stop: s, x, y });
+    }
+
+    // Verified Tricycle Zone Fare Pins & Zoom-Adaptive Price Pills (zOrder 35)
+    const fareHits: HitFarePin[] = [];
+    if (showTricycleFares && activeFarePins.length > 0 && (zoom >= 12.2 || selectedFareRecordId !== null)) {
+      ctx.save();
+      const detailed = zoom >= 13.5;
+      for (const pin of activeFarePins) {
+        const rec = pin.record;
+        const pLat = rec.latitude as number;
+        const pLng = rec.longitude as number;
+        const isSel = selectedFareRecordId === rec.id;
+        if (zoom < 12.2 && !isSel) continue;
+
+        // Avoid doubling pin/label if selectedPlace is already pinned at the exact same coordinate
+        if (
+          selectedPlace &&
+          Math.abs(selectedPlace.lat - pLat) < 0.00035 &&
+          Math.abs(selectedPlace.lng - pLng) < 0.00035
+        ) {
+          continue;
+        }
+
+        const [fx, fy] = toScreen(pLng, pLat);
+        if (fx < -90 || fx > w + 90 || fy < -60 || fy > h + 60) continue;
+
+        if (isSel) {
+          ctx.beginPath();
+          ctx.arc(fx, fy, 17, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(21,128,61,0.20)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(21,128,61,0.55)";
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.arc(fx, fy, isSel ? 7.8 : 5.8, 0, Math.PI * 2);
+        ctx.fillStyle = isSel ? "#15803D" : "#B3122C";
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        const regLbl = formatMatrixPeso(rec.regularFare);
+        const discLbl = formatMatrixPeso(rec.discountedFare);
+        const topLine = detailed || isSel ? `${rec.destination} · ${regLbl}` : `${rec.destination} · ₱${Math.round(rec.regularFare)}`;
+        const subLine = detailed || isSel ? `Disc ${discLbl}` : "";
+
+        ctx.font = "800 10.2px 'Plus Jakarta Sans', -apple-system, sans-serif";
+        const topW = ctx.measureText(topLine).width;
+        let subW = 0;
+        if (subLine) {
+          ctx.font = "700 8.8px 'Plus Jakarta Sans', -apple-system, sans-serif";
+          subW = ctx.measureText(subLine).width;
+        }
+        const boxW = Math.max(topW, subW) + 14;
+        const boxH = subLine ? 30 : 20;
+        const boxX = Math.max(6, Math.min(w - boxW - 6, fx + 10));
+        const boxY = Math.max(6, Math.min(h - boxH - 6, fy - boxH / 2));
+
+        ctx.fillStyle = isSel
+          ? "#15803D"
+          : isDarkSurface
+            ? "rgba(20, 24, 31, 0.94)"
+            : "rgba(255, 253, 249, 0.96)";
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+        ctx.fill();
+        ctx.strokeStyle = isSel ? "#FFFFFF" : "#B3122C";
+        ctx.lineWidth = isSel ? 1.8 : 1.3;
+        ctx.stroke();
+
+        ctx.textAlign = "left";
+        ctx.font = "800 10.2px 'Plus Jakarta Sans', -apple-system, sans-serif";
+        ctx.fillStyle = isSel ? "#FFFFFF" : isDarkSurface ? "#FAF3E8" : "#1D1611";
+        ctx.fillText(topLine, boxX + 7, boxY + (subLine ? 12.5 : 13.5));
+
+        if (subLine) {
+          ctx.font = "700 8.8px 'Plus Jakarta Sans', -apple-system, sans-serif";
+          ctx.fillStyle = isSel ? "#DCFCE7" : isDarkSurface ? "#86EFAC" : "#15803D";
+          ctx.fillText(subLine, boxX + 7, boxY + 24);
+        }
+
+        fareHits.push({ pin, x: fx, y: fy, boxX, boxY, boxW, boxH });
+      }
+      ctx.restore();
     }
 
     // Places & Establishments (zOrder 42-52) — memoized by quantized zoom & active categories
@@ -2959,6 +3089,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     muniHitsRef.current = muniHits;
     routeHitsRef.current = routeHits;
     buildingHitsRef.current = buildingHits;
+    fareHitsRef.current = fareHits;
     } catch (err) {
       console.error("[MoryonGo MapCanvas draw error]", err);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2991,6 +3122,10 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     highlightedRouteId,
     selectedStop,
     selectedPlace,
+    selectedFareRecordId,
+    activeFarePins,
+    tricycleFareRecords,
+    activeTricycleFareZones,
     selectedBuilding,
     savedPlaces,
     meterStatus,
@@ -3217,9 +3352,28 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       if (placeHit) {
         setSelectedBuilding(null);
         setSelectedStop(null);
+        setSelectedFareRecordId(null);
         setHighlightedRouteId(null);
         setSelectedPlace(placeHit);
         return;
+      }
+
+      // 2d. Tricycle Zone Fare Marker / Price Pill tap
+      for (const fh of fareHitsRef.current) {
+        const hitPinDot = Math.hypot(fh.x - tx, fh.y - ty) < 20;
+        const hitLabelBox =
+          tx >= fh.boxX - 4 &&
+          tx <= fh.boxX + fh.boxW + 4 &&
+          ty >= fh.boxY - 4 &&
+          ty <= fh.boxY + fh.boxH + 4;
+        if (hitPinDot || hitLabelBox) {
+          setSelectedBuilding(null);
+          setSelectedStop(null);
+          setSelectedPlace(null);
+          setHighlightedRouteId(null);
+          setSelectedFareRecordId(fh.pin.record.id);
+          return;
+        }
       }
 
       // 3. Individual stop / port / terminal tap
@@ -3235,6 +3389,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       if (hitStop) {
         setSelectedBuilding(null);
         setSelectedPlace(null);
+        setSelectedFareRecordId(null);
         setSelectedStop(hitStop);
         setHighlightedRouteId(null);
         return;
@@ -3258,6 +3413,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           if (pointInScreenPoly(tx, ty, bh.roofPts) || pointInScreenPoly(tx, ty, bh.basePts)) {
             setSelectedStop(null);
             setSelectedPlace(null);
+            setSelectedFareRecordId(null);
             setHighlightedRouteId(null);
             setSelectedBuilding(bh.b);
             setActiveModal({ type: "building_3d", building: bh.b });
@@ -3277,6 +3433,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         if (nearB) {
           setSelectedStop(null);
           setSelectedPlace(null);
+          setSelectedFareRecordId(null);
           setHighlightedRouteId(null);
           setSelectedBuilding(nearB);
           setActiveModal({ type: "building_3d", building: nearB });
@@ -3300,6 +3457,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       if (bestRoute) {
         setSelectedStop(null);
         setSelectedPlace(null);
+        setSelectedFareRecordId(null);
         setSelectedBuilding(null);
         setHighlightedRouteId(bestRoute.id);
       }
@@ -3311,6 +3469,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       setFollowUserLocation,
       setHighlightedRouteId,
       setSelectedBuilding,
+      setSelectedFareRecordId,
       setSelectedPlace,
       setSelectedStop,
       showToast

@@ -153,6 +153,41 @@ export const FareGuideScreen: React.FC = () => {
           </div>
         </div>
 
+        <div
+          className="moryon-card clickable pad-14"
+          style={{ borderColor: "rgba(47,111,78,0.42)" }}
+          data-testid="fare_guide_ilaya_ii_card"
+          onClick={() => openSubScreen("tricycle_fare_matrix")}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: "50%",
+                background: "var(--leaf-soft)",
+                color: "var(--leaf)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0
+              }}
+            >
+              🛺
+            </div>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-sm">ILAYA II ZONE · Tricycle Fare Matrix Portal</span>
+                <span className="status-pill verified">ACTIVE ZONE</span>
+              </div>
+              <div className="body-sm">
+                View official destination fares, Regular Fare, and Senior Citizen/PWD Student Fare (No ID No Discount).
+              </div>
+            </div>
+            <span style={{ color: "var(--leaf)" }}>›</span>
+          </div>
+        </div>
+
         {tab === "barangays" ? (
           <>
             <div className="moryon-card pad-14 stack-10">

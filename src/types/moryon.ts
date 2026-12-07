@@ -5,6 +5,7 @@ export type MainTab = "map" | "routes" | "community" | "saved" | "more";
 export type SubScreen =
   | null
   | "fare_guide"
+  | "tricycle_fare_matrix"
   | "driver_portal"
   | "live_dashboard"
   | "weather_dashboard"

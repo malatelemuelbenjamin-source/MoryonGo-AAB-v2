@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { SubHeader } from "../../components/SubHeader";
+import { TricycleFareAdminPanel } from "../../components/fare/TricycleFareAdminPanel";
 import { NightMapAdminPanel } from "../../components/night/NightMapAdminPanel";
 import { WeatherAdminPanel } from "../../components/weather/WeatherAdminPanel";
 import {
@@ -25,7 +26,15 @@ import {
 } from "../../utils/gpsEngine";
 import type { CanonicalSessionState } from "../../utils/gpsEngine";
 
-type DashTab = "vehicles" | "trips" | "admin" | "places_qa" | "weather_admin" | "night_map" | "audit";
+type DashTab =
+  | "vehicles"
+  | "trips"
+  | "admin"
+  | "fare_matrix"
+  | "places_qa"
+  | "weather_admin"
+  | "night_map"
+  | "audit";
 type DerivedSessionState = CanonicalSessionState;
 
 function formatDuration(sec: number): string {
@@ -1277,6 +1286,7 @@ export const LiveDashboardScreen: React.FC = () => {
                 ["vehicles", `Live Sessions (${liveMonitorSessions.length})`],
                 ["trips", `Journey History (${trackingHistory.length})`],
                 ["admin", "Routes & Terminals"],
+                ["fare_matrix", "🛺 Fare Matrix"],
                 ["places_qa", `Places & QA (${pendingCorrections.length})`],
                 ["weather_admin", "🌤️ Weather Ops"],
                 ["night_map", "🌙 Night Map"],
@@ -1296,7 +1306,9 @@ export const LiveDashboardScreen: React.FC = () => {
           </div>
         </div>
 
-        {dashTab === "weather_admin" ? (
+        {dashTab === "fare_matrix" ? (
+          <TricycleFareAdminPanel />
+        ) : dashTab === "weather_admin" ? (
           <WeatherAdminPanel />
         ) : dashTab === "night_map" ? (
           <NightMapAdminPanel />

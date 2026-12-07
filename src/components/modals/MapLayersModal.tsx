@@ -15,6 +15,7 @@ import {
   describeMorningStage,
   describeMorningWeatherProfile
 } from "../../services/sunriseAtmosphereEngine";
+import { getActivePlottableFareRecords } from "../../services/tricycleFareMatrixService";
 import { formatManilaTime } from "../../services/weatherValidation";
 import type { MarinduquePlace } from "../../types/moryon";
 import type {
@@ -63,7 +64,10 @@ export const MapLayersModal: React.FC = () => {
     setSelectedStop,
     setSelectedPlace,
     setSelectedBuilding,
+    setSelectedFareRecordId,
     setHighlightedRouteId,
+    tricycleFareRecords,
+    activeTricycleFareZones,
     setActiveModal,
     closeModal,
     openSubScreen,
@@ -224,11 +228,17 @@ export const MapLayersModal: React.FC = () => {
     (s) => s.sharingEnabled && deriveLiveSessionState(s) !== "ended"
   ).length;
 
+  const plottableFarePins = useMemo(
+    () => getActivePlottableFareRecords(tricycleFareRecords, activeTricycleFareZones),
+    [tricycleFareRecords, activeTricycleFareZones]
+  );
+
   const layerBadge = (id: string) => {
     if (id === "municipality_boundaries") {
       return municipalityBoundaries.length ? `${municipalityBoundaries.length} polygons` : "6 towns";
     }
     if (id === "jeepney_routes") return `${mergedRoutes.length} routes`;
+    if (id === "tricycle_fare_pins") return `${plottableFarePins.length} pins`;
     if (id === "barangay_info") return `${allBarangays.length || 218} PSGC`;
     if (id === "all_stops") return `${stops.length} stops`;
     if (id === "ports_terminals") return `${verifiedHubs.length} hubs`;
@@ -1033,6 +1043,7 @@ export const MapLayersModal: React.FC = () => {
                           setFollowUserLocation(false);
                           setHighlightedRouteId(null);
                           setSelectedBuilding(null);
+                          setSelectedFareRecordId(null);
                           const matchedStop =
                             stops.find(
                               (s) =>

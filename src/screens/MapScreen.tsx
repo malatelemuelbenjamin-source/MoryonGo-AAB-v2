@@ -19,6 +19,12 @@ import { useWeather } from "../context/WeatherContext";
 import { buildBilingualNavStep, formatShareableTripSteps, latestDriverFare } from "../engines/tripPlanner";
 import { searchMarinduqueOnline } from "../services/osmService";
 import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
+import {
+  findMatchingFareRecordForPoint,
+  formatMatrixPeso,
+  formatRecordCoordLabel,
+  hasRecordCoordinates
+} from "../services/tricycleFareMatrixService";
 import { formatManilaTime } from "../services/weatherValidation";
 import type { MarinduquePlace, SearchHit } from "../types/moryon";
 import {
@@ -118,6 +124,10 @@ export const MapScreen: React.FC = () => {
     setSelectedStop,
     selectedPlace,
     setSelectedPlace,
+    selectedFareRecordId,
+    setSelectedFareRecordId,
+    activeTricycleFareZones,
+    tricycleFareRecords,
     selectedBuilding,
     setSelectedBuilding,
     highlightedRouteId,
@@ -618,16 +628,19 @@ export const MapScreen: React.FC = () => {
 
       if ((h.kind === "place" || h.kind === "online") && h.place) {
         setSelectedPlace(h.place);
+        setSelectedFareRecordId(null);
         setSelectedStop(null);
         setSelectedBuilding(null);
         flyToExact(h.place.lat, h.place.lng, Math.max(camera.zoom, targetZoom));
       } else if (h.kind === "building" && h.building) {
         setSelectedBuilding(h.building);
+        setSelectedFareRecordId(null);
         setSelectedStop(null);
         setSelectedPlace(null);
         flyToExact(h.building.centerLat, h.building.centerLng, Math.max(camera.zoom, targetZoom));
       } else if (h.kind === "stop" && h.stop) {
         setSelectedStop(h.stop);
+        setSelectedFareRecordId(null);
         setSelectedPlace(null);
         setSelectedBuilding(null);
         flyToExact(h.stop.lat, h.stop.lng, Math.max(camera.zoom, targetZoom));
@@ -669,6 +682,7 @@ export const MapScreen: React.FC = () => {
           lastVerifiedDate: h.kind === "coordinate" ? "Direct GPS Input" : "Verified Coordinate"
         };
         setSelectedPlace(synthesized);
+        setSelectedFareRecordId(null);
         setSelectedStop(null);
         setSelectedBuilding(null);
         flyToExact(h.lat, h.lng, targetZoom);
@@ -697,6 +711,7 @@ export const MapScreen: React.FC = () => {
       setHighlightedRouteId,
       setMapSearch,
       setSelectedBuilding,
+      setSelectedFareRecordId,
       setSelectedPlace,
       setSelectedStop,
       showToast
@@ -1095,10 +1110,104 @@ export const MapScreen: React.FC = () => {
       );
     }
 
+    if (selectedFareRecordId) {
+      const fRec = tricycleFareRecords.find((r) => r.id === selectedFareRecordId) || null;
+      const fZone = fRec
+        ? activeTricycleFareZones.find((z) => z.id === fRec.zoneId) || null
+        : null;
+      if (fRec && fZone && hasRecordCoordinates(fRec)) {
+        const fLat = fRec.latitude as number;
+        const fLng = fRec.longitude as number;
+        return (
+          <div className="moryon-card pad-14 stack-10" data-testid="map_selected_fare_card">
+            <div className="row-between" style={{ gap: 8 }}>
+              <div className="grow">
+                <div className="row" style={{ gap: 6, flexWrap: "wrap", marginBottom: 4 }}>
+                  <span className="mode-badge tricycle">🛺 {fZone.name}</span>
+                  <span className="status-pill verified">VERIFIED PIN</span>
+                </div>
+                <div className="title-md">DESTINATION: {fRec.destination}</div>
+                <div className="body-sm">
+                  {formatRecordCoordLabel(fRec)}
+                  {fRec.coordinateSource ? ` · ${fRec.coordinateSource}` : ""}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close fare card"
+                style={{ border: "none", background: "transparent", color: "var(--ink-soft)", fontSize: "1.1rem", cursor: "pointer" }}
+                onClick={() => setSelectedFareRecordId(null)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="tfm-map-popup-fares">
+              <div className="tfm-map-fare-box">
+                <span className="tfm-map-fare-lbl">REGULAR FARE:</span>
+                <strong className="tfm-map-fare-val reg">{formatMatrixPeso(fRec.regularFare)}</strong>
+              </div>
+              <div className="tfm-map-fare-box">
+                <span className="tfm-map-fare-lbl">SENIOR CITIZEN/PWD STUDENT FARE:</span>
+                <strong className="tfm-map-fare-val disc">{formatMatrixPeso(fRec.discountedFare)}</strong>
+              </div>
+            </div>
+
+            <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+              <span className="tfm-map-noid-badge">NO ID NO DISCOUNT</span>
+              <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                Official Zone Matrix
+              </span>
+            </div>
+
+            <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+              <button
+                className="crimson-btn"
+                type="button"
+                style={{ minHeight: 40, flex: 1 }}
+                onClick={() =>
+                  planAndFocusTrip(originPoint, {
+                    name: fRec.destination,
+                    lat: fLat,
+                    lng: fLng
+                  })
+                }
+              >
+                {fil ? "Ruta Papunta" : "Navigate Here"}
+              </button>
+              <button
+                className="outline-btn"
+                type="button"
+                style={{ minHeight: 40, width: "auto", padding: "0 12px" }}
+                onClick={() => flyToExact(fLat, fLng, Math.max(camera.zoom, 15.2))}
+              >
+                {fil ? "I-zoom" : "View"}
+              </button>
+              <button
+                className="outline-btn"
+                type="button"
+                style={{ minHeight: 40, width: "auto", padding: "0 12px" }}
+                onClick={() => openSubScreen("tricycle_fare_matrix")}
+              >
+                Fare Matrix
+              </button>
+            </div>
+          </div>
+        );
+      }
+    }
+
     if (selectedPlace) {
       const pl = selectedPlace;
       const cat = getPlaceCategoryDef(pl.category);
       const isVerified = pl.verificationStatus === "verified";
+      const matchedFare = findMatchingFareRecordForPoint(
+        tricycleFareRecords,
+        activeTricycleFareZones,
+        pl.lat,
+        pl.lng,
+        0.45
+      );
       return (
         <div className="moryon-card pad-14 stack-10">
           <div className="row-between">
@@ -1122,6 +1231,47 @@ export const MapScreen: React.FC = () => {
               ✕
             </button>
           </div>
+          {matchedFare ? (
+            <div
+              className="stack-6"
+              data-testid="map_place_matched_fare"
+              style={{
+                borderRadius: 10,
+                background: "var(--surface-2)",
+                border: "1px solid var(--line)",
+                padding: "8px 10px"
+              }}
+            >
+              <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="label-xs" style={{ color: "var(--primary)" }}>
+                  🛺 {matchedFare.zone.name} · {matchedFare.record.destination}
+                </span>
+                <span className="tfm-map-noid-badge">NO ID NO DISCOUNT</span>
+              </div>
+              <div className="tfm-map-popup-fares">
+                <div className="tfm-map-fare-box" style={{ background: "var(--surface)" }}>
+                  <span className="tfm-map-fare-lbl">REGULAR FARE:</span>
+                  <strong className="tfm-map-fare-val reg">
+                    {formatMatrixPeso(matchedFare.record.regularFare)}
+                  </strong>
+                </div>
+                <div className="tfm-map-fare-box" style={{ background: "var(--surface)" }}>
+                  <span className="tfm-map-fare-lbl">SENIOR CITIZEN/PWD STUDENT FARE:</span>
+                  <strong className="tfm-map-fare-val disc">
+                    {formatMatrixPeso(matchedFare.record.discountedFare)}
+                  </strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="outline-btn"
+                style={{ minHeight: 32, padding: "0 10px", fontSize: "0.75rem" }}
+                onClick={() => openSubScreen("tricycle_fare_matrix")}
+              >
+                Open {matchedFare.zone.name} Fare Matrix
+              </button>
+            </div>
+          ) : null}
           <div className="body-sm" style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
             {pl.subCategory ? <span>• {pl.subCategory}</span> : null}
             <span>

@@ -44,7 +44,10 @@ export const STORAGE_KEYS = {
   nightVisionPrefs: "moryongo.nightVisionPrefs.v1",
   nightLightingRecords: "moryongo.nightLightingRecords.v1",
   nightLightingLogs: "moryongo.nightLightingLogs.v1",
-  nightOsmLampsCache: "moryongo.nightOsmLampsCache.v1"
+  nightOsmLampsCache: "moryongo.nightOsmLampsCache.v1",
+  tricycleFareZones: "moryongo.tricycleFareZones.v1",
+  tricycleFareRecords: "moryongo.tricycleFareRecords.v1",
+  tricycleFareAudit: "moryongo.tricycleFareAudit.v1"
 } as const;
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -187,6 +190,7 @@ export const MAP_LAYER_DEFS: MapLayerDef[] = [
   { id: "commercial_buildings", group: "geography", zOrder: 18, defaultOn: true, optional: true, icon: "🏢", titleEn: "Commercial & Public Buildings", titleFil: "Mga Gusaling Komersyal at Publiko", subEn: "Stores, schools, churches & landmarks with names", subFil: "Mga tindahan, paaralan, simbahan at pampublikong gusali" },
   { id: "jeepney_routes", group: "commuter", zOrder: 20, defaultOn: true, optional: false, icon: "🚌", titleEn: "Jeepney Routes", titleFil: "Mga Ruta ng Jeepney", subEn: "Color-coded OSRM highway routes (tap to inspect)", subFil: "Mga ruta ng jeepney sa isla" },
   { id: "barangay_info", group: "commuter", zOrder: 30, defaultOn: true, optional: true, icon: "🏘️", titleEn: "All Barangays & Labels", titleFil: "Lahat ng Barangay at Pangalan", subEn: "218 PSGC & OSM barangays across all 6 towns", subFil: "Lahat ng barangay sa buong Marinduque" },
+  { id: "tricycle_fare_pins", group: "commuter", zOrder: 35, defaultOn: true, optional: true, icon: "🛺", titleEn: "Tricycle Zone Fares (Ilaya II)", titleFil: "Pamasahe sa Tricycle (Ilaya II)", subEn: "Show official fare prices on verified barangays when zoomed in", subFil: "Ipakita ang pamasahe sa mga verified na barangay kapag naka-zoom" },
   { id: "all_stops", group: "commuter", zOrder: 40, defaultOn: true, optional: false, icon: "📍", titleEn: "All Stops", titleFil: "Lahat ng Sakayan", subEn: "Clustered stops, terminals & barangay points", subFil: "Mga sakayan at terminal" },
   { id: "places_restaurants", group: "places", categoryKey: "restaurants_food", zOrder: 42, defaultOn: false, optional: true, icon: "🍽️", titleEn: "Restaurants & Food", titleFil: "Kainan at Pagkain", subEn: "Restaurants, cafes, eateries & bakeries", subFil: "Mga kainan, cafe at panaderya" },
   { id: "places_shopping", group: "places", categoryKey: "shopping_markets", zOrder: 43, defaultOn: false, optional: true, icon: "🛍️", titleEn: "Shopping & Markets", titleFil: "Palengke at Tindahan", subEn: "Public markets, groceries & stores", subFil: "Mga palengke at tindahan" },
