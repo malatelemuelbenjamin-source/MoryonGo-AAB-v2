@@ -21,6 +21,7 @@ import { searchMarinduqueOnline } from "../services/osmService";
 import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
 import {
   OFFICIAL_MAX_CAPACITY_LABEL,
+  computeZoneMapViewport,
   findMatchingFareRecordForPoint,
   formatMatrixPeso,
   formatPublicRecordCoordLabel,
@@ -62,6 +63,8 @@ interface RecentSearchEntry {
   municipality?: string;
   barangay?: string;
   sourceLabel?: string;
+  fareRecordId?: string;
+  fareZoneId?: string;
 }
 
 const RECENT_SEARCH_KEY = "moryongo.recentSearches.v1";
@@ -222,6 +225,7 @@ export const MapScreen: React.FC = () => {
   } = useNightVision();
 
   const [showRawCoords, setShowRawCoords] = useState(false);
+  const [focusedFareZoneId, setFocusedFareZoneId] = useState<string | null>(null);
   const [mapPose, setMapPose] = useState<{ bearing: number; tilt: number }>({ bearing: 0, tilt: 0 });
   const [smoothedLiveFix, setSmoothedLiveFix] = useState<KalmanSmoothedFix | null>(null);
 
@@ -649,12 +653,28 @@ export const MapScreen: React.FC = () => {
         if (mapLayers.tricycle_fare_pins === false) {
           setMapLayerEnabled("tricycle_fare_pins", true);
         }
+        if (focusedFareZoneId && h.fareZoneId && focusedFareZoneId !== h.fareZoneId) {
+          setFocusedFareZoneId(h.fareZoneId);
+        }
         setSelectedPlace(null);
         setSelectedStop(null);
         setSelectedBuilding(null);
         setSelectedFareRecordId(h.fareRecordId);
         if (typeof h.lat === "number" && typeof h.lng === "number" && isFinite(h.lat) && isFinite(h.lng)) {
           flyToExact(h.lat, h.lng, Math.max(camera.zoom, 15.2));
+          pushRecentSearch({
+            id: h.id,
+            title: h.title,
+            subtitle: h.subtitle,
+            icon: h.icon || "🛺",
+            lat: h.lat,
+            lng: h.lng,
+            kind: "fare",
+            municipality: h.municipality || "Boac",
+            sourceLabel: h.sourceLabel,
+            fareRecordId: h.fareRecordId,
+            fareZoneId: h.fareZoneId
+          });
         }
         return;
       }
@@ -777,6 +797,7 @@ export const MapScreen: React.FC = () => {
       camera.zoom,
       fil,
       flyToExact,
+      focusedFareZoneId,
       mapLayers.tricycle_fare_pins,
       pushRecentSearch,
       setActiveModal,
@@ -1621,6 +1642,7 @@ export const MapScreen: React.FC = () => {
         <MarinduqueMapCanvas
           userDisplayOverride={kalmanUserOverride}
           showRawUserMarker={showRawCoords}
+          focusedFareZoneId={focusedFareZoneId}
         />
       </MapErrorBoundary>
 
@@ -1758,11 +1780,15 @@ export const MapScreen: React.FC = () => {
                 inputMode="search"
                 enterKeyHint="search"
                 autoComplete="off"
-                aria-label={fil ? "Maghanap ng barangay, lugar, o GPS coordinate" : "Search barangay, place, or GPS coordinate"}
+                aria-label={
+                  fil
+                    ? "Maghanap ng pamasahe, destinasyon, barangay, o GPS coordinate"
+                    : "Search fare destination, barangay, place, or GPS coordinate"
+                }
                 placeholder={
                   fil
-                    ? "Maghanap ng barangay, lugar, o GPS (lat, lng)"
-                    : "Search barangay, place, landmark, or lat, lng"
+                    ? "Maghanap ng pamasahe, barangay, lugar, o GPS"
+                    : "Search destination, fare, barangay, or lat, lng"
                 }
                 value={mapSearch}
                 onFocus={() => setIsSearchFocused(true)}
@@ -1856,6 +1882,8 @@ export const MapScreen: React.FC = () => {
                                 municipality: rs.municipality,
                                 barangay: rs.barangay,
                                 sourceLabel: rs.sourceLabel || "Verified",
+                                fareRecordId: rs.fareRecordId,
+                                fareZoneId: rs.fareZoneId,
                                 isVerifiedCoord: true,
                                 score: 100
                               })
@@ -1909,10 +1937,65 @@ export const MapScreen: React.FC = () => {
                       </div>
                     </div>
 
+                    {activeTricycleFareZones.length > 0 && (
+                      <div className="stack-4" style={{ marginTop: 10 }}>
+                        <span className="label-xs" style={{ color: "var(--ink-soft)", paddingLeft: 2 }}>
+                          {fil
+                            ? "BOAC TRICYCLE FARE ZONES (DIREKTA SA MAPA)"
+                            : "BOAC TRICYCLE FARE ZONES (VIEW DIRECTLY ON MAP)"}
+                        </span>
+                        <div className="search-muni-grid">
+                          {activeTricycleFareZones.map((zone) => {
+                            const isZoneActive = focusedFareZoneId === zone.id;
+                            const shortName = zone.name.replace(/\s+ZONE$/i, "");
+                            return (
+                              <button
+                                key={zone.id}
+                                type="button"
+                                className="search-muni-chip"
+                                style={
+                                  isZoneActive
+                                    ? {
+                                        borderColor: "var(--primary)",
+                                        background: "var(--primary-soft)",
+                                        color: "var(--primary)",
+                                        fontWeight: 700
+                                      }
+                                    : undefined
+                                }
+                                onClick={() => {
+                                  setFollowUserLocation(false);
+                                  setIsSearchFocused(false);
+                                  searchInputRef.current?.blur();
+                                  if (mapLayers.tricycle_fare_pins === false) {
+                                    setMapLayerEnabled("tricycle_fare_pins", true);
+                                  }
+                                  setSelectedPlace(null);
+                                  setSelectedStop(null);
+                                  setSelectedBuilding(null);
+                                  setSelectedFareRecordId(null);
+                                  setFocusedFareZoneId(zone.id);
+                                  const vp = computeZoneMapViewport(
+                                    tricycleFareRecords,
+                                    zone.id,
+                                    zone.origin
+                                  );
+                                  flyToExact(vp.lat, vp.lng, Math.max(vp.zoom, 13.0));
+                                }}
+                              >
+                                <span>🛺</span>
+                                <span>{shortName}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="search-tip-line">
                       {fil
-                        ? 'Tip: I-type ang "Poctoy Torrijos", kahit anong resort/paaralan/tindahan, o i-paste ang "13.4483, 121.8418".'
-                        : 'Tip: Type "Brgy. Poctoy, Torrijos", any resort/school/store, or paste "13.4483, 121.8418".'}
+                        ? 'Tip: I-type ang kahit anong destinasyon sa Boac (hal. "Maybo", "Malbog", "Cawit", "Mansiwat") o GPS "13.4483, 121.8418".'
+                        : 'Tip: Type any Boac fare destination (e.g., "Maybo", "Malbog", "Cawit", "Mansiwat"), landmark, or "13.4483, 121.8418".'}
                     </div>
                   </div>
                 ) : (
@@ -1988,9 +2071,11 @@ export const MapScreen: React.FC = () => {
                                 >
                                   {h.subtitle}
                                 </span>
-                                {typeof h.lat === "number" && typeof h.lng === "number" && h.kind !== "coordinate" && (
+                                {typeof h.lat === "number" && typeof h.lng === "number" && h.kind !== "coordinate" ? (
                                   <span className="search-coord-tag">{formatCoordPair(h.lat, h.lng, 4)}</span>
-                                )}
+                                ) : h.kind === "fare" ? (
+                                  <span className="search-coord-tag">Official Fare List</span>
+                                ) : null}
                               </div>
                             </div>
                           </button>
@@ -2114,6 +2199,69 @@ export const MapScreen: React.FC = () => {
                 💼 {fil ? "+ Trabaho" : "+ Set Work"}
               </button>
             )}
+
+            {focusedFareZoneId && (
+              <button
+                className="quick-pill"
+                type="button"
+                data-testid="map_fare_zone_clear"
+                style={{
+                  borderColor: "var(--primary)",
+                  color: "var(--primary)",
+                  fontWeight: 700
+                }}
+                onClick={() => setFocusedFareZoneId(null)}
+              >
+                ✕ {fil ? "Lahat ng Zone" : "All Zones"}
+              </button>
+            )}
+
+            {activeTricycleFareZones.map((zone) => {
+              const isZoneActive = focusedFareZoneId === zone.id;
+              const shortLabel = zone.name.replace(/\s+ZONE$/i, "");
+              return (
+                <button
+                  key={zone.id}
+                  type="button"
+                  data-testid={`map_fare_zone_pill_${zone.id}`}
+                  className={`quick-pill${isZoneActive ? " selected" : ""}`}
+                  style={
+                    isZoneActive
+                      ? {
+                          background: "var(--primary)",
+                          borderColor: "var(--primary)",
+                          color: "#ffffff",
+                          fontWeight: 700
+                        }
+                      : {
+                          borderColor: "rgba(179,18,44,0.34)",
+                          color: "var(--ink)"
+                        }
+                  }
+                  onClick={() => {
+                    if (isZoneActive) {
+                      setFocusedFareZoneId(null);
+                      return;
+                    }
+                    setFollowUserLocation(false);
+                    if (mapLayers.tricycle_fare_pins === false) {
+                      setMapLayerEnabled("tricycle_fare_pins", true);
+                    }
+                    setSelectedBuilding(null);
+                    setSelectedPlace(null);
+                    setSelectedStop(null);
+                    setSelectedFareRecordId(null);
+                    setHighlightedRouteId(null);
+                    setFocusedFareZoneId(zone.id);
+                    const vp = computeZoneMapViewport(tricycleFareRecords, zone.id, zone.origin);
+                    flyToExact(vp.lat, vp.lng, Math.max(vp.zoom, 13.0));
+                  }}
+                >
+                  <span aria-hidden="true">🛺</span>
+                  <span>{shortLabel}</span>
+                </button>
+              );
+            })}
 
             {quickStops.map((s) => (
               <button

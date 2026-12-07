@@ -206,11 +206,14 @@ export interface MarinduqueMapCanvasProps {
   } | null;
   /** When true, plots the unfiltered raw WGS84 marker with a dashed Kalman reference dot. */
   showRawUserMarker?: boolean;
+  /** Optional Boac tricycle fare zone ID to isolate on the main map without mixing zones. */
+  focusedFareZoneId?: string | null;
 }
 
 const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   userDisplayOverride = null,
-  showRawUserMarker = false
+  showRawUserMarker = false,
+  focusedFareZoneId = null
 }) => {
   const {
     camera,
@@ -463,10 +466,12 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   const buildingHitsRef = useRef<HitBuilding[]>([]);
   const fareHitsRef = useRef<HitFarePin[]>([]);
 
-  const activeFarePins = useMemo(
-    () => getActivePlottableFareRecords(tricycleFareRecords, activeTricycleFareZones),
-    [tricycleFareRecords, activeTricycleFareZones]
-  );
+  const activeFarePins = useMemo(() => {
+    const zonesToPlot = focusedFareZoneId
+      ? activeTricycleFareZones.filter((z) => z.id === focusedFareZoneId)
+      : activeTricycleFareZones;
+    return getActivePlottableFareRecords(tricycleFareRecords, zonesToPlot);
+  }, [tricycleFareRecords, activeTricycleFareZones, focusedFareZoneId]);
 
   // Touch multi-finger & Mouse drag refs (kept separate so touch capture quirks never break 2-finger pinch/rotate/tilt)
   const touchRef = useRef<{
@@ -2208,12 +2213,16 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     }
 
     // Official Tricycle Zone Fare Pins & Non-Overlapping Price Cards (zOrder 35)
+    // Always rendered directly on the map (no zoom hide gate) so passengers immediately see fares.
     const fareHits: HitFarePin[] = [];
-    if (showTricycleFares && activeFarePins.length > 0 && (zoom >= 11.4 || selectedFareRecordId !== null)) {
+    if (showTricycleFares && activeFarePins.length > 0) {
       ctx.save();
       const isDesktopCanvas = w >= 640;
-      const showStackedCard = (isDesktopCanvas && zoom >= 13.4) || zoom >= 14.8;
-      const detailed = zoom >= 13.4;
+      const isZoneFocused = Boolean(focusedFareZoneId);
+      const showStackedCard = isZoneFocused
+        ? (isDesktopCanvas && zoom >= 12.2) || zoom >= 13.8
+        : (isDesktopCanvas && zoom >= 13.0) || zoom >= 14.4;
+      const detailed = isZoneFocused ? zoom >= 12.0 : zoom >= 12.8;
       const orderedPins = activeFarePins.slice().sort((a, b) => {
         const aSel = selectedFareRecordId === a.record.id ? 1 : 0;
         const bSel = selectedFareRecordId === b.record.id ? 1 : 0;
@@ -2221,12 +2230,56 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         return (a.record.sortOrder ?? 0) - (b.record.sortOrder ?? 0);
       });
 
+      // Draw optional origin hub star badge when focusing an origin-based zone (e.g. Special Zone I)
+      if (isZoneFocused) {
+        const focusedZone = activeTricycleFareZones.find((z) => z.id === focusedFareZoneId);
+        if (
+          focusedZone?.origin &&
+          typeof focusedZone.origin.latitude === "number" &&
+          typeof focusedZone.origin.longitude === "number"
+        ) {
+          const [ox, oy] = toScreen(focusedZone.origin.longitude, focusedZone.origin.latitude);
+          if (ox >= -80 && ox <= w + 80 && oy >= -50 && oy <= h + 50) {
+            ctx.beginPath();
+            ctx.arc(ox, oy, 8.5, 0, Math.PI * 2);
+            ctx.fillStyle = "#1D4ED8";
+            ctx.fill();
+            ctx.strokeStyle = "#FFFFFF";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.font = `700 9px ${MAP_FONT_FAMILY}`;
+            ctx.fillStyle = "#FFFFFF";
+            ctx.textAlign = "center";
+            ctx.fillText("★", ox, oy + 3);
+            const oLabel = `ORIGIN · ${focusedZone.origin.name.toUpperCase()}`;
+            const oW = Math.round(ctx.measureText(oLabel).width + 12);
+            const oH = 18;
+            const oBox: LabelRect = {
+              left: Math.max(6, Math.min(w - oW - 6, ox - oW / 2)),
+              top: Math.max(6, oy - oH - 12),
+              right: Math.max(6, Math.min(w - oW - 6, ox - oW / 2)) + oW,
+              bottom: Math.max(6, oy - oH - 12) + oH
+            };
+            canvasLabelBoxes.push(oBox);
+            ctx.fillStyle = "#1D4ED8";
+            ctx.beginPath();
+            ctx.roundRect(oBox.left, oBox.top, oW, oH, 6);
+            ctx.fill();
+            ctx.strokeStyle = "rgba(255,255,255,0.9)";
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fillText(oLabel, oBox.left + oW / 2, oBox.top + 12);
+            ctx.textAlign = "left";
+          }
+        }
+      }
+
       for (const pin of orderedPins) {
         const rec = pin.record;
         const pLat = pin.latitude ?? (rec.latitude as number);
         const pLng = pin.longitude ?? (rec.longitude as number);
         const isSel = selectedFareRecordId === rec.id;
-        if (zoom < 11.4 && !isSel) continue;
 
         // Avoid doubling pin/label if selectedPlace is already pinned at the exact same coordinate
         if (
@@ -2250,17 +2303,18 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ctx.stroke();
         }
 
+        const pinRadius = isSel ? 7.2 : isZoneFocused || zoom >= 12.0 ? 5.2 : 3.9;
         ctx.beginPath();
-        ctx.arc(fx, fy, isSel ? 7.2 : 5.2, 0, Math.PI * 2);
+        ctx.arc(fx, fy, pinRadius, 0, Math.PI * 2);
         ctx.fillStyle = isSel ? MAP_ACCENTS.selected : MAP_ACCENTS.transitPrimary;
         ctx.fill();
         ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = zoom >= 11.4 || isZoneFocused || isSel ? 1.8 : 1.2;
         ctx.stroke();
 
         const cleanName = formatMapDestinationLabel(pin.label || rec.destination, {
           full: isSel,
-          maxLen: detailed ? 21 : 16
+          maxLen: detailed ? 21 : 15
         });
         const regPeso = formatMatrixPeso(rec.regularFare);
         const discPeso = formatMatrixPeso(rec.discountedFare);
@@ -2271,7 +2325,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const regLine = `REGULAR: ${regPeso}`;
         const discLine = `DISCOUNTED: ${discPeso}`;
         const compactTop = `${cleanName} · ${detailed ? regPeso : `₱${Math.round(rec.regularFare)}`}`;
-        const compactSub = zoom >= 12.8 ? `SC/PWD ${discPeso}` : "";
+        const compactSub = isZoneFocused || zoom >= 11.8 ? `SC/PWD ${discPeso}` : "";
 
         if (useThreeLine) {
           ctx.font = `700 10px ${MAP_FONT_FAMILY}`;
@@ -2520,7 +2574,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
             if (
               isBrgy &&
               showTricycleFares &&
-              zoom >= 12.2 &&
+              zoom >= 11.4 &&
               activeFarePins.length > 0 &&
               findMatchingFareRecordForPoint(
                 tricycleFareRecords,
@@ -3569,6 +3623,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     selectedStop,
     selectedPlace,
     selectedFareRecordId,
+    focusedFareZoneId,
     activeFarePins,
     tricycleFareRecords,
     activeTricycleFareZones,
@@ -3759,6 +3814,24 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         }
       }
 
+      // 1b. Direct tap on a visible Tricycle Fare price card / chip always wins
+      for (const fh of fareHitsRef.current) {
+        const hitLabelBox =
+          fh.boxW > 20 &&
+          tx >= fh.boxX - 3 &&
+          tx <= fh.boxX + fh.boxW + 3 &&
+          ty >= fh.boxY - 3 &&
+          ty <= fh.boxY + fh.boxH + 3;
+        if (hitLabelBox) {
+          setSelectedBuilding(null);
+          setSelectedStop(null);
+          setSelectedPlace(null);
+          setHighlightedRouteId(null);
+          setSelectedFareRecordId(fh.pin.record.id);
+          return;
+        }
+      }
+
       // 2. Stop Cluster tap
       for (const ch of clusterHitsRef.current) {
         if (Math.hypot(ch.x - tx, ch.y - ty) < 20) {
@@ -3804,22 +3877,23 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         return;
       }
 
-      // 2d. Tricycle Zone Fare Marker / Price Pill tap
+      // 2d. Tricycle Zone Fare Marker dot / mini chip tap (pick nearest pin)
+      let bestFareHit: HitFarePin | null = null;
+      let bestFareD = 22;
       for (const fh of fareHitsRef.current) {
-        const hitPinDot = Math.hypot(fh.x - tx, fh.y - ty) < 20;
-        const hitLabelBox =
-          tx >= fh.boxX - 4 &&
-          tx <= fh.boxX + fh.boxW + 4 &&
-          ty >= fh.boxY - 4 &&
-          ty <= fh.boxY + fh.boxH + 4;
-        if (hitPinDot || hitLabelBox) {
-          setSelectedBuilding(null);
-          setSelectedStop(null);
-          setSelectedPlace(null);
-          setHighlightedRouteId(null);
-          setSelectedFareRecordId(fh.pin.record.id);
-          return;
+        const d = Math.hypot(fh.x - tx, fh.y - ty);
+        if (d < bestFareD) {
+          bestFareD = d;
+          bestFareHit = fh;
         }
+      }
+      if (bestFareHit) {
+        setSelectedBuilding(null);
+        setSelectedStop(null);
+        setSelectedPlace(null);
+        setHighlightedRouteId(null);
+        setSelectedFareRecordId(bestFareHit.pin.record.id);
+        return;
       }
 
       // 3. Individual stop / port / terminal tap

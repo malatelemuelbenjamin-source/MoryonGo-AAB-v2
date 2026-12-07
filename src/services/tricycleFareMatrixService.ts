@@ -16,8 +16,23 @@ import type {
 import { haversineKm } from "../utils/geoMath";
 
 export const ILAYA_II_ZONE_ID = "ilaya_ii_zone";
+export const ILAYA_II_PAGE2_SEED_KEY = "ilaya_ii_zone:page2_v1";
 export const ILAYA_II_DISCOUNT_COLUMN_LABEL =
   "Senior Citizen/PWD Student Fare (No ID No Discount)";
+
+export const ILAYA_II_NIGHT_TRIP_NOTICE: TricycleZoneNightTripNotice = {
+  title: "SPECIAL NIGHT TRIP FARE",
+  operatingPeriod: "9:00 PM – 4:00 AM",
+  baseDistanceKm: 3,
+  baseDistanceLabel: "First three (3) kilometers",
+  baseFare: 135.0,
+  additionalPerKmFare: 10.0,
+  additionalLabel: "₱10.00 for every kilometer thereafter.",
+  note: "Official Special Night Trip Fare per Boac MTRB ILAYA II ZONE matrix (signed by Carlo Felizardo DC. Jacinto, Municipal Administrator / MTRB Chairman)."
+};
+
+export const ILAYA_II_PASSENGER_CAPACITY_NOTICE =
+  "MAXIMUM CAPACITY OF FIVE (5) PASSENGERS.";
 
 export const SEASIDE_ZONE_ID = "seaside_zone";
 export const SEASIDE_DISCOUNT_COLUMN_LABEL =
@@ -97,11 +112,11 @@ export const SPECIAL_ZONE_II_MANSIWAT_COORD = {
 
 export const LOCATION_PENDING_LABEL = "LOCATION PENDING VERIFICATION";
 
-// Fallback map focus around Ilaya II / Maybo / Malbog / Tumapon / Daig corridor in Boac, Marinduque
+// Fallback map focus around Ilaya II corridor (Maybo / Malbog / Tumapon / Daig / Poctoy / Bamban / Catubugan / Balagasan / Mainit in Boac, Marinduque)
 export const ILAYA_II_DEFAULT_VIEWPORT = {
-  lat: 13.43095,
-  lng: 121.85205,
-  zoom: 13.7
+  lat: 13.4288,
+  lng: 121.8726,
+  zoom: 12.9
 } as const;
 
 // Fallback map focus around Boac seaside coastal corridor (Santol to Cawit)
@@ -158,6 +173,8 @@ export const DEFAULT_TRICYCLE_FARE_ZONES: TricycleFareZone[] = [
     province: "Marinduque",
     country: "Philippines",
     discountColumnLabel: ILAYA_II_DISCOUNT_COLUMN_LABEL,
+    nightTripNotice: { ...ILAYA_II_NIGHT_TRIP_NOTICE },
+    passengerCapacityNotice: ILAYA_II_PASSENGER_CAPACITY_NOTICE,
     isActive: true,
     sortOrder: 1,
     createdAtMs: SEED_TIMESTAMP_MS,
@@ -380,8 +397,87 @@ export const ILAYA_II_SEED_RECORDS: TricycleFareRecord[] = [
     sortOrder: 8,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  // Official MTRB ILAYA II ZONE continuation sheet (signed by MTRB Chairman Carlo Felizardo DC. Jacinto)
+  // Verified PhilAtlas PSGC coordinates for Boac barangays (Poctoy here is Brgy. Poctoy, Boac — distinct from Torrijos)
+  {
+    id: "tf_ilaya2_poctoy",
+    zoneId: ILAYA_II_ZONE_ID,
+    destination: "POCTOY",
+    regularFare: 37.0,
+    discountedFare: 29.6,
+    latitude: 13.4326,
+    longitude: 121.8593,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Poctoy, Boac)",
+    sortOrder: 9,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya2_bamban",
+    zoneId: ILAYA_II_ZONE_ID,
+    destination: "BAMBAN",
+    regularFare: 41.0,
+    discountedFare: 32.8,
+    latitude: 13.4325,
+    longitude: 121.8692,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Bamban, Boac)",
+    sortOrder: 10,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya2_catubugan",
+    zoneId: ILAYA_II_ZONE_ID,
+    destination: "CATUBUGAN",
+    regularFare: 43.0,
+    discountedFare: 34.4,
+    latitude: 13.4236,
+    longitude: 121.8769,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Catubugan, Boac)",
+    sortOrder: 11,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya2_balagasan",
+    zoneId: ILAYA_II_ZONE_ID,
+    destination: "BALAGASAN",
+    regularFare: 47.0,
+    discountedFare: 37.6,
+    latitude: 13.4213,
+    longitude: 121.8848,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Balagasan, Boac)",
+    sortOrder: 12,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya2_mainit",
+    zoneId: ILAYA_II_ZONE_ID,
+    destination: "MAINIT",
+    regularFare: 53.0,
+    discountedFare: 42.4,
+    latitude: 13.4148,
+    longitude: 121.8966,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Mainit, Boac)",
+    sortOrder: 13,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
   }
 ];
+
+export const ILAYA_II_PAGE2_SEED_RECORDS: TricycleFareRecord[] = ILAYA_II_SEED_RECORDS.slice(8);
 
 /**
  * Official Phase 2 SEASIDE ZONE Fare Matrix (16 destinations in Boac, Marinduque).
@@ -2857,11 +2953,34 @@ export function migrateFareRecordsWithZoneSeeds(
         }
       }
       seededSet.add(group.zoneId);
+      if (group.zoneId === ILAYA_II_ZONE_ID) {
+        seededSet.add(ILAYA_II_PAGE2_SEED_KEY);
+      }
       changed = true;
     } else if (hasZoneRecord && !seededSet.has(group.zoneId)) {
       seededSet.add(group.zoneId);
       changed = true;
     }
+  }
+
+  // Non-destructive one-time addition of official MTRB ILAYA II ZONE Page 2 destinations
+  // (POCTOY, BAMBAN, CATUBUGAN, BALAGASAN, MAINIT) for existing persisted databases.
+  if (!seededSet.has(ILAYA_II_PAGE2_SEED_KEY)) {
+    const existingIlayaNames = new Set(
+      merged
+        .filter((r) => r.zoneId === ILAYA_II_ZONE_ID)
+        .map((r) => r.destination.trim().toLowerCase())
+    );
+    for (const seed of ILAYA_II_PAGE2_SEED_RECORDS) {
+      const nameKey = seed.destination.trim().toLowerCase();
+      if (!existingIds.has(seed.id) && !existingIlayaNames.has(nameKey)) {
+        merged.push({ ...seed });
+        existingIds.add(seed.id);
+        existingIlayaNames.add(nameKey);
+      }
+    }
+    seededSet.add(ILAYA_II_PAGE2_SEED_KEY);
+    changed = true;
   }
 
   return {

@@ -672,7 +672,7 @@ export const RouteDetailsModal: React.FC<{ routeId: string }> = ({ routeId }) =>
       <div style={{ borderRadius: 12, background: "var(--surface-2)", padding: "10px 12px" }} className="stack-8">
         <div className="row-between">
           <span className="label-xs">OFFICIAL FARE</span>
-          <strong>{amt ? formatPeso(amt) : "Ask operator (no unverified fare)"}</strong>
+          <strong>{amt ? formatPeso(amt) : "Ask operator for official fare"}</strong>
         </div>
         <div className="row-between">
           <span className="label-xs">SCHEDULE</span>
