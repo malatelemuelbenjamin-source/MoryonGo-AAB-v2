@@ -852,7 +852,12 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     };
 
     if (style === "osm" || style === "satellite" || style === "night") {
-      const maxTz = style === "satellite" ? 18 : 17;
+      const maxTz =
+        style === "satellite"
+          ? 18
+          : style === "night" || effectiveNightFactor > 0.01
+            ? 16
+            : 17;
       const tz = Math.max(9, Math.min(maxTz, Math.round(zoom)));
       const scale = Math.pow(2, zoom - tz);
       const tileSize = 256 * scale;
@@ -1087,22 +1092,25 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       if (bearing !== 0) ctx.rotate((-bearing * Math.PI) / 180);
 
       const nightTileUrlBuilder = (z: number, x: number, y: number, step: number) => {
-        if (step === 0) return `https://a.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
-        if (step === 1) return `https://b.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
-        if (step === 2)
+        if (step === 0)
           return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
+        if (step === 1)
+          return `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
+        return null;
+      };
+      const nightLabelsUrlBuilder = (z: number, x: number, y: number, step: number) => {
+        if (step === 0)
+          return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`;
+        if (step === 1)
+          return `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`;
         return null;
       };
       const dayStreetUrlBuilder = (z: number, x: number, y: number, step: number) => {
-        if (step === 0) {
-          const sub = (x + y) % 2 === 0 ? "a" : "b";
-          return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
-        }
-        if (step === 1)
-          return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
-        if (step === 2)
+        if (step === 0)
           return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
-        if (step === 3)
+        if (step === 1)
+          return `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+        if (step === 2)
           return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`;
         return null;
       };
@@ -1120,10 +1128,11 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           true
         );
       } else if (effectiveNightFactor >= 0.99) {
-        // Full Night Vision: single-pass dark CARTO tiles (same GPU cost as day mode)
+        // Full Night Vision: keyless Esri Dark Gray Base + Reference labels
         drawTileLayer("night", nightTileUrlBuilder, true);
+        drawTileLayer("night_labels", nightLabelsUrlBuilder, false);
       } else if (effectiveNightFactor <= 0.01) {
-        // Full Daytime: original daytime street tiles untouched
+        // Full Daytime: keyless Esri World Street Map tiles
         drawTileLayer("osm", dayStreetUrlBuilder, true);
       } else {
         // Smooth zero-reload day <-> night transition cross-fade (preserves cached tiles)
@@ -1131,6 +1140,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.save();
         ctx.globalAlpha = effectiveNightFactor;
         drawTileLayer("night", nightTileUrlBuilder, effectiveNightFactor >= 0.5);
+        drawTileLayer("night_labels", nightLabelsUrlBuilder, false);
         ctx.restore();
       }
 

@@ -67,17 +67,24 @@ interface TileImgEntry {
 }
 
 function buildZoneTileUrl(
-  layer: "street" | "satellite" | "satellite_labels" | "night",
+  layer: "street" | "satellite" | "satellite_labels" | "night" | "night_labels",
   z: number,
   x: number,
   y: number,
   step: number
 ): string | null {
-  const sub = (x + y) % 2 === 0 ? "a" : "b";
   if (layer === "night") {
-    if (step === 0) return `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
-    if (step === 1)
+    if (step === 0)
       return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
+    if (step === 1)
+      return `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
+    return null;
+  }
+  if (layer === "night_labels") {
+    if (step === 0)
+      return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`;
+    if (step === 1)
+      return `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`;
     return null;
   }
   if (layer === "satellite") {
@@ -94,11 +101,13 @@ function buildZoneTileUrl(
       return `https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`;
     return null;
   }
-  // Street mode: prioritize clean CARTO Voyager tiles so marker labels stay crisp, falling back to OSM & Esri
-  if (step === 0) return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
-  if (step === 1) return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
-  if (step === 2)
+  // Street mode: keyless Esri World Street Map & Topo fallback (CORS & WebView-safe)
+  if (step === 0)
     return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+  if (step === 1)
+    return `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+  if (step === 2)
+    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`;
   return null;
 }
 
@@ -606,8 +615,11 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     drawRing(MANIWAYA_ISLAND, vectorLandFill, vectorShoreStroke);
     drawRing(TRES_REYES, vectorLandFill, vectorShoreStroke);
 
-    const drawTileLayer = (layer: "street" | "satellite" | "satellite_labels" | "night") => {
-      const z = Math.max(9, Math.min(18, Math.floor(camera.zoom)));
+    const drawTileLayer = (
+      layer: "street" | "satellite" | "satellite_labels" | "night" | "night_labels",
+      maxLayerZoom: number
+    ) => {
+      const z = Math.max(9, Math.min(maxLayerZoom, Math.floor(camera.zoom)));
       const scale = Math.pow(2, camera.zoom - z);
       const tileScreenPx = 256 * scale;
       const camWxZ = lngToWorldX(camera.lng, z);
@@ -664,12 +676,13 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
 
     if (mapStyle !== "parchment") {
       if (isSat) {
-        drawTileLayer("satellite");
-        drawTileLayer("satellite_labels");
+        drawTileLayer("satellite", 18);
+        drawTileLayer("satellite_labels", 18);
       } else if (isNight) {
-        drawTileLayer("night");
+        drawTileLayer("night", 16);
+        drawTileLayer("night_labels", 16);
       } else {
-        drawTileLayer("street");
+        drawTileLayer("street", 17);
       }
     } else {
       ctx.save();
@@ -1310,10 +1323,10 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
           {mapStyle === "parchment"
             ? "MoryonGo Vector"
             : mapStyle === "night"
-              ? "© CARTO · OSM"
+              ? "© Esri Dark Gray · OSM"
               : mapStyle === "satellite"
                 ? "© Esri · OSM"
-                : "© CARTO · OpenStreetMap"}
+                : "© Esri · OpenStreetMap"}
         </span>
       </div>
     </div>

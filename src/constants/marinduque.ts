@@ -130,7 +130,7 @@ export const MAP_BASE_STYLES: MapBaseStyleDef[] = [
     subFil: "Malinaw na kalsada, bahay, barangay at 3D",
     icon: "🗺️",
     swatch: "linear-gradient(135deg,#F4EFE4,#CBE0E9)",
-    attribution: "© CARTO · © OpenStreetMap contributors",
+    attribution: "© Esri World Street Map · © OpenStreetMap contributors",
     supports3D: true,
     usesNetworkTiles: true
   },
@@ -156,7 +156,7 @@ export const MAP_BASE_STYLES: MapBaseStyleDef[] = [
     subFil: "Madilim na mapa para sa gabi",
     icon: "🌙",
     swatch: "linear-gradient(135deg,#172333,#0B1523)",
-    attribution: "© CARTO · © OpenStreetMap contributors",
+    attribution: "© Esri Dark Gray Canvas · © OpenStreetMap contributors",
     supports3D: true,
     usesNetworkTiles: true
   },
