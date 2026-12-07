@@ -5,10 +5,13 @@ import {
   ILAYA_II_DISCOUNT_COLUMN_LABEL,
   ILAYA_II_ZONE_ID,
   LOCATION_PENDING_LABEL,
+  POBLACION_ZONE_ID,
   RIVERSIDE_ZONE_ID,
   SEASIDE_ZONE_ID,
+  doesRecordMatchQuery,
   filterFareRecordsByStatus,
   filterFareRecordsByZoneAndQuery,
+  formatAliasesInput,
   formatMatrixPeso,
   formatRecordCoordLabel,
   getPendingVerificationRecords,
@@ -16,6 +19,7 @@ import {
   hasRecordCoordinates,
   isRecordLocationPending,
   isRecordPlottableOnMap,
+  parseAliasesInput,
   validateFareCoordinates
 } from "../../services/tricycleFareMatrixService";
 import type { FareRecordLocationStatusFilter } from "../../services/tricycleFareMatrixService";
@@ -199,6 +203,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
   const [newLocationVerified, setNewLocationVerified] = useState(false);
   const [newMapVisibility, setNewMapVisibility] = useState(true);
   const [newCoordSource, setNewCoordSource] = useState("");
+  const [newAliases, setNewAliases] = useState("");
   const [formFeedback, setFormFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(
     null
   );
@@ -213,6 +218,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
   const [editLocationVerified, setEditLocationVerified] = useState(false);
   const [editMapVisibility, setEditMapVisibility] = useState(true);
   const [editCoordSource, setEditCoordSource] = useState("");
+  const [editAliases, setEditAliases] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
 
   // Inline delete confirmation state
@@ -268,10 +274,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
 
   const filteredRecords = useMemo(() => {
     if (crossZonePendingMode) {
-      const q = search.trim().toLowerCase();
       return allPendingEntries
         .map((e) => e.record)
-        .filter((r) => (!q ? true : r.destination.toLowerCase().includes(q)));
+        .filter((r) => doesRecordMatchQuery(r, search));
     }
     if (!selectedZone) return [];
     const searched = filterFareRecordsByZoneAndQuery(tricycleFareRecords, selectedZone.id, search);
@@ -315,7 +320,8 @@ export const TricycleFareAdminPanel: React.FC = () => {
       longitude: lngVal,
       locationVerified: newLocationVerified,
       mapVisibility: newMapVisibility,
-      coordinateSource: newCoordSource.trim() || null
+      coordinateSource: newCoordSource.trim() || null,
+      aliases: parseAliasesInput(newAliases)
     });
     if (!res.ok) {
       setFormFeedback({ kind: "err", text: res.error || "Could not add destination." });
@@ -329,6 +335,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
     setNewLocationVerified(false);
     setNewMapVisibility(true);
     setNewCoordSource("");
+    setNewAliases("");
     setPreviewDraft(null);
     if (res.record) {
       setPreviewRecordId(res.record.id);
@@ -351,6 +358,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
     setEditLocationVerified(rec.locationVerified);
     setEditMapVisibility(rec.mapVisibility);
     setEditCoordSource(rec.coordinateSource || "");
+    setEditAliases(formatAliasesInput(rec.aliases));
     setOsmQuery(buildSuggestedLookupQuery(rec.destination));
     setOsmOnlineResults([]);
     setOsmSearchStatus(null);
@@ -360,6 +368,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
     osmAbortRef.current?.abort();
     setEditingId(null);
     setEditError(null);
+    setEditAliases("");
     setPreviewDraft(null);
     setOsmOnlineResults([]);
     setOsmSearchStatus(null);
@@ -380,7 +389,8 @@ export const TricycleFareAdminPanel: React.FC = () => {
       longitude: lngVal,
       locationVerified: editLocationVerified,
       mapVisibility: editMapVisibility,
-      coordinateSource: editCoordSource.trim() || null
+      coordinateSource: editCoordSource.trim() || null,
+      aliases: parseAliasesInput(editAliases)
     });
     if (!res.ok) {
       setEditError(res.error || "Unable to save changes.");
@@ -801,7 +811,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                       ? "e.g., PAWA"
                       : zoneId === RIVERSIDE_ZONE_ID
                         ? "e.g., LUPAC (BRIDGE)"
-                        : "e.g., CROSSING"
+                        : zoneId === POBLACION_ZONE_ID
+                          ? "e.g., Maygayo"
+                          : "e.g., CROSSING"
                 }
                 value={newDestination}
                 onChange={(e) => setNewDestination(e.target.value)}
@@ -824,7 +836,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                       ? "e.g., 37.00"
                       : zoneId === RIVERSIDE_ZONE_ID
                         ? "e.g., 25.00"
-                        : "e.g., 78.00"
+                        : zoneId === POBLACION_ZONE_ID
+                          ? "e.g., 23.00"
+                          : "e.g., 78.00"
                 }
                 value={newRegularFare}
                 onChange={(e) => setNewRegularFare(e.target.value)}
@@ -847,7 +861,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                       ? "e.g., 29.60"
                       : zoneId === RIVERSIDE_ZONE_ID
                         ? "e.g., 20.00"
-                        : "e.g., 62.40"
+                        : zoneId === POBLACION_ZONE_ID
+                          ? "e.g., 18.40"
+                          : "e.g., 62.40"
                 }
                 value={newDiscountedFare}
                 onChange={(e) => setNewDiscountedFare(e.target.value)}
@@ -868,7 +884,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                       ? "e.g., 13.4519"
                       : zoneId === RIVERSIDE_ZONE_ID
                         ? "e.g., 13.4573"
-                        : "e.g., 13.4192"
+                        : zoneId === POBLACION_ZONE_ID
+                          ? "e.g., 13.4470"
+                          : "e.g., 13.4192"
                 }
                 value={newLatitude}
                 onChange={(e) => {
@@ -893,7 +911,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                       ? "e.g., 121.8786"
                       : zoneId === RIVERSIDE_ZONE_ID
                         ? "e.g., 121.8261"
-                        : "e.g., 121.8545"
+                        : zoneId === POBLACION_ZONE_ID
+                          ? "e.g., 121.8373"
+                          : "e.g., 121.8545"
                 }
                 value={newLongitude}
                 onChange={(e) => {
@@ -914,6 +934,18 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 value={newCoordSource}
                 onChange={(e) => setNewCoordSource(e.target.value)}
                 data-testid="tfm_add_source_input"
+              />
+            </label>
+
+            <label className="stack-6" style={{ gridColumn: "1 / -1" }}>
+              <span className="label-xs">SEARCH ALIASES (OPTIONAL, COMMA-SEPARATED)</span>
+              <input
+                className="field-input"
+                type="text"
+                placeholder="e.g., Mercado, Murallon, Isok I, Isok II, Tampus"
+                value={newAliases}
+                onChange={(e) => setNewAliases(e.target.value)}
+                data-testid="tfm_add_aliases_input"
               />
             </label>
           </div>
@@ -1286,6 +1318,17 @@ export const TricycleFareAdminPanel: React.FC = () => {
                             data-testid="tfm_edit_source_input"
                           />
                         </label>
+                        <label className="stack-6" style={{ gridColumn: "1 / -1" }}>
+                          <span className="label-xs">SEARCH ALIASES (COMMA-SEPARATED)</span>
+                          <input
+                            className="field-input"
+                            type="text"
+                            placeholder="e.g., Mercado, Murallon, Isok I, Isok II, Tampus"
+                            value={editAliases}
+                            onChange={(e) => setEditAliases(e.target.value)}
+                            data-testid="tfm_edit_aliases_input"
+                          />
+                        </label>
                       </div>
 
                       <div className="tfm-osm-lookup-box stack-8" data-testid="tfm_edit_osm_lookup_box">
@@ -1525,6 +1568,17 @@ export const TricycleFareAdminPanel: React.FC = () => {
                           {formatRecordCoordLabel(rec)}
                           {rec.coordinateSource ? ` · ${rec.coordinateSource}` : ""}
                         </div>
+                        {rec.sublocations?.length ? (
+                          <div className="label-xs" style={{ color: "var(--leaf)" }}>
+                            📍 Grouped Map Markers ({rec.sublocations.length}):{" "}
+                            {rec.sublocations.map((s) => s.name).join(", ")}
+                          </div>
+                        ) : null}
+                        {rec.aliases?.length ? (
+                          <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                            Aliases: {rec.aliases.join(", ")}
+                          </div>
+                        ) : null}
                       </div>
                       {isAuthorized ? (
                         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>

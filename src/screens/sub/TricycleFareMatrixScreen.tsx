@@ -7,14 +7,17 @@ import {
   ILAYA_II_DISCOUNT_COLUMN_LABEL,
   ILAYA_II_ZONE_ID,
   LOCATION_PENDING_LABEL,
+  POBLACION_ZONE_ID,
   RIVERSIDE_ZONE_ID,
   SEASIDE_ZONE_ID,
   filterFareRecordsByStatus,
   filterFareRecordsByZoneAndQuery,
+  findMatchingSublocation,
   formatMatrixPeso,
   formatRecordCoordLabel,
   getPendingVerificationRecords,
   getPlottableFareRecords,
+  getZoneMapMarkers,
   isRecordLocationPending,
   isRecordPlottableOnMap
 } from "../../services/tricycleFareMatrixService";
@@ -35,6 +38,7 @@ export const TricycleFareMatrixScreen: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<FareRecordLocationStatusFilter>("all");
   const [expandAllList, setExpandAllList] = useState<boolean>(false);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
+  const [selectedSublocationId, setSelectedSublocationId] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState<number>(0);
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -50,6 +54,7 @@ export const TricycleFareMatrixScreen: React.FC = () => {
 
   useEffect(() => {
     setSelectedRecordId(null);
+    setSelectedSublocationId(null);
   }, [zoneId]);
 
   const zoneRecords = useMemo(
@@ -70,6 +75,11 @@ export const TricycleFareMatrixScreen: React.FC = () => {
 
   const plottableCount = useMemo(
     () => getPlottableFareRecords(tricycleFareRecords, zoneId).length,
+    [tricycleFareRecords, zoneId]
+  );
+
+  const plottableMarkerCount = useMemo(
+    () => getZoneMapMarkers(tricycleFareRecords, zoneId).length,
     [tricycleFareRecords, zoneId]
   );
 
@@ -113,11 +123,20 @@ export const TricycleFareMatrixScreen: React.FC = () => {
     .filter(Boolean)
     .join(", ");
 
-  const handleSelectDestination = (recordId: string | null) => {
+  const handleSelectDestination = (recordId: string | null, explicitSubId?: string | null) => {
     setSelectedRecordId(recordId);
-    if (recordId) {
-      setFocusNonce((n) => n + 1);
+    if (!recordId) {
+      setSelectedSublocationId(null);
+      return;
     }
+    if (explicitSubId !== undefined) {
+      setSelectedSublocationId(explicitSubId);
+    } else {
+      const rec = zoneRecords.find((r) => r.id === recordId);
+      const matchedSub = rec ? findMatchingSublocation(rec, search) : null;
+      setSelectedSublocationId(matchedSub ? matchedSub.id : null);
+    }
+    setFocusNonce((n) => n + 1);
   };
 
   const handleFocusPendingInZone = () => {
@@ -167,9 +186,13 @@ export const TricycleFareMatrixScreen: React.FC = () => {
               ) : null}
             </div>
             <div style={{ textAlign: "right" }}>
-              <div className="label-xs">DESTINATIONS · VERIFIED PINS</div>
+              <div className="label-xs">
+                {plottableMarkerCount > plottableCount
+                  ? "ENTRIES · MAP PINS"
+                  : "DESTINATIONS · VERIFIED PINS"}
+              </div>
               <div className="title-md" style={{ color: "var(--primary)" }}>
-                {zoneRecords.length} · <span style={{ color: "var(--leaf)" }}>{plottableCount}</span>
+                {zoneRecords.length} · <span style={{ color: "var(--leaf)" }}>{plottableMarkerCount}</span>
               </div>
             </div>
           </div>
@@ -187,6 +210,7 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                     onClick={() => {
                       openTricycleZonePortal(zone.id);
                       setSelectedRecordId(null);
+                      setSelectedSublocationId(null);
                       setSearch("");
                       setStatusFilter("all");
                     }}
@@ -245,8 +269,8 @@ export const TricycleFareMatrixScreen: React.FC = () => {
             </div>
             <span className="label-xs" style={{ color: "var(--leaf)" }}>
               {awaitingCount > 0
-                ? `${plottableCount} ON MAP · ${awaitingCount} PENDING VERIFICATION`
-                : `${plottableCount} ON MAP · ALL ${zoneRecords.length} VERIFIED`}
+                ? `${plottableMarkerCount} ON MAP · ${awaitingCount} PENDING VERIFICATION`
+                : `${plottableMarkerCount} MAP PINS · ALL ${zoneRecords.length} ENTRIES VERIFIED`}
             </span>
           </div>
 
@@ -256,6 +280,7 @@ export const TricycleFareMatrixScreen: React.FC = () => {
               zoneName={activeZone?.name || "ILAYA II ZONE"}
               records={zoneRecords}
               selectedRecordId={selectedRecordId}
+              selectedSublocationId={selectedSublocationId}
               onSelectRecord={handleSelectDestination}
               defaultStyle={prefs.mapStyle}
               focusNonce={focusNonce}
@@ -295,7 +320,9 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                         ? "Search destination (e.g., DAYPAY, BALIMBING, PAWA, BANTAY, PUYOG)…"
                         : zoneId === RIVERSIDE_ZONE_ID
                           ? "Search destination (e.g., BANTAD, LUPAC, PORAS, BALOGO, BULIASNIN)…"
-                          : "Search destination (e.g., MAYBO, DAIG, CROSSING)…"
+                          : zoneId === POBLACION_ZONE_ID
+                            ? "Search area or stop (e.g., MERCADO, MURALLON, ISOK I, ISOK II, TAMPUS, HIGH TOWN, MAYGAYO)…"
+                            : "Search destination (e.g., MAYBO, DAIG, CROSSING)…"
                   }
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
@@ -430,13 +457,19 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                             }`}
                           >
                             {plottable
-                              ? "📍 Map Pin"
+                              ? rec.sublocations?.length
+                                ? `📍 ${rec.sublocations.length} Map Pins`
+                                : "📍 Map Pin"
                               : rec.locationVerified
                                 ? "Marker Hidden"
                                 : "⏳ Pending Verification"}
                           </span>
                         </div>
-                        <div className="tfm-dest-item-coord">{formatRecordCoordLabel(rec)}</div>
+                        <div className="tfm-dest-item-coord">
+                          {rec.sublocations?.length
+                            ? `${rec.sublocations.length} areas mapped · ${formatRecordCoordLabel(rec)}`
+                            : formatRecordCoordLabel(rec)}
+                        </div>
                       </button>
                     );
                   })
@@ -512,7 +545,11 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                       >
                         <td className="tfm-dest">
                           <div>{rec.destination}</div>
-                          <div className="tfm-row-coord">{formatRecordCoordLabel(rec)}</div>
+                          <div className="tfm-row-coord">
+                            {rec.sublocations?.length
+                              ? `${rec.sublocations.length} grouped pins (${rec.sublocations.map((s) => s.name).join(", ")}) · ${formatRecordCoordLabel(rec)}`
+                              : formatRecordCoordLabel(rec)}
+                          </div>
                         </td>
                         <td className="tfm-num tfm-fare-reg">{formatMatrixPeso(rec.regularFare)}</td>
                         <td className="tfm-num tfm-fare-disc">

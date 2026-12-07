@@ -13,6 +13,14 @@ export interface TricycleFareZone {
   updatedAtMs: number;
 }
 
+export interface TricycleFareSublocation {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  coordinateSource?: string | null;
+}
+
 export interface TricycleFareRecord {
   id: string;
   zoneId: string;
@@ -24,6 +32,8 @@ export interface TricycleFareRecord {
   locationVerified: boolean;
   mapVisibility: boolean;
   coordinateSource?: string | null;
+  aliases?: string[];
+  sublocations?: TricycleFareSublocation[];
   sortOrder: number;
   createdAtMs: number;
   updatedAtMs: number;
@@ -66,6 +76,8 @@ export interface TricycleFareRecordInput {
   locationVerified?: boolean;
   mapVisibility?: boolean;
   coordinateSource?: string | null;
+  aliases?: string[];
+  sublocations?: TricycleFareSublocation[];
 }
 
 export type TricycleFareRecordPatch = Partial<
@@ -79,6 +91,8 @@ export type TricycleFareRecordPatch = Partial<
     | "locationVerified"
     | "mapVisibility"
     | "coordinateSource"
+    | "aliases"
+    | "sublocations"
   >
 > & {
   destination: string;

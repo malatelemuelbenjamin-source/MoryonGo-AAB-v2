@@ -18,7 +18,7 @@ import {
   computeZoneMapViewport,
   formatMatrixPeso,
   formatRecordCoordLabel,
-  getPlottableFareRecords,
+  getZoneMapMarkers,
   hasRecordCoordinates,
   isRecordLocationPending,
   roundCoord
@@ -143,7 +143,8 @@ interface TricycleZoneFareMapProps {
   zoneName: string;
   records: TricycleFareRecord[];
   selectedRecordId: string | null;
-  onSelectRecord: (recordId: string | null) => void;
+  selectedSublocationId?: string | null;
+  onSelectRecord: (recordId: string | null, sublocationId?: string | null) => void;
   defaultStyle?: MapStyleId;
   previewDraft?: PreviewDraftMarker | null;
   focusNonce?: number;
@@ -156,6 +157,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
   zoneName,
   records,
   selectedRecordId,
+  selectedSublocationId,
   onSelectRecord,
   defaultStyle = "osm",
   previewDraft = null,
@@ -217,7 +219,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
   }, [camera]);
 
   const plottableMarkers = useMemo(
-    () => getPlottableFareRecords(records, zoneId),
+    () => getZoneMapMarkers(records, zoneId),
     [records, zoneId]
   );
 
@@ -234,6 +236,13 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     if (!selectedRecordId) return null;
     return records.find((r) => r.id === selectedRecordId && r.zoneId === zoneId) || null;
   }, [records, selectedRecordId, zoneId]);
+
+  const activeSublocation = useMemo(() => {
+    if (!selectedRecord || !selectedRecord.sublocations?.length || !selectedSublocationId) {
+      return null;
+    }
+    return selectedRecord.sublocations.find((s) => s.id === selectedSublocationId) || null;
+  }, [selectedRecord, selectedSublocationId]);
 
   const mergedBuildings = useMemo(() => {
     const byId = new Map<string, OsmBuilding>();
@@ -368,6 +377,14 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
       );
       return;
     }
+    if (activeSublocation) {
+      animateCameraTo(
+        activeSublocation.latitude,
+        activeSublocation.longitude,
+        Math.max(cameraRef.current.zoom, 15.4)
+      );
+      return;
+    }
     if (
       selectedRecord &&
       selectedRecord.locationVerified &&
@@ -379,7 +396,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
         Math.max(cameraRef.current.zoom, 15.3)
       );
     }
-  }, [selectedRecord, previewDraft, focusNonce, animateCameraTo]);
+  }, [selectedRecord, activeSublocation, previewDraft, focusNonce, animateCameraTo]);
 
   // Measure viewport container responsively
   useEffect(() => {
@@ -697,8 +714,8 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
 
     // Track occupied label boxes so canvas labels never collide with fare markers or each other
     const occupiedLabelBoxes: LabelRect[] = [];
-    for (const rec of plottableMarkers) {
-      const [mx, my] = toScreen(rec.longitude as number, rec.latitude as number);
+    for (const marker of plottableMarkers) {
+      const [mx, my] = toScreen(marker.longitude, marker.latitude);
       if (mx >= -40 && mx <= size.w + 40 && my >= -40 && my <= size.h + 40) {
         occupiedLabelBoxes.push({
           left: mx - 18,
@@ -942,24 +959,40 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
   // Compute non-overlapping label placements so pins & text stay legible at every zoom level
   const markerLayouts = useMemo(() => {
     const inputs = plottableMarkers
-      .map((rec, idx) => {
-        const { x, y } = projectPoint(rec.latitude as number, rec.longitude as number);
+      .map((marker, idx) => {
+        const { x, y } = projectPoint(marker.latitude, marker.longitude);
         if (x < -80 || x > size.w + 80 || y < -60 || y > size.h + 60) {
           return null;
         }
+        const isGroupMatch = selectedRecordId === marker.record.id;
+        const isMarkerSelected =
+          !previewDraft &&
+          isGroupMatch &&
+          (!marker.sublocationId ||
+            !selectedSublocationId ||
+            selectedSublocationId === marker.sublocationId);
         return {
-          id: rec.id,
+          id: marker.markerKey,
           x,
           y,
-          destination: rec.destination,
-          fareText: formatMatrixPeso(rec.regularFare),
-          isSelected: !previewDraft && selectedRecordId === rec.id,
-          priority: rec.sortOrder ?? idx + 1
+          destination: marker.label,
+          fareText: formatMatrixPeso(marker.record.regularFare),
+          isSelected: isMarkerSelected,
+          priority: (marker.record.sortOrder ?? idx + 1) * 10 + (idx % 10)
         };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
     return computeMarkerLabelLayouts(inputs, size.w, size.h, camera.zoom);
-  }, [plottableMarkers, projectPoint, size.w, size.h, previewDraft, selectedRecordId, camera.zoom]);
+  }, [
+    plottableMarkers,
+    projectPoint,
+    size.w,
+    size.h,
+    previewDraft,
+    selectedRecordId,
+    selectedSublocationId,
+    camera.zoom
+  ]);
 
   const cycleMapStyle = () => {
     const order: MapStyleId[] = ["osm", "satellite", "night", "parchment"];
@@ -985,6 +1018,9 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     locationVerified: boolean;
     mapVisibility: boolean;
     coordinateSource?: string | null;
+    sublocationName?: string | null;
+    sublocations?: TricycleFareRecord["sublocations"];
+    recordId?: string;
     isPreview?: boolean;
   } | null = previewDraft
     ? { ...previewDraft, isPreview: true }
@@ -993,11 +1029,16 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
           destination: selectedRecord.destination,
           regularFare: selectedRecord.regularFare,
           discountedFare: selectedRecord.discountedFare,
-          latitude: selectedRecord.latitude,
-          longitude: selectedRecord.longitude,
+          latitude: activeSublocation ? activeSublocation.latitude : selectedRecord.latitude,
+          longitude: activeSublocation ? activeSublocation.longitude : selectedRecord.longitude,
           locationVerified: selectedRecord.locationVerified,
           mapVisibility: selectedRecord.mapVisibility,
-          coordinateSource: selectedRecord.coordinateSource,
+          coordinateSource: activeSublocation
+            ? activeSublocation.coordinateSource || selectedRecord.coordinateSource
+            : selectedRecord.coordinateSource,
+          sublocationName: activeSublocation?.name || null,
+          sublocations: selectedRecord.sublocations,
+          recordId: selectedRecord.id,
           isPreview: false
         }
       : null;
@@ -1069,33 +1110,39 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
 
         {/* Individual clickable markers with screen-space non-overlapping label placement */}
         <div className="tfm-map-markers-layer">
-          {plottableMarkers.map((rec) => {
-            const { x, y } = projectPoint(rec.latitude as number, rec.longitude as number);
+          {plottableMarkers.map((marker) => {
+            const { record: rec } = marker;
+            const { x, y } = projectPoint(marker.latitude, marker.longitude);
             if (x < -80 || x > size.w + 80 || y < -60 || y > size.h + 60) {
               return null;
             }
-            const isSelected = !previewDraft && selectedRecordId === rec.id;
-            const layout = markerLayouts.get(rec.id);
+            const isSelected =
+              !previewDraft &&
+              selectedRecordId === rec.id &&
+              (!marker.sublocationId ||
+                !selectedSublocationId ||
+                selectedSublocationId === marker.sublocationId);
+            const layout = markerLayouts.get(marker.markerKey);
             const placement = layout?.placement || "top";
             const isCompact = !isSelected && Boolean(layout?.compact);
             const displayName =
-              layout?.displayName || formatMapDestinationLabel(rec.destination, { full: isSelected });
+              layout?.displayName || formatMapDestinationLabel(marker.label, { full: isSelected });
 
             return (
               <button
-                key={rec.id}
+                key={marker.markerKey}
                 type="button"
                 data-tfm-interactive="true"
-                data-testid={`tfm_map_marker_${rec.id}`}
-                aria-label={`${rec.destination} — Regular ${formatMatrixPeso(rec.regularFare)}, Discounted ${formatMatrixPeso(rec.discountedFare)}`}
+                data-testid={`tfm_map_marker_${marker.markerKey}`}
+                aria-label={`${marker.sublocationName ? `${marker.sublocationName} (${rec.destination})` : rec.destination} — Regular ${formatMatrixPeso(rec.regularFare)}, Discounted ${formatMatrixPeso(rec.discountedFare)}`}
                 aria-pressed={isSelected}
-                title={`${rec.destination} · ${formatMatrixPeso(rec.regularFare)}`}
+                title={`${marker.sublocationName ? `${marker.sublocationName} · ` : ""}${rec.destination} · ${formatMatrixPeso(rec.regularFare)}`}
                 className={`tfm-map-marker pos-${placement}${isSelected ? " is-selected" : ""}${isCompact ? " is-compact" : ""}`}
                 style={{ left: `${x}px`, top: `${y}px` }}
                 onClick={(e) => {
                   e.stopPropagation();
                   setInspectedLandmark(null);
-                  onSelectRecord(rec.id);
+                  onSelectRecord(rec.id, marker.sublocationId);
                 }}
               >
                 <span className="tfm-map-marker-pin" aria-hidden="true">
@@ -1246,7 +1293,11 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
             <div className="tfm-map-popup-head">
               <div>
                 <div className="tfm-map-popup-kicker">
-                  {activePopupData.isPreview ? "ADMIN COORDINATE PREVIEW" : `${zoneName} · DESTINATION`}
+                  {activePopupData.isPreview
+                    ? "ADMIN COORDINATE PREVIEW"
+                    : activePopupData.sublocationName
+                      ? `${zoneName} · ${activePopupData.sublocationName.toUpperCase()}`
+                      : `${zoneName} · DESTINATION`}
                 </div>
                 <div className="tfm-map-popup-title" data-testid="tfm_popup_destination">
                   DESTINATION: {activePopupData.destination}
@@ -1258,12 +1309,34 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                   className="tfm-map-popup-close"
                   aria-label="Close fare popup"
                   data-testid="tfm_popup_close_btn"
-                  onClick={() => onSelectRecord(null)}
+                  onClick={() => onSelectRecord(null, null)}
                 >
                   ✕
                 </button>
               ) : null}
             </div>
+
+            {activePopupData.sublocations &&
+            activePopupData.sublocations.length > 0 &&
+            activePopupData.recordId ? (
+              <div className="chip-scroll" style={{ marginTop: 4 }} data-testid="tfm_popup_sublocations">
+                {activePopupData.sublocations.map((sub) => {
+                  const isSubActive = selectedSublocationId === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      className={`filter-chip${isSubActive ? " active" : ""}`}
+                      style={{ minHeight: 24, padding: "2px 8px", fontSize: "0.7rem" }}
+                      data-testid={`tfm_popup_subloc_${sub.id}`}
+                      onClick={() => onSelectRecord(activePopupData.recordId!, sub.id)}
+                    >
+                      📍 {sub.name}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
 
             <div className="tfm-map-popup-fares">
               <div className="tfm-map-fare-box">

@@ -2221,8 +2221,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
       for (const pin of orderedPins) {
         const rec = pin.record;
-        const pLat = rec.latitude as number;
-        const pLng = rec.longitude as number;
+        const pLat = pin.latitude ?? (rec.latitude as number);
+        const pLng = pin.longitude ?? (rec.longitude as number);
         const isSel = selectedFareRecordId === rec.id;
         if (zoom < 12.2 && !isSel) continue;
 
@@ -2256,7 +2256,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.lineWidth = 1.8;
         ctx.stroke();
 
-        const cleanName = formatMapDestinationLabel(rec.destination, {
+        const cleanName = formatMapDestinationLabel(pin.label || rec.destination, {
           full: isSel,
           maxLen: detailed ? 21 : 17
         });

@@ -6,6 +6,7 @@ import type {
   TricycleFareRecord,
   TricycleFareRecordInput,
   TricycleFareRecordPatch,
+  TricycleFareSublocation,
   TricycleFareZone
 } from "../types/tricycleFareMatrix";
 import { haversineKm } from "../utils/geoMath";
@@ -24,6 +25,10 @@ export const ILAYA_I_DISCOUNT_COLUMN_LABEL =
 
 export const RIVERSIDE_ZONE_ID = "riverside_zone";
 export const RIVERSIDE_DISCOUNT_COLUMN_LABEL =
+  "Senior Citizen/PWD Student Fare (No I.D No Discount)";
+
+export const POBLACION_ZONE_ID = "poblacion_zone";
+export const POBLACION_DISCOUNT_COLUMN_LABEL =
   "Senior Citizen/PWD Student Fare (No I.D No Discount)";
 
 export const LOCATION_PENDING_LABEL = "LOCATION PENDING VERIFICATION";
@@ -54,6 +59,13 @@ export const RIVERSIDE_DEFAULT_VIEWPORT = {
   lat: 13.463903,
   lng: 121.832555,
   zoom: 13.7
+} as const;
+
+// Fallback map focus around Boac Poblacion core, Mataas na Bayan (High Town), and Sitio Maygayo
+export const POBLACION_DEFAULT_VIEWPORT = {
+  lat: 13.4454,
+  lng: 121.8419,
+  zoom: 14.3
 } as const;
 
 const SEED_TIMESTAMP_MS = 1735689600000;
@@ -112,6 +124,20 @@ export const DEFAULT_TRICYCLE_FARE_ZONES: TricycleFareZone[] = [
     discountColumnLabel: RIVERSIDE_DISCOUNT_COLUMN_LABEL,
     isActive: true,
     sortOrder: 4,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: POBLACION_ZONE_ID,
+    code: "POBLACION",
+    name: "POBLACION ZONE",
+    subtitle: "Official Tricycle Fare Matrix",
+    municipality: "Boac",
+    province: "Marinduque",
+    country: "Philippines",
+    discountColumnLabel: POBLACION_DISCOUNT_COLUMN_LABEL,
+    isActive: true,
+    sortOrder: 5,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
   }
@@ -1172,11 +1198,136 @@ export const RIVERSIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
   }
 ];
 
+/**
+ * Phase 5: POBLACION ZONE (Boac, Marinduque) — 4 official fare entries.
+ * The first entry stays one grouped official fare record covering Mercado, Murallon,
+ * Isok I, Isok II, and Tampus, with all 5 verified sublocations individually mapped & searchable.
+ * Coordinates come from PhilAtlas PSGC barangay centers and verified DPWH/Wikimapia Sitio Maygayo data.
+ */
+export const POBLACION_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
+  {
+    id: "tf_pob_poblacion_group",
+    zoneId: POBLACION_ZONE_ID,
+    destination: "Poblacion (Mercado, Murallon, Isok I & Isok II, Tampus)",
+    regularFare: 23.0,
+    discountedFare: 18.4,
+    latitude: 13.447,
+    longitude: 121.8373,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "PhilAtlas PSGC · Poblacion Grouped Zone (Mercado, Murallon, Isok I, Isok II, Tampus — Boac)",
+    aliases: [
+      "Mercado",
+      "Murallon",
+      "Isok I",
+      "Isok II",
+      "Tampus",
+      "Isok 1",
+      "Isok 2",
+      "Isok"
+    ],
+    sublocations: [
+      {
+        id: "tf_pob_sub_mercado",
+        name: "Mercado",
+        latitude: 13.447,
+        longitude: 121.8373,
+        coordinateSource: "PhilAtlas PSGC · Brgy. Mercado (Pob.), Boac, Marinduque"
+      },
+      {
+        id: "tf_pob_sub_murallon",
+        name: "Murallon",
+        latitude: 13.4491,
+        longitude: 121.8378,
+        coordinateSource: "PhilAtlas PSGC · Brgy. Murallon (Pob.), Boac, Marinduque"
+      },
+      {
+        id: "tf_pob_sub_isok_1",
+        name: "Isok I",
+        latitude: 13.4454,
+        longitude: 121.8423,
+        coordinateSource: "PhilAtlas PSGC · Brgy. Isok I (Pob.), Boac, Marinduque"
+      },
+      {
+        id: "tf_pob_sub_isok_2",
+        name: "Isok II",
+        latitude: 13.4417,
+        longitude: 121.8388,
+        coordinateSource:
+          "PhilAtlas PSGC · Brgy. Isok II Poblacion (Kalamias), Boac, Marinduque"
+      },
+      {
+        id: "tf_pob_sub_tampus",
+        name: "Tampus",
+        latitude: 13.4474,
+        longitude: 121.8478,
+        coordinateSource: "PhilAtlas PSGC · Brgy. Tampus (Pob.), Boac, Marinduque"
+      }
+    ],
+    sortOrder: 1,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_pob_poblacion_high_town",
+    zoneId: POBLACION_ZONE_ID,
+    destination: "Poblacion – High Town",
+    regularFare: 37.0,
+    discountedFare: 29.6,
+    latitude: 13.4486,
+    longitude: 121.8426,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "PhilAtlas PSGC · Brgy. Mataas na Bayan (High Town), Boac, Marinduque",
+    aliases: ["High Town", "Mataas na Bayan", "Poblacion - High Town"],
+    sortOrder: 2,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_pob_high_town_poblacion",
+    zoneId: POBLACION_ZONE_ID,
+    destination: "High Town - Poblacion",
+    regularFare: 23.0,
+    discountedFare: 18.4,
+    latitude: 13.4472,
+    longitude: 121.8402,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "PhilAtlas PSGC · Brgy. Malusak (Pob. Town Center Return), Boac, Marinduque",
+    aliases: ["High Town", "Malusak", "Boac Town Center", "Poblacion Return"],
+    sortOrder: 3,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_pob_maygayo",
+    zoneId: POBLACION_ZONE_ID,
+    destination: "Maygayo",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: 13.438606,
+    longitude: 121.847648,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "DPWH / Wikimapia · Sitio Maygayo (Daig-Maygayo Barangay Hall, Boac, Marinduque)",
+    aliases: ["Sitio Maygayo", "Daig-Maygayo"],
+    sortOrder: 4,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  }
+];
+
 export const ALL_DEFAULT_SEED_RECORDS: TricycleFareRecord[] = [
   ...ILAYA_II_SEED_RECORDS,
   ...SEASIDE_ZONE_SEED_RECORDS,
   ...ILAYA_I_ZONE_SEED_RECORDS,
-  ...RIVERSIDE_ZONE_SEED_RECORDS
+  ...RIVERSIDE_ZONE_SEED_RECORDS,
+  ...POBLACION_ZONE_SEED_RECORDS
 ];
 
 export function formatMatrixPeso(amount: number): string {
@@ -1341,14 +1492,147 @@ export function getPlottableFareRecords(
   return out;
 }
 
+export function normalizeAliasList(aliases?: string[] | null): string[] | undefined {
+  if (!Array.isArray(aliases) || aliases.length === 0) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of aliases) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function parseAliasesInput(raw: string): string[] {
+  if (!raw) return [];
+  return (
+    normalizeAliasList(
+      raw
+        .split(/[,;\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    ) || []
+  );
+}
+
+export function formatAliasesInput(aliases?: string[] | null): string {
+  return Array.isArray(aliases) && aliases.length > 0 ? aliases.join(", ") : "";
+}
+
+export interface ZoneMapMarker {
+  markerKey: string;
+  record: TricycleFareRecord;
+  sublocationId: string | null;
+  sublocationName: string | null;
+  label: string;
+  latitude: number;
+  longitude: number;
+  coordinateSource: string | null;
+}
+
+/**
+ * Expands verified & visible zone records into individual clickable map markers.
+ * Grouped entries (e.g. Poblacion covering Mercado, Murallon, Isok I, Isok II, Tampus)
+ * render one clickable marker per verified sublocation linked to the same official fare record.
+ */
+export function getZoneMapMarkers(
+  records: TricycleFareRecord[],
+  zoneId: string
+): ZoneMapMarker[] {
+  const plottable = getPlottableFareRecords(records, zoneId);
+  const seenCoords = new Set<string>();
+  const out: ZoneMapMarker[] = [];
+  for (const rec of plottable) {
+    if (Array.isArray(rec.sublocations) && rec.sublocations.length > 0) {
+      let emittedForGroup = 0;
+      for (const sub of rec.sublocations) {
+        if (
+          typeof sub.latitude !== "number" ||
+          !Number.isFinite(sub.latitude) ||
+          typeof sub.longitude !== "number" ||
+          !Number.isFinite(sub.longitude)
+        ) {
+          continue;
+        }
+        const coordKey = `${sub.latitude.toFixed(5)},${sub.longitude.toFixed(5)}`;
+        if (seenCoords.has(coordKey)) continue;
+        seenCoords.add(coordKey);
+        out.push({
+          markerKey: sub.id,
+          record: rec,
+          sublocationId: sub.id,
+          sublocationName: sub.name,
+          label: sub.name,
+          latitude: sub.latitude,
+          longitude: sub.longitude,
+          coordinateSource: sub.coordinateSource ?? rec.coordinateSource ?? null
+        });
+        emittedForGroup += 1;
+      }
+      if (emittedForGroup > 0) continue;
+    }
+
+    const coordKey = `${(rec.latitude as number).toFixed(5)},${(rec.longitude as number).toFixed(5)}`;
+    if (seenCoords.has(coordKey)) continue;
+    seenCoords.add(coordKey);
+    out.push({
+      markerKey: rec.id,
+      record: rec,
+      sublocationId: null,
+      sublocationName: null,
+      label: rec.destination,
+      latitude: rec.latitude as number,
+      longitude: rec.longitude as number,
+      coordinateSource: rec.coordinateSource ?? null
+    });
+  }
+  return out;
+}
+
+export function findMatchingSublocation(
+  record: TricycleFareRecord,
+  query: string
+): TricycleFareSublocation | null {
+  const q = (query || "").trim().toLowerCase();
+  if (!q || !Array.isArray(record.sublocations) || record.sublocations.length === 0) {
+    return null;
+  }
+  // Exact match first (so "isok i" matches "Isok I" instead of ambiguous substring)
+  const exact = record.sublocations.find((s) => s.name.trim().toLowerCase() === q);
+  if (exact) return exact;
+  // Numeral normalization e.g. "isok 1" -> "Isok I", "isok 2" -> "Isok II"
+  const normQ = q.replace(/\b1\b/g, "i").replace(/\b2\b/g, "ii");
+  const normExact = record.sublocations.find((s) => s.name.trim().toLowerCase() === normQ);
+  if (normExact) return normExact;
+  // Prefix / substring match (preferring longer names or exact start)
+  return (
+    record.sublocations.find((s) => s.name.trim().toLowerCase().startsWith(normQ)) ||
+    record.sublocations.find((s) => s.name.trim().toLowerCase().includes(normQ)) ||
+    null
+  );
+}
+
 export interface ActivePlottableFarePin {
   zone: TricycleFareZone;
   record: TricycleFareRecord;
+  markerKey?: string;
+  sublocationId?: string | null;
+  sublocationName?: string | null;
+  latitude?: number;
+  longitude?: number;
+  label?: string;
+  coordinateSource?: string | null;
 }
 
 /**
  * Returns deduplicated verified & visible fare pins across all active zones
  * for rendering on the main map without double/duplicate markers.
+ * Grouped entries with sublocations expand into their individual verified markers.
  */
 export function getActivePlottableFareRecords(
   records: TricycleFareRecord[],
@@ -1358,12 +1642,22 @@ export function getActivePlottableFareRecords(
   const seenCoords = new Set<string>();
   const pins: ActivePlottableFarePin[] = [];
   for (const zone of activeZones) {
-    const zonePins = getPlottableFareRecords(records, zone.id);
-    for (const record of zonePins) {
-      const coordKey = `${(record.latitude as number).toFixed(5)},${(record.longitude as number).toFixed(5)}`;
+    const zoneMarkers = getZoneMapMarkers(records, zone.id);
+    for (const marker of zoneMarkers) {
+      const coordKey = `${marker.latitude.toFixed(5)},${marker.longitude.toFixed(5)}`;
       if (seenCoords.has(coordKey)) continue;
       seenCoords.add(coordKey);
-      pins.push({ zone, record });
+      pins.push({
+        zone,
+        record: marker.record,
+        markerKey: marker.markerKey,
+        sublocationId: marker.sublocationId,
+        sublocationName: marker.sublocationName,
+        latitude: marker.latitude,
+        longitude: marker.longitude,
+        label: marker.label,
+        coordinateSource: marker.coordinateSource
+      });
     }
   }
   return pins;
@@ -1439,7 +1733,9 @@ export function findMatchingFareRecordForPoint(
   let best: ActivePlottableFarePin | null = null;
   let bestDist = maxKm;
   for (const pin of pins) {
-    const d = haversineKm(lat, lng, pin.record.latitude as number, pin.record.longitude as number);
+    const pinLat = pin.latitude ?? (pin.record.latitude as number);
+    const pinLng = pin.longitude ?? (pin.record.longitude as number);
+    const d = haversineKm(lat, lng, pinLat, pinLng);
     if (d <= bestDist) {
       bestDist = d;
       best = pin;
@@ -1452,8 +1748,8 @@ export function computeZoneMapViewport(
   records: TricycleFareRecord[],
   zoneId: string
 ): { lat: number; lng: number; zoom: number } {
-  const plottable = getPlottableFareRecords(records, zoneId);
-  if (plottable.length === 0) {
+  const markers = getZoneMapMarkers(records, zoneId);
+  if (markers.length === 0) {
     if (zoneId === SEASIDE_ZONE_ID) {
       return { ...SEASIDE_DEFAULT_VIEWPORT };
     }
@@ -1463,12 +1759,15 @@ export function computeZoneMapViewport(
     if (zoneId === RIVERSIDE_ZONE_ID) {
       return { ...RIVERSIDE_DEFAULT_VIEWPORT };
     }
+    if (zoneId === POBLACION_ZONE_ID) {
+      return { ...POBLACION_DEFAULT_VIEWPORT };
+    }
     return { ...ILAYA_II_DEFAULT_VIEWPORT };
   }
-  if (plottable.length === 1) {
+  if (markers.length === 1) {
     return {
-      lat: plottable[0].latitude as number,
-      lng: plottable[0].longitude as number,
+      lat: markers[0].latitude,
+      lng: markers[0].longitude,
       zoom: 15.0
     };
   }
@@ -1476,13 +1775,11 @@ export function computeZoneMapViewport(
   let maxLat = Number.NEGATIVE_INFINITY;
   let minLng = Number.POSITIVE_INFINITY;
   let maxLng = Number.NEGATIVE_INFINITY;
-  for (const r of plottable) {
-    const la = r.latitude as number;
-    const lo = r.longitude as number;
-    if (la < minLat) minLat = la;
-    if (la > maxLat) maxLat = la;
-    if (lo < minLng) minLng = lo;
-    if (lo > maxLng) maxLng = lo;
+  for (const m of markers) {
+    if (m.latitude < minLat) minLat = m.latitude;
+    if (m.latitude > maxLat) maxLat = m.latitude;
+    if (m.longitude < minLng) minLng = m.longitude;
+    if (m.longitude > maxLng) maxLng = m.longitude;
   }
   const span = Math.max(maxLat - minLat, maxLng - minLng);
   let zoom = 14.3;
@@ -1597,6 +1894,14 @@ export function normalizeFareRecordsNonDestructive(
             ? r.coordinateSource
             : seed?.coordinateSource ?? null;
 
+      const aliases = normalizeAliasList(
+        Array.isArray(r.aliases) ? r.aliases : seed?.aliases
+      );
+      const sublocations =
+        Array.isArray(r.sublocations) && r.sublocations.length > 0
+          ? r.sublocations.map((s) => ({ ...s }))
+          : seed?.sublocations?.map((s) => ({ ...s }));
+
       return {
         id: r.id,
         zoneId: r.zoneId,
@@ -1608,6 +1913,8 @@ export function normalizeFareRecordsNonDestructive(
         locationVerified,
         mapVisibility,
         coordinateSource,
+        ...(aliases ? { aliases } : {}),
+        ...(sublocations && sublocations.length > 0 ? { sublocations } : {}),
         sortOrder: typeof r.sortOrder === "number" ? r.sortOrder : idx + 1,
         createdAtMs: typeof r.createdAtMs === "number" ? r.createdAtMs : SEED_TIMESTAMP_MS,
         updatedAtMs: typeof r.updatedAtMs === "number" ? r.updatedAtMs : SEED_TIMESTAMP_MS
@@ -1618,7 +1925,7 @@ export function normalizeFareRecordsNonDestructive(
 }
 
 /**
- * Safely runs incremental phase migrations (e.g. Phase 2 SEASIDE ZONE) on persisted
+ * Safely runs incremental phase migrations (Phases 2–5) on persisted
  * fare databases without modifying, overwriting, or duplicating existing zone records.
  */
 export function migrateFareRecordsWithZoneSeeds(
@@ -1653,7 +1960,8 @@ export function migrateFareRecordsWithZoneSeeds(
     { zoneId: ILAYA_II_ZONE_ID, seeds: ILAYA_II_SEED_RECORDS },
     { zoneId: SEASIDE_ZONE_ID, seeds: SEASIDE_ZONE_SEED_RECORDS },
     { zoneId: ILAYA_I_ZONE_ID, seeds: ILAYA_I_ZONE_SEED_RECORDS },
-    { zoneId: RIVERSIDE_ZONE_ID, seeds: RIVERSIDE_ZONE_SEED_RECORDS }
+    { zoneId: RIVERSIDE_ZONE_ID, seeds: RIVERSIDE_ZONE_SEED_RECORDS },
+    { zoneId: POBLACION_ZONE_ID, seeds: POBLACION_ZONE_SEED_RECORDS }
   ];
 
   const merged = [...normalized];
@@ -1687,15 +1995,34 @@ export function getActiveFareZones(zones: TricycleFareZone[]): TricycleFareZone[
   return zones.filter((z) => z.isActive).sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+export function getRecordSearchTerms(record: TricycleFareRecord): string[] {
+  const terms = [record.destination];
+  if (Array.isArray(record.aliases)) {
+    for (const a of record.aliases) {
+      if (a && a.trim()) terms.push(a.trim());
+    }
+  }
+  if (Array.isArray(record.sublocations)) {
+    for (const s of record.sublocations) {
+      if (s?.name && s.name.trim()) terms.push(s.name.trim());
+    }
+  }
+  return terms;
+}
+
+export function doesRecordMatchQuery(record: TricycleFareRecord, query: string): boolean {
+  const q = (query || "").trim().toLowerCase();
+  if (!q) return true;
+  return getRecordSearchTerms(record).some((term) => term.toLowerCase().includes(q));
+}
+
 export function filterFareRecordsByZoneAndQuery(
   records: TricycleFareRecord[],
   zoneId: string,
   query: string
 ): TricycleFareRecord[] {
-  const q = (query || "").trim().toLowerCase();
   return records
-    .filter((r) => r.zoneId === zoneId)
-    .filter((r) => (!q ? true : r.destination.toLowerCase().includes(q)))
+    .filter((r) => r.zoneId === zoneId && doesRecordMatchQuery(r, query))
     .slice()
     .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.createdAtMs - b.createdAtMs);
 }
@@ -1715,6 +2042,8 @@ export function validateFareRecordInput(
   locationVerified?: boolean;
   mapVisibility?: boolean;
   coordinateSource?: string | null;
+  aliases?: string[];
+  sublocations?: TricycleFareSublocation[];
 } {
   const destination = (input.destination || "").trim();
   if (!destination) {
@@ -1776,6 +2105,36 @@ export function validateFareRecordInput(
     }
   }
 
+  let validatedSublocations: TricycleFareSublocation[] | undefined;
+  if (Array.isArray(input.sublocations) && input.sublocations.length > 0) {
+    validatedSublocations = [];
+    for (const sub of input.sublocations) {
+      const sName = (sub.name || "").trim();
+      if (!sName) {
+        return { valid: false, error: "Every grouped sublocation must have a name." };
+      }
+      const subCheck = validateFareCoordinates({
+        latitude: sub.latitude,
+        longitude: sub.longitude,
+        locationVerified: true
+      });
+      if (!subCheck.valid || subCheck.latitude === null || subCheck.longitude === null) {
+        return {
+          valid: false,
+          error: subCheck.error || `Sublocation "${sName}" needs valid Marinduque coordinates.`
+        };
+      }
+      validatedSublocations.push({
+        id: sub.id || `sub_${sName.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+        name: sName,
+        latitude: subCheck.latitude,
+        longitude: subCheck.longitude,
+        coordinateSource: (sub.coordinateSource || "").trim() || null
+      });
+    }
+  }
+
+  const aliases = normalizeAliasList(input.aliases);
   const trimmedSource = (input.coordinateSource || "").trim();
   return {
     valid: true,
@@ -1789,7 +2148,9 @@ export function validateFareRecordInput(
     coordinateSource:
       coordCheck.latitude !== null
         ? trimmedSource || "Verified by Authorized Monitor"
-        : null
+        : null,
+    aliases,
+    sublocations: validatedSublocations
   };
 }
 
@@ -1833,6 +2194,10 @@ export function createTricycleFareRecord(params: {
     locationVerified: Boolean(check.locationVerified),
     mapVisibility: check.mapVisibility ?? true,
     coordinateSource: check.coordinateSource ?? null,
+    ...(check.aliases ? { aliases: check.aliases } : {}),
+    ...(check.sublocations && check.sublocations.length > 0
+      ? { sublocations: check.sublocations }
+      : {}),
     sortOrder: maxOrder + 1,
     createdAtMs: nowMs,
     updatedAtMs: nowMs
@@ -1841,6 +2206,9 @@ export function createTricycleFareRecord(params: {
   const coordNote = created.locationVerified
     ? ` · Pin ${formatRecordCoordLabel(created)}`
     : ` · ${LOCATION_PENDING_LABEL}`;
+  const aliasNote = created.aliases?.length
+    ? ` · Aliases: ${created.aliases.join(", ")}`
+    : "";
   const auditEntry: TricycleFareAuditEntry = {
     id: `tfa_${nowMs}_${Math.floor(Math.random() * 1000)}`,
     zoneId: zone.id,
@@ -1860,7 +2228,7 @@ export function createTricycleFareRecord(params: {
     newLocationVerified: created.locationVerified,
     previousMapVisibility: false,
     newMapVisibility: created.mapVisibility,
-    summary: `Added ${created.destination} (${formatMatrixPeso(created.regularFare)} / ${formatMatrixPeso(created.discountedFare)})${coordNote} in ${zone.name}`,
+    summary: `Added ${created.destination} (${formatMatrixPeso(created.regularFare)} / ${formatMatrixPeso(created.discountedFare)})${coordNote}${aliasNote} in ${zone.name}`,
     actor: params.actor,
     createdAtMs: nowMs
   };
@@ -1900,6 +2268,10 @@ export function updateTricycleFareRecord(params: {
     params.patch.coordinateSource !== undefined
       ? params.patch.coordinateSource
       : existing.coordinateSource;
+  const nextAliases =
+    params.patch.aliases !== undefined ? params.patch.aliases : existing.aliases;
+  const nextSublocations =
+    params.patch.sublocations !== undefined ? params.patch.sublocations : existing.sublocations;
 
   const check = validateFareRecordInput(
     {
@@ -1911,7 +2283,9 @@ export function updateTricycleFareRecord(params: {
       longitude: nextLng,
       locationVerified: nextVerified,
       mapVisibility: nextVisibility,
-      coordinateSource: nextSource
+      coordinateSource: nextSource,
+      aliases: nextAliases,
+      sublocations: nextSublocations
     },
     params.records,
     existing.id
@@ -1935,6 +2309,8 @@ export function updateTricycleFareRecord(params: {
     locationVerified: Boolean(check.locationVerified),
     mapVisibility: check.mapVisibility ?? true,
     coordinateSource: check.coordinateSource ?? null,
+    aliases: check.aliases,
+    sublocations: check.sublocations,
     updatedAtMs: nowMs
   };
   const nextRecords = params.records.map((r) => (r.id === existing.id ? updated : r));
@@ -1960,6 +2336,13 @@ export function updateTricycleFareRecord(params: {
   }
   if (existing.mapVisibility !== updated.mapVisibility) {
     changeParts.push(updated.mapVisibility ? "Marker enabled on map" : "Marker hidden on map");
+  }
+  if (formatAliasesInput(existing.aliases) !== formatAliasesInput(updated.aliases)) {
+    changeParts.push(
+      updated.aliases?.length
+        ? `Aliases set to ${updated.aliases.join(", ")}`
+        : "Aliases cleared"
+    );
   }
 
   const auditEntry: TricycleFareAuditEntry = {

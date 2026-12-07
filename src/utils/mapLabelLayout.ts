@@ -14,6 +14,7 @@ const UPPER_ACRONYMS = new Set([
   "DOST",
   "MARELCO",
   "PH",
+  "I",
   "II",
   "III",
   "IV",
@@ -68,6 +69,7 @@ export function formatMapDestinationLabel(
       .replace(/\s*\(CUSTODIO RES\.?\)/i, "")
       .replace(/\s*\(DAPDAP TREE\)/i, "")
       .replace(/\s*\(HIGHWAY\s*[–-]\s*ILAYA\)/i, " Ilaya")
+      .replace(/\s*\(Mercado,\s*Murallon,\s*Isok\s*I\s*&\s*Isok\s*II,\s*Tampus\)/i, " (5 Areas)")
       .replace(/\s*\(([^)]{1,18})\)/g, " · $1");
   }
 

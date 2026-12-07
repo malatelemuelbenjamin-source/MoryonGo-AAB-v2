@@ -5,6 +5,7 @@ import { useMoryon } from "../../context/MoryonContext";
 import {
   ILAYA_I_ZONE_ID,
   ILAYA_II_ZONE_ID,
+  POBLACION_ZONE_ID,
   RIVERSIDE_ZONE_ID,
   SEASIDE_ZONE_ID
 } from "../../services/tricycleFareMatrixService";
@@ -297,6 +298,41 @@ export const FareGuideScreen: React.FC = () => {
               </div>
             </div>
             <span style={{ color: "#0f766e" }}>›</span>
+          </div>
+        </div>
+
+        <div
+          className="moryon-card clickable pad-14"
+          style={{ borderColor: "rgba(179,18,44,0.42)" }}
+          data-testid="fare_guide_poblacion_card"
+          onClick={() => openTricycleZonePortal(POBLACION_ZONE_ID)}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: "50%",
+                background: "rgba(179,18,44,0.12)",
+                color: "var(--primary)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0
+              }}
+            >
+              🏛️
+            </div>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-sm">POBLACION ZONE · Tricycle Fare Matrix Portal</span>
+                <span className="status-pill verified">ACTIVE ZONE</span>
+              </div>
+              <div className="body-sm">
+                Boac, Marinduque · 4 official entries (8 mapped stops) · Regular Fare &amp; Senior Citizen/PWD Student Fare (No I.D No Discount).
+              </div>
+            </div>
+            <span style={{ color: "var(--primary)" }}>›</span>
           </div>
         </div>
 

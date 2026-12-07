@@ -121,6 +121,7 @@ import type {
 import {
   ILAYA_I_ZONE_ID,
   ILAYA_II_ZONE_ID,
+  POBLACION_ZONE_ID,
   RIVERSIDE_ZONE_ID,
   SEASIDE_ZONE_ID,
   createTricycleFareRecord as createMatrixRecord,
@@ -351,6 +352,9 @@ function parseUrlLocation(): { tab: MainTab; subScreen: SubScreen; fareZoneId?: 
   if (p === "saved") return { tab: "saved", subScreen: null };
   if (p === "more") return { tab: "more", subScreen: null };
   if (p === "fare") return { tab: "more", subScreen: "fare_guide" };
+  if (p === "poblacion-zone") {
+    return { tab: "more", subScreen: "tricycle_fare_matrix", fareZoneId: POBLACION_ZONE_ID };
+  }
   if (p === "riverside-zone") {
     return { tab: "more", subScreen: "tricycle_fare_matrix", fareZoneId: RIVERSIDE_ZONE_ID };
   }
@@ -1552,7 +1556,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? "/ilaya-i-zone"
           : zoneId === RIVERSIDE_ZONE_ID
             ? "/riverside-zone"
-            : "/ilaya-ii-zone";
+            : zoneId === POBLACION_ZONE_ID
+              ? "/poblacion-zone"
+              : "/ilaya-ii-zone";
     if (window.location.pathname !== nextUrl) window.history.pushState({}, "", nextUrl);
   }, []);
 

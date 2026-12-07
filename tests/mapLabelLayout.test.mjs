@@ -21,6 +21,13 @@ test("formatMapDestinationLabel formats uppercase destinations cleanly without t
     formatMapDestinationLabel("CAPITOL GOV. CENTER (CSC, COA, LTO, DOST, etc.)", { full: true }),
     "Capitol Gov. Center (CSC, COA, LTO, DOST, etc.)"
   );
+  assert.equal(formatMapDestinationLabel("Isok I"), "Isok I");
+  assert.equal(formatMapDestinationLabel("Isok II"), "Isok II");
+  assert.equal(formatMapDestinationLabel("Poblacion – High Town"), "Poblacion – High Town");
+  assert.equal(
+    formatMapDestinationLabel("Poblacion (Mercado, Murallon, Isok I & Isok II, Tampus)"),
+    "Poblacion · 5 Areas"
+  );
 });
 
 test("computeMarkerLabelLayouts prevents overlapping visible labels and preserves selected marker visibility", () => {
