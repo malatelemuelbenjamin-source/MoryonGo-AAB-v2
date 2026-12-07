@@ -26,7 +26,7 @@ export const STORAGE_KEYS = {
   recentDestinations: "moryongo.recentDests.v2",
   offlineDirectory: "moryongo.offlineDir.v1",
   offlineRegions: "moryongo.offlineRegions.v1",
-  mapLayers: "moryongo.mapLayers.v2",
+  mapLayers: "moryongo.mapLayers.v3",
   osmSettlements: "moryongo.osmSettlements.v1",
   adminPlaces: "moryongo.adminPlaces.v1",
   placeCorrections: "moryongo.placeCorrections.v1",
@@ -77,12 +77,12 @@ export interface PlaceCategoryDef {
 }
 
 export const PLACE_CATEGORIES: PlaceCategoryDef[] = [
-  { key: "restaurants_food", titleEn: "Restaurants & Food", titleFil: "Kainan at Pagkain", icon: "🍽️", badge: "F", color: "#D97706", keywords: ["restaurant", "food", "cafe", "bakery", "eatery", "carinderia", "fast food", "kainan", "coffee", "pizza", "bar"] },
-  { key: "shopping_markets", titleEn: "Shopping & Markets", titleFil: "Palengke at Tindahan", icon: "🛍️", badge: "S", color: "#B45309", keywords: ["market", "palengke", "shop", "store", "mall", "grocery", "supermarket", "hardware", "pharmacy", "drugstore", "tindahan"] },
-  { key: "government_offices", titleEn: "Government Offices", titleFil: "Tanggapan ng Gobyerno", icon: "🏛️", badge: "G", color: "#1D4ED8", keywords: ["government", "municipal", "hall", "capitol", "barangay hall", "police", "pnp", "fire", "post office", "munisipyo", "kapitolyo"] },
-  { key: "hospitals_health", titleEn: "Hospitals & Health", titleFil: "Ospital at Kalusugan", icon: "🏥", badge: "H", color: "#DC2626", keywords: ["hospital", "clinic", "health", "doctor", "dental", "rural health", "rhu", "ospital", "medical", "pharmacy"] },
-  { key: "schools_education", titleEn: "Schools & Education", titleFil: "Paaralan at Edukasyon", icon: "🏫", badge: "E", color: "#7C3AED", keywords: ["school", "college", "university", "academy", "elementary", "high school", "msc", "marsu", "paaralan", "campus"] },
-  { key: "transportation_terminals", titleEn: "Transportation & Terminals", titleFil: "Terminal at Pantalan", icon: "🚌", badge: "T", color: "#2F6F4E", keywords: ["terminal", "port", "pier", "seaport", "airport", "jeepney", "tricycle", "toda", "ferry", "pantalan", "sakayan"] },
+  { key: "restaurants_food", titleEn: "Restaurants & Food", titleFil: "Kainan at Pagkain", icon: "🍽️", badge: "F", color: "#B45309", keywords: ["restaurant", "food", "cafe", "bakery", "eatery", "carinderia", "fast food", "kainan", "coffee", "pizza", "bar"] },
+  { key: "shopping_markets", titleEn: "Shopping & Markets", titleFil: "Palengke at Tindahan", icon: "🛍️", badge: "S", color: "#A16207", keywords: ["market", "palengke", "shop", "store", "mall", "grocery", "supermarket", "hardware", "pharmacy", "drugstore", "tindahan"] },
+  { key: "government_offices", titleEn: "Government Offices", titleFil: "Tanggapan ng Gobyerno", icon: "🏛️", badge: "G", color: "#1E40AF", keywords: ["government", "municipal", "hall", "capitol", "barangay hall", "police", "pnp", "fire", "post office", "munisipyo", "kapitolyo"] },
+  { key: "hospitals_health", titleEn: "Hospitals & Health", titleFil: "Ospital at Kalusugan", icon: "🏥", badge: "H", color: "#BE123C", keywords: ["hospital", "clinic", "health", "doctor", "dental", "rural health", "rhu", "ospital", "medical", "pharmacy"] },
+  { key: "schools_education", titleEn: "Schools & Education", titleFil: "Paaralan at Edukasyon", icon: "🏫", badge: "E", color: "#4F46E5", keywords: ["school", "college", "university", "academy", "elementary", "high school", "msc", "marsu", "paaralan", "campus"] },
+  { key: "transportation_terminals", titleEn: "Transportation & Terminals", titleFil: "Terminal at Pantalan", icon: "🚌", badge: "T", color: "#0F766E", keywords: ["terminal", "port", "pier", "seaport", "airport", "jeepney", "tricycle", "toda", "ferry", "pantalan", "sakayan"] },
   { key: "tourism_attractions", titleEn: "Tourism & Attractions", titleFil: "Turismo at Pasyalan", icon: "🌴", badge: "A", color: "#0D9488", keywords: ["tourism", "attraction", "beach", "falls", "cave", "church", "cathedral", "museum", "park", "viewpoint", "hot spring", "island", "pasyalan"] },
   { key: "hotels_resorts", titleEn: "Hotels & Resorts", titleFil: "Hotel at Resort", icon: "🏨", badge: "R", color: "#0369A1", keywords: ["hotel", "resort", "inn", "lodge", "pension", "homestay", "guest house", "accommodation", "tuluyan"] },
   { key: "banks_atms", titleEn: "Banks & ATMs", titleFil: "Bangko at ATM", icon: "🏦", badge: "$", color: "#15803D", keywords: ["bank", "atm", "landbank", "bdo", "bpi", "metrobank", "pnb", "pawnshop", "remittance", "bangko"] },
@@ -129,7 +129,7 @@ export const MAP_BASE_STYLES: MapBaseStyleDef[] = [
     subEn: "Detailed roads, houses, barangays & 3D ready",
     subFil: "Malinaw na kalsada, bahay, barangay at 3D",
     icon: "🗺️",
-    swatch: "linear-gradient(135deg,#F3EBD6,#AAD3DF)",
+    swatch: "linear-gradient(135deg,#F4EFE4,#CBE0E9)",
     attribution: "© CARTO · © OpenStreetMap contributors",
     supports3D: true,
     usesNetworkTiles: true
@@ -142,7 +142,7 @@ export const MAP_BASE_STYLES: MapBaseStyleDef[] = [
     subEn: "Aerial imagery + optional labels",
     subFil: "Kuha sa himpapawid + pangalan",
     icon: "🛰️",
-    swatch: "linear-gradient(135deg,#1F4E3D,#0E3249)",
+    swatch: "linear-gradient(135deg,#1E4E45,#0B273A)",
     attribution: "© Esri World Imagery · Maxar / Earthstar",
     supports3D: true,
     usesNetworkTiles: true
@@ -155,7 +155,7 @@ export const MAP_BASE_STYLES: MapBaseStyleDef[] = [
     subEn: "Dark low-glare tiles for night travel",
     subFil: "Madilim na mapa para sa gabi",
     icon: "🌙",
-    swatch: "linear-gradient(135deg,#1A1F28,#0B111A)",
+    swatch: "linear-gradient(135deg,#172333,#0B1523)",
     attribution: "© CARTO · © OpenStreetMap contributors",
     supports3D: true,
     usesNetworkTiles: true
@@ -168,7 +168,7 @@ export const MAP_BASE_STYLES: MapBaseStyleDef[] = [
     subEn: "Lightweight Marinduque vector view",
     subFil: "Magaang vector map ng Marinduque",
     icon: "🏝️",
-    swatch: "linear-gradient(135deg,#F4EBD8,#C5DDD9)",
+    swatch: "linear-gradient(135deg,#F4EFE4,#D3E4EB)",
     attribution: "MoryonGo Vector · © OpenStreetMap data",
     supports3D: false,
     usesNetworkTiles: false
@@ -180,9 +180,9 @@ export function getMapBaseStyleDef(id: string): MapBaseStyleDef {
 }
 
 export const MAP_LAYER_DEFS: MapLayerDef[] = [
-  { id: "parks_natural", group: "geography", envType: "parks_natural", zOrder: 4, defaultOn: false, optional: true, icon: "🌿", titleEn: "Parks & Natural Features", titleFil: "Parke, Kagubatan at Bundok", subEn: "OSM parks, forests, nature reserves & peaks", subFil: "Mga parke, gubat at bundok mula sa OSM" },
-  { id: "coastlines_beaches", group: "geography", envType: "coastlines_beaches", zOrder: 5, defaultOn: false, optional: true, icon: "🏖️", titleEn: "Coastlines & Beaches", titleFil: "Baybayin at Dalampasigan", subEn: "Island coastline, beaches & coastal spots", subFil: "Baybayin, dalampasigan at isla" },
-  { id: "rivers_waterways", group: "geography", envType: "rivers_waterways", zOrder: 6, defaultOn: false, optional: true, icon: "🌊", titleEn: "Rivers & Waterways", titleFil: "Mga Ilog at Sapa", subEn: "OSM rivers, streams & waterways across Marinduque", subFil: "Mga ilog at sapa sa Marinduque" },
+  { id: "parks_natural", group: "geography", envType: "parks_natural", zOrder: 4, defaultOn: true, optional: true, icon: "🌿", titleEn: "Parks & Natural Features", titleFil: "Parke, Kagubatan at Bundok", subEn: "Parks, peaks, falls, caves & nature reserves", subFil: "Mga parke, bundok, talon at kuweba sa Marinduque" },
+  { id: "coastlines_beaches", group: "geography", envType: "coastlines_beaches", zOrder: 5, defaultOn: true, optional: true, icon: "🏖️", titleEn: "Coastlines & Beaches", titleFil: "Baybayin at Dalampasigan", subEn: "Island coastline, beaches & coastal spots", subFil: "Baybayin, dalampasigan at isla" },
+  { id: "rivers_waterways", group: "geography", envType: "rivers_waterways", zOrder: 6, defaultOn: true, optional: true, icon: "🌊", titleEn: "Rivers & Waterways", titleFil: "Mga Ilog at Sapa", subEn: "Major rivers, watersheds & streams across Marinduque", subFil: "Mga ilog at sapa sa Marinduque" },
   { id: "municipality_boundaries", group: "commuter", zOrder: 10, defaultOn: false, optional: true, icon: "🧭", titleEn: "Municipality Boundaries", titleFil: "Hangganan ng Bayan", subEn: "6 Marinduque towns (OSM boundary + centers)", subFil: "6 bayan ng Marinduque" },
   { id: "barangay_boundaries", group: "geography", envType: "barangay_boundaries", zOrder: 12, defaultOn: false, optional: true, icon: "🗺️", titleEn: "Barangay Boundaries", titleFil: "Hangganan ng Barangay", subEn: "Available OSM barangay borders", subFil: "Mga available na hangganan ng barangay sa OSM" },
   { id: "roads_streets", group: "geography", envType: "roads_streets", zOrder: 15, defaultOn: true, optional: true, icon: "🛣️", titleEn: "Roads & Street Names", titleFil: "Mga Kalsada at Pangalan ng Kalye", subEn: "Highways, local roads & street name labels", subFil: "Mga kalsada at pangalan ng kalye" },
@@ -193,7 +193,7 @@ export const MAP_LAYER_DEFS: MapLayerDef[] = [
   { id: "barangay_info", group: "commuter", zOrder: 30, defaultOn: true, optional: true, icon: "🏘️", titleEn: "All Barangays & Labels", titleFil: "Lahat ng Barangay at Pangalan", subEn: "218 PSGC & OSM barangays across all 6 towns", subFil: "Lahat ng barangay sa buong Marinduque" },
   { id: "tricycle_fare_pins", group: "commuter", zOrder: 35, defaultOn: true, optional: true, icon: "🛺", titleEn: "Tricycle Zone Fares (Ilaya II & Seaside)", titleFil: "Pamasahe sa Tricycle (Ilaya II & Seaside)", subEn: "Show official fare prices on verified Boac destinations when zoomed in", subFil: "Ipakita ang pamasahe sa mga verified na destinasyon sa Boac kapag naka-zoom" },
   { id: "all_stops", group: "commuter", zOrder: 40, defaultOn: true, optional: false, icon: "📍", titleEn: "All Stops", titleFil: "Lahat ng Sakayan", subEn: "Clustered stops, terminals & barangay points", subFil: "Mga sakayan at terminal" },
-  { id: "places_restaurants", group: "places", categoryKey: "restaurants_food", zOrder: 42, defaultOn: false, optional: true, icon: "🍽️", titleEn: "Restaurants & Food", titleFil: "Kainan at Pagkain", subEn: "Restaurants, cafes, eateries & bakeries", subFil: "Mga kainan, cafe at panaderya" },
+  { id: "places_restaurants", group: "places", categoryKey: "restaurants_food", zOrder: 42, defaultOn: true, optional: true, icon: "🍽️", titleEn: "Restaurants & Food", titleFil: "Kainan at Pagkain", subEn: "Restaurants, cafes, eateries & market food hubs", subFil: "Mga kainan, cafe at food court" },
   { id: "places_shopping", group: "places", categoryKey: "shopping_markets", zOrder: 43, defaultOn: false, optional: true, icon: "🛍️", titleEn: "Shopping & Markets", titleFil: "Palengke at Tindahan", subEn: "Public markets, groceries & stores", subFil: "Mga palengke at tindahan" },
   { id: "places_government", group: "places", categoryKey: "government_offices", zOrder: 44, defaultOn: true, optional: true, icon: "🏛️", titleEn: "Government Offices", titleFil: "Tanggapan ng Gobyerno", subEn: "Municipal halls, Capitol, police & fire", subFil: "Munisipyo, Kapitolyo, pulis at bumbero" },
   { id: "places_hospitals", group: "places", categoryKey: "hospitals_health", zOrder: 45, defaultOn: true, optional: true, icon: "🏥", titleEn: "Hospitals & Health", titleFil: "Ospital at Kalusugan", subEn: "Hospitals, RHUs, clinics & pharmacies", subFil: "Mga ospital, RHU, klinika at botika" },

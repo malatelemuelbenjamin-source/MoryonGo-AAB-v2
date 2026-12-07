@@ -16,6 +16,7 @@ import {
   removeOfflineRegionTiles
 } from "../services/offlineService";
 import { buildMergedIslandSettlements } from "../data/marinduqueSettlements";
+import { BASELINE_ENV_FEATURES } from "../data/marinduqueLegendData";
 import {
   collectNearbyCachedBuildings,
   collectNearbyCachedCellData,
@@ -26,7 +27,8 @@ import {
   fetchOsmEnvLayer,
   fetchOsmPlaces,
   getCachedBuildingTile,
-  getMergedPlaces
+  getMergedPlaces,
+  mergeEnvFeatureLists
 } from "../services/osmService";
 import type { VerifiedHub } from "../services/osmService";
 import { fetchMarinduqueWeather } from "../services/weatherService";
@@ -691,9 +693,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isLoadingPlaces, setIsLoadingPlaces] = useState(false);
   const [placesError, setPlacesError] = useState<string | null>(null);
   const [placesLoadedOnce, setPlacesLoadedOnce] = useState(false);
-  const [envFeatures, setEnvFeatures] = useState<Record<string, EnvFeature[]>>({});
+  const [envFeatures, setEnvFeatures] = useState<Record<string, EnvFeature[]>>(() => ({ ...BASELINE_ENV_FEATURES }));
   const [envLoading, setEnvLoading] = useState<Record<string, boolean>>({});
   const envLoadingRef = useRef<Record<string, boolean>>({});
+  const envHydratedOsmRef = useRef<Record<string, boolean>>({});
   const [osmSettlements, setOsmSettlements] = useState<IslandSettlement[]>(() =>
     readJson<IslandSettlement[]>(STORAGE_KEYS.osmSettlements, []) || []
   );
@@ -1736,17 +1739,21 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       const envLayerIds = ["parks_natural", "coastlines_beaches", "rivers_waterways", "barangay_boundaries", "roads_streets"];
-      if (envLayerIds.includes(layerId) && !envFeatures[layerId] && !envLoadingRef.current[layerId]) {
+      if (envLayerIds.includes(layerId) && !envHydratedOsmRef.current[layerId] && !envLoadingRef.current[layerId]) {
         envLoadingRef.current[layerId] = true;
         setEnvLoading((prev) => ({ ...prev, [layerId]: true }));
         fetchOsmEnvLayer(layerId).then((list) => {
-          setEnvFeatures((prev) => ({ ...prev, [layerId]: list }));
+          envHydratedOsmRef.current[layerId] = true;
+          setEnvFeatures((prev) => ({
+            ...prev,
+            [layerId]: mergeEnvFeatureLists(prev[layerId] || BASELINE_ENV_FEATURES[layerId] || [], list)
+          }));
           envLoadingRef.current[layerId] = false;
           setEnvLoading((prev) => ({ ...prev, [layerId]: false }));
         });
       }
     },
-    [persistLayers, satelliteLabelsEnabled, placesLoadedOnce, isLoadingPlaces, loadOsmPlaces, camera.lat, camera.lng, envFeatures]
+    [persistLayers, satelliteLabelsEnabled, placesLoadedOnce, isLoadingPlaces, loadOsmPlaces, camera.lat, camera.lng]
   );
 
   const clearOptionalMapLayers = useCallback(() => {

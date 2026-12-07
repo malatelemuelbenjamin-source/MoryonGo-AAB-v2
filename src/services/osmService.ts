@@ -18,6 +18,11 @@ import type {
   SettlementKind,
   StopData
 } from "../types/moryon";
+import {
+  BASELINE_VERIFIED_HUBS,
+  BASELINE_VERIFIED_PLACES,
+  buildHubStopRecord
+} from "../data/marinduqueLegendData";
 import { haversineKm, isWithinMarinduqueBounds, nearestMunicipalityName, normalizeSearchToken, pointInGeoPoly, sanitizeBuildingPrivacy } from "../utils/geoMath";
 
 interface OverpassElement {
@@ -1074,6 +1079,9 @@ export function getMergedPlaces(
   for (const p of adminPlaces || []) {
     if (p && p.name && typeof p.lat === "number" && typeof p.lng === "number") raw.push(p);
   }
+  for (const p of BASELINE_VERIFIED_PLACES) {
+    if (p && p.name && typeof p.lat === "number" && typeof p.lng === "number") raw.push(p);
+  }
   for (const s of stops || []) {
     if (!s || !s.name || typeof s.lat !== "number" || typeof s.lng !== "number") continue;
     const muni = s.municipality || nearestMunicipalityName(s.lat, s.lng);
@@ -1122,7 +1130,9 @@ export function getMergedPlaces(
     if (!nKey) continue;
     const existingIdx = out.findIndex((o) => {
       const oKey = o.name.toLowerCase().replace(/[^a-z0-9]/g, "");
-      return (oKey === nKey || (o.id && o.id === cand.id)) && haversineKm(o.lat, o.lng, cand.lat, cand.lng) < 0.12;
+      const sameId = Boolean(o.id && o.id === cand.id);
+      const similarName = oKey === nKey || oKey.includes(nKey) || nKey.includes(oKey);
+      return (sameId || similarName) && haversineKm(o.lat, o.lng, cand.lat, cand.lng) < 0.12;
     });
     if (existingIdx >= 0) {
       const prev = out[existingIdx];
@@ -1157,22 +1167,81 @@ function classifyStopHub(stop: StopData): "seaport" | "tricycle" | "jeepney" | n
 
 export function collectVerifiedHubs(stops: StopData[], adminTerminals: AdminTerminal[]): VerifiedHub[] {
   const out: VerifiedHub[] = [];
-  const seen = new Set<string>();
+  const seenNames = new Set<string>();
+
+  const hasNearbySameCat = (cat: VerifiedHub["category"], lat: number, lng: number, name: string) => {
+    const key = `${cat}:${name.toLowerCase().trim()}`;
+    if (seenNames.has(key)) return true;
+    return out.some(
+      (h) => h.category === cat && haversineKm(h.lat, h.lng, lat, lng) < 0.08
+    );
+  };
+
   for (const s of stops || []) {
     const cat = classifyStopHub(s);
     if (!cat) continue;
-    const key = `${cat}:${(s.name || "").toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (hasNearbySameCat(cat, s.lat, s.lng, s.name || "")) continue;
+    seenNames.add(`${cat}:${(s.name || "").toLowerCase().trim()}`);
     out.push({ id: s.id, name: s.name, municipality: s.municipality || "", category: cat, lat: s.lat, lng: s.lng, stop: s });
+  }
+  for (const b of BASELINE_VERIFIED_HUBS) {
+    if (hasNearbySameCat(b.category, b.lat, b.lng, b.name)) continue;
+    seenNames.add(`${b.category}:${b.name.toLowerCase().trim()}`);
+    out.push({
+      id: b.id,
+      name: b.name,
+      municipality: b.municipality,
+      category: b.category,
+      lat: b.lat,
+      lng: b.lng,
+      stop: buildHubStopRecord(b)
+    });
   }
   for (const t of adminTerminals || []) {
     if (!isAllowedMode(t.mode || "jeepney")) continue;
     const cat = t.mode === "ferry" ? "seaport" : t.mode === "tricycle" ? "tricycle" : "jeepney";
-    const key = `${cat}:${(t.name || "").toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ id: t.id, name: t.name, municipality: t.municipality || "", category: cat, lat: t.lat, lng: t.lng, stop: null });
+    if (hasNearbySameCat(cat, t.lat, t.lng, t.name || "")) continue;
+    seenNames.add(`${cat}:${(t.name || "").toLowerCase().trim()}`);
+    out.push({
+      id: t.id,
+      name: t.name,
+      municipality: t.municipality || "",
+      category: cat,
+      lat: t.lat,
+      lng: t.lng,
+      stop: {
+        id: t.id,
+        name: t.name,
+        lat: t.lat,
+        lng: t.lng,
+        barangay: t.barangay || "",
+        municipality: t.municipality || "",
+        kind: cat === "seaport" ? "port" : cat === "tricycle" ? "tricycle" : "terminal"
+      }
+    });
+  }
+  return out;
+}
+
+export function mergeEnvFeatureLists(baseList: EnvFeature[] = [], liveList: EnvFeature[] = []): EnvFeature[] {
+  const out: EnvFeature[] = [...(baseList || [])];
+  const seenIds = new Set(out.map((f) => f.id));
+  for (const f of liveList || []) {
+    if (!f || !f.coords || !f.coords.length || seenIds.has(f.id)) continue;
+    const fName = (f.name || "").trim().toLowerCase();
+    if (f.isPoint && fName) {
+      const [lng, lat] = f.coords[0];
+      const dupPoint = out.some((existing) => {
+        if (!existing.isPoint || !existing.coords.length) return false;
+        const eName = (existing.name || "").trim().toLowerCase();
+        if (!eName) return false;
+        const sameName = eName === fName || eName.includes(fName) || fName.includes(eName);
+        return sameName && haversineKm(existing.coords[0][1], existing.coords[0][0], lat, lng) < 0.25;
+      });
+      if (dupPoint) continue;
+    }
+    seenIds.add(f.id);
+    out.push(f);
   }
   return out;
 }

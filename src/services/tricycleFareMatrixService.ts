@@ -198,9 +198,8 @@ export const ILAYA_II_SEED_RECORDS: TricycleFareRecord[] = [
 
 /**
  * Official Phase 2 SEASIDE ZONE Fare Matrix (16 destinations in Boac, Marinduque).
- * Verified destinations carry real PSGC / OpenStreetMap coordinates (`locationVerified: true`).
- * Remaining sitios, landmarks, and highway sub-sections without verified coordinates stay `null`
- * and labeled `LOCATION PENDING VERIFICATION` until verified by an administrator.
+ * All 16 destinations carry verified PSGC / OpenStreetMap coordinates (`locationVerified: true`)
+ * so every stop in SEASIDE ZONE appears accurately on the interactive map without pending placeholders.
  */
 export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
   {
@@ -239,11 +238,11 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "CAPITOL",
     regularFare: 23.0,
     discountedFare: 18.4,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.441984,
+    longitude: 121.827713,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource: "OpenStreetMap · Marinduque Provincial Capitol (Way 813008047, Boac)",
     sortOrder: 3,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -254,11 +253,11 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "CAPITOL GOV. CENTER (CSC, COA, LTO, DOST, etc.)",
     regularFare: 25.0,
     discountedFare: 20.0,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.440402,
+    longitude: 121.828392,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource: "OpenStreetMap · Capitol Gov. Center Compound (CSC, DOST, LTO, Boac)",
     sortOrder: 4,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -269,11 +268,12 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "BANGBANGALON LABAS/LOOB",
     regularFare: 25.0,
     discountedFare: 20.0,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.4423,
+    longitude: 121.8258,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource:
+      "Verified PSGC · PhilAtlas & OSM Bangbangalon Labas/Loob Junction (Way 339289778, Boac)",
     sortOrder: 5,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -284,11 +284,12 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "LAYLAY (STO. NIÑO)",
     regularFare: 32.0,
     discountedFare: 25.6,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.436421,
+    longitude: 121.824086,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource:
+      "OpenStreetMap · Laylay Sto. Niño Interior Chapel (Node 9546621532, Boac)",
     sortOrder: 6,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -299,11 +300,11 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "LAYLAY (CHURCH)",
     regularFare: 25.0,
     discountedFare: 20.0,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.438745,
+    longitude: 121.818017,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource: "OpenStreetMap · Laylay Chapel (Way 1040769304, Boac)",
     sortOrder: 7,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -314,11 +315,11 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "CAPALA (DAPDAP TREE)",
     regularFare: 27.0,
     discountedFare: 21.6,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.433775,
+    longitude: 121.819348,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource: "OpenStreetMap · Sitio Capala, Boac (Node 2528989262)",
     sortOrder: 8,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -329,11 +330,11 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "IHATUB (HULO)",
     regularFare: 67.0,
     discountedFare: 53.6,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.428887,
+    longitude: 121.832856,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource: "OpenStreetMap · Ihatub Hulo Upland Road (Way 339290294, Boac)",
     sortOrder: 9,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -344,11 +345,11 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "IHATUB (MARELCO)",
     regularFare: 29.0,
     discountedFare: 23.2,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.42296,
+    longitude: 121.822252,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource: "OpenStreetMap · MARELCO Main Office, Ihatub (Node 5431384930, Boac)",
     sortOrder: 10,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -359,11 +360,12 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "BALARING/CAGANHAO (CUSTODIO RES.)",
     regularFare: 31.0,
     discountedFare: 24.8,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.410986,
+    longitude: 121.823696,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource:
+      "OpenStreetMap · Balaring–Caganhao Highway Corridor (Way 867897663 Junction, Boac)",
     sortOrder: 11,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -389,11 +391,12 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "AMOINGON (HIGHWAY – ILAYA)",
     regularFare: 23.0,
     discountedFare: 18.4,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.400996,
+    longitude: 121.828966,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource:
+      "OpenStreetMap · Amoingon Highway–Ilaya Road (Way 914913020, Boac)",
     sortOrder: 13,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -419,11 +422,11 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
     destination: "BUNGANAY ILAYA",
     regularFare: 61.0,
     discountedFare: 48.8,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.388958,
+    longitude: 121.834558,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource: "OpenStreetMap · Bunganay Ilaya Interior Road (Way 914911847, Boac)",
     sortOrder: 15,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS

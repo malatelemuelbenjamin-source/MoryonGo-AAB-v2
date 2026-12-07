@@ -47,6 +47,17 @@ import {
   transformCameraAroundAnchor
 } from "../../utils/mapCameraMath";
 import type { MapCameraPose } from "../../utils/mapCameraMath";
+import {
+  computeMarkerLabelLayouts,
+  formatMapDestinationLabel,
+  tryPlaceCanvasRect
+} from "../../utils/mapLabelLayout";
+import type { LabelRect } from "../../utils/mapLabelLayout";
+import {
+  drawCartoHaloText,
+  getMapSurfaceTheme,
+  getOceanBackdropColor
+} from "../../utils/mapTheme";
 
 interface TileImgEntry {
   img: HTMLImageElement;
@@ -83,9 +94,9 @@ function buildZoneTileUrl(
       return `https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`;
     return null;
   }
-  // Street mode: prioritize real OpenStreetMap + CARTO Voyager (detailed Philippine buildings & roads), with Esri fallback
-  if (step === 0) return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
-  if (step === 1) return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
+  // Street mode: prioritize clean CARTO Voyager tiles so marker labels stay crisp, falling back to OSM & Esri
+  if (step === 0) return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
+  if (step === 1) return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
   if (step === 2)
     return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
   return null;
@@ -560,8 +571,8 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     const isNight = mapStyle === "night";
     const isSat = mapStyle === "satellite";
     const isDarkSurface = isNight || isSat;
-    const bgColor = isNight ? "#0f1722" : isSat ? "#0e293b" : "#dcebf0";
-    ctx.fillStyle = bgColor;
+    const mapTheme = getMapSurfaceTheme(isDarkSurface);
+    ctx.fillStyle = getOceanBackdropColor(mapStyle, isNight);
     ctx.fillRect(0, 0, size.w, size.h);
 
     const camWx = lngToWorldX(camera.lng, camera.zoom);
@@ -589,21 +600,11 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     };
 
     // Draw Marinduque vector base underneath tiles (instant offline & loading safety)
-    drawRing(
-      MARINDUQUE_COASTLINE,
-      isNight ? "#1b2838" : isSat ? "#193a32" : "#f4ebd8",
-      isNight ? "#334b68" : "#9ab6ae"
-    );
-    drawRing(
-      MANIWAYA_ISLAND,
-      isNight ? "#1b2838" : isSat ? "#193a32" : "#f4ebd8",
-      isNight ? "#334b68" : "#9ab6ae"
-    );
-    drawRing(
-      TRES_REYES,
-      isNight ? "#1b2838" : isSat ? "#193a32" : "#f4ebd8",
-      isNight ? "#334b68" : "#9ab6ae"
-    );
+    const vectorLandFill = isSat ? "#193A32" : mapTheme.land;
+    const vectorShoreStroke = isSat ? "#2D5B50" : mapTheme.shoreline;
+    drawRing(MARINDUQUE_COASTLINE, vectorLandFill, vectorShoreStroke);
+    drawRing(MANIWAYA_ISLAND, vectorLandFill, vectorShoreStroke);
+    drawRing(TRES_REYES, vectorLandFill, vectorShoreStroke);
 
     const drawTileLayer = (layer: "street" | "satellite" | "satellite_labels" | "night") => {
       const z = Math.max(9, Math.min(18, Math.floor(camera.zoom)));
@@ -671,32 +672,45 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
         drawTileLayer("street");
       }
     } else {
-      ctx.font = '600 11px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.textAlign = "center";
-      ctx.fillStyle = "rgba(38, 56, 74, 0.72)";
+      ctx.save();
       for (const [mName, mLat, mLng] of MUNI_CENTERS) {
         const [sx, sy] = toScreen(mLng, mLat);
         if (sx >= -40 && sx <= size.w + 40 && sy >= -20 && sy <= size.h + 20) {
-          ctx.fillText(mName.toUpperCase(), sx, sy);
+          drawCartoHaloText(ctx, mName, sx, sy, mapTheme.muniTitle, "center");
         }
+      }
+      ctx.restore();
+    }
+
+    // Track occupied label boxes so canvas labels never collide with fare markers or each other
+    const occupiedLabelBoxes: LabelRect[] = [];
+    for (const rec of plottableMarkers) {
+      const [mx, my] = toScreen(rec.longitude as number, rec.latitude as number);
+      if (mx >= -40 && mx <= size.w + 40 && my >= -40 && my <= size.h + 40) {
+        occupiedLabelBoxes.push({
+          left: mx - 18,
+          top: my - 18,
+          right: mx + 18,
+          bottom: my + 12
+        });
       }
     }
 
-    // Draw ALL OSM Roads & Streets (named & unnamed) when available in cached/live cells
-    if (showBuildingsLayer && zoneCellStreets.length > 0 && camera.zoom >= 12.5) {
+    // Draw vector roads & street names only in Vector (parchment) mode so raster tiles aren't double-labeled
+    if (mapStyle === "parchment" && showBuildingsLayer && zoneCellStreets.length > 0 && camera.zoom >= 12.5) {
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       const majorHw = new Set(["trunk", "trunk_link", "primary", "primary_link"]);
       const secondaryHw = new Set(["secondary", "secondary_link", "tertiary", "tertiary_link"]);
       const minorHw = new Set(["service", "track", "path", "footway", "cycleway", "bridleway", "steps"]);
-      const scale = camera.zoom >= 15.2 ? 1.25 : 0.95;
+      const scale = camera.zoom >= 15.2 ? 1.2 : 0.9;
 
       for (const str of zoneCellStreets) {
         if (!str.coords || str.coords.length < 2) continue;
         const hw = (str.highway || "").toLowerCase();
         const isMinor = minorHw.has(hw);
-        if (isMinor && camera.zoom < 13.6) continue;
+        if (isMinor && camera.zoom < 13.8) continue;
         ctx.beginPath();
         str.coords.forEach(([la, lo], i) => {
           const [sx, sy] = toScreen(lo, la);
@@ -705,56 +719,52 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
         });
         if (majorHw.has(hw)) {
           ctx.setLineDash([]);
-          ctx.strokeStyle = isDarkSurface ? "rgba(251,191,36,0.58)" : "rgba(217,119,6,0.52)";
-          ctx.lineWidth = 2.8 * scale;
+          ctx.strokeStyle = mapTheme.roadMajor;
+          ctx.lineWidth = 2.6 * scale;
         } else if (secondaryHw.has(hw)) {
           ctx.setLineDash([]);
-          ctx.strokeStyle = isDarkSurface ? "rgba(226,232,240,0.48)" : "rgba(100,116,139,0.52)";
-          ctx.lineWidth = 2.0 * scale;
+          ctx.strokeStyle = mapTheme.roadSecondary;
+          ctx.lineWidth = 1.9 * scale;
         } else if (isMinor) {
           ctx.setLineDash([4, 3]);
-          ctx.strokeStyle = isDarkSurface ? "rgba(148,163,184,0.4)" : "rgba(100,116,139,0.42)";
-          ctx.lineWidth = 1.1 * scale;
+          ctx.strokeStyle = mapTheme.roadMinor;
+          ctx.lineWidth = 1.0 * scale;
         } else {
           ctx.setLineDash([]);
-          ctx.strokeStyle = isDarkSurface ? "rgba(203,213,225,0.45)" : "rgba(71,85,105,0.46)";
-          ctx.lineWidth = 1.5 * scale;
+          ctx.strokeStyle = mapTheme.roadLocal;
+          ctx.lineWidth = 1.4 * scale;
         }
         ctx.stroke();
       }
       ctx.setLineDash([]);
-      if (camera.zoom >= 13.8) {
-        ctx.font = '600 9.5px "Plus Jakarta Sans", system-ui, sans-serif';
-        ctx.textAlign = "center";
-        const placedStr: [number, number, string][] = [];
+      if (camera.zoom >= 14.0) {
+        ctx.font = mapTheme.tier3Secondary.font;
         for (const str of zoneCellStreets) {
           const rawName = (str.name || "").trim();
           if (!rawName) continue;
           const [sx, sy] = toScreen(str.midLng, str.midLat);
-          if (sx < 15 || sx > size.w - 15 || sy < 15 || sy > size.h - 15) continue;
-          const normName = rawName.toLowerCase();
+          const lbl = rawName.slice(0, 22);
+          const tw = ctx.measureText(lbl).width;
           if (
-            placedStr.some(([px, py, pn]) => {
-              const d = Math.hypot(px - sx, py - sy);
-              return pn === normName ? d < 140 : d < 92;
-            })
+            !tryPlaceCanvasRect(
+              occupiedLabelBoxes,
+              { left: sx - tw / 2 - 4, top: sy - 14, right: sx + tw / 2 + 4, bottom: sy },
+              size.w,
+              size.h,
+              8
+            )
           ) {
             continue;
           }
-          placedStr.push([sx, sy, normName]);
-          ctx.strokeStyle = isDarkSurface ? "rgba(15,23,34,0.9)" : "rgba(255,255,255,0.9)";
-          ctx.lineWidth = 3;
-          ctx.strokeText(rawName.slice(0, 24), sx, sy - 4);
-          ctx.fillStyle = isDarkSurface ? "#CBD5E1" : "#334155";
-          ctx.fillText(rawName.slice(0, 24), sx, sy - 4);
+          drawCartoHaloText(ctx, lbl, sx, sy - 4, mapTheme.tier3Secondary, "center");
         }
       }
       ctx.restore();
     }
 
-    // Draw 2D OSM Building Footprints & Civic/Commercial Building Labels
+    // Draw subtle 2D OSM Building Footprints only when zoomed in (>= 14.3)
     const nextBuildingHits: HitBuildingPoly[] = [];
-    if (showBuildingsLayer && mergedBuildings.length > 0 && camera.zoom >= 12.6) {
+    if (showBuildingsLayer && mergedBuildings.length > 0 && camera.zoom >= 14.3) {
       ctx.save();
       for (const b of mergedBuildings) {
         if (!b.polygon || b.polygon.length < 3) continue;
@@ -771,92 +781,93 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
 
         const isRes = b.category === "house";
         ctx.fillStyle = isRes
-          ? "rgba(186,132,84,0.38)"
+          ? mapTheme.buildingResFill
           : b.category === "civic"
-            ? "rgba(47,111,78,0.48)"
-            : "rgba(200,74,66,0.44)";
+            ? mapTheme.buildingCivicFill
+            : mapTheme.buildingBizFill;
         ctx.strokeStyle = isRes
-          ? "rgba(120,82,48,0.72)"
+          ? mapTheme.buildingResStroke
           : b.category === "civic"
-            ? "#1E563B"
-            : "#9E2A2B";
-        ctx.lineWidth = isRes ? 1.0 : 1.35;
+            ? mapTheme.buildingCivicStroke
+            : mapTheme.buildingBizStroke;
+        ctx.lineWidth = isRes ? 0.8 : 1.05;
         ctx.fill();
         ctx.stroke();
 
         nextBuildingHits.push({ building: b, pts });
 
-        // Never label private residential houses — only official civic, government, church, school, and commercial landmarks
-        if (!isRes && b.hasOfficialName && camera.zoom >= 14.0) {
-          const lbl = b.name.slice(0, 22);
-          ctx.font = '700 9.5px "Plus Jakarta Sans", system-ui, sans-serif';
-          ctx.textAlign = "center";
-          ctx.strokeStyle = isDarkSurface ? "rgba(15,23,34,0.92)" : "rgba(255,252,244,0.95)";
-          ctx.lineWidth = 3;
-          ctx.strokeText(lbl, cxB, cyB - 4);
-          ctx.fillStyle = isDarkSurface ? "#F8FAFC" : "#1E293B";
-          ctx.fillText(lbl, cxB, cyB - 4);
+        if (!isRes && b.hasOfficialName && camera.zoom >= 15.6) {
+          const lbl = b.name.slice(0, 20);
+          ctx.font = mapTheme.tier2.font;
+          const tw = ctx.measureText(lbl).width;
+          if (
+            tryPlaceCanvasRect(
+              occupiedLabelBoxes,
+              { left: cxB - tw / 2 - 4, top: cyB - 14, right: cxB + tw / 2 + 4, bottom: cyB },
+              size.w,
+              size.h,
+              6
+            )
+          ) {
+            drawCartoHaloText(ctx, lbl, cxB, cyB - 4, mapTheme.tier2, "center");
+          }
         }
       }
       ctx.restore();
     }
     buildingHitsRef.current = nextBuildingHits;
 
-    // Draw Barangay & Sitio Reference Labels (PSGC + OSM Settlements)
-    if (mergedSettlements.length > 0 && camera.zoom >= 11.8) {
+    // Draw Barangay & Sitio Reference Labels (only in Vector mode or zoomed-in without colliding with markers)
+    if (mergedSettlements.length > 0 && (mapStyle === "parchment" ? camera.zoom >= 12.2 : camera.zoom >= 13.8)) {
       ctx.save();
-      const placedBrgy: [number, number][] = [];
-      ctx.textAlign = "left";
-      const minGap = camera.zoom >= 14.5 ? 50 : 66;
       for (const pass of ["primary", "secondary"] as const) {
         for (const st of mergedSettlements) {
           const isPrimary = st.kind === "barangay" || st.kind === "town";
           if (pass === "primary" && !isPrimary) continue;
-          if (pass === "secondary" && (isPrimary || camera.zoom < 12.6)) continue;
+          if (pass === "secondary" && (isPrimary || camera.zoom < 14.3)) continue;
           const [bx, by] = toScreen(st.lng, st.lat);
-          if (bx < 12 || bx > size.w - 12 || by < 12 || by > size.h - 12) continue;
-          if (placedBrgy.some(([px, py]) => Math.hypot(px - bx, py - by) < minGap)) continue;
-          placedBrgy.push([bx, by]);
           const lbl =
             st.kind === "barangay" && !/^(?:brgy\.?|barangay)\s/i.test(st.name)
               ? `Brgy. ${st.name}`
               : st.kind === "sitio" && !/^sitio\s/i.test(st.name)
                 ? `Sitio ${st.name}`
                 : st.name;
-          ctx.font = isPrimary
-            ? '600 10px "Plus Jakarta Sans", system-ui, sans-serif'
-            : '600 9.2px "Plus Jakarta Sans", system-ui, sans-serif';
-          ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.92)" : "rgba(255,252,244,0.92)";
-          ctx.lineWidth = 3;
-          ctx.strokeText(lbl, bx + 6, by - 4);
-          ctx.fillStyle = isDarkSurface
-            ? isPrimary
-              ? "#BFE3D2"
-              : "#BAE6FD"
-            : isPrimary
-              ? "#1F573D"
-              : "#0E7490";
-          ctx.fillText(lbl, bx + 6, by - 4);
+          const stStyle = isPrimary ? mapTheme.tier3Primary : mapTheme.tier3Secondary;
+          ctx.font = stStyle.font;
+          const tw = ctx.measureText(lbl).width;
+          if (
+            !tryPlaceCanvasRect(
+              occupiedLabelBoxes,
+              { left: bx + 4, top: by - 14, right: bx + 8 + tw, bottom: by },
+              size.w,
+              size.h,
+              10
+            )
+          ) {
+            continue;
+          }
+          drawCartoHaloText(ctx, lbl, bx + 6, by - 4, stStyle, "left");
         }
       }
       ctx.restore();
     }
 
-    // Draw Public Landmarks & Verified Places (Capitol, LTO, COA, MARELCO, Churches, Schools, etc.)
+    // Draw Public Landmarks & Verified Places cleanly without colliding with fare pins
     const nextLandmarkHits: HitLandmark[] = [];
-    if (showBuildingsLayer && mergedZonePlaces.length > 0 && camera.zoom >= 12.4) {
+    if (showBuildingsLayer && mergedZonePlaces.length > 0 && camera.zoom >= 13.4) {
       ctx.save();
-      const placedPlace: [number, number][] = [];
       for (const p of mergedZonePlaces) {
         const [px, py] = toScreen(p.lng, p.lat);
         if (px < 10 || px > size.w - 10 || py < 10 || py > size.h - 10) continue;
         const cat = getPlaceCategoryDef(p.category);
         ctx.beginPath();
-        ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+        ctx.arc(px, py, 3.8, 0, Math.PI * 2);
         ctx.fillStyle = cat.color;
+        ctx.globalAlpha = 0.88;
         ctx.fill();
+        ctx.globalAlpha = 1;
         ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.2;
         ctx.stroke();
 
         nextLandmarkHits.push({
@@ -870,19 +881,21 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
           sourceLabel: `${p.source || "OpenStreetMap"} · ${p.name}`
         });
 
-        if (
-          camera.zoom >= 13.6 &&
-          !placedPlace.some(([ox, oy]) => Math.hypot(ox - px, oy - py) < 74)
-        ) {
-          placedPlace.push([px, py]);
-          const lbl = p.name.slice(0, 24);
-          ctx.font = '700 9.5px "Plus Jakarta Sans", system-ui, sans-serif';
-          ctx.textAlign = "left";
-          ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.92)" : "rgba(255,252,244,0.94)";
-          ctx.lineWidth = 3;
-          ctx.strokeText(lbl, px + 8, py + 3);
-          ctx.fillStyle = isDarkSurface ? "#FDE68A" : "#1E293B";
-          ctx.fillText(lbl, px + 8, py + 3);
+        if (camera.zoom >= 14.8) {
+          const lbl = p.name.slice(0, 22);
+          ctx.font = mapTheme.tier2.font;
+          const tw = ctx.measureText(lbl).width;
+          if (
+            tryPlaceCanvasRect(
+              occupiedLabelBoxes,
+              { left: px + 6, top: py - 7, right: px + 10 + tw, bottom: py + 6 },
+              size.w,
+              size.h,
+              8
+            )
+          ) {
+            drawCartoHaloText(ctx, lbl, px + 8, py + 3, mapTheme.tier2, "left");
+          }
         }
       }
       ctx.restore();
@@ -897,7 +910,8 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     mergedBuildings,
     zoneCellStreets,
     mergedSettlements,
-    mergedZonePlaces
+    mergedZonePlaces,
+    plottableMarkers
   ]);
 
   // Project marker coordinates to screen space
@@ -912,6 +926,28 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     [camera, size]
   );
 
+  // Compute non-overlapping label placements so pins & text stay legible at every zoom level
+  const markerLayouts = useMemo(() => {
+    const inputs = plottableMarkers
+      .map((rec, idx) => {
+        const { x, y } = projectPoint(rec.latitude as number, rec.longitude as number);
+        if (x < -80 || x > size.w + 80 || y < -60 || y > size.h + 60) {
+          return null;
+        }
+        return {
+          id: rec.id,
+          x,
+          y,
+          destination: rec.destination,
+          fareText: formatMatrixPeso(rec.regularFare),
+          isSelected: !previewDraft && selectedRecordId === rec.id,
+          priority: rec.sortOrder ?? idx + 1
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    return computeMarkerLabelLayouts(inputs, size.w, size.h, camera.zoom);
+  }, [plottableMarkers, projectPoint, size.w, size.h, previewDraft, selectedRecordId, camera.zoom]);
+
   const cycleMapStyle = () => {
     const order: MapStyleId[] = ["osm", "satellite", "night", "parchment"];
     const idx = order.indexOf(mapStyle);
@@ -925,7 +961,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
         ? "Night"
         : mapStyle === "parchment"
           ? "Vector"
-          : "OSM Street";
+          : "Street Map";
 
   const activePopupData: {
     destination: string;
@@ -1018,7 +1054,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
       >
         <canvas ref={canvasRef} className="tfm-map-canvas" />
 
-        {/* Individual clickable markers for verified & visible destinations */}
+        {/* Individual clickable markers with screen-space non-overlapping label placement */}
         <div className="tfm-map-markers-layer">
           {plottableMarkers.map((rec) => {
             const { x, y } = projectPoint(rec.latitude as number, rec.longitude as number);
@@ -1026,6 +1062,12 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
               return null;
             }
             const isSelected = !previewDraft && selectedRecordId === rec.id;
+            const layout = markerLayouts.get(rec.id);
+            const placement = layout?.placement || "top";
+            const isCompact = !isSelected && Boolean(layout?.compact);
+            const displayName =
+              layout?.displayName || formatMapDestinationLabel(rec.destination, { full: isSelected });
+
             return (
               <button
                 key={rec.id}
@@ -1034,7 +1076,8 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                 data-testid={`tfm_map_marker_${rec.id}`}
                 aria-label={`${rec.destination} — Regular ${formatMatrixPeso(rec.regularFare)}, Discounted ${formatMatrixPeso(rec.discountedFare)}`}
                 aria-pressed={isSelected}
-                className={`tfm-map-marker${isSelected ? " is-selected" : ""}`}
+                title={`${rec.destination} · ${formatMatrixPeso(rec.regularFare)}`}
+                className={`tfm-map-marker pos-${placement}${isSelected ? " is-selected" : ""}${isCompact ? " is-compact" : ""}`}
                 style={{ left: `${x}px`, top: `${y}px` }}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1042,12 +1085,13 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                   onSelectRecord(rec.id);
                 }}
               >
-                <span className="tfm-map-marker-label">
-                  <span className="tfm-map-marker-name">{rec.destination}</span>
-                  <span className="tfm-map-marker-fare">{formatMatrixPeso(rec.regularFare)}</span>
-                </span>
                 <span className="tfm-map-marker-pin" aria-hidden="true">
                   <span className="tfm-map-marker-dot" />
+                </span>
+                <span className="tfm-map-marker-label">
+                  <span className="tfm-map-marker-name">{displayName}</span>
+                  <span className="tfm-map-marker-sep" aria-hidden="true">·</span>
+                  <span className="tfm-map-marker-fare">{formatMatrixPeso(rec.regularFare)}</span>
                 </span>
               </button>
             );
@@ -1063,20 +1107,21 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                 }
                 return (
                   <div
-                    className="tfm-map-marker is-selected is-preview"
+                    className="tfm-map-marker pos-top is-selected is-preview"
                     data-testid="tfm_map_preview_marker"
                     style={{ left: `${x}px`, top: `${y}px` }}
                   >
+                    <span className="tfm-map-marker-pin" aria-hidden="true">
+                      <span className="tfm-map-marker-dot" />
+                    </span>
                     <span className="tfm-map-marker-label">
                       <span className="tfm-map-marker-name">
-                        PREVIEW: {previewDraft.destination || "DESTINATION"}
+                        Preview: {formatMapDestinationLabel(previewDraft.destination || "Destination", { full: true })}
                       </span>
+                      <span className="tfm-map-marker-sep" aria-hidden="true">·</span>
                       <span className="tfm-map-marker-fare">
                         {formatMatrixPeso(previewDraft.regularFare)}
                       </span>
-                    </span>
-                    <span className="tfm-map-marker-pin" aria-hidden="true">
-                      <span className="tfm-map-marker-dot" />
                     </span>
                   </div>
                 );
@@ -1249,16 +1294,18 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
         ) : !showPendingDrawer ? (
           <div className="tfm-map-hint" data-testid="tfm_map_idle_hint">
             {inspectedLandmark
-              ? `🏢 ${inspectedLandmark.name} (${inspectedLandmark.lat.toFixed(5)}, ${inspectedLandmark.lng.toFixed(5)}) — ${inspectedLandmark.subtitle}`
+              ? `${inspectedLandmark.name} (${inspectedLandmark.lat.toFixed(5)}, ${inspectedLandmark.lng.toFixed(5)}) — ${inspectedLandmark.subtitle}`
               : onPickCoordinate
-                ? "Tap any OSM building, landmark, or spot on the map to set GPS coordinates in the form."
-                : "Tap any destination marker, building, or Pending Verification above to inspect details."}
+                ? "Tap any landmark, building, or spot on the map to set GPS coordinates."
+                : pendingRecords.length > 0
+                  ? "Tap a marker to view official fares, or zoom in to reveal all stop labels."
+                  : "Tap any marker to view official fares, or zoom in to reveal all stop labels."}
           </div>
         ) : null}
       </div>
 
       <div className="tfm-map-caption">
-        <span>Drag to pan · Scroll or +/− to zoom · {mergedPlaces.length} landmarks · {mergedBuildings.length} OSM buildings</span>
+        <span>Drag to pan · Scroll or +/− to zoom · {plottableMarkers.length} zone stops</span>
         <span>
           {mapStyle === "parchment"
             ? "MoryonGo Vector"
@@ -1266,7 +1313,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
               ? "© CARTO · OSM"
               : mapStyle === "satellite"
                 ? "© Esri · OSM"
-                : "© OpenStreetMap contributors"}
+                : "© CARTO · OpenStreetMap"}
         </span>
       </div>
     </div>

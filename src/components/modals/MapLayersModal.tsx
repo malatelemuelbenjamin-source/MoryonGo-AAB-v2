@@ -3,7 +3,8 @@ import {
   MAP_BASE_STYLES,
   MAP_LAYER_DEFS,
   MUNI_CENTERS,
-  getMapBaseStyleDef
+  getMapBaseStyleDef,
+  getPlaceCategoryDef
 } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
 import { useNightVision } from "../../context/NightVisionContext";
@@ -25,6 +26,7 @@ import type {
 } from "../../types/nightVision";
 import type { WeatherLayerState } from "../../types/weather";
 import { deriveLiveSessionState, formatCoordPair, normalizeSearchToken } from "../../utils/geoMath";
+import { MAP_ACCENTS } from "../../utils/mapTheme";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
 
 export const MapLayersModal: React.FC = () => {
@@ -207,7 +209,7 @@ export const MapLayersModal: React.FC = () => {
   const curStyle = getMapBaseStyleDef(prefs.mapStyle);
   const offlineInfo = getOfflineAvailabilityInfo(offlineRegionState, offlineDirectoryMeta, fil);
   const [brgySearch, setBrgySearch] = useState("");
-  const [showLegend, setShowLegend] = useState(false);
+  const [showLegend, setShowLegend] = useState(true);
 
   const brgyMatches = useMemo(() => {
     const q = brgySearch.trim().toLowerCase();
@@ -254,7 +256,7 @@ export const MapLayersModal: React.FC = () => {
     if (def?.envType) {
       if (envLoading[def.envType]) return "Loading…";
       const cnt = (envFeatures[def.envType] || []).length;
-      return cnt ? `${cnt} OSM` : "OSM on demand";
+      return cnt ? `${cnt} mapped` : "OSM on demand";
     }
     return "";
   };
@@ -1184,65 +1186,65 @@ export const MapLayersModal: React.FC = () => {
             <div className="moryon-card pad-12 stack-8" style={{ background: "var(--surface-2)" }}>
               <div className="legend-grid">
                 <div className="legend-item">
-                  <span className="legend-dot" style={{ background: "#B3122C" }} />
+                  <span className="legend-dot" style={{ background: MAP_ACCENTS.selected }} />
                   <span>Jeepney Route / Cluster</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-dot" style={{ background: "#C9962E" }} />
+                  <span className="legend-dot" style={{ background: MAP_ACCENTS.transitTerminal }} />
                   <span>Major Town / Terminal Stop</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-dot" style={{ background: "#2F6F4E" }} />
+                  <span className="legend-dot" style={{ background: MAP_ACCENTS.transitPrimary }} />
                   <span>Barangay Stop / Origin A</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-sq" style={{ background: "#0369A1" }}>
+                  <span className="legend-sq" style={{ background: MAP_ACCENTS.seaport }}>
                     P
                   </span>
                   <span>Verified Seaport / Pier</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-sq" style={{ background: "#2F6F4E" }}>
+                  <span className="legend-sq" style={{ background: MAP_ACCENTS.transitPrimary }}>
                     J
                   </span>
                   <span>Jeepney Terminal</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-sq" style={{ background: "#B45309" }}>
+                  <span className="legend-sq" style={{ background: MAP_ACCENTS.transitTerminal }}>
                     T
                   </span>
                   <span>Tricycle TODA Hub</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-sq" style={{ background: "#DC2626" }}>
+                  <span className="legend-sq" style={{ background: getPlaceCategoryDef("hospitals_health").color }}>
                     H
                   </span>
                   <span>Hospital / Health</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-sq" style={{ background: "#7C3AED" }}>
+                  <span className="legend-sq" style={{ background: getPlaceCategoryDef("schools_education").color }}>
                     E
                   </span>
                   <span>School / Education</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-sq" style={{ background: "#1D4ED8" }}>
+                  <span className="legend-sq" style={{ background: getPlaceCategoryDef("government_offices").color }}>
                     G
                   </span>
                   <span>Government Office</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-sq" style={{ background: "#D97706" }}>
+                  <span className="legend-sq" style={{ background: getPlaceCategoryDef("restaurants_food").color }}>
                     F
                   </span>
                   <span>Restaurant / Food</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-dot" style={{ background: "#0EA5E9" }} />
+                  <span className="legend-dot" style={{ background: "#0E7490" }} />
                   <span>Rivers &amp; Coastlines</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-dot" style={{ background: "#16A34A" }} />
+                  <span className="legend-dot" style={{ background: "#15803D" }} />
                   <span>Parks &amp; Natural Features</span>
                 </div>
               </div>
