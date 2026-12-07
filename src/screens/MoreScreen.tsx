@@ -5,6 +5,7 @@ import { useNightVision } from "../context/NightVisionContext";
 import { useWeather } from "../context/WeatherContext";
 import { describeSolarPhase } from "../services/nightVisionEngine";
 import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
+import { ILAYA_II_ZONE_ID, SEASIDE_ZONE_ID } from "../services/tricycleFareMatrixService";
 import type { UserPrefs } from "../types/moryon";
 import type {
   NightAnimationIntensity,
@@ -21,7 +22,8 @@ export const MoreScreen: React.FC = () => {
     liveMeter,
     offlineRegionState,
     isOffline,
-    openSubScreen
+    openSubScreen,
+    openTricycleZonePortal
   } = useMoryon();
   const { activeBundle, selectedTarget, pagasa, unreadNotificationCount } = useWeather();
   const {
@@ -753,12 +755,26 @@ export const MoreScreen: React.FC = () => {
             className="more-row"
             type="button"
             data-testid="more_tricycle_fare_matrix_btn"
-            onClick={() => openSubScreen("tricycle_fare_matrix")}
+            onClick={() => openTricycleZonePortal(ILAYA_II_ZONE_ID)}
           >
             <span className="more-row-icon">🛺</span>
             <div className="grow">
-              <div className="title-sm">Tricycle Fare Matrix</div>
-              <div className="body-sm">ILAYA II ZONE · Official regular &amp; Senior Citizen/PWD Student fares</div>
+              <div className="title-sm">Tricycle Fare Matrix (ILAYA II ZONE)</div>
+              <div className="body-sm">Boac, Marinduque · Official regular &amp; Senior Citizen/PWD Student fares</div>
+            </div>
+            <span style={{ color: "var(--ink-soft)" }}>›</span>
+          </button>
+          <div className="h-divider" />
+          <button
+            className="more-row"
+            type="button"
+            data-testid="more_seaside_zone_btn"
+            onClick={() => openTricycleZonePortal(SEASIDE_ZONE_ID)}
+          >
+            <span className="more-row-icon">🌊</span>
+            <div className="grow">
+              <div className="title-sm">SEASIDE ZONE Fare Matrix</div>
+              <div className="body-sm">Boac, Marinduque · 16 destinations · Interactive Map &amp; Matrix</div>
             </div>
             <span style={{ color: "var(--ink-soft)" }}>›</span>
           </button>

@@ -1,52 +1,76 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { SubHeader } from "../../components/SubHeader";
 import { TricycleZoneFareMap } from "../../components/fare/TricycleZoneFareMap";
 import { useMoryon } from "../../context/MoryonContext";
 import {
   ILAYA_II_DISCOUNT_COLUMN_LABEL,
   ILAYA_II_ZONE_ID,
+  LOCATION_PENDING_LABEL,
+  SEASIDE_ZONE_ID,
+  filterFareRecordsByStatus,
   filterFareRecordsByZoneAndQuery,
   formatMatrixPeso,
   formatRecordCoordLabel,
+  getPendingVerificationRecords,
   getPlottableFareRecords,
+  isRecordLocationPending,
   isRecordPlottableOnMap
 } from "../../services/tricycleFareMatrixService";
+import type { FareRecordLocationStatusFilter } from "../../services/tricycleFareMatrixService";
 
 export const TricycleFareMatrixScreen: React.FC = () => {
   const {
     prefs,
     activeTricycleFareZones,
     tricycleFareRecords,
+    selectedFareZoneId,
+    openTricycleZonePortal,
     openSubScreen,
     goBackFromSub
   } = useMoryon();
 
-  const [selectedZoneId, setSelectedZoneId] = useState<string>(
-    () => activeTricycleFareZones[0]?.id || ILAYA_II_ZONE_ID
-  );
   const [search, setSearch] = useState<string>("");
+  const [statusFilter, setStatusFilter] = useState<FareRecordLocationStatusFilter>("all");
+  const [expandAllList, setExpandAllList] = useState<boolean>(false);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState<number>(0);
+  const mapSectionRef = useRef<HTMLDivElement | null>(null);
+  const crossZoneTargetRef = useRef<{ zoneId: string; recordId: string } | null>(null);
 
   const activeZone = useMemo(
     () =>
-      activeTricycleFareZones.find((z) => z.id === selectedZoneId) ||
+      activeTricycleFareZones.find((z) => z.id === selectedFareZoneId) ||
       activeTricycleFareZones[0] ||
       null,
-    [activeTricycleFareZones, selectedZoneId]
+    [activeTricycleFareZones, selectedFareZoneId]
   );
 
   const zoneId = activeZone?.id || ILAYA_II_ZONE_ID;
+
+  useEffect(() => {
+    if (crossZoneTargetRef.current && crossZoneTargetRef.current.zoneId === zoneId) {
+      setSelectedRecordId(crossZoneTargetRef.current.recordId);
+      setFocusNonce((n) => n + 1);
+      crossZoneTargetRef.current = null;
+      return;
+    }
+    setSelectedRecordId(null);
+  }, [zoneId]);
 
   const zoneRecords = useMemo(
     () => (activeZone ? filterFareRecordsByZoneAndQuery(tricycleFareRecords, activeZone.id, "") : []),
     [tricycleFareRecords, activeZone]
   );
 
-  const filteredRecords = useMemo(
+  const searchedRecords = useMemo(
     () =>
       activeZone ? filterFareRecordsByZoneAndQuery(tricycleFareRecords, activeZone.id, search) : [],
     [tricycleFareRecords, activeZone, search]
+  );
+
+  const filteredRecords = useMemo(
+    () => filterFareRecordsByStatus(searchedRecords, statusFilter),
+    [searchedRecords, statusFilter]
   );
 
   const plottableCount = useMemo(
@@ -55,11 +79,44 @@ export const TricycleFareMatrixScreen: React.FC = () => {
   );
 
   const awaitingCount = useMemo(
-    () => zoneRecords.filter((r) => !r.locationVerified).length,
+    () => zoneRecords.filter((r) => isRecordLocationPending(r)).length,
     [zoneRecords]
   );
 
+  const hiddenCount = useMemo(
+    () => filterFareRecordsByStatus(zoneRecords, "hidden").length,
+    [zoneRecords]
+  );
+
+  const allPendingByZone = useMemo(() => {
+    const entries = getPendingVerificationRecords(tricycleFareRecords, activeTricycleFareZones);
+    const map = new Map<
+      string,
+      { zoneId: string; zoneName: string; municipality?: string; items: typeof entries }
+    >();
+    for (const item of entries) {
+      let group = map.get(item.zone.id);
+      if (!group) {
+        group = {
+          zoneId: item.zone.id,
+          zoneName: item.zone.name,
+          municipality: item.zone.municipality,
+          items: []
+        };
+        map.set(item.zone.id, group);
+      }
+      group.items.push(item);
+    }
+    return {
+      total: entries.length,
+      groups: Array.from(map.values())
+    };
+  }, [tricycleFareRecords, activeTricycleFareZones]);
+
   const discountLabel = activeZone?.discountColumnLabel || ILAYA_II_DISCOUNT_COLUMN_LABEL;
+  const zoneLocationLabel = [activeZone?.municipality, activeZone?.province, activeZone?.country]
+    .filter(Boolean)
+    .join(", ");
 
   const handleSelectDestination = (recordId: string | null) => {
     setSelectedRecordId(recordId);
@@ -68,13 +125,19 @@ export const TricycleFareMatrixScreen: React.FC = () => {
     }
   };
 
+  const handleFocusPendingInZone = () => {
+    setStatusFilter("pending");
+    setExpandAllList(true);
+    mapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
     <>
       <SubHeader
         title="Tricycle Fare Matrix Portal"
         subtitle={
           activeZone
-            ? `${activeZone.name} · Interactive Fare Map & Matrix`
+            ? `${activeZone.name}${zoneLocationLabel ? ` · ${zoneLocationLabel}` : ""}`
             : "Interactive Fare Map & Official Matrix"
         }
         onBack={goBackFromSub}
@@ -92,6 +155,7 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                 <span className="status-pill verified">INTERACTIVE FARE MAP</span>
               </div>
               <h2
+                data-testid="tfm_zone_heading"
                 style={{
                   margin: 0,
                   fontFamily: '"Playfair Display", Georgia, serif',
@@ -101,6 +165,11 @@ export const TricycleFareMatrixScreen: React.FC = () => {
               >
                 {activeZone ? activeZone.name : "ILAYA II ZONE"}
               </h2>
+              {zoneLocationLabel ? (
+                <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                  {zoneLocationLabel} · Official Fare Matrix
+                </div>
+              ) : null}
             </div>
             <div style={{ textAlign: "right" }}>
               <div className="label-xs">DESTINATIONS · VERIFIED PINS</div>
@@ -118,10 +187,13 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                   <button
                     key={zone.id}
                     type="button"
+                    data-testid={`tfm_zone_tab_${zone.id}`}
                     className={`filter-chip${activeZone?.id === zone.id ? " active" : ""}`}
                     onClick={() => {
-                      setSelectedZoneId(zone.id);
+                      openTricycleZonePortal(zone.id);
                       setSelectedRecordId(null);
+                      setSearch("");
+                      setStatusFilter("all");
                     }}
                   >
                     {zone.name}
@@ -132,19 +204,38 @@ export const TricycleFareMatrixScreen: React.FC = () => {
           ) : null}
 
           <div
-            className="body-sm"
-            style={{ borderRadius: 10, background: "var(--surface-2)", padding: "8px 10px" }}
+            className="body-sm row-between"
+            style={{
+              borderRadius: 10,
+              background: "var(--surface-2)",
+              padding: "8px 10px",
+              gap: 8,
+              flexWrap: "wrap"
+            }}
           >
-            Select any marker on the map or destination below to inspect official{" "}
-            <strong>{activeZone?.name || "ILAYA II ZONE"}</strong> fares.{" "}
-            {awaitingCount > 0
-              ? `${awaitingCount} destination${awaitingCount === 1 ? " is" : "s are"} awaiting admin GPS verification.`
-              : "All destinations have verified coordinates."}
+            <span>
+              Select any marker on the map or destination below to inspect official{" "}
+              <strong>{activeZone?.name || "ILAYA II ZONE"}</strong> fares.{" "}
+              {awaitingCount > 0
+                ? `${awaitingCount} destination${awaitingCount === 1 ? " is" : "s are"} marked ${LOCATION_PENDING_LABEL}.`
+                : "All destinations have verified coordinates."}
+            </span>
+            {awaitingCount > 0 ? (
+              <button
+                type="button"
+                className="tfm-map-pending-toggle"
+                data-testid="tfm_header_view_pending_btn"
+                onClick={handleFocusPendingInZone}
+              >
+                ⏳ View {awaitingCount} Pending Verification
+              </button>
+            ) : null}
           </div>
         </div>
 
         {/* Interactive Zone Map + Synchronized Searchable Destination List */}
         <div
+          ref={mapSectionRef}
           className="moryon-card pad-14 stack-12"
           data-testid="tfm_interactive_map_section"
         >
@@ -158,7 +249,7 @@ export const TricycleFareMatrixScreen: React.FC = () => {
               </div>
             </div>
             <span className="label-xs" style={{ color: "var(--leaf)" }}>
-              {plottableCount} ON MAP · {awaitingCount} AWAITING GPS
+              {plottableCount} ON MAP · {awaitingCount} PENDING VERIFICATION
             </span>
           </div>
 
@@ -177,24 +268,101 @@ export const TricycleFareMatrixScreen: React.FC = () => {
               <div className="stack-6">
                 <div className="row-between" style={{ gap: 8 }}>
                   <label htmlFor="tfm-destination-search" className="label-xs">
-                    DESTINATION SEARCH
+                    DESTINATION SEARCH &amp; STATUS
                   </label>
-                  <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                    {filteredRecords.length} of {zoneRecords.length}
-                  </span>
+                  <div className="row" style={{ gap: 8 }}>
+                    <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                      {filteredRecords.length} of {zoneRecords.length}
+                    </span>
+                    {filteredRecords.length > 5 ? (
+                      <button
+                        type="button"
+                        className="tfm-list-expand-btn"
+                        data-testid="tfm_expand_list_btn"
+                        onClick={() => setExpandAllList((v) => !v)}
+                      >
+                        {expandAllList ? "Compact List" : "Show All"}
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
                 <input
                   id="tfm-destination-search"
                   data-testid="tfm_search_input"
                   className="field-input"
                   type="search"
-                  placeholder="Search destination (e.g., MAYBO, CROSSING, DAC)…"
+                  placeholder={
+                    zoneId === SEASIDE_ZONE_ID
+                      ? "Search destination (e.g., SANTOL, CAPITOL, LAYLAY, CAWIT)…"
+                      : "Search destination (e.g., MAYBO, CROSSING, DAC)…"
+                  }
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
+                <div className="chip-scroll" data-testid="tfm_status_filter_bar">
+                  <button
+                    type="button"
+                    data-testid="tfm_filter_all"
+                    className={`filter-chip${statusFilter === "all" ? " active" : ""}`}
+                    onClick={() => setStatusFilter("all")}
+                  >
+                    All ({zoneRecords.length})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="tfm_filter_pending"
+                    className={`filter-chip${statusFilter === "pending" ? " active" : ""}`}
+                    onClick={() => {
+                      setStatusFilter("pending");
+                      setExpandAllList(true);
+                    }}
+                  >
+                    ⏳ Pending Verification ({awaitingCount})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="tfm_filter_verified"
+                    className={`filter-chip${statusFilter === "verified" ? " active" : ""}`}
+                    onClick={() => setStatusFilter("verified")}
+                  >
+                    📍 On Map ({plottableCount})
+                  </button>
+                  {hiddenCount > 0 ? (
+                    <button
+                      type="button"
+                      data-testid="tfm_filter_hidden"
+                      className={`filter-chip${statusFilter === "hidden" ? " active" : ""}`}
+                      onClick={() => setStatusFilter("hidden")}
+                    >
+                      Marker Hidden ({hiddenCount})
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
-              <div className="tfm-dest-list" data-testid="tfm_destination_list">
+              {statusFilter === "pending" && filteredRecords.length > 0 ? (
+                <div
+                  className="body-sm"
+                  data-testid="tfm_pending_filter_notice"
+                  style={{
+                    borderRadius: 10,
+                    padding: "8px 10px",
+                    background: "rgba(217, 119, 6, 0.12)",
+                    border: "1px solid rgba(217, 119, 6, 0.35)",
+                    color: "var(--ink)"
+                  }}
+                >
+                  Showing all <strong>{filteredRecords.length}</strong> destination
+                  {filteredRecords.length === 1 ? "" : "s"} in{" "}
+                  <strong>{activeZone?.name}</strong> with{" "}
+                  <strong>{LOCATION_PENDING_LABEL}</strong>. Tap any item to open its official fare popup.
+                </div>
+              ) : null}
+
+              <div
+                className={`tfm-dest-list${expandAllList || statusFilter === "pending" ? " is-expanded" : ""}`}
+                data-testid="tfm_destination_list"
+              >
                 {filteredRecords.length === 0 ? (
                   <div
                     style={{
@@ -206,17 +374,21 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                   >
                     <div className="title-sm">No matching destinations</div>
                     <p className="body-sm" style={{ marginTop: 4 }}>
-                      Clear your search query to view all destinations in{" "}
-                      {activeZone?.name || "ILAYA II ZONE"}.
+                      {statusFilter !== "all"
+                        ? "Try switching the status filter or clearing your search query."
+                        : `Clear your search query to view all destinations in ${activeZone?.name || "ILAYA II ZONE"}.`}
                     </p>
-                    {search.trim() ? (
+                    {(search.trim() || statusFilter !== "all") ? (
                       <button
                         type="button"
                         className="outline-btn"
                         style={{ width: "auto", minHeight: 34, padding: "0 12px", marginTop: 8 }}
-                        onClick={() => setSearch("")}
+                        onClick={() => {
+                          setSearch("");
+                          setStatusFilter("all");
+                        }}
                       >
-                        Clear search
+                        Show all destinations
                       </button>
                     ) : null}
                   </div>
@@ -258,7 +430,7 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                               ? "📍 Map Pin"
                               : rec.locationVerified
                                 ? "Marker Hidden"
-                                : "⏳ Awaiting GPS"}
+                                : "⏳ Pending Verification"}
                           </span>
                         </div>
                         <div className="tfm-dest-item-coord">{formatRecordCoordLabel(rec)}</div>
@@ -276,6 +448,7 @@ export const TricycleFareMatrixScreen: React.FC = () => {
           <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
             <div className="title-md">
               {activeZone ? `${activeZone.name} Official Fare Matrix` : "Official Fare Matrix"}
+              {statusFilter === "pending" ? " · Pending Verification Only" : ""}
             </div>
             <span className="label-xs" style={{ color: "var(--leaf)" }}>
               PHP (₱) · TAP ROW TO LOCATE
@@ -293,17 +466,20 @@ export const TricycleFareMatrixScreen: React.FC = () => {
             >
               <div className="title-sm">No matching destinations</div>
               <p className="body-sm" style={{ marginTop: 4 }}>
-                Clear your search query to view all official {activeZone?.name || "ILAYA II ZONE"}{" "}
+                Reset your filters to view all official {activeZone?.name || "ILAYA II ZONE"}{" "}
                 destinations.
               </p>
-              {search.trim() ? (
+              {(search.trim() || statusFilter !== "all") ? (
                 <button
                   type="button"
                   className="outline-btn"
                   style={{ width: "auto", minHeight: 36, padding: "0 14px", marginTop: 10 }}
-                  onClick={() => setSearch("")}
+                  onClick={() => {
+                    setSearch("");
+                    setStatusFilter("all");
+                  }}
                 >
-                  Clear search
+                  Reset filters
                 </button>
               ) : null}
             </div>
@@ -348,6 +524,98 @@ export const TricycleFareMatrixScreen: React.FC = () => {
           )}
         </div>
 
+        {/* Complete Cross-Zone Directory of Destinations with LOCATION PENDING VERIFICATION */}
+        <div className="moryon-card pad-14 stack-10" data-testid="tfm_all_pending_card">
+          <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div>
+              <div className="title-md">
+                All Destinations Pending Location Verification ({allPendingByZone.total})
+              </div>
+              <div className="body-sm">
+                Complete list across all active tricycle zones whose official fares are published and whose exact GPS coordinates are awaiting admin verification.
+              </div>
+            </div>
+            <span className="tfm-coord-pill is-pending">⏳ {LOCATION_PENDING_LABEL}</span>
+          </div>
+
+          {allPendingByZone.total === 0 ? (
+            <div
+              className="body-sm"
+              style={{ borderRadius: 10, background: "var(--surface-2)", padding: "10px 12px" }}
+            >
+              All destinations across active zones now have verified GPS coordinates.
+            </div>
+          ) : (
+            <div className="stack-10">
+              {allPendingByZone.groups.map((group) => (
+                <div
+                  key={group.zoneId}
+                  className="tfm-pending-zone-group"
+                  data-testid={`tfm_all_pending_group_${group.zoneId}`}
+                >
+                  <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <div className="row" style={{ gap: 6 }}>
+                      <strong style={{ fontSize: "0.84rem" }}>{group.zoneName}</strong>
+                      {group.municipality ? (
+                        <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                          · {group.municipality}
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="label-xs" style={{ color: "#b45309" }}>
+                      {group.items.length} PENDING
+                    </span>
+                  </div>
+
+                  <div className="tfm-pending-grid">
+                    {group.items.map(({ record }) => (
+                      <button
+                        key={record.id}
+                        type="button"
+                        data-testid={`tfm_all_pending_item_${record.id}`}
+                        className="tfm-pending-card-btn"
+                        onClick={() => {
+                          setStatusFilter("pending");
+                          setExpandAllList(true);
+                          if (group.zoneId !== zoneId) {
+                            crossZoneTargetRef.current = {
+                              zoneId: group.zoneId,
+                              recordId: record.id
+                            };
+                            openTricycleZonePortal(group.zoneId);
+                          } else {
+                            setSelectedRecordId(record.id);
+                            setFocusNonce((n) => n + 1);
+                          }
+                          mapSectionRef.current?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start"
+                          });
+                        }}
+                      >
+                        <div className="row-between" style={{ gap: 8 }}>
+                          <span className="tfm-dest-item-name">{record.destination}</span>
+                          <span className="tfm-dest-item-reg">
+                            {formatMatrixPeso(record.regularFare)}
+                          </span>
+                        </div>
+                        <div className="row-between" style={{ gap: 8, fontSize: "0.7rem" }}>
+                          <span style={{ color: "var(--leaf)", fontWeight: 700 }}>
+                            Discounted: {formatMatrixPeso(record.discountedFare)}
+                          </span>
+                          <span style={{ color: "#b45309", fontWeight: 700 }}>
+                            {LOCATION_PENDING_LABEL}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         <div className="moryon-card pad-14 stack-10">
           <div className="title-md">Passenger Discount Reminder</div>
           <p className="body-sm">
@@ -366,3 +634,4 @@ export const TricycleFareMatrixScreen: React.FC = () => {
     </>
   );
 };
+

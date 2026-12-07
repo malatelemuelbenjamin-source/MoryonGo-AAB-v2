@@ -3,6 +3,9 @@ export interface TricycleFareZone {
   code: string;
   name: string;
   subtitle: string;
+  municipality?: string;
+  province?: string;
+  country?: string;
   discountColumnLabel: string;
   isActive: boolean;
   sortOrder: number;

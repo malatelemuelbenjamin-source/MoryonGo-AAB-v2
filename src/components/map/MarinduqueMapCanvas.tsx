@@ -214,6 +214,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     municipalityBoundaries,
     municipalities,
     settlements,
+    cellStreets,
     envFeatures,
     activePlan,
     originPoint,
@@ -1087,10 +1088,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       };
       const dayStreetUrlBuilder = (z: number, x: number, y: number, step: number) => {
         if (step === 0)
-          return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
-        if (step === 1)
-          return `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+          return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+        if (step === 1) {
+          const sub = (x + y) % 2 === 0 ? "a" : "b";
+          return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
+        }
         if (step === 2)
+          return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+        if (step === 3)
           return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`;
         return null;
       };
@@ -1422,6 +1427,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const showRivers = !!layers.rivers_waterways;
     const showBrgyBoundaries = !!layers.barangay_boundaries;
     const showRoadsLayer = !!layers.roads_streets;
+    const showSubdivisionsSitios = layers.subdivisions_sitios !== false;
     const showResBuildings = !!layers.residential_buildings;
     const showComBuildings = !!layers.commercial_buildings;
 
@@ -1595,19 +1601,132 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       });
     }
 
-    // Barangay Boundaries, Roads, 2D Footprints
+    // Barangay Boundaries, OSM Roads & Street Names, 2D Footprints
     if (showBrgyBoundaries) {
       drawEnvFeatureList(envFeatures.barangay_boundaries, "rgba(124,58,237,0.72)", "rgba(124,58,237,0.06)", 1.5, [4, 4]);
+      if (settlements.length > 0 && zoom >= 11.4) {
+        ctx.save();
+        ctx.strokeStyle = isDarkSurface ? "rgba(167,139,250,0.68)" : "rgba(124,58,237,0.62)";
+        ctx.fillStyle = "rgba(124,58,237,0.05)";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 4]);
+        for (const st of settlements) {
+          if (st.kind !== "barangay" || !st.polygon || st.polygon.length < 3) continue;
+          ctx.beginPath();
+          let minX = Number.POSITIVE_INFINITY;
+          let maxX = Number.NEGATIVE_INFINITY;
+          let minY = Number.POSITIVE_INFINITY;
+          let maxY = Number.NEGATIVE_INFINITY;
+          st.polygon.forEach(([la, lo], i) => {
+            const [px, py] = toScreen(lo, la);
+            if (px < minX) minX = px;
+            if (px > maxX) maxX = px;
+            if (py < minY) minY = py;
+            if (py > maxY) maxY = py;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          if (maxX < -20 || minX > w + 20 || maxY < -20 || minY > h + 20) continue;
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
     if (showRoadsLayer) {
       drawEnvFeatureList(
         envFeatures.roads_streets,
-        isDarkSurface ? "rgba(248,250,252,0.52)" : "rgba(71,85,105,0.58)",
+        isDarkSurface ? "rgba(248,250,252,0.48)" : "rgba(71,85,105,0.52)",
         "transparent",
-        1.8
+        1.6
       );
+
+      if (cellStreets.length > 0 && zoom >= 12.2) {
+        ctx.save();
+        ctx.lineCap = isMobileGesture ? "butt" : "round";
+        ctx.lineJoin = isMobileGesture ? "bevel" : "round";
+        const majorHw = new Set(["trunk", "trunk_link", "primary", "primary_link"]);
+        const secondaryHw = new Set(["secondary", "secondary_link", "tertiary", "tertiary_link"]);
+        const minorHw = new Set(["service", "track", "path", "footway", "cycleway", "bridleway", "steps"]);
+        const detailScale = zoom >= 15.2 ? 1.35 : zoom >= 13.8 ? 1.05 : 0.85;
+
+        for (const str of cellStreets) {
+          if (!str.coords || str.coords.length < 2) continue;
+          const hw = (str.highway || "").toLowerCase();
+          const isMinor = minorHw.has(hw);
+          if (isMinor && zoom < 13.5) continue;
+
+          let minX = Number.POSITIVE_INFINITY;
+          let maxX = Number.NEGATIVE_INFINITY;
+          let minY = Number.POSITIVE_INFINITY;
+          let maxY = Number.NEGATIVE_INFINITY;
+          ctx.beginPath();
+          for (let i = 0; i < str.coords.length; i++) {
+            const [la, lo] = str.coords[i];
+            const [sx, sy] = toScreen(lo, la);
+            if (sx < minX) minX = sx;
+            if (sx > maxX) maxX = sx;
+            if (sy < minY) minY = sy;
+            if (sy > maxY) maxY = sy;
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          if (maxX < -25 || minX > w + 25 || maxY < -25 || minY > h + 25) continue;
+
+          if (majorHw.has(hw)) {
+            ctx.setLineDash([]);
+            ctx.strokeStyle = isDarkSurface ? "rgba(251,191,36,0.62)" : "rgba(217,119,6,0.56)";
+            ctx.lineWidth = 3.0 * detailScale;
+          } else if (secondaryHw.has(hw)) {
+            ctx.setLineDash([]);
+            ctx.strokeStyle = isDarkSurface ? "rgba(226,232,240,0.52)" : "rgba(100,116,139,0.56)";
+            ctx.lineWidth = 2.2 * detailScale;
+          } else if (isMinor) {
+            ctx.setLineDash([4, 3]);
+            ctx.strokeStyle = isDarkSurface ? "rgba(148,163,184,0.42)" : "rgba(100,116,139,0.44)";
+            ctx.lineWidth = 1.15 * detailScale;
+          } else {
+            ctx.setLineDash([]);
+            ctx.strokeStyle = isDarkSurface ? "rgba(203,213,225,0.48)" : "rgba(71,85,105,0.50)";
+            ctx.lineWidth = 1.65 * detailScale;
+          }
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        if (zoom >= 13.6 && !isFastMoving && !(perf.deferSecondaryLabelsDuringGesture && isGestureActive)) {
+          ctx.font = "600 9.5px 'Plus Jakarta Sans', -apple-system, sans-serif";
+          ctx.textAlign = "center";
+          const placedStr: [number, number, string][] = [];
+          const minStrDist = zoom >= 15.2 ? 88 : 126;
+          for (const str of cellStreets) {
+            const rawName = (str.name || "").trim();
+            if (!rawName) continue;
+            const [sx, sy] = toScreen(str.midLng, str.midLat);
+            if (sx < 14 || sx > w - 14 || sy < 14 || sy > h - 14) continue;
+            const normName = rawName.toLowerCase();
+            if (
+              placedStr.some(([px, py, pn]) => {
+                const dist = Math.hypot(px - sx, py - sy);
+                return pn === normName ? dist < minStrDist * 1.5 : dist < minStrDist;
+              })
+            ) {
+              continue;
+            }
+            placedStr.push([sx, sy, normName]);
+            const lbl = rawName.slice(0, 26);
+            ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.92)" : "rgba(255,252,244,0.94)";
+            ctx.lineWidth = 3;
+            ctx.strokeText(lbl, sx, sy - 4);
+            ctx.fillStyle = isDarkSurface ? "#E2E8F0" : "#334155";
+            ctx.fillText(lbl, sx, sy - 4);
+          }
+        }
+        ctx.restore();
+      }
     }
-    if ((showResBuildings || showComBuildings) && !is3DMode && zoom >= 14.5) {
+    if ((showResBuildings || showComBuildings) && !is3DMode && zoom >= 13.5) {
       ctx.save();
       for (const b of sanitizedBuildings) {
         const isRes = b.category === "house";
@@ -1637,7 +1756,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.fill();
         ctx.stroke();
         // Privacy guard: never label private residential houses
-        if (!isRes && b.hasOfficialName && zoom >= 16.0) {
+        if (!isRes && b.hasOfficialName && zoom >= 15.2) {
           ctx.font = "600 9.5px 'Plus Jakarta Sans', -apple-system, sans-serif";
           ctx.textAlign = "center";
           ctx.fillStyle = isDarkSurface ? "#F7ECDB" : "#1D1611";
@@ -1777,54 +1896,101 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     }
     ctx.globalAlpha = 1;
 
-    // Barangay Labels (zOrder 30) — uses all 218 verified PSGC settlements with collision avoidance
-    if (showBrgyInfo && !isFastMoving && !(perf.deferSecondaryLabelsDuringGesture && isGestureActive)) {
+    // Barangay, Subdivision, Sitio & Purok Labels (zOrder 16 & 30) — uses all 218 PSGC + live OSM settlements
+    if (
+      (showBrgyInfo || showSubdivisionsSitios) &&
+      !isFastMoving &&
+      !(perf.deferSecondaryLabelsDuringGesture && isGestureActive)
+    ) {
       ctx.save();
+      if (showSubdivisionsSitios && settlements.length > 0 && zoom >= 12.8) {
+        ctx.strokeStyle = isDarkSurface ? "rgba(56,189,248,0.42)" : "rgba(14,116,144,0.38)";
+        ctx.fillStyle = "rgba(14,165,233,0.07)";
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([3, 3]);
+        for (const st of settlements) {
+          if (st.kind === "barangay" || st.kind === "town" || !st.polygon || st.polygon.length < 3) continue;
+          let minX = Number.POSITIVE_INFINITY;
+          let maxX = Number.NEGATIVE_INFINITY;
+          let minY = Number.POSITIVE_INFINITY;
+          let maxY = Number.NEGATIVE_INFINITY;
+          ctx.beginPath();
+          st.polygon.forEach(([la, lo], i) => {
+            const [px, py] = toScreen(lo, la);
+            if (px < minX) minX = px;
+            if (px > maxX) maxX = px;
+            if (py < minY) minY = py;
+            if (py > maxY) maxY = py;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          if (maxX < -20 || minX > w + 20 || maxY < -20 || minY > h + 20) continue;
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+
       const placed: [number, number][] = [];
       ctx.textAlign = "left";
       if (settlements.length > 0 && zoom >= 11.4) {
-        const minDist = zoom >= 15.0 ? 44 : zoom >= 13.4 ? 54 : 68;
-        for (const st of settlements) {
-          const isBrgy = st.kind === "barangay";
-          if (!isBrgy && zoom < 14.4) continue;
-          // Prevent duplicate label when a verified Tricycle Fare pin/pill renders at this exact barangay
-          if (
-            isBrgy &&
-            showTricycleFares &&
-            zoom >= 12.2 &&
-            activeFarePins.length > 0 &&
-            findMatchingFareRecordForPoint(
-              tricycleFareRecords,
-              activeTricycleFareZones,
-              st.lat,
-              st.lng,
-              0.45
-            )
-          ) {
-            continue;
+        const minDistBrgy = zoom >= 15.0 ? 44 : zoom >= 13.4 ? 54 : 68;
+        const minDistSitio = zoom >= 15.0 ? 42 : zoom >= 13.6 ? 52 : 64;
+        for (const pass of ["primary", "secondary"] as const) {
+          for (const st of settlements) {
+            const isBrgy = st.kind === "barangay";
+            const isTown = st.kind === "town";
+            const isPrimary = isBrgy || isTown;
+            if (pass === "primary" && !isPrimary) continue;
+            if (pass === "secondary" && isPrimary) continue;
+            if (isPrimary && !showBrgyInfo) continue;
+            if (!isPrimary && (!showSubdivisionsSitios || zoom < 12.6)) continue;
+
+            // Prevent duplicate label when a verified Tricycle Fare pin/pill renders at this exact barangay
+            if (
+              isBrgy &&
+              showTricycleFares &&
+              zoom >= 12.2 &&
+              activeFarePins.length > 0 &&
+              findMatchingFareRecordForPoint(
+                tricycleFareRecords,
+                activeTricycleFareZones,
+                st.lat,
+                st.lng,
+                0.45
+              )
+            ) {
+              continue;
+            }
+            const [bx, by] = toScreen(st.lng, st.lat);
+            if (bx < 10 || bx > w - 10 || by < 10 || by > h - 10) continue;
+            const minDist = isPrimary ? minDistBrgy : minDistSitio;
+            if (placed.some(([px, py]) => Math.hypot(px - bx, py - by) < minDist)) continue;
+            placed.push([bx, by]);
+            const lbl =
+              isBrgy && !/^(?:brgy\.?|barangay)\s/i.test(st.name)
+                ? `Brgy. ${st.name}`
+                : st.kind === "sitio" && !/^sitio\s/i.test(st.name)
+                  ? `Sitio ${st.name}`
+                  : st.name;
+            ctx.font = isPrimary
+              ? "600 10px 'Plus Jakarta Sans', -apple-system, sans-serif"
+              : "600 9.2px 'Plus Jakarta Sans', -apple-system, sans-serif";
+            ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,252,244,0.92)";
+            ctx.lineWidth = 3;
+            ctx.strokeText(lbl, bx + 6, by - 5);
+            ctx.fillStyle = isDarkSurface
+              ? isPrimary
+                ? "#BFE3D2"
+                : "#BAE6FD"
+              : isPrimary
+                ? "#1F573D"
+                : "#0E7490";
+            ctx.fillText(lbl, bx + 6, by - 5);
           }
-          const [bx, by] = toScreen(st.lng, st.lat);
-          if (bx < 10 || bx > w - 10 || by < 10 || by > h - 10) continue;
-          if (placed.some(([px, py]) => Math.hypot(px - bx, py - by) < minDist)) continue;
-          placed.push([bx, by]);
-          const lbl =
-            isBrgy && !/^(?:brgy\.?|barangay)\s/i.test(st.name) ? `Brgy. ${st.name}` : st.name;
-          ctx.font = isBrgy
-            ? "600 10px 'Plus Jakarta Sans', -apple-system, sans-serif"
-            : "500 9.2px 'Plus Jakarta Sans', -apple-system, sans-serif";
-          ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.9)" : "rgba(255,252,244,0.92)";
-          ctx.lineWidth = 3;
-          ctx.strokeText(lbl, bx + 6, by - 5);
-          ctx.fillStyle = isDarkSurface
-            ? isBrgy
-              ? "#BFE3D2"
-              : "#D7DFEA"
-            : isBrgy
-              ? "#1F573D"
-              : "#4B5563";
-          ctx.fillText(lbl, bx + 6, by - 5);
         }
-      } else {
+      } else if (showBrgyInfo) {
         ctx.font = "600 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
         for (const s of stops) {
           if (!s.barangay) continue;
@@ -3115,6 +3281,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     municipalityBoundaries,
     municipalities,
     settlements,
+    cellStreets,
     envFeatures,
     activePlan,
     originPoint,

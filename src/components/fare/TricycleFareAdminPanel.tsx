@@ -1,19 +1,145 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useMoryon } from "../../context/MoryonContext";
 import {
   ILAYA_II_DISCOUNT_COLUMN_LABEL,
   ILAYA_II_ZONE_ID,
+  LOCATION_PENDING_LABEL,
+  SEASIDE_ZONE_ID,
+  filterFareRecordsByStatus,
   filterFareRecordsByZoneAndQuery,
   formatMatrixPeso,
   formatRecordCoordLabel,
+  getPendingVerificationRecords,
   getPlottableFareRecords,
   hasRecordCoordinates,
+  isRecordLocationPending,
   isRecordPlottableOnMap,
   validateFareCoordinates
 } from "../../services/tricycleFareMatrixService";
+import type { FareRecordLocationStatusFilter } from "../../services/tricycleFareMatrixService";
+import { searchMarinduqueOnline } from "../../services/osmService";
+import type { IslandSettlement, MarinduquePlace, OsmBuilding, SearchHit } from "../../types/moryon";
 import type { TricycleFareRecord } from "../../types/tricycleFareMatrix";
 import { TricycleZoneFareMap } from "./TricycleZoneFareMap";
 import type { PreviewDraftMarker } from "./TricycleZoneFareMap";
+
+interface RealMapMatchItem {
+  id: string;
+  icon: string;
+  title: string;
+  subtitle: string;
+  sourceBadge: string;
+  sourceValue: string;
+  lat: number;
+  lng: number;
+  score: number;
+}
+
+function buildSuggestedLookupQuery(destination: string): string {
+  const cleaned = destination
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[/,]+/g, " ")
+    .replace(/\b(res\.?|gov\.?|center|brgy\.?|highway|labas|loob|hulo|ilaya)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || destination.trim();
+}
+
+function extractLookupKeywords(destination: string): string[] {
+  const words = destination
+    .toUpperCase()
+    .replace(/[().,/–-]+/g, " ")
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 3 && !["ETC", "AND", "THE", "BRGY", "RES"].includes(w));
+  return Array.from(new Set(words)).slice(0, 6);
+}
+
+function roundRealCoord(v: number): number {
+  return Math.round(v * 1_000_000) / 1_000_000;
+}
+
+function searchLocalRealMapEntities(
+  query: string,
+  places: MarinduquePlace[],
+  buildings: OsmBuilding[],
+  settlements: IslandSettlement[]
+): RealMapMatchItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  if (tokens.length === 0) return [];
+
+  const matches: RealMapMatchItem[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushUnique = (item: RealMapMatchItem) => {
+    const key = `${item.title.toLowerCase()}:${item.lat.toFixed(4)}:${item.lng.toFixed(4)}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    matches.push(item);
+  };
+
+  for (const p of places) {
+    const hay = `${p.name} ${p.barangay} ${p.municipality} ${p.subCategory} ${p.address}`.toLowerCase();
+    const matchedCount = tokens.filter((t) => hay.includes(t)).length;
+    if (matchedCount === 0) continue;
+    const exactName = p.name.toLowerCase().includes(q) ? 25 : 0;
+    const boacBoost = (p.municipality || "").toLowerCase() === "boac" ? 12 : 0;
+    pushUnique({
+      id: `place:${p.id}`,
+      icon: "🏛️",
+      title: p.name,
+      subtitle: `${p.subCategory || "Verified Place"} · ${p.barangay ? `Brgy. ${p.barangay}, ` : ""}${p.municipality}`,
+      sourceBadge: p.verificationStatus === "verified" ? "Verified Place" : "OSM Place",
+      sourceValue: `${p.source || "OpenStreetMap"} · ${p.name}`,
+      lat: roundRealCoord(p.lat),
+      lng: roundRealCoord(p.lng),
+      score: matchedCount * 18 + exactName + boacBoost
+    });
+  }
+
+  // Strictly non-residential named OSM buildings (preserve house privacy)
+  for (const b of buildings) {
+    if (b.category === "house" || !b.hasOfficialName) continue;
+    const hay = `${b.name} ${b.subType} ${b.address}`.toLowerCase();
+    const matchedCount = tokens.filter((t) => hay.includes(t)).length;
+    if (matchedCount === 0) continue;
+    const exactName = b.name.toLowerCase().includes(q) ? 22 : 0;
+    pushUnique({
+      id: `bld:${b.id}`,
+      icon: "🏢",
+      title: b.name,
+      subtitle: `${b.subType || "OSM Building"}${b.address ? ` · ${b.address}` : ""}`,
+      sourceBadge: "OSM Building",
+      sourceValue: `OpenStreetMap Building · ${b.name}`,
+      lat: roundRealCoord(b.centerLat),
+      lng: roundRealCoord(b.centerLng),
+      score: matchedCount * 16 + exactName
+    });
+  }
+
+  for (const s of settlements) {
+    const hay = `${s.name} ${s.kind} ${s.municipality} ${s.barangay || ""}`.toLowerCase();
+    const matchedCount = tokens.filter((t) => hay.includes(t)).length;
+    if (matchedCount === 0) continue;
+    const exactName = s.name.toLowerCase().includes(q) ? 18 : 0;
+    const boacBoost = (s.municipality || "").toLowerCase() === "boac" ? 10 : 0;
+    pushUnique({
+      id: `stl:${s.id}`,
+      icon: s.kind === "barangay" ? "🏘️" : "📍",
+      title: s.kind === "barangay" && !/^brgy/i.test(s.name) ? `Brgy. ${s.name}` : s.name,
+      subtitle: `${s.kind} · ${s.municipality}, Marinduque`,
+      sourceBadge: s.source || "PSGC / OSM",
+      sourceValue: `${s.source || "PSGC / OSM"} · ${s.name}`,
+      lat: roundRealCoord(s.lat),
+      lng: roundRealCoord(s.lng),
+      score: matchedCount * 14 + exactName + boacBoost
+    });
+  }
+
+  return matches.sort((a, b) => b.score - a.score).slice(0, 8);
+}
 
 function formatAuditTime(ms: number): string {
   try {
@@ -47,7 +173,10 @@ export const TricycleFareAdminPanel: React.FC = () => {
     addTricycleFareRecord,
     updateTricycleFareRecord,
     deleteTricycleFareRecord,
-    openSubScreen
+    openTricycleZonePortal,
+    buildings,
+    mergedPlaces,
+    settlements
   } = useMoryon();
 
   const isAuthorized = monitorRole === "authorized_monitor";
@@ -56,6 +185,8 @@ export const TricycleFareAdminPanel: React.FC = () => {
     () => tricycleFareZones[0]?.id || ILAYA_II_ZONE_ID
   );
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<FareRecordLocationStatusFilter>("all");
+  const [crossZonePendingMode, setCrossZonePendingMode] = useState<boolean>(false);
 
   // Add destination form state
   const [newDestination, setNewDestination] = useState("");
@@ -90,6 +221,15 @@ export const TricycleFareAdminPanel: React.FC = () => {
   const [previewRecordId, setPreviewRecordId] = useState<string | null>(null);
   const [previewDraft, setPreviewDraft] = useState<PreviewDraftMarker | null>(null);
   const [previewFocusNonce, setPreviewFocusNonce] = useState(0);
+  const mapPreviewCardRef = useRef<HTMLDivElement | null>(null);
+
+  // Real-Map OSM Building & Landmark Lookup state (inside Edit / Add verification flow)
+  const [osmQuery, setOsmQuery] = useState("");
+  const [osmOnlineResults, setOsmOnlineResults] = useState<RealMapMatchItem[]>([]);
+  const [osmSearchLoading, setOsmSearchLoading] = useState(false);
+  const [osmSearchStatus, setOsmSearchStatus] = useState<string | null>(null);
+  const [showAddOsmLookup, setShowAddOsmLookup] = useState(false);
+  const osmAbortRef = useRef<AbortController | null>(null);
 
   const selectedZone = useMemo(
     () =>
@@ -99,15 +239,49 @@ export const TricycleFareAdminPanel: React.FC = () => {
 
   const zoneId = selectedZone?.id || ILAYA_II_ZONE_ID;
 
+  const zoneById = useMemo(
+    () => new Map(tricycleFareZones.map((z) => [z.id, z])),
+    [tricycleFareZones]
+  );
+
   const zoneRecords = useMemo(() => {
     if (!selectedZone) return [];
     return filterFareRecordsByZoneAndQuery(tricycleFareRecords, selectedZone.id, "");
   }, [tricycleFareRecords, selectedZone]);
 
+  const allPendingEntries = useMemo(
+    () => getPendingVerificationRecords(tricycleFareRecords, tricycleFareZones),
+    [tricycleFareRecords, tricycleFareZones]
+  );
+
+  const zonePendingCount = useMemo(
+    () => zoneRecords.filter((r) => isRecordLocationPending(r)).length,
+    [zoneRecords]
+  );
+
+  const zoneHiddenCount = useMemo(
+    () => filterFareRecordsByStatus(zoneRecords, "hidden").length,
+    [zoneRecords]
+  );
+
   const filteredRecords = useMemo(() => {
+    if (crossZonePendingMode) {
+      const q = search.trim().toLowerCase();
+      return allPendingEntries
+        .map((e) => e.record)
+        .filter((r) => (!q ? true : r.destination.toLowerCase().includes(q)));
+    }
     if (!selectedZone) return [];
-    return filterFareRecordsByZoneAndQuery(tricycleFareRecords, selectedZone.id, search);
-  }, [tricycleFareRecords, selectedZone, search]);
+    const searched = filterFareRecordsByZoneAndQuery(tricycleFareRecords, selectedZone.id, search);
+    return filterFareRecordsByStatus(searched, statusFilter);
+  }, [
+    crossZonePendingMode,
+    allPendingEntries,
+    selectedZone,
+    tricycleFareRecords,
+    search,
+    statusFilter
+  ]);
 
   const plottableCount = useMemo(
     () => getPlottableFareRecords(tricycleFareRecords, zoneId).length,
@@ -129,8 +303,6 @@ export const TricycleFareAdminPanel: React.FC = () => {
     const discNum = Number(newDiscountedFare.trim());
     const latVal = parseOptionalCoord(newLatitude);
     const lngVal = parseOptionalCoord(newLongitude);
-    const autoVerified =
-      newLocationVerified || (latVal !== null && lngVal !== null && Number.isFinite(latVal) && Number.isFinite(lngVal));
 
     const res = addTricycleFareRecord({
       zoneId: selectedZone.id,
@@ -139,7 +311,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
       discountedFare: discNum,
       latitude: latVal,
       longitude: lngVal,
-      locationVerified: autoVerified && latVal !== null && lngVal !== null ? newLocationVerified : false,
+      locationVerified: newLocationVerified,
       mapVisibility: newMapVisibility,
       coordinateSource: newCoordSource.trim() || null
     });
@@ -177,12 +349,18 @@ export const TricycleFareAdminPanel: React.FC = () => {
     setEditLocationVerified(rec.locationVerified);
     setEditMapVisibility(rec.mapVisibility);
     setEditCoordSource(rec.coordinateSource || "");
+    setOsmQuery(buildSuggestedLookupQuery(rec.destination));
+    setOsmOnlineResults([]);
+    setOsmSearchStatus(null);
   };
 
   const cancelEdit = () => {
+    osmAbortRef.current?.abort();
     setEditingId(null);
     setEditError(null);
     setPreviewDraft(null);
+    setOsmOnlineResults([]);
+    setOsmSearchStatus(null);
   };
 
   const saveEdit = (recordId: string) => {
@@ -224,6 +402,158 @@ export const TricycleFareAdminPanel: React.FC = () => {
   const handlePreviewSavedRecord = (rec: TricycleFareRecord) => {
     setPreviewDraft(null);
     setPreviewRecordId(rec.id);
+    setShowMapPreview(true);
+    setPreviewFocusNonce((n) => n + 1);
+  };
+
+  const handleStartVerifyLocation = (rec: TricycleFareRecord) => {
+    if (rec.zoneId !== selectedZoneId) {
+      setSelectedZoneId(rec.zoneId);
+    }
+    beginEdit(rec);
+    setShowMapPreview(true);
+    setPreviewDraft(null);
+    setPreviewRecordId(null);
+    setPreviewFocusNonce((n) => n + 1);
+  };
+
+  const handleMapPickCoordinate = (lat: number, lng: number, suggestedSource?: string) => {
+    if (!isAuthorized) return;
+    const resolvedSource = suggestedSource?.trim() || "Admin Map Verification · Boac";
+    if (editingId) {
+      setEditError(null);
+      setEditLatitude(String(lat));
+      setEditLongitude(String(lng));
+      setEditLocationVerified(true);
+      const nextSource = suggestedSource?.trim() || editCoordSource.trim() || resolvedSource;
+      setEditCoordSource(nextSource);
+      const regNum = Number(editRegularFare.trim());
+      const discNum = Number(editDiscountedFare.trim());
+      setPreviewDraft({
+        destination: editDestination.trim() || "SELECTED DESTINATION",
+        regularFare: Number.isFinite(regNum) && regNum > 0 ? regNum : 0,
+        discountedFare: Number.isFinite(discNum) && discNum > 0 ? discNum : 0,
+        latitude: lat,
+        longitude: lng,
+        locationVerified: true,
+        mapVisibility: editMapVisibility,
+        coordinateSource: nextSource
+      });
+      return;
+    }
+
+    setFormFeedback(null);
+    setNewLatitude(String(lat));
+    setNewLongitude(String(lng));
+    setNewLocationVerified(true);
+    const nextSource = suggestedSource?.trim() || newCoordSource.trim() || resolvedSource;
+    setNewCoordSource(nextSource);
+    const regNum = Number(newRegularFare.trim());
+    const discNum = Number(newDiscountedFare.trim());
+    setPreviewDraft({
+      destination: newDestination.trim() || "NEW DESTINATION",
+      regularFare: Number.isFinite(regNum) && regNum > 0 ? regNum : 0,
+      discountedFare: Number.isFinite(discNum) && discNum > 0 ? discNum : 0,
+      latitude: lat,
+      longitude: lng,
+      locationVerified: true,
+      mapVisibility: newMapVisibility,
+      coordinateSource: nextSource
+    });
+  };
+
+  const localRealMapMatches = useMemo(
+    () => searchLocalRealMapEntities(osmQuery, mergedPlaces, buildings, settlements),
+    [osmQuery, mergedPlaces, buildings, settlements]
+  );
+
+  const combinedRealMapMatches = useMemo(() => {
+    const out: RealMapMatchItem[] = [];
+    const seen = new Set<string>();
+    for (const item of [...localRealMapMatches, ...osmOnlineResults]) {
+      const key = `${item.title.toLowerCase()}:${item.lat.toFixed(4)}:${item.lng.toFixed(4)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out.slice(0, 10);
+  }, [localRealMapMatches, osmOnlineResults]);
+
+  const handleSearchRealMapsOnline = async (queryOverride?: string) => {
+    const q = (queryOverride ?? osmQuery).trim();
+    if (q.length < 2) {
+      setOsmSearchStatus("Enter at least 2 characters (e.g. CAPITOL, MARELCO, LAYLAY CHURCH).");
+      return;
+    }
+    osmAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    osmAbortRef.current = ctrl;
+    setOsmSearchLoading(true);
+    setOsmSearchStatus(null);
+    try {
+      const { hits, ok } = await searchMarinduqueOnline(q, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      const mapped: RealMapMatchItem[] = hits.map((h: SearchHit) => ({
+        id: `online:${h.id}`,
+        icon: h.icon || "📍",
+        title: h.title,
+        subtitle: h.subtitle,
+        sourceBadge: "OSM Live",
+        sourceValue: `OpenStreetMap · ${h.title}`,
+        lat: roundRealCoord(h.lat ?? 0),
+        lng: roundRealCoord(h.lng ?? 0),
+        score: h.score
+      })).filter((m) => m.lat !== 0 && m.lng !== 0);
+
+      setOsmOnlineResults(mapped);
+      if (!ok) {
+        setOsmSearchStatus(
+          "Live OSM geocoder unreachable right now — showing offline Verified Places, OSM Buildings, & Barangays below."
+        );
+      } else if (mapped.length === 0) {
+        setOsmSearchStatus(
+          `No live OSM geocoder hit for "${q}". Try a shorter keyword chip (like LTO, MARELCO, CAPITOL, or barangay name) or tap the building directly on the map.`
+        );
+      } else {
+        setOsmSearchStatus(`Found ${mapped.length} real OpenStreetMap result${mapped.length === 1 ? "" : "s"} in Marinduque.`);
+      }
+    } finally {
+      if (!ctrl.signal.aborted) setOsmSearchLoading(false);
+    }
+  };
+
+  const applyRealMapMatch = (match: RealMapMatchItem, mode: "edit" | "add", savePreviewOnly = false) => {
+    const isEditMode = mode === "edit";
+    const regNum = Number((isEditMode ? editRegularFare : newRegularFare).trim());
+    const discNum = Number((isEditMode ? editDiscountedFare : newDiscountedFare).trim());
+    const destName = (isEditMode ? editDestination : newDestination).trim() || match.title;
+
+    if (!savePreviewOnly) {
+      if (isEditMode) {
+        setEditError(null);
+        setEditLatitude(String(match.lat));
+        setEditLongitude(String(match.lng));
+        setEditLocationVerified(true);
+        setEditCoordSource(match.sourceValue);
+      } else {
+        setFormFeedback(null);
+        setNewLatitude(String(match.lat));
+        setNewLongitude(String(match.lng));
+        setNewLocationVerified(true);
+        setNewCoordSource(match.sourceValue);
+      }
+    }
+
+    setPreviewDraft({
+      destination: destName,
+      regularFare: Number.isFinite(regNum) && regNum > 0 ? regNum : 0,
+      discountedFare: Number.isFinite(discNum) && discNum > 0 ? discNum : 0,
+      latitude: match.lat,
+      longitude: match.lng,
+      locationVerified: true,
+      mapVisibility: isEditMode ? editMapVisibility : newMapVisibility,
+      coordinateSource: match.sourceValue
+    });
     setShowMapPreview(true);
     setPreviewFocusNonce((n) => n + 1);
   };
@@ -292,7 +622,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
               type="button"
               className="outline-btn"
               style={{ width: "auto", minHeight: 36, padding: "0 12px" }}
-              onClick={() => openSubScreen("tricycle_fare_matrix")}
+              onClick={() => openTricycleZonePortal(zoneId)}
             >
               Open Public Portal
             </button>
@@ -332,18 +662,30 @@ export const TricycleFareAdminPanel: React.FC = () => {
             </div>
           </div>
           <div className="dash-kpi-card">
-            <div className="label-xs">DESTINATIONS</div>
-            <div className="dash-kpi-num">{zoneRecords.length}</div>
-          </div>
-          <div className="dash-kpi-card">
             <div className="label-xs">VERIFIED PINS</div>
             <div className="dash-kpi-num" style={{ color: "var(--primary)" }}>
               {plottableCount}
             </div>
           </div>
+          <div
+            className="dash-kpi-card"
+            style={{ cursor: "pointer" }}
+            data-testid="tfm_admin_pending_kpi"
+            onClick={() => {
+              setCrossZonePendingMode(false);
+              setStatusFilter("pending");
+            }}
+          >
+            <div className="label-xs">PENDING LOCATION</div>
+            <div className="dash-kpi-num" style={{ color: "#b45309" }}>
+              {zonePendingCount}
+            </div>
+          </div>
           <div className="dash-kpi-card">
-            <div className="label-xs">MODIFICATIONS</div>
-            <div className="dash-kpi-num">{zoneAuditLogs.length}</div>
+            <div className="label-xs">ALL ZONES PENDING</div>
+            <div className="dash-kpi-num" style={{ color: "#b45309" }}>
+              {allPendingEntries.length}
+            </div>
           </div>
         </div>
 
@@ -355,32 +697,50 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 <button
                   key={zone.id}
                   type="button"
-                  className={`filter-chip${selectedZone?.id === zone.id ? " active" : ""}`}
+                  data-testid={`tfm_admin_zone_tab_${zone.id}`}
+                  className={`filter-chip${!crossZonePendingMode && selectedZone?.id === zone.id ? " active" : ""}`}
                   onClick={() => {
+                    setCrossZonePendingMode(false);
                     setSelectedZoneId(zone.id);
                     cancelEdit();
                     setConfirmDeleteId(null);
                     setPreviewRecordId(null);
                     setPreviewDraft(null);
+                    setFormFeedback(null);
                   }}
                 >
                   {zone.name} {zone.isActive ? "" : "(Inactive)"}
                 </button>
               ))}
             </div>
+            {selectedZone?.municipality ? (
+              <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                {[selectedZone.municipality, selectedZone.province, selectedZone.country]
+                  .filter(Boolean)
+                  .join(", ")}{" "}
+                · Independent Zone Database · {zoneAuditLogs.length} modification
+                {zoneAuditLogs.length === 1 ? "" : "s"}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
 
       {isAuthorized && showMapPreview ? (
-        <div className="moryon-card pad-14 stack-10" data-testid="tfm_admin_map_preview_card">
+        <div
+          ref={mapPreviewCardRef}
+          className="moryon-card pad-14 stack-10"
+          data-testid="tfm_admin_map_preview_card"
+        >
           <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
             <div>
               <div className="title-md">
                 Admin Map Preview ({selectedZone?.name || "ILAYA II ZONE"})
               </div>
               <div className="body-sm">
-                Inspect saved destination markers or preview unsaved GPS coordinates before saving.
+                {editingId
+                  ? `Editing "${editDestination || "destination"}" — tap directly on the map or enter GPS coordinates below, then click Save Changes.`
+                  : "Inspect saved markers or tap anywhere on the map to populate GPS coordinates for the Add Destination form."}
               </div>
             </div>
             {previewDraft ? (
@@ -407,6 +767,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
             previewDraft={previewDraft}
             focusNonce={previewFocusNonce}
             compactHeight={320}
+            onPickCoordinate={handleMapPickCoordinate}
           />
         </div>
       ) : null}
@@ -431,7 +792,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 className="field-input"
                 type="text"
                 required
-                placeholder="e.g., CROSSING"
+                placeholder={zoneId === SEASIDE_ZONE_ID ? "e.g., CAPITOL" : "e.g., CROSSING"}
                 value={newDestination}
                 onChange={(e) => setNewDestination(e.target.value)}
                 data-testid="tfm_add_destination_input"
@@ -446,7 +807,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 step="0.01"
                 min="0.01"
                 required
-                placeholder="e.g., 78.00"
+                placeholder={zoneId === SEASIDE_ZONE_ID ? "e.g., 25.00" : "e.g., 78.00"}
                 value={newRegularFare}
                 onChange={(e) => setNewRegularFare(e.target.value)}
                 data-testid="tfm_add_regular_input"
@@ -461,7 +822,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 step="0.01"
                 min="0.01"
                 required
-                placeholder="e.g., 62.40"
+                placeholder={zoneId === SEASIDE_ZONE_ID ? "e.g., 20.00" : "e.g., 62.40"}
                 value={newDiscountedFare}
                 onChange={(e) => setNewDiscountedFare(e.target.value)}
                 data-testid="tfm_add_discounted_input"
@@ -474,7 +835,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 className="field-input"
                 type="number"
                 step="0.000001"
-                placeholder="e.g., 13.4192"
+                placeholder={zoneId === SEASIDE_ZONE_ID ? "e.g., 13.4459" : "e.g., 13.4192"}
                 value={newLatitude}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -491,7 +852,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 className="field-input"
                 type="number"
                 step="0.000001"
-                placeholder="e.g., 121.8545"
+                placeholder={zoneId === SEASIDE_ZONE_ID ? "e.g., 121.8300" : "e.g., 121.8545"}
                 value={newLongitude}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -566,6 +927,20 @@ export const TricycleFareAdminPanel: React.FC = () => {
             >
               + Add Destination Fare
             </button>
+            <button
+              type="button"
+              className="outline-btn"
+              style={{ width: "auto", minHeight: 40, padding: "0 14px" }}
+              data-testid="tfm_add_toggle_osm_lookup_btn"
+              onClick={() => {
+                setShowAddOsmLookup((v) => !v);
+                if (!osmQuery.trim() && newDestination.trim()) {
+                  setOsmQuery(buildSuggestedLookupQuery(newDestination));
+                }
+              }}
+            >
+              {showAddOsmLookup ? "Hide Building Lookup" : "🔍 Find Building / Landmark"}
+            </button>
             {(newLatitude.trim() || newLongitude.trim()) ? (
               <button
                 type="button"
@@ -591,6 +966,82 @@ export const TricycleFareAdminPanel: React.FC = () => {
               </button>
             ) : null}
           </div>
+
+          {showAddOsmLookup ? (
+            <div
+              className="tfm-osm-lookup-box stack-8"
+              data-testid="tfm_add_osm_lookup_box"
+            >
+              <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                <span className="label-xs" style={{ color: "var(--primary)" }}>
+                  REAL MAPS / OSM BUILDING & LANDMARK FINDER
+                </span>
+                <button
+                  type="button"
+                  className="outline-btn"
+                  style={{ width: "auto", minHeight: 28, padding: "0 10px", fontSize: "0.72rem" }}
+                  onClick={() => setShowMapPreview(true)}
+                >
+                  Open Map to Tap Building
+                </button>
+              </div>
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <input
+                  className="field-input grow"
+                  type="text"
+                  placeholder="Search Capitol, LTO, MARELCO, church, barangay…"
+                  value={osmQuery}
+                  onChange={(e) => setOsmQuery(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="outline-btn"
+                  style={{ width: "auto", minHeight: 38, padding: "0 12px" }}
+                  disabled={osmSearchLoading}
+                  onClick={() => handleSearchRealMapsOnline()}
+                >
+                  {osmSearchLoading ? "Searching…" : "🌐 Search Live OSM"}
+                </button>
+              </div>
+              {osmSearchStatus ? <div className="label-xs">{osmSearchStatus}</div> : null}
+              {combinedRealMapMatches.length > 0 ? (
+                <div className="stack-6">
+                  {combinedRealMapMatches.map((m) => (
+                    <div key={m.id} className="tfm-osm-match-row">
+                      <div className="grow stack-2">
+                        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                          <span>{m.icon}</span>
+                          <strong style={{ fontSize: "0.82rem" }}>{m.title}</strong>
+                          <span className="tfm-coord-pill is-verified">{m.sourceBadge}</span>
+                        </div>
+                        <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                          {m.subtitle} · {m.lat.toFixed(6)}, {m.lng.toFixed(6)}
+                        </div>
+                      </div>
+                      <div className="row" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="outline-btn"
+                          style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                          onClick={() => applyRealMapMatch(m, "add", true)}
+                        >
+                          Preview
+                        </button>
+                        <button
+                          type="button"
+                          className="crimson-btn"
+                          style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                          onClick={() => applyRealMapMatch(m, "add", false)}
+                        >
+                          Use Location
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </form>
       ) : null}
 
@@ -598,10 +1049,14 @@ export const TricycleFareAdminPanel: React.FC = () => {
         <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
           <div>
             <div className="title-md">
-              Fare &amp; Coordinate Records ({filteredRecords.length})
+              {crossZonePendingMode
+                ? `All Zones · Pending Location Verification (${filteredRecords.length})`
+                : `Fare & Coordinate Records (${filteredRecords.length})`}
             </div>
             <div className="body-sm">
-              {selectedZone?.name || "ILAYA II ZONE"} · Regular, {discountLabel}, &amp; Map Coordinates
+              {crossZonePendingMode
+                ? "All destinations across active zones awaiting verified GPS coordinates."
+                : `${selectedZone?.name || "ILAYA II ZONE"} · Regular, ${discountLabel}, & Map Coordinates`}
             </div>
           </div>
         </div>
@@ -609,15 +1064,76 @@ export const TricycleFareAdminPanel: React.FC = () => {
         <input
           className="field-input"
           type="search"
-          placeholder="Filter destinations…"
+          placeholder={
+            crossZonePendingMode ? "Filter all pending destinations…" : "Filter destinations…"
+          }
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           data-testid="tfm_admin_search_input"
         />
 
+        <div className="chip-scroll" data-testid="tfm_admin_status_filter_bar">
+          <button
+            type="button"
+            data-testid="tfm_admin_filter_all"
+            className={`filter-chip${!crossZonePendingMode && statusFilter === "all" ? " active" : ""}`}
+            onClick={() => {
+              setCrossZonePendingMode(false);
+              setStatusFilter("all");
+            }}
+          >
+            All in Zone ({zoneRecords.length})
+          </button>
+          <button
+            type="button"
+            data-testid="tfm_admin_filter_pending"
+            className={`filter-chip${!crossZonePendingMode && statusFilter === "pending" ? " active" : ""}`}
+            onClick={() => {
+              setCrossZonePendingMode(false);
+              setStatusFilter("pending");
+            }}
+          >
+            ⏳ Pending in Zone ({zonePendingCount})
+          </button>
+          <button
+            type="button"
+            data-testid="tfm_admin_filter_verified"
+            className={`filter-chip${!crossZonePendingMode && statusFilter === "verified" ? " active" : ""}`}
+            onClick={() => {
+              setCrossZonePendingMode(false);
+              setStatusFilter("verified");
+            }}
+          >
+            📍 Map Active ({plottableCount})
+          </button>
+          {zoneHiddenCount > 0 ? (
+            <button
+              type="button"
+              data-testid="tfm_admin_filter_hidden"
+              className={`filter-chip${!crossZonePendingMode && statusFilter === "hidden" ? " active" : ""}`}
+              onClick={() => {
+                setCrossZonePendingMode(false);
+                setStatusFilter("hidden");
+              }}
+            >
+              Marker Hidden ({zoneHiddenCount})
+            </button>
+          ) : null}
+          <button
+            type="button"
+            data-testid="tfm_admin_all_pending_btn"
+            className={`filter-chip secondary${crossZonePendingMode ? " active" : ""}`}
+            onClick={() => setCrossZonePendingMode((v) => !v)}
+          >
+            🌐 All Zones Pending ({allPendingEntries.length})
+          </button>
+        </div>
+
         {filteredRecords.length === 0 ? (
           <div className="body-sm" style={{ padding: "8px 0" }}>
-            No fare records match the current search.
+            {crossZonePendingMode
+              ? "All destinations across active zones are verified."
+              : "No fare records match the current filter or search."}
           </div>
         ) : (
           <div className="stack-8">
@@ -626,6 +1142,8 @@ export const TricycleFareAdminPanel: React.FC = () => {
               const isConfirmDelete = confirmDeleteId === rec.id;
               const plottable = isRecordPlottableOnMap(rec);
               const hasCoords = hasRecordCoordinates(rec);
+              const isPending = isRecordLocationPending(rec);
+              const recZone = zoneById.get(rec.zoneId);
 
               return (
                 <div
@@ -728,6 +1246,126 @@ export const TricycleFareAdminPanel: React.FC = () => {
                         </label>
                       </div>
 
+                      <div className="tfm-osm-lookup-box stack-8" data-testid="tfm_edit_osm_lookup_box">
+                        <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                          <div>
+                            <div className="label-xs" style={{ color: "var(--primary)" }}>
+                              🔍 FIND REAL-MAP BUILDING / LANDMARK (OPENSTREETMAP)
+                            </div>
+                            <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                              Search Boac/Marinduque buildings, civic offices, churches & barangays, or tap any building on the map preview.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="outline-btn"
+                            style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                            onClick={() => {
+                              setShowMapPreview(true);
+                              setPreviewFocusNonce((n) => n + 1);
+                              mapPreviewCardRef.current?.scrollIntoView({
+                                behavior: "smooth",
+                                block: "nearest"
+                              });
+                            }}
+                          >
+                            🗺️ Open Map & Tap Building
+                          </button>
+                        </div>
+
+                        {extractLookupKeywords(editDestination).length > 0 ? (
+                          <div className="chip-scroll">
+                            {extractLookupKeywords(editDestination).map((kw) => (
+                              <button
+                                key={kw}
+                                type="button"
+                                className={`filter-chip${osmQuery.toUpperCase() === kw ? " active" : ""}`}
+                                onClick={() => {
+                                  setOsmQuery(kw);
+                                  handleSearchRealMapsOnline(kw);
+                                }}
+                              >
+                                🔍 {kw}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                          <input
+                            className="field-input grow"
+                            type="text"
+                            placeholder="Search building or place (e.g. CAPITOL, LTO, MARELCO, LAYLAY CHURCH)…"
+                            value={osmQuery}
+                            onChange={(e) => setOsmQuery(e.target.value)}
+                            data-testid="tfm_edit_osm_query_input"
+                          />
+                          <button
+                            type="button"
+                            className="outline-btn"
+                            style={{ width: "auto", minHeight: 38, padding: "0 12px" }}
+                            disabled={osmSearchLoading}
+                            data-testid="tfm_edit_osm_search_btn"
+                            onClick={() => handleSearchRealMapsOnline()}
+                          >
+                            {osmSearchLoading ? "Searching OSM…" : "🌐 Search Real Maps"}
+                          </button>
+                        </div>
+
+                        {osmSearchStatus ? (
+                          <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                            {osmSearchStatus}
+                          </div>
+                        ) : null}
+
+                        {combinedRealMapMatches.length > 0 ? (
+                          <div className="stack-6" data-testid="tfm_edit_osm_results">
+                            {combinedRealMapMatches.map((m) => (
+                              <div key={m.id} className="tfm-osm-match-row">
+                                <div className="grow stack-2">
+                                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                                    <span>{m.icon}</span>
+                                    <strong style={{ fontSize: "0.82rem" }}>{m.title}</strong>
+                                    <span className="tfm-coord-pill is-verified">{m.sourceBadge}</span>
+                                  </div>
+                                  <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                                    {m.subtitle} · {m.lat.toFixed(6)}, {m.lng.toFixed(6)}
+                                  </div>
+                                </div>
+                                <div className="row" style={{ gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    className="outline-btn"
+                                    style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                                    onClick={() => {
+                                      applyRealMapMatch(m, "edit", true);
+                                      mapPreviewCardRef.current?.scrollIntoView({
+                                        behavior: "smooth",
+                                        block: "nearest"
+                                      });
+                                    }}
+                                  >
+                                    Preview
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="crimson-btn"
+                                    style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                                    onClick={() => applyRealMapMatch(m, "edit", false)}
+                                  >
+                                    Use Coordinates
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                            Tap any keyword chip above or click "Search Real Maps" to locate verified OSM buildings & places.
+                          </div>
+                        )}
+                      </div>
+
                       <div className="row" style={{ gap: 14, flexWrap: "wrap" }}>
                         <label className="row" style={{ gap: 6, cursor: "pointer" }}>
                           <input
@@ -759,7 +1397,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
                               setEditCoordSource("");
                             }}
                           >
-                            Clear Coordinates (Mark Awaiting)
+                            Clear Coordinates (Pending Verification)
                           </button>
                         ) : null}
                       </div>
@@ -817,6 +1455,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                       <div className="grow stack-4">
                         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                           <span className="title-sm">{rec.destination}</span>
+                          {crossZonePendingMode && recZone ? (
+                            <span className="status-pill verified">{recZone.name}</span>
+                          ) : null}
                           <span
                             className={`tfm-coord-pill ${
                               plottable
@@ -830,7 +1471,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
                               ? "📍 Map Active"
                               : rec.locationVerified
                                 ? "Marker Disabled"
-                                : "⏳ Awaiting Location Verification"}
+                                : `⏳ ${LOCATION_PENDING_LABEL}`}
                           </span>
                         </div>
                         <div className="body-sm">
@@ -845,6 +1486,17 @@ export const TricycleFareAdminPanel: React.FC = () => {
                       </div>
                       {isAuthorized ? (
                         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                          {isPending ? (
+                            <button
+                              type="button"
+                              className="crimson-btn"
+                              style={{ width: "auto", minHeight: 34, padding: "0 12px", fontSize: "0.75rem" }}
+                              data-testid={`tfm_verify_btn_${rec.id}`}
+                              onClick={() => handleStartVerifyLocation(rec)}
+                            >
+                              📍 Verify Location
+                            </button>
+                          ) : null}
                           {hasCoords && rec.locationVerified ? (
                             <button
                               type="button"

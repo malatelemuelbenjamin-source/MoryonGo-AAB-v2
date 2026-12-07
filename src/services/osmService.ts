@@ -40,6 +40,7 @@ export interface OsmCellData {
   buildings: OsmBuilding[];
   settlements: IslandSettlement[];
   streets: MapStreetLabel[];
+  places: MarinduquePlace[];
 }
 
 function prettyOsmTag(raw: string): string {
@@ -81,17 +82,88 @@ function classifySettlementKind(tags: Record<string, string>, rawName: string): 
   const pl = (tags.place || "").toLowerCase();
   const lu = (tags.landuse || "").toLowerCase();
   const nm = rawName.toLowerCase();
+  const adminLvl = String(tags.admin_level || "").trim();
 
-  if (nm.includes("subd") || nm.includes("subdivision") || nm.includes("village") || nm.includes("homes") || nm.includes("heights") || nm.includes("estate") || nm.includes("phase ") || nm.includes("compound") || lu === "residential") {
-    return "subdivision";
-  }
   if (nm.includes("sitio ")) return "sitio";
   if (nm.includes("purok ") || /^prk\.?\s/i.test(nm)) return "purok";
+  if (
+    nm.includes("subd") ||
+    nm.includes("subdivision") ||
+    nm.includes("village") ||
+    nm.includes("homes") ||
+    nm.includes("heights") ||
+    nm.includes("estate") ||
+    nm.includes("phase ") ||
+    nm.includes("compound") ||
+    lu === "residential"
+  ) {
+    return "subdivision";
+  }
   if (pl === "town" || pl === "city") return "town";
   if (pl === "suburb" || pl === "quarter") return "subdivision";
   if (pl === "neighbourhood" || pl === "allotments") return "neighborhood";
-  if (pl === "hamlet" || pl === "isolated_dwelling") return "sitio";
+  if (pl === "hamlet" || pl === "isolated_dwelling" || pl === "locality") {
+    return /^(?:brgy\.?|barangay)\s/i.test(nm) ? "barangay" : "sitio";
+  }
+  if (adminLvl === "10" || pl === "village" || /^(?:brgy\.?|barangay)\s/i.test(nm)) return "barangay";
   return "barangay";
+}
+
+function isPrivateResidentialTagSet(tags: Record<string, string>): boolean {
+  const bld = (tags.building || "").toLowerCase();
+  return (
+    ["house", "residential", "detached", "semidetached_house", "bungalow", "cabin", "hut", "farm"].includes(bld) &&
+    !tags.shop &&
+    !tags.amenity &&
+    !tags.tourism &&
+    !tags.office &&
+    !tags.healthcare &&
+    !tags.leisure &&
+    !tags.historic &&
+    !tags.public_transport
+  );
+}
+
+function buildOsmPlaceFromTags(
+  id: string,
+  lat: number,
+  lng: number,
+  tags: Record<string, string>,
+  sourceLabel = "OpenStreetMap"
+): MarinduquePlace | null {
+  const name = (tags.name || tags.brand || "").trim();
+  if (!name || isPrivateResidentialTagSet(tags)) return null;
+  const cat = classifyOsmPlaceCategory(tags);
+  if (!cat) return null;
+  const muni = tags["addr:city"] || tags["addr:municipality"] || nearestMunicipalityName(lat, lng);
+  const brgy = tags["addr:suburb"] || tags["addr:village"] || tags["addr:barangay"] || "";
+  const addrParts = [tags["addr:street"], brgy ? `Brgy. ${brgy}` : "", muni, "Marinduque"].filter(Boolean);
+  return {
+    id,
+    name,
+    category: cat,
+    subCategory:
+      tags.amenity ||
+      tags.shop ||
+      tags.tourism ||
+      tags.healthcare ||
+      tags.office ||
+      tags.leisure ||
+      tags.historic ||
+      tags.public_transport ||
+      "Public Place",
+    municipality: muni,
+    barangay: brgy,
+    address: addrParts.join(", "),
+    lat,
+    lng,
+    openingHours: tags.opening_hours || "",
+    contactPhone: tags.phone || tags["contact:phone"] || "",
+    website: tags.website || tags["contact:website"] || "",
+    verificationStatus: "imported_unverified",
+    source: sourceLabel,
+    lastVerifiedDate: "Not Yet Verified"
+  };
 }
 
 export function buildOsmBuildingObj(id: string, pts: [number, number][], tags: Record<string, string>): OsmBuilding {
@@ -228,19 +300,36 @@ export function buildOsmBuildingObj(id: string, pts: [number, number][], tags: R
 export function parseOsmCellData(data: OverpassResponse): OsmCellData {
   const elements = data?.elements || [];
   const nodeMap = new Map<number, [number, number]>();
+  const wayPtsMap = new Map<number, [number, number][]>();
   const poiNodes: OverpassElement[] = [];
-  const buildingWays: OverpassElement[] = [];
+  const candidateWays: OverpassElement[] = [];
+  const candidateRelations: OverpassElement[] = [];
   const settlements: IslandSettlement[] = [];
   const streets: MapStreetLabel[] = [];
+  const places: MarinduquePlace[] = [];
 
   for (const el of elements) {
     if (el.type === "node" && typeof el.lat === "number" && isFinite(el.lat) && typeof el.lon === "number" && isFinite(el.lon)) {
       nodeMap.set(el.id, [el.lat, el.lon]);
       const t = el.tags || {};
-      if (t.shop || t.amenity || t.tourism || t.office || t["addr:housename"] || t["addr:housenumber"] || t.building) {
+      if (
+        t.shop ||
+        t.amenity ||
+        t.tourism ||
+        t.office ||
+        t.healthcare ||
+        t.leisure ||
+        t.historic ||
+        t.public_transport ||
+        t.harbour ||
+        t.aeroway ||
+        t["addr:housename"] ||
+        t["addr:housenumber"] ||
+        t.building
+      ) {
         poiNodes.push(el);
       }
-      if (t.place && t.name) {
+      if ((t.place || (t.boundary === "administrative" && (t.admin_level === "9" || t.admin_level === "10"))) && t.name) {
         settlements.push({
           id: `osm_node_${el.id}`,
           name: t.name.trim(),
@@ -252,20 +341,17 @@ export function parseOsmCellData(data: OverpassResponse): OsmCellData {
           source: "OpenStreetMap"
         });
       }
-    } else if (el.type === "way" && el.tags) {
-      if (el.tags.building) {
-        buildingWays.push(el);
-      } else if ((el.tags.place || el.tags.landuse === "residential") && el.tags.name) {
-        buildingWays.push(el); // collect geometry in pass below
-      } else if (el.tags.highway && el.tags.name) {
-        buildingWays.push(el);
-      }
+      const nodePlace = buildOsmPlaceFromTags(`osm_node_${el.id}`, el.lat, el.lon, t, "OpenStreetMap");
+      if (nodePlace) places.push(nodePlace);
+    } else if (el.type === "way") {
+      candidateWays.push(el);
+    } else if (el.type === "relation" && el.tags) {
+      candidateRelations.push(el);
     }
   }
 
   const parsed: OsmBuilding[] = [];
-  for (const w of buildingWays) {
-    const t = w.tags || {};
+  for (const w of candidateWays) {
     const pts: [number, number][] = [];
     for (const nid of w.nodes || []) {
       const pt = nodeMap.get(nid);
@@ -274,22 +360,33 @@ export function parseOsmCellData(data: OverpassResponse): OsmCellData {
     if (!pts.length && Array.isArray(w.geometry)) {
       for (const g of w.geometry) pts.push([g.lat, g.lon]);
     }
-    if (pts.length < 2) continue;
+    if (pts.length >= 2) {
+      wayPtsMap.set(w.id, pts);
+    }
+    const t = w.tags;
+    if (!t || pts.length < 2) continue;
 
-    if (t.highway && t.name && !t.building) {
+    // Extract ALL OSM roads & streets (both named highways and unnamed barangay/sitio/residential/service roads)
+    const hw = (t.highway || "").toLowerCase();
+    if (hw && hw !== "proposed" && hw !== "razed" && !t.building) {
       const mid = pts[Math.floor(pts.length / 2)];
+      const streetName = (t.name || t.alt_name || t.official_name || t.ref || "").trim();
       streets.push({
         id: `str_${w.id}`,
-        name: t.name.trim(),
-        highway: t.highway,
+        name: streetName,
+        highway: hw,
         coords: pts,
         midLat: mid[0],
         midLng: mid[1]
       });
-      continue;
     }
 
-    if ((t.place || t.landuse === "residential") && t.name && !t.building) {
+    // Extract settlement polygons & named residential areas (subdivisions, sitios, puroks, barangays)
+    if (
+      (t.place || t.landuse === "residential" || (t.boundary === "administrative" && (t.admin_level === "9" || t.admin_level === "10"))) &&
+      t.name &&
+      !t.building
+    ) {
       const cleanPts = [...pts];
       if (cleanPts.length >= 4 && cleanPts[0][0] === cleanPts[cleanPts.length - 1][0] && cleanPts[0][1] === cleanPts[cleanPts.length - 1][1]) {
         cleanPts.pop();
@@ -302,23 +399,104 @@ export function parseOsmCellData(data: OverpassResponse): OsmCellData {
           name: t.name.trim(),
           kind: classifySettlementKind(t, t.name),
           municipality: t["addr:city"] || t["addr:municipality"] || nearestMuniFast(cLat, cLng),
+          barangay: t["addr:barangay"] || undefined,
           lat: cLat,
           lng: cLng,
           polygon: cleanPts,
           source: "OpenStreetMap"
         });
       }
-      continue;
+    }
+
+    // Extract public POIs mapped as ways (schools, churches, markets, halls, resorts)
+    if (t.name) {
+      const cLat = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+      const cLng = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+      const wayPlace = buildOsmPlaceFromTags(`osm_way_${w.id}`, cLat, cLng, t, "OpenStreetMap");
+      if (wayPlace) places.push(wayPlace);
     }
 
     if (t.building) {
-      if (pts.length >= 4 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) {
-        pts.pop();
+      const bPts = [...pts];
+      if (bPts.length >= 4 && bPts[0][0] === bPts[bPts.length - 1][0] && bPts[0][1] === bPts[bPts.length - 1][1]) {
+        bPts.pop();
       }
-      if (pts.length < 3) continue;
-      if (parsed.length < 1200) {
-        parsed.push(buildOsmBuildingObj(`way/${w.id}`, pts, t));
+      if (bPts.length >= 3 && parsed.length < 1200) {
+        parsed.push(buildOsmBuildingObj(`way/${w.id}`, bPts, t));
       }
+    }
+  }
+
+  // Extract OSM relations for barangays, sitios, subdivisions, and public POIs
+  for (const rel of candidateRelations) {
+    const t = rel.tags || {};
+    const isSettlementRel =
+      (t.place || t.landuse === "residential" || (t.boundary === "administrative" && (t.admin_level === "9" || t.admin_level === "10"))) &&
+      !!t.name;
+    const isPoiRel = !!t.name && !!classifyOsmPlaceCategory(t) && !isPrivateResidentialTagSet(t);
+    if (!isSettlementRel && !isPoiRel) continue;
+
+    let polyPts: [number, number][] = [];
+    for (const m of rel.members || []) {
+      if (Array.isArray(m.geometry) && m.geometry.length >= 3 && (m.role === "outer" || !m.role)) {
+        polyPts = m.geometry.map((g) => [g.lat, g.lon]);
+        break;
+      }
+      if (typeof m.ref === "number" && (m.role === "outer" || !m.role)) {
+        const wp = wayPtsMap.get(m.ref);
+        if (wp && wp.length >= 3) {
+          polyPts = wp;
+          break;
+        }
+      }
+    }
+
+    let cLat = rel.center?.lat;
+    let cLng = rel.center?.lon;
+    if ((typeof cLat !== "number" || typeof cLng !== "number") && polyPts.length >= 3) {
+      cLat = polyPts.reduce((a, p) => a + p[0], 0) / polyPts.length;
+      cLng = polyPts.reduce((a, p) => a + p[1], 0) / polyPts.length;
+    }
+    if ((typeof cLat !== "number" || typeof cLng !== "number") && Array.isArray(rel.members)) {
+      for (const m of rel.members) {
+        if (typeof m.ref === "number") {
+          const np = nodeMap.get(m.ref);
+          if (np) {
+            cLat = np[0];
+            cLng = np[1];
+            break;
+          }
+          const wp = wayPtsMap.get(m.ref);
+          if (wp && wp.length) {
+            cLat = wp[0][0];
+            cLng = wp[0][1];
+            break;
+          }
+        }
+      }
+    }
+    if (typeof cLat !== "number" || typeof cLng !== "number") continue;
+
+    if (isSettlementRel) {
+      const cleanPoly = polyPts.length >= 3 ? [...polyPts] : undefined;
+      if (cleanPoly && cleanPoly.length >= 4 && cleanPoly[0][0] === cleanPoly[cleanPoly.length - 1][0] && cleanPoly[0][1] === cleanPoly[cleanPoly.length - 1][1]) {
+        cleanPoly.pop();
+      }
+      settlements.push({
+        id: `osm_rel_${rel.id}`,
+        name: t.name.trim(),
+        kind: classifySettlementKind(t, t.name),
+        municipality: t["addr:city"] || t["addr:municipality"] || nearestMuniFast(cLat, cLng),
+        barangay: t["addr:barangay"] || undefined,
+        lat: cLat,
+        lng: cLng,
+        polygon: cleanPoly && cleanPoly.length >= 3 ? cleanPoly : undefined,
+        source: "OpenStreetMap"
+      });
+    }
+    if (isPoiRel) {
+      const relPlace = buildOsmPlaceFromTags(`osm_rel_${rel.id}`, cLat, cLng, t, "OpenStreetMap");
+      if (relPlace) places.push(relPlace);
     }
   }
 
@@ -353,7 +531,7 @@ export function parseOsmCellData(data: OverpassResponse): OsmCellData {
     }
   }
 
-  // Enrich unnamed houses with containing subdivision/neighborhood or nearest street from this cell
+  // Enrich unnamed houses with containing subdivision/neighborhood or nearest named street from this cell
   const subPolys = settlements.filter((s) => s.polygon && s.polygon.length >= 3);
   for (let i = 0; i < parsed.length; i++) {
     const b = parsed[i];
@@ -366,6 +544,7 @@ export function parseOsmCellData(data: OverpassResponse): OsmCellData {
       let bestStreet = "";
       let bestDist = 0.0012; // ~130m
       for (const st of streets) {
+        if (!st.name) continue;
         const d = Math.hypot(b.centerLat - st.midLat, b.centerLng - st.midLng);
         if (d < bestDist) {
           bestDist = d;
@@ -384,7 +563,7 @@ export function parseOsmCellData(data: OverpassResponse): OsmCellData {
     }
   }
 
-  return { buildings: parsed, settlements, streets };
+  return { buildings: parsed, settlements, streets, places };
 }
 
 export function parseOverpassBuildingsResponse(data: OverpassResponse): OsmBuilding[] {
@@ -397,6 +576,7 @@ export function collectNearbyCachedCellData(cellLat: number, cellLng: number): O
   const mergedBld = new Map<string, OsmBuilding>();
   const mergedSet = new Map<string, IslandSettlement>();
   const mergedStr = new Map<string, MapStreetLabel>();
+  const mergedPlaces = new Map<string, MarinduquePlace>();
 
   for (let dLa = -1; dLa <= 1; dLa++) {
     for (let dLo = -1; dLo <= 1; dLo++) {
@@ -411,12 +591,16 @@ export function collectNearbyCachedCellData(cellLat: number, cellLng: number): O
       for (const sr of cell.streets) {
         if (!mergedStr.has(sr.id)) mergedStr.set(sr.id, sr);
       }
+      for (const pl of cell.places || []) {
+        if (!mergedPlaces.has(pl.id)) mergedPlaces.set(pl.id, pl);
+      }
     }
   }
   return {
     buildings: Array.from(mergedBld.values()).slice(0, 1500),
     settlements: Array.from(mergedSet.values()),
-    streets: Array.from(mergedStr.values())
+    streets: Array.from(mergedStr.values()),
+    places: Array.from(mergedPlaces.values())
   };
 }
 
@@ -428,10 +612,34 @@ export function getCachedBuildingTile(cellLat: number, cellLng: number): OsmBuil
   return buildingTileCache.get(`${cellLat}:${cellLng}`)?.buildings;
 }
 
+async function fetchOsmMapJsonBbox(
+  s: number,
+  w: number,
+  n: number,
+  e: number,
+  timeoutMs = 8500
+): Promise<OverpassResponse | null> {
+  const sC = Math.max(13.14, s).toFixed(5);
+  const nC = Math.min(13.6, n).toFixed(5);
+  const wC = Math.max(121.77, w).toFixed(5);
+  const eC = Math.min(122.22, e).toFixed(5);
+  try {
+    const ctrl = new AbortController();
+    const tId = setTimeout(() => ctrl.abort(), timeoutMs);
+    const osmUrl = `https://api.openstreetmap.org/api/0.6/map.json?bbox=${wC},${sC},${eC},${nC}`;
+    const res = await fetch(osmUrl, { headers: { Accept: "application/json" }, signal: ctrl.signal });
+    clearTimeout(tId);
+    if (!res.ok) return null;
+    return (await res.json()) as OverpassResponse;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchBuildingCell(
   cellLat: number,
   cellLng: number
-): Promise<{ buildings: OsmBuilding[]; settlements: IslandSettlement[]; streets: MapStreetLabel[]; error: string | null }> {
+): Promise<{ buildings: OsmBuilding[]; settlements: IslandSettlement[]; streets: MapStreetLabel[]; places: MarinduquePlace[]; error: string | null }> {
   const key = `${cellLat}:${cellLng}`;
   if (buildingTileCache.has(key)) {
     const cached = collectNearbyCachedCellData(cellLat, cellLng);
@@ -439,10 +647,14 @@ export async function fetchBuildingCell(
   }
 
   const margin = 0.0006;
-  const s = Math.max(13.14, cellLat * OSM_CELL_SIZE - margin).toFixed(5);
-  const n = Math.min(13.60, (cellLat + 1) * OSM_CELL_SIZE + margin).toFixed(5);
-  const w = Math.max(121.78, cellLng * OSM_CELL_SIZE - margin).toFixed(5);
-  const e = Math.min(122.22, (cellLng + 1) * OSM_CELL_SIZE + margin).toFixed(5);
+  const sNum = Math.max(13.14, cellLat * OSM_CELL_SIZE - margin);
+  const nNum = Math.min(13.60, (cellLat + 1) * OSM_CELL_SIZE + margin);
+  const wNum = Math.max(121.78, cellLng * OSM_CELL_SIZE - margin);
+  const eNum = Math.min(122.22, (cellLng + 1) * OSM_CELL_SIZE + margin);
+  const s = sNum.toFixed(5);
+  const n = nNum.toFixed(5);
+  const w = wNum.toFixed(5);
+  const e = eNum.toFixed(5);
 
   let ok = false;
 
@@ -454,29 +666,20 @@ export async function fetchBuildingCell(
     }
   };
 
-  // Primary: Official OpenStreetMap free REST API
-  try {
-    const ctrl = new AbortController();
-    const tId = setTimeout(() => ctrl.abort(), 9000);
-    const osmUrl = `https://api.openstreetmap.org/api/0.6/map.json?bbox=${w},${s},${e},${n}`;
-    const res = await fetch(osmUrl, { headers: { Accept: "application/json" }, signal: ctrl.signal });
-    clearTimeout(tId);
-    if (res.ok) {
-      const json = (await res.json()) as OverpassResponse;
-      saveCell(parseOsmCellData(json));
-      ok = true;
-    }
-  } catch {
-    // fallback to Overpass mirrors
+  // Primary: Official OpenStreetMap free REST API (returns complete roads, places, sitios, buildings)
+  const osmJson = await fetchOsmMapJsonBbox(sNum, wNum, nNum, eNum, 9000);
+  if (osmJson) {
+    saveCell(parseOsmCellData(osmJson));
+    ok = true;
   }
 
-  // Fallback: Overpass mirrors (buildings + house address nodes + subdivisions + street names)
+  // Fallback: Overpass mirrors (all highways + buildings + house address nodes + subdivisions/sitios/barangays + POIs)
   if (!ok) {
-    const q = `[out:json][timeout:12];(way["building"](${s},${w},${n},${e});node["addr:housename"](${s},${w},${n},${e});node["addr:housenumber"](${s},${w},${n},${e});node["place"](${s},${w},${n},${e});way["place"](${s},${w},${n},${e});way["landuse"="residential"]["name"](${s},${w},${n},${e});way["highway"]["name"](${s},${w},${n},${e});node["shop"](${s},${w},${n},${e});node["amenity"](${s},${w},${n},${e});node["tourism"](${s},${w},${n},${e}););out body;>;out skel qt;`;
+    const q = `[out:json][timeout:12];(way["building"](${s},${w},${n},${e});node["addr:housename"](${s},${w},${n},${e});node["addr:housenumber"](${s},${w},${n},${e});node["place"](${s},${w},${n},${e});way["place"](${s},${w},${n},${e});relation["place"](${s},${w},${n},${e});way["landuse"="residential"]["name"](${s},${w},${n},${e});way["highway"](${s},${w},${n},${e});node["shop"](${s},${w},${n},${e});node["amenity"](${s},${w},${n},${e});node["tourism"](${s},${w},${n},${e});node["office"](${s},${w},${n},${e}););out body;>;out skel qt;`;
     for (const ep of OVERPASS_ENDPOINTS) {
       try {
         const ctrl = new AbortController();
-        const tId = setTimeout(() => ctrl.abort(), 9500);
+        const tId = setTimeout(() => ctrl.abort(), 7500);
         const res = await fetch(ep, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
@@ -498,17 +701,38 @@ export async function fetchBuildingCell(
   const nearby = collectNearbyCachedCellData(cellLat, cellLng);
   return {
     ...nearby,
-    error: ok || nearby.buildings.length ? null : "OpenStreetMap busy"
+    error: ok || nearby.buildings.length || nearby.streets.length ? null : "OpenStreetMap busy"
   };
+}
+
+// Key Marinduque town centers & coastal corridors (~0.025 deg each) used when Overpass is offline
+const OSM_SWEEP_CENTERS: [number, number][] = [
+  ...MUNI_CENTERS.map(([, la, lo]) => [la, lo] as [number, number]),
+  [13.433, 121.825], // Boac Seaside / Laylay / Cawit corridor
+  [13.495, 121.862], // Mogpog / Balanacan corridor
+  [13.484, 122.055] // Santa Cruz / Buyabod corridor
+];
+
+async function fetchOsmSweepRawElements(centers: [number, number][], halfSpan = 0.013): Promise<OverpassElement[]> {
+  const responses = await Promise.all(
+    centers.map(([la, lo]) => fetchOsmMapJsonBbox(la - halfSpan, lo - halfSpan, la + halfSpan, lo + halfSpan, 8000))
+  );
+  const out: OverpassElement[] = [];
+  for (const r of responses) {
+    if (r?.elements?.length) {
+      for (const el of r.elements) out.push(el);
+    }
+  }
+  return out;
 }
 
 export async function fetchIslandSettlements(): Promise<IslandSettlement[]> {
   const bbox = `${MARINDUQUE_BOUNDS.minLat},${MARINDUQUE_BOUNDS.minLng},${MARINDUQUE_BOUNDS.maxLat},${MARINDUQUE_BOUNDS.maxLng}`;
-  const query = `[out:json][timeout:18];(node["place"]["name"](${bbox});way["place"]["name"](${bbox});way["landuse"="residential"]["name"](${bbox});relation["place"]["name"](${bbox});relation["boundary"="administrative"]["admin_level"~"^(9|10)$"]["name"](${bbox}););out center geom 1500;`;
+  const query = `[out:json][timeout:14];(node["place"]["name"](${bbox});way["place"]["name"](${bbox});way["landuse"="residential"]["name"](${bbox});relation["place"]["name"](${bbox});relation["boundary"="administrative"]["admin_level"~"^(9|10)$"]["name"](${bbox}););out center geom 2500;`;
   for (const ep of OVERPASS_ENDPOINTS) {
     try {
       const ctrl = new AbortController();
-      const tid = setTimeout(() => ctrl.abort(), 14000);
+      const tid = setTimeout(() => ctrl.abort(), 6000);
       const res = await fetch(ep, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
@@ -547,7 +771,22 @@ export async function fetchIslandSettlements(): Promise<IslandSettlement[]> {
       // try next endpoint
     }
   }
-  return [];
+
+  // Live fallback via official OpenStreetMap 0.6/map.json when Overpass mirrors are unavailable
+  const fallbackMap = new Map<string, IslandSettlement>();
+  for (const cell of buildingTileCache.values()) {
+    for (const s of cell.settlements) {
+      fallbackMap.set(s.id, s);
+    }
+  }
+  const elements = await fetchOsmSweepRawElements(OSM_SWEEP_CENTERS, 0.013);
+  if (elements.length) {
+    const parsed = parseOsmCellData({ elements });
+    for (const s of parsed.settlements) {
+      fallbackMap.set(s.id, s);
+    }
+  }
+  return Array.from(fallbackMap.values());
 }
 
 export function classifyOsmPlaceCategory(tags?: Record<string, string>): string | null {
@@ -579,12 +818,12 @@ export async function fetchOsmPlaces(centerLat: number, centerLng: number, fullI
   const bbox = fullIsland
     ? "13.18,121.79,13.56,122.20"
     : `${Math.max(13.17, centerLat - 0.045).toFixed(4)},${Math.max(121.78, centerLng - 0.045).toFixed(4)},${Math.min(13.58, centerLat + 0.045).toFixed(4)},${Math.min(122.20, centerLng + 0.045).toFixed(4)}`;
-  const query = `[out:json][timeout:18];(node["name"]["amenity"](${bbox});way["name"]["amenity"](${bbox});node["name"]["shop"](${bbox});way["name"]["shop"](${bbox});node["name"]["tourism"](${bbox});way["name"]["tourism"](${bbox});node["name"]["healthcare"](${bbox});node["name"]["office"](${bbox});node["name"]["leisure"](${bbox});node["name"]["historic"](${bbox}););out center 400;`;
+  const query = `[out:json][timeout:14];(node["name"]["amenity"](${bbox});way["name"]["amenity"](${bbox});node["name"]["shop"](${bbox});way["name"]["shop"](${bbox});node["name"]["tourism"](${bbox});way["name"]["tourism"](${bbox});node["name"]["healthcare"](${bbox});node["name"]["office"](${bbox});node["name"]["leisure"](${bbox});node["name"]["historic"](${bbox}););out center 800;`;
 
   for (const ep of OVERPASS_ENDPOINTS) {
     try {
       const ctrl = new AbortController();
-      const tid = setTimeout(() => ctrl.abort(), 14000);
+      const tid = setTimeout(() => ctrl.abort(), 6000);
       const res = await fetch(ep, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -597,45 +836,37 @@ export async function fetchOsmPlaces(centerLat: number, centerLng: number, fullI
       const parsed: MarinduquePlace[] = [];
       for (const el of json.elements || []) {
         const tags = el.tags || {};
-        const name = (tags.name || "").trim();
-        if (!name) continue;
-        // Strict privacy: never index private residential houses in public places directory
-        const bld = (tags.building || "").toLowerCase();
-        if (["house", "residential", "detached", "semidetached_house", "bungalow", "cabin"].includes(bld) && !tags.shop && !tags.amenity && !tags.tourism && !tags.office && !tags.healthcare) {
-          continue;
-        }
-        const cat = classifyOsmPlaceCategory(tags);
-        if (!cat) continue;
         const lat = typeof el.lat === "number" ? el.lat : el.center?.lat;
         const lng = typeof el.lon === "number" ? el.lon : el.center?.lon;
         if (typeof lat !== "number" || typeof lng !== "number") continue;
-        const muni = tags["addr:city"] || tags["addr:municipality"] || nearestMunicipalityName(lat, lng);
-        const brgy = tags["addr:suburb"] || tags["addr:village"] || tags["addr:barangay"] || "";
-        const addrParts = [tags["addr:street"], brgy ? `Brgy. ${brgy}` : "", muni, "Marinduque"].filter(Boolean);
-        parsed.push({
-          id: `osm_${el.type}_${el.id}`,
-          name,
-          category: cat,
-          subCategory: tags.amenity || tags.shop || tags.tourism || tags.healthcare || tags.office || tags.leisure || tags.historic || "Public Place",
-          municipality: muni,
-          barangay: brgy,
-          address: addrParts.join(", "),
-          lat,
-          lng,
-          openingHours: tags.opening_hours || "",
-          contactPhone: tags.phone || tags["contact:phone"] || "",
-          website: tags.website || tags["contact:website"] || "",
-          verificationStatus: "imported_unverified",
-          source: "OpenStreetMap (Overpass)",
-          lastVerifiedDate: "Not Yet Verified"
-        });
+        const place = buildOsmPlaceFromTags(`osm_${el.type}_${el.id}`, lat, lng, tags, "OpenStreetMap (Overpass)");
+        if (place) parsed.push(place);
       }
       return { places: parsed, ok: true };
     } catch {
       // try next endpoint
     }
   }
-  return { places: [], ok: false };
+
+  // Live fallback via official OpenStreetMap 0.6/map.json + cached OSM cells
+  const placeMap = new Map<string, MarinduquePlace>();
+  for (const cell of buildingTileCache.values()) {
+    for (const p of cell.places || []) {
+      placeMap.set(p.id, p);
+    }
+  }
+  const sweepCenters: [number, number][] = fullIsland
+    ? OSM_SWEEP_CENTERS
+    : [[Math.max(13.17, Math.min(13.57, centerLat)), Math.max(121.80, Math.min(122.19, centerLng))]];
+  const elements = await fetchOsmSweepRawElements(sweepCenters, fullIsland ? 0.013 : 0.014);
+  if (elements.length) {
+    const parsed = parseOsmCellData({ elements });
+    for (const p of parsed.places) {
+      placeMap.set(p.id, p);
+    }
+  }
+  const places = Array.from(placeMap.values());
+  return { places, ok: places.length > 0 };
 }
 
 export async function fetchOsmEnvLayer(envType: string): Promise<EnvFeature[]> {
@@ -650,15 +881,16 @@ export async function fetchOsmEnvLayer(envType: string): Promise<EnvFeature[]> {
   } else if (envType === "barangay_boundaries") {
     qBody = `relation["boundary"="administrative"]["admin_level"="10"](${bbox});way["boundary"="administrative"]["admin_level"="10"](${bbox});`;
   } else if (envType === "roads_streets") {
-    qBody = `way["highway"~"^(primary|secondary|tertiary|unclassified|residential)$"](${bbox});`;
+    qBody = `way["highway"~"^(trunk|primary|secondary|tertiary|unclassified|residential|service|track)$"](${bbox});`;
   }
   if (!qBody) return [];
 
-  const query = `[out:json][timeout:18];(${qBody});out geom 180;`;
+  const limit = envType === "roads_streets" ? 2500 : 400;
+  const query = `[out:json][timeout:14];(${qBody});out geom ${limit};`;
   for (const ep of OVERPASS_ENDPOINTS) {
     try {
       const ctrl = new AbortController();
-      const tid = setTimeout(() => ctrl.abort(), 14000);
+      const tid = setTimeout(() => ctrl.abort(), 6000);
       const res = await fetch(ep, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -704,23 +936,113 @@ export async function fetchOsmEnvLayer(envType: string): Promise<EnvFeature[]> {
           }
         }
       }
-      return list;
+      if (list.length) return list;
     } catch {
       // try next mirror
     }
   }
-  return [];
+
+  // Fallback via official OpenStreetMap 0.6/map.json sweep + cached OSM cells
+  if (envType === "roads_streets") {
+    const roadMap = new Map<string, EnvFeature>();
+    for (const cell of buildingTileCache.values()) {
+      for (const st of cell.streets) {
+        if (st.coords.length >= 2) {
+          roadMap.set(st.id, {
+            id: `roads_streets_${st.id}`,
+            name: st.name,
+            featureType: "roads_streets",
+            coords: st.coords.map(([la, lo]) => [lo, la]),
+            isPoint: false,
+            isPolygon: false,
+            source: "OpenStreetMap"
+          });
+        }
+      }
+    }
+    if (roadMap.size < 40) {
+      const elements = await fetchOsmSweepRawElements(OSM_SWEEP_CENTERS.slice(0, 6), 0.011);
+      if (elements.length) {
+        const parsed = parseOsmCellData({ elements });
+        for (const st of parsed.streets) {
+          if (st.coords.length >= 2) {
+            roadMap.set(st.id, {
+              id: `roads_streets_${st.id}`,
+              name: st.name,
+              featureType: "roads_streets",
+              coords: st.coords.map(([la, lo]) => [lo, la]),
+              isPoint: false,
+              isPolygon: false,
+              source: "OpenStreetMap"
+            });
+          }
+        }
+      }
+    }
+    return Array.from(roadMap.values());
+  }
+
+  const elements = await fetchOsmSweepRawElements(OSM_SWEEP_CENTERS.slice(0, 6), 0.011);
+  if (!elements.length) return [];
+  const nodeMap = new Map<number, [number, number]>();
+  for (const el of elements) {
+    if (el.type === "node" && typeof el.lat === "number" && typeof el.lon === "number") {
+      nodeMap.set(el.id, [el.lat, el.lon]);
+    }
+  }
+  const fallbackList: EnvFeature[] = [];
+  const seenIds = new Set<string>();
+  for (const el of elements) {
+    const t = el.tags || {};
+    const match =
+      (envType === "rivers_waterways" && (t.waterway === "river" || t.waterway === "stream")) ||
+      (envType === "coastlines_beaches" && (t.natural === "beach" || t.natural === "coastline")) ||
+      (envType === "parks_natural" && (t.leisure === "park" || t.natural === "wood" || t.natural === "peak" || t.landuse === "forest")) ||
+      (envType === "barangay_boundaries" && t.boundary === "administrative" && t.admin_level === "10");
+    if (!match) continue;
+    const fId = `${envType}_${el.type}_${el.id}`;
+    if (seenIds.has(fId)) continue;
+    seenIds.add(fId);
+    if (el.type === "node" && typeof el.lat === "number" && typeof el.lon === "number") {
+      fallbackList.push({ id: fId, name: t.name || "", featureType: envType, coords: [[el.lon, el.lat]], isPoint: true, isPolygon: false, source: "OpenStreetMap" });
+    } else if (el.type === "way" && Array.isArray(el.nodes)) {
+      const coords: [number, number][] = [];
+      for (const nid of el.nodes) {
+        const pt = nodeMap.get(nid);
+        if (pt) coords.push([pt[1], pt[0]]);
+      }
+      if (coords.length >= 2) {
+        const first = coords[0];
+        const last = coords[coords.length - 1];
+        const isClosed = coords.length >= 4 && Math.abs(first[0] - last[0]) < 1e-5 && Math.abs(first[1] - last[1]) < 1e-5;
+        fallbackList.push({
+          id: fId,
+          name: t.name || "",
+          featureType: envType,
+          coords,
+          isPoint: false,
+          isPolygon: isClosed && envType !== "rivers_waterways",
+          source: "OpenStreetMap"
+        });
+      }
+    }
+  }
+  return fallbackList;
 }
 
 export async function fetchMunicipalityBoundaries(): Promise<MunicipalityBoundary[]> {
   const query = `[out:json][timeout:14];area["name"="Marinduque"]["admin_level"="4"]->.p;(relation["boundary"="administrative"]["admin_level"="6"](area.p););out geom;`;
   for (const ep of OVERPASS_ENDPOINTS) {
     try {
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), 6500);
       const res = await fetch(ep, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: "data=" + encodeURIComponent(query)
+        body: "data=" + encodeURIComponent(query),
+        signal: ctrl.signal
       });
+      clearTimeout(tid);
       if (!res.ok) continue;
       const json = (await res.json()) as OverpassResponse;
       const parsed: MunicipalityBoundary[] = [];

@@ -3,18 +3,42 @@ import {
   MANIWAYA_ISLAND,
   MARINDUQUE_COASTLINE,
   MUNI_CENTERS,
-  TRES_REYES
+  OSM_CELL_SIZE,
+  TRES_REYES,
+  getPlaceCategoryDef
 } from "../../constants/marinduque";
+import { useMoryon } from "../../context/MoryonContext";
 import {
+  collectNearbyCachedCellData,
+  fetchBuildingCell,
+  getCachedBuildingTile
+} from "../../services/osmService";
+import {
+  LOCATION_PENDING_LABEL,
   computeZoneMapViewport,
   formatMatrixPeso,
   formatRecordCoordLabel,
   getPlottableFareRecords,
-  hasRecordCoordinates
+  hasRecordCoordinates,
+  isRecordLocationPending,
+  roundCoord
 } from "../../services/tricycleFareMatrixService";
-import type { MapStyleId } from "../../types/moryon";
+import type {
+  IslandSettlement,
+  MapStreetLabel,
+  MapStyleId,
+  MarinduquePlace,
+  OsmBuilding
+} from "../../types/moryon";
 import type { TricycleFareRecord } from "../../types/tricycleFareMatrix";
-import { latToWorldY, lngToWorldX } from "../../utils/geoMath";
+import {
+  latToWorldY,
+  lngToWorldX,
+  pointInScreenPoly,
+  sanitizeBuildingPrivacy,
+  worldXToLng,
+  worldYToLat
+} from "../../utils/geoMath";
 import {
   MAP_CAMERA_LIMITS,
   clampCameraPose,
@@ -28,17 +52,43 @@ interface TileImgEntry {
   img: HTMLImageElement;
   loaded: boolean;
   failed: boolean;
+  fallbackStep: number;
 }
 
-function buildTileUrl(style: MapStyleId, z: number, x: number, y: number): string {
-  if (style === "night") {
-    const sub = (x + y) % 2 === 0 ? "a" : "b";
-    return `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
+function buildZoneTileUrl(
+  layer: "street" | "satellite" | "satellite_labels" | "night",
+  z: number,
+  x: number,
+  y: number,
+  step: number
+): string | null {
+  const sub = (x + y) % 2 === 0 ? "a" : "b";
+  if (layer === "night") {
+    if (step === 0) return `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
+    if (step === 1)
+      return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
+    return null;
   }
-  if (style === "satellite") {
-    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+  if (layer === "satellite") {
+    if (step === 0)
+      return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+    if (step === 1)
+      return `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+    return null;
   }
-  return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+  if (layer === "satellite_labels") {
+    if (step === 0)
+      return `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`;
+    if (step === 1)
+      return `https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`;
+    return null;
+  }
+  // Street mode: prioritize real OpenStreetMap + CARTO Voyager (detailed Philippine buildings & roads), with Esri fallback
+  if (step === 0) return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  if (step === 1) return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
+  if (step === 2)
+    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
+  return null;
 }
 
 export interface PreviewDraftMarker {
@@ -52,6 +102,22 @@ export interface PreviewDraftMarker {
   coordinateSource?: string | null;
 }
 
+interface HitLandmark {
+  id: string;
+  name: string;
+  subtitle: string;
+  lat: number;
+  lng: number;
+  x: number;
+  y: number;
+  sourceLabel: string;
+}
+
+interface HitBuildingPoly {
+  building: OsmBuilding;
+  pts: [number, number][];
+}
+
 interface TricycleZoneFareMapProps {
   zoneId: string;
   zoneName: string;
@@ -62,6 +128,7 @@ interface TricycleZoneFareMapProps {
   previewDraft?: PreviewDraftMarker | null;
   focusNonce?: number;
   compactHeight?: number;
+  onPickCoordinate?: (lat: number, lng: number, suggestedSource?: string) => void;
 }
 
 export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
@@ -73,13 +140,37 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
   defaultStyle = "osm",
   previewDraft = null,
   focusNonce = 0,
-  compactHeight
+  compactHeight,
+  onPickCoordinate
 }) => {
+  const {
+    buildings: contextBuildings,
+    mergedPlaces,
+    settlements: contextSettlements
+  } = useMoryon();
+
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tileCacheRef = useRef<Map<string, TileImgEntry>>(new Map());
   const animRef = useRef<number | null>(null);
+  const buildingHitsRef = useRef<HitBuildingPoly[]>([]);
+  const landmarkHitsRef = useRef<HitLandmark[]>([]);
+
   const [tileTick, setTileTick] = useState(0);
+  const [showPendingDrawer, setShowPendingDrawer] = useState(false);
+  const [showBuildingsLayer, setShowBuildingsLayer] = useState(true);
+  const [inspectedLandmark, setInspectedLandmark] = useState<{
+    name: string;
+    subtitle: string;
+    lat: number;
+    lng: number;
+  } | null>(null);
+
+  const [zoneCellBuildings, setZoneCellBuildings] = useState<OsmBuilding[]>([]);
+  const [zoneCellStreets, setZoneCellStreets] = useState<MapStreetLabel[]>([]);
+  const [zoneCellSettlements, setZoneCellSettlements] = useState<IslandSettlement[]>([]);
+  const [zoneCellPlaces, setZoneCellPlaces] = useState<MarinduquePlace[]>([]);
+  const [loadingBuildings, setLoadingBuildings] = useState(false);
 
   const [mapStyle, setMapStyle] = useState<MapStyleId>(defaultStyle);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 640, h: compactHeight || 360 });
@@ -110,10 +201,83 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     [records, zoneId]
   );
 
+  const pendingRecords = useMemo(
+    () =>
+      records
+        .filter((r) => r.zoneId === zoneId && isRecordLocationPending(r))
+        .slice()
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.createdAtMs - b.createdAtMs),
+    [records, zoneId]
+  );
+
   const selectedRecord = useMemo(() => {
     if (!selectedRecordId) return null;
     return records.find((r) => r.id === selectedRecordId && r.zoneId === zoneId) || null;
   }, [records, selectedRecordId, zoneId]);
+
+  const mergedBuildings = useMemo(() => {
+    const byId = new Map<string, OsmBuilding>();
+    for (const b of contextBuildings) {
+      byId.set(b.id, sanitizeBuildingPrivacy(b));
+    }
+    for (const b of zoneCellBuildings) {
+      byId.set(b.id, sanitizeBuildingPrivacy(b));
+    }
+    return Array.from(byId.values());
+  }, [contextBuildings, zoneCellBuildings]);
+
+  const mergedSettlements = useMemo(() => {
+    const byId = new Map<string, IslandSettlement>();
+    for (const s of contextSettlements) byId.set(s.id, s);
+    for (const s of zoneCellSettlements) byId.set(s.id, s);
+    return Array.from(byId.values());
+  }, [contextSettlements, zoneCellSettlements]);
+
+  const mergedZonePlaces = useMemo(() => {
+    const byId = new Map<string, MarinduquePlace>();
+    for (const p of mergedPlaces) byId.set(p.id, p);
+    for (const p of zoneCellPlaces) {
+      if (!byId.has(p.id)) byId.set(p.id, p);
+    }
+    return Array.from(byId.values());
+  }, [mergedPlaces, zoneCellPlaces]);
+
+  // Fetch live OSM buildings, streets & local places around the Zone Map viewport
+  const buildingFetchSeqRef = useRef(0);
+  useEffect(() => {
+    if (!showBuildingsLayer || camera.zoom < 12.5) {
+      setLoadingBuildings(false);
+      return;
+    }
+    const cLat = Math.max(13.15, Math.min(13.59, camera.lat));
+    const cLng = Math.max(121.79, Math.min(122.21, camera.lng));
+    const cellLat = Math.floor(cLat / OSM_CELL_SIZE);
+    const cellLng = Math.floor(cLng / OSM_CELL_SIZE);
+
+    if (getCachedBuildingTile(cellLat, cellLng)) {
+      const cached = collectNearbyCachedCellData(cellLat, cellLng);
+      setZoneCellBuildings(cached.buildings);
+      setZoneCellStreets(cached.streets);
+      if (cached.settlements.length) setZoneCellSettlements(cached.settlements);
+      if (cached.places?.length) setZoneCellPlaces(cached.places);
+      setLoadingBuildings(false);
+      return;
+    }
+
+    const seq = ++buildingFetchSeqRef.current;
+    const tid = window.setTimeout(async () => {
+      setLoadingBuildings(true);
+      const res = await fetchBuildingCell(cellLat, cellLng);
+      if (seq !== buildingFetchSeqRef.current) return;
+      setZoneCellBuildings(res.buildings);
+      setZoneCellStreets(res.streets);
+      if (res.settlements.length) setZoneCellSettlements(res.settlements);
+      if (res.places?.length) setZoneCellPlaces(res.places);
+      setLoadingBuildings(false);
+    }, 180);
+
+    return () => window.clearTimeout(tid);
+  }, [camera.lat, camera.lng, camera.zoom, showBuildingsLayer]);
 
   const animateCameraTo = useCallback(
     (targetLat: number, targetLng: number, targetZoom: number) => {
@@ -161,8 +325,10 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     };
   }, []);
 
-  // Re-center when switching zones
+  // Re-center and collapse pending drawer when switching zones
   useEffect(() => {
+    setShowPendingDrawer(false);
+    setInspectedLandmark(null);
     const vp = computeZoneMapViewport(records, zoneId);
     animateCameraTo(vp.lat, vp.lng, vp.zoom);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -170,11 +336,15 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
 
   // Center map smoothly whenever a verified destination is selected or admin focuses a preview
   useEffect(() => {
-    if (previewDraft && typeof previewDraft.latitude === "number" && typeof previewDraft.longitude === "number") {
+    if (
+      previewDraft &&
+      typeof previewDraft.latitude === "number" &&
+      typeof previewDraft.longitude === "number"
+    ) {
       animateCameraTo(
         previewDraft.latitude,
         previewDraft.longitude,
-        Math.max(cameraRef.current.zoom, 15.2)
+        Math.max(cameraRef.current.zoom, 15.5)
       );
       return;
     }
@@ -186,7 +356,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
       animateCameraTo(
         selectedRecord.latitude as number,
         selectedRecord.longitude as number,
-        Math.max(cameraRef.current.zoom, 15.1)
+        Math.max(cameraRef.current.zoom, 15.3)
       );
     }
   }, [selectedRecord, previewDraft, focusNonce, animateCameraTo]);
@@ -255,9 +425,83 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
   };
 
   const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current.pointerId === e.pointerId) {
-      dragRef.current.active = false;
-      dragRef.current.pointerId = null;
+    if (dragRef.current.pointerId !== e.pointerId) return;
+    const wasTap = dragRef.current.active && !dragRef.current.moved;
+    dragRef.current.active = false;
+    dragRef.current.pointerId = null;
+
+    if (
+      !wasTap ||
+      e.type !== "pointerup" ||
+      !viewportRef.current ||
+      (e.target as HTMLElement).closest("[data-tfm-interactive='true']")
+    ) {
+      return;
+    }
+
+    const rect = viewportRef.current.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    // 1. Check if tap hit a rendered Public Landmark / OSM Place
+    for (let i = landmarkHitsRef.current.length - 1; i >= 0; i--) {
+      const lm = landmarkHitsRef.current[i];
+      if (Math.hypot(sx - lm.x, sy - lm.y) <= 15) {
+        if (onPickCoordinate) {
+          onPickCoordinate(roundCoord(lm.lat), roundCoord(lm.lng), lm.sourceLabel);
+        } else {
+          setInspectedLandmark({
+            name: lm.name,
+            subtitle: lm.subtitle,
+            lat: lm.lat,
+            lng: lm.lng
+          });
+        }
+        return;
+      }
+    }
+
+    // 2. Check if tap hit an OSM Building polygon
+    for (let i = buildingHitsRef.current.length - 1; i >= 0; i--) {
+      const bh = buildingHitsRef.current[i];
+      if (pointInScreenPoly(sx, sy, bh.pts)) {
+        const b = bh.building;
+        const label =
+          b.category === "house"
+            ? "Residential Building · OpenStreetMap"
+            : `${b.name}${b.address ? ` · ${b.address}` : ""}`;
+        if (onPickCoordinate) {
+          onPickCoordinate(
+            roundCoord(b.centerLat),
+            roundCoord(b.centerLng),
+            b.category === "house"
+              ? "OpenStreetMap Building Footprint"
+              : `OpenStreetMap · ${b.name}`
+          );
+        } else {
+          setInspectedLandmark({
+            name: b.category === "house" ? b.subType : b.name,
+            subtitle: label,
+            lat: b.centerLat,
+            lng: b.centerLng
+          });
+        }
+        return;
+      }
+    }
+
+    // 3. Otherwise pick exact map coordinate (for Admin) or clear landmark preview
+    if (onPickCoordinate) {
+      const cam = cameraRef.current;
+      const camWx = lngToWorldX(cam.lng, cam.zoom);
+      const camWy = latToWorldY(cam.lat, cam.zoom);
+      const clickWx = camWx + (sx - size.w / 2);
+      const clickWy = camWy + (sy - size.h / 2);
+      const lat = roundCoord(worldYToLat(clickWy, cam.zoom));
+      const lng = roundCoord(worldXToLng(clickWx, cam.zoom));
+      onPickCoordinate(lat, lng);
+    } else {
+      setInspectedLandmark(null);
     }
   };
 
@@ -296,7 +540,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     animateCameraTo(vp.lat, vp.lng, vp.zoom);
   };
 
-  // Draw Web Mercator basemap canvas (tiles + island coastline & municipality fallback)
+  // Draw Web Mercator basemap canvas (real OSM/CARTO/Satellite tiles + OSM buildings + roads + landmarks + settlements)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -315,6 +559,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
 
     const isNight = mapStyle === "night";
     const isSat = mapStyle === "satellite";
+    const isDarkSurface = isNight || isSat;
     const bgColor = isNight ? "#0f1722" : isSat ? "#0e293b" : "#dcebf0";
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, size.w, size.h);
@@ -322,12 +567,16 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     const camWx = lngToWorldX(camera.lng, camera.zoom);
     const camWy = latToWorldY(camera.lat, camera.zoom);
 
+    const toScreen = (lng: number, lat: number): [number, number] => [
+      size.w / 2 + (lngToWorldX(lng, camera.zoom) - camWx),
+      size.h / 2 + (latToWorldY(lat, camera.zoom) - camWy)
+    ];
+
     const drawRing = (pts: [number, number][], fillStyle: string, strokeStyle: string) => {
       if (pts.length < 3) return;
       ctx.beginPath();
       pts.forEach(([lo, la], idx) => {
-        const sx = size.w / 2 + (lngToWorldX(lo, camera.zoom) - camWx);
-        const sy = size.h / 2 + (latToWorldY(la, camera.zoom) - camWy);
+        const [sx, sy] = toScreen(lo, la);
         if (idx === 0) ctx.moveTo(sx, sy);
         else ctx.lineTo(sx, sy);
       });
@@ -356,8 +605,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
       isNight ? "#334b68" : "#9ab6ae"
     );
 
-    // Draw network raster tiles unless parchment offline vector mode is selected
-    if (mapStyle !== "parchment") {
+    const drawTileLayer = (layer: "street" | "satellite" | "satellite_labels" | "night") => {
       const z = Math.max(9, Math.min(18, Math.floor(camera.zoom)));
       const scale = Math.pow(2, camera.zoom - z);
       const tileScreenPx = 256 * scale;
@@ -374,26 +622,34 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
       for (let tx = minTx; tx <= maxTx; tx++) {
         for (let ty = minTy; ty <= maxTy; ty++) {
           if (ty < 0 || ty > maxIndex || tx < 0 || tx > maxIndex) continue;
-          const key = `${mapStyle}:${z}:${tx}:${ty}`;
+          const key = `${layer}:${z}:${tx}:${ty}`;
           let entry = tileCacheRef.current.get(key);
           if (!entry) {
             const img = new Image();
-            img.crossOrigin = "anonymous";
-            entry = { img, loaded: false, failed: false };
-            tileCacheRef.current.set(key, entry);
-            // Keep tile cache bounded
-            if (tileCacheRef.current.size > 96) {
+            img.decoding = "async";
+            const newEntry: TileImgEntry = { img, loaded: false, failed: false, fallbackStep: 0 };
+            entry = newEntry;
+            tileCacheRef.current.set(key, newEntry);
+            if (tileCacheRef.current.size > 120) {
               const firstKey = tileCacheRef.current.keys().next().value;
               if (firstKey) tileCacheRef.current.delete(firstKey);
             }
             img.onload = () => {
-              if (entry) entry.loaded = true;
+              newEntry.loaded = true;
               setTileTick((t) => (t + 1) % 10000);
             };
             img.onerror = () => {
-              if (entry) entry.failed = true;
+              newEntry.fallbackStep += 1;
+              const nextUrl = buildZoneTileUrl(layer, z, tx, ty, newEntry.fallbackStep);
+              if (nextUrl) {
+                img.src = nextUrl;
+              } else {
+                newEntry.failed = true;
+              }
             };
-            img.src = buildTileUrl(mapStyle, z, tx, ty);
+            const firstUrl = buildZoneTileUrl(layer, z, tx, ty, 0);
+            if (firstUrl) img.src = firstUrl;
+            else newEntry.failed = true;
           }
 
           if (entry.loaded && !entry.failed && entry.img.complete && entry.img.naturalWidth > 0) {
@@ -403,20 +659,246 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
           }
         }
       }
+    };
+
+    if (mapStyle !== "parchment") {
+      if (isSat) {
+        drawTileLayer("satellite");
+        drawTileLayer("satellite_labels");
+      } else if (isNight) {
+        drawTileLayer("night");
+      } else {
+        drawTileLayer("street");
+      }
     } else {
-      // Subtle reference town names in vector mode
       ctx.font = '600 11px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.textAlign = "center";
       ctx.fillStyle = "rgba(38, 56, 74, 0.72)";
       for (const [mName, mLat, mLng] of MUNI_CENTERS) {
-        const sx = size.w / 2 + (lngToWorldX(mLng, camera.zoom) - camWx);
-        const sy = size.h / 2 + (latToWorldY(mLat, camera.zoom) - camWy);
+        const [sx, sy] = toScreen(mLng, mLat);
         if (sx >= -40 && sx <= size.w + 40 && sy >= -20 && sy <= size.h + 20) {
           ctx.fillText(mName.toUpperCase(), sx, sy);
         }
       }
     }
-  }, [camera, mapStyle, size, tileTick]);
+
+    // Draw ALL OSM Roads & Streets (named & unnamed) when available in cached/live cells
+    if (showBuildingsLayer && zoneCellStreets.length > 0 && camera.zoom >= 12.5) {
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const majorHw = new Set(["trunk", "trunk_link", "primary", "primary_link"]);
+      const secondaryHw = new Set(["secondary", "secondary_link", "tertiary", "tertiary_link"]);
+      const minorHw = new Set(["service", "track", "path", "footway", "cycleway", "bridleway", "steps"]);
+      const scale = camera.zoom >= 15.2 ? 1.25 : 0.95;
+
+      for (const str of zoneCellStreets) {
+        if (!str.coords || str.coords.length < 2) continue;
+        const hw = (str.highway || "").toLowerCase();
+        const isMinor = minorHw.has(hw);
+        if (isMinor && camera.zoom < 13.6) continue;
+        ctx.beginPath();
+        str.coords.forEach(([la, lo], i) => {
+          const [sx, sy] = toScreen(lo, la);
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        });
+        if (majorHw.has(hw)) {
+          ctx.setLineDash([]);
+          ctx.strokeStyle = isDarkSurface ? "rgba(251,191,36,0.58)" : "rgba(217,119,6,0.52)";
+          ctx.lineWidth = 2.8 * scale;
+        } else if (secondaryHw.has(hw)) {
+          ctx.setLineDash([]);
+          ctx.strokeStyle = isDarkSurface ? "rgba(226,232,240,0.48)" : "rgba(100,116,139,0.52)";
+          ctx.lineWidth = 2.0 * scale;
+        } else if (isMinor) {
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = isDarkSurface ? "rgba(148,163,184,0.4)" : "rgba(100,116,139,0.42)";
+          ctx.lineWidth = 1.1 * scale;
+        } else {
+          ctx.setLineDash([]);
+          ctx.strokeStyle = isDarkSurface ? "rgba(203,213,225,0.45)" : "rgba(71,85,105,0.46)";
+          ctx.lineWidth = 1.5 * scale;
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      if (camera.zoom >= 13.8) {
+        ctx.font = '600 9.5px "Plus Jakarta Sans", system-ui, sans-serif';
+        ctx.textAlign = "center";
+        const placedStr: [number, number, string][] = [];
+        for (const str of zoneCellStreets) {
+          const rawName = (str.name || "").trim();
+          if (!rawName) continue;
+          const [sx, sy] = toScreen(str.midLng, str.midLat);
+          if (sx < 15 || sx > size.w - 15 || sy < 15 || sy > size.h - 15) continue;
+          const normName = rawName.toLowerCase();
+          if (
+            placedStr.some(([px, py, pn]) => {
+              const d = Math.hypot(px - sx, py - sy);
+              return pn === normName ? d < 140 : d < 92;
+            })
+          ) {
+            continue;
+          }
+          placedStr.push([sx, sy, normName]);
+          ctx.strokeStyle = isDarkSurface ? "rgba(15,23,34,0.9)" : "rgba(255,255,255,0.9)";
+          ctx.lineWidth = 3;
+          ctx.strokeText(rawName.slice(0, 24), sx, sy - 4);
+          ctx.fillStyle = isDarkSurface ? "#CBD5E1" : "#334155";
+          ctx.fillText(rawName.slice(0, 24), sx, sy - 4);
+        }
+      }
+      ctx.restore();
+    }
+
+    // Draw 2D OSM Building Footprints & Civic/Commercial Building Labels
+    const nextBuildingHits: HitBuildingPoly[] = [];
+    if (showBuildingsLayer && mergedBuildings.length > 0 && camera.zoom >= 12.6) {
+      ctx.save();
+      for (const b of mergedBuildings) {
+        if (!b.polygon || b.polygon.length < 3) continue;
+        const [cxB, cyB] = toScreen(b.centerLng, b.centerLat);
+        if (cxB < -60 || cxB > size.w + 60 || cyB < -60 || cyB > size.h + 60) continue;
+
+        const pts: [number, number][] = b.polygon.map(([bLa, bLo]) => toScreen(bLo, bLa));
+        ctx.beginPath();
+        pts.forEach(([px, py], i) => {
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+
+        const isRes = b.category === "house";
+        ctx.fillStyle = isRes
+          ? "rgba(186,132,84,0.38)"
+          : b.category === "civic"
+            ? "rgba(47,111,78,0.48)"
+            : "rgba(200,74,66,0.44)";
+        ctx.strokeStyle = isRes
+          ? "rgba(120,82,48,0.72)"
+          : b.category === "civic"
+            ? "#1E563B"
+            : "#9E2A2B";
+        ctx.lineWidth = isRes ? 1.0 : 1.35;
+        ctx.fill();
+        ctx.stroke();
+
+        nextBuildingHits.push({ building: b, pts });
+
+        // Never label private residential houses — only official civic, government, church, school, and commercial landmarks
+        if (!isRes && b.hasOfficialName && camera.zoom >= 14.0) {
+          const lbl = b.name.slice(0, 22);
+          ctx.font = '700 9.5px "Plus Jakarta Sans", system-ui, sans-serif';
+          ctx.textAlign = "center";
+          ctx.strokeStyle = isDarkSurface ? "rgba(15,23,34,0.92)" : "rgba(255,252,244,0.95)";
+          ctx.lineWidth = 3;
+          ctx.strokeText(lbl, cxB, cyB - 4);
+          ctx.fillStyle = isDarkSurface ? "#F8FAFC" : "#1E293B";
+          ctx.fillText(lbl, cxB, cyB - 4);
+        }
+      }
+      ctx.restore();
+    }
+    buildingHitsRef.current = nextBuildingHits;
+
+    // Draw Barangay & Sitio Reference Labels (PSGC + OSM Settlements)
+    if (mergedSettlements.length > 0 && camera.zoom >= 11.8) {
+      ctx.save();
+      const placedBrgy: [number, number][] = [];
+      ctx.textAlign = "left";
+      const minGap = camera.zoom >= 14.5 ? 50 : 66;
+      for (const pass of ["primary", "secondary"] as const) {
+        for (const st of mergedSettlements) {
+          const isPrimary = st.kind === "barangay" || st.kind === "town";
+          if (pass === "primary" && !isPrimary) continue;
+          if (pass === "secondary" && (isPrimary || camera.zoom < 12.6)) continue;
+          const [bx, by] = toScreen(st.lng, st.lat);
+          if (bx < 12 || bx > size.w - 12 || by < 12 || by > size.h - 12) continue;
+          if (placedBrgy.some(([px, py]) => Math.hypot(px - bx, py - by) < minGap)) continue;
+          placedBrgy.push([bx, by]);
+          const lbl =
+            st.kind === "barangay" && !/^(?:brgy\.?|barangay)\s/i.test(st.name)
+              ? `Brgy. ${st.name}`
+              : st.kind === "sitio" && !/^sitio\s/i.test(st.name)
+                ? `Sitio ${st.name}`
+                : st.name;
+          ctx.font = isPrimary
+            ? '600 10px "Plus Jakarta Sans", system-ui, sans-serif'
+            : '600 9.2px "Plus Jakarta Sans", system-ui, sans-serif';
+          ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.92)" : "rgba(255,252,244,0.92)";
+          ctx.lineWidth = 3;
+          ctx.strokeText(lbl, bx + 6, by - 4);
+          ctx.fillStyle = isDarkSurface
+            ? isPrimary
+              ? "#BFE3D2"
+              : "#BAE6FD"
+            : isPrimary
+              ? "#1F573D"
+              : "#0E7490";
+          ctx.fillText(lbl, bx + 6, by - 4);
+        }
+      }
+      ctx.restore();
+    }
+
+    // Draw Public Landmarks & Verified Places (Capitol, LTO, COA, MARELCO, Churches, Schools, etc.)
+    const nextLandmarkHits: HitLandmark[] = [];
+    if (showBuildingsLayer && mergedZonePlaces.length > 0 && camera.zoom >= 12.4) {
+      ctx.save();
+      const placedPlace: [number, number][] = [];
+      for (const p of mergedZonePlaces) {
+        const [px, py] = toScreen(p.lng, p.lat);
+        if (px < 10 || px > size.w - 10 || py < 10 || py > size.h - 10) continue;
+        const cat = getPlaceCategoryDef(p.category);
+        ctx.beginPath();
+        ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = cat.color;
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        nextLandmarkHits.push({
+          id: p.id,
+          name: p.name,
+          subtitle: `${cat.titleEn}${p.address ? ` · ${p.address}` : ""}`,
+          lat: p.lat,
+          lng: p.lng,
+          x: px,
+          y: py,
+          sourceLabel: `${p.source || "OpenStreetMap"} · ${p.name}`
+        });
+
+        if (
+          camera.zoom >= 13.6 &&
+          !placedPlace.some(([ox, oy]) => Math.hypot(ox - px, oy - py) < 74)
+        ) {
+          placedPlace.push([px, py]);
+          const lbl = p.name.slice(0, 24);
+          ctx.font = '700 9.5px "Plus Jakarta Sans", system-ui, sans-serif';
+          ctx.textAlign = "left";
+          ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.92)" : "rgba(255,252,244,0.94)";
+          ctx.lineWidth = 3;
+          ctx.strokeText(lbl, px + 8, py + 3);
+          ctx.fillStyle = isDarkSurface ? "#FDE68A" : "#1E293B";
+          ctx.fillText(lbl, px + 8, py + 3);
+        }
+      }
+      ctx.restore();
+    }
+    landmarkHitsRef.current = nextLandmarkHits;
+  }, [
+    camera,
+    mapStyle,
+    size,
+    tileTick,
+    showBuildingsLayer,
+    mergedBuildings,
+    zoneCellStreets,
+    mergedSettlements,
+    mergedZonePlaces
+  ]);
 
   // Project marker coordinates to screen space
   const projectPoint = useCallback(
@@ -443,7 +925,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
         ? "Night"
         : mapStyle === "parchment"
           ? "Vector"
-          : "Street";
+          : "OSM Street";
 
   const activePopupData: {
     destination: string;
@@ -477,10 +959,30 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           <span className="status-pill verified">{zoneName} MAP</span>
           <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
-            {plottableMarkers.length} verified marker{plottableMarkers.length === 1 ? "" : "s"} visible
+            {plottableMarkers.length} verified marker{plottableMarkers.length === 1 ? "" : "s"}
           </span>
+          {pendingRecords.length > 0 ? (
+            <button
+              type="button"
+              className={`tfm-map-pending-toggle${showPendingDrawer ? " is-active" : ""}`}
+              data-testid="tfm_map_pending_toggle"
+              onClick={() => setShowPendingDrawer((v) => !v)}
+              title="View all destinations awaiting location verification in this zone"
+            >
+              ⏳ {pendingRecords.length} Pending Verification
+            </button>
+          ) : null}
         </div>
-        <div className="row" style={{ gap: 6 }}>
+        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="tfm-map-mini-btn"
+            data-testid="tfm_map_buildings_toggle"
+            onClick={() => setShowBuildingsLayer((v) => !v)}
+            title="Toggle real OpenStreetMap buildings, streets & landmarks"
+          >
+            🏢 {showBuildingsLayer ? (loadingBuildings ? "Loading…" : `Buildings (${mergedBuildings.length})`) : "Buildings Off"}
+          </button>
           <button
             type="button"
             className="tfm-map-mini-btn"
@@ -504,7 +1006,10 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
       <div
         ref={viewportRef}
         className="tfm-map-viewport"
-        style={compactHeight ? { height: compactHeight } : undefined}
+        style={{
+          ...(compactHeight ? { height: compactHeight } : {}),
+          ...(onPickCoordinate ? { cursor: "crosshair" } : {})
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd}
@@ -533,6 +1038,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                 style={{ left: `${x}px`, top: `${y}px` }}
                 onClick={(e) => {
                   e.stopPropagation();
+                  setInspectedLandmark(null);
                   onSelectRecord(rec.id);
                 }}
               >
@@ -602,8 +1108,76 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
           </button>
         </div>
 
+        {/* Pending Verification Drawer inside map viewport (non-geographic listing of all unverified stops) */}
+        {showPendingDrawer && pendingRecords.length > 0 ? (
+          <div
+            className="tfm-map-pending-drawer"
+            role="region"
+            aria-label={`Pending location verification destinations in ${zoneName}`}
+            data-tfm-interactive="true"
+            data-testid="tfm_map_pending_drawer"
+          >
+            <div className="tfm-map-pending-drawer-head">
+              <div>
+                <div className="tfm-map-popup-kicker" style={{ color: "#b45309" }}>
+                  {zoneName} · {LOCATION_PENDING_LABEL}
+                </div>
+                <div className="title-sm" style={{ marginTop: 2 }}>
+                  {pendingRecords.length} Destination{pendingRecords.length === 1 ? "" : "s"} Pending Verification
+                </div>
+              </div>
+              <button
+                type="button"
+                className="tfm-map-popup-close"
+                aria-label="Close pending verification list"
+                data-testid="tfm_map_pending_close"
+                onClick={() => setShowPendingDrawer(false)}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="body-sm" style={{ fontSize: "0.72rem" }}>
+              No pin is placed on the map until coordinates are verified. Tap any destination below to view its official fare.
+            </div>
+            <div className="tfm-map-pending-drawer-list">
+              {pendingRecords.map((rec) => {
+                const isSelected = selectedRecordId === rec.id;
+                return (
+                  <button
+                    key={rec.id}
+                    type="button"
+                    data-testid={`tfm_map_pending_item_${rec.id}`}
+                    className={`tfm-map-pending-row${isSelected ? " is-selected" : ""}`}
+                    onClick={() => {
+                      onSelectRecord(rec.id);
+                      setShowPendingDrawer(false);
+                    }}
+                  >
+                    <div className="row-between" style={{ gap: 8 }}>
+                      <strong style={{ fontSize: "0.78rem", color: "var(--ink)" }}>
+                        {rec.destination}
+                      </strong>
+                      <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "var(--primary)" }}>
+                        {formatMatrixPeso(rec.regularFare)}
+                      </span>
+                    </div>
+                    <div className="row-between" style={{ gap: 8, fontSize: "0.68rem" }}>
+                      <span style={{ color: "var(--leaf)", fontWeight: 700 }}>
+                        SC/PWD/Student: {formatMatrixPeso(rec.discountedFare)}
+                      </span>
+                      <span style={{ color: "#b45309", fontWeight: 700 }}>
+                        ⏳ {LOCATION_PENDING_LABEL}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
         {/* Official Fare Information Popup */}
-        {activePopupData ? (
+        {activePopupData && !showPendingDrawer ? (
           <div
             className="tfm-map-popup"
             role="dialog"
@@ -649,7 +1223,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
             </div>
 
             <div className="tfm-map-popup-foot">
-              <span className="tfm-map-noid-badge">NO ID NO DISCOUNT</span>
+              <span className="tfm-map-noid-badge">NO I.D NO DISCOUNT</span>
               <span
                 className={`tfm-map-coord-status ${
                   activePopupData.locationVerified && hasRecordCoordinates(activePopupData)
@@ -660,7 +1234,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
               >
                 {activePopupData.locationVerified && hasRecordCoordinates(activePopupData)
                   ? `📍 ${formatRecordCoordLabel(activePopupData)}`
-                  : "⏳ Awaiting Location Verification"}
+                  : `⏳ ${LOCATION_PENDING_LABEL}`}
               </span>
             </div>
 
@@ -668,25 +1242,31 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
               <div className="tfm-map-popup-source">{activePopupData.coordinateSource}</div>
             ) : !activePopupData.locationVerified ? (
               <div className="tfm-map-popup-source">
-                Exact sitio/landmark coordinates are awaiting admin GPS verification; official fare above applies.
+                Exact coordinates are pending admin verification; no marker is published on the map and the official fare above applies.
               </div>
             ) : null}
           </div>
-        ) : (
+        ) : !showPendingDrawer ? (
           <div className="tfm-map-hint" data-testid="tfm_map_idle_hint">
-            Tap any destination marker or pick a destination from the list to view official fares.
+            {inspectedLandmark
+              ? `🏢 ${inspectedLandmark.name} (${inspectedLandmark.lat.toFixed(5)}, ${inspectedLandmark.lng.toFixed(5)}) — ${inspectedLandmark.subtitle}`
+              : onPickCoordinate
+                ? "Tap any OSM building, landmark, or spot on the map to set GPS coordinates in the form."
+                : "Tap any destination marker, building, or Pending Verification above to inspect details."}
           </div>
-        )}
+        ) : null}
       </div>
 
       <div className="tfm-map-caption">
-        <span>Drag to pan · Scroll or +/− to zoom</span>
+        <span>Drag to pan · Scroll or +/− to zoom · {mergedPlaces.length} landmarks · {mergedBuildings.length} OSM buildings</span>
         <span>
           {mapStyle === "parchment"
             ? "MoryonGo Vector"
             : mapStyle === "night"
               ? "© CARTO · OSM"
-              : "© Esri · OSM"}
+              : mapStyle === "satellite"
+                ? "© Esri · OSM"
+                : "© OpenStreetMap contributors"}
         </span>
       </div>
     </div>

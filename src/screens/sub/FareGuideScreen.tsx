@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { SubHeader } from "../../components/SubHeader";
 import { modeLabel } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
+import { ILAYA_II_ZONE_ID, SEASIDE_ZONE_ID } from "../../services/tricycleFareMatrixService";
 import type { AllowedOrAllMode } from "../../types/moryon";
 import { applyFareType, formatPeso } from "../../utils/geoMath";
 
@@ -15,6 +16,7 @@ export const FareGuideScreen: React.FC = () => {
     prefs,
     updatePrefs,
     openSubScreen,
+    openTricycleZonePortal,
     goBackFromSub
   } = useMoryon();
 
@@ -157,7 +159,7 @@ export const FareGuideScreen: React.FC = () => {
           className="moryon-card clickable pad-14"
           style={{ borderColor: "rgba(47,111,78,0.42)" }}
           data-testid="fare_guide_ilaya_ii_card"
-          onClick={() => openSubScreen("tricycle_fare_matrix")}
+          onClick={() => openTricycleZonePortal(ILAYA_II_ZONE_ID)}
         >
           <div className="row">
             <div
@@ -185,6 +187,41 @@ export const FareGuideScreen: React.FC = () => {
               </div>
             </div>
             <span style={{ color: "var(--leaf)" }}>›</span>
+          </div>
+        </div>
+
+        <div
+          className="moryon-card clickable pad-14"
+          style={{ borderColor: "rgba(3,105,161,0.42)" }}
+          data-testid="fare_guide_seaside_card"
+          onClick={() => openTricycleZonePortal(SEASIDE_ZONE_ID)}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: "50%",
+                background: "rgba(3,105,161,0.12)",
+                color: "#0369a1",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0
+              }}
+            >
+              🌊
+            </div>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-sm">SEASIDE ZONE · Tricycle Fare Matrix Portal</span>
+                <span className="status-pill verified">ACTIVE ZONE</span>
+              </div>
+              <div className="body-sm">
+                Boac, Marinduque · 16 official destinations · Regular Fare &amp; Senior Citizen/PWD Student Fare (No I.D No Discount).
+              </div>
+            </div>
+            <span style={{ color: "#0369a1" }}>›</span>
           </div>
         </div>
 

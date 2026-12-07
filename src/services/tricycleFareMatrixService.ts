@@ -14,11 +14,24 @@ export const ILAYA_II_ZONE_ID = "ilaya_ii_zone";
 export const ILAYA_II_DISCOUNT_COLUMN_LABEL =
   "Senior Citizen/PWD Student Fare (No ID No Discount)";
 
+export const SEASIDE_ZONE_ID = "seaside_zone";
+export const SEASIDE_DISCOUNT_COLUMN_LABEL =
+  "Senior Citizen/PWD Student Fare (No I.D No Discount)";
+
+export const LOCATION_PENDING_LABEL = "LOCATION PENDING VERIFICATION";
+
 // Fallback map focus around Ilaya II / Maybo / Malbog / Tumapon corridor in Boac, Marinduque
 export const ILAYA_II_DEFAULT_VIEWPORT = {
   lat: 13.4258,
   lng: 121.8547,
   zoom: 14.1
+} as const;
+
+// Fallback map focus around Boac seaside coastal corridor (Santol to Cawit)
+export const SEASIDE_DEFAULT_VIEWPORT = {
+  lat: 13.414,
+  lng: 121.827,
+  zoom: 13.0
 } as const;
 
 const SEED_TIMESTAMP_MS = 1735689600000;
@@ -29,9 +42,26 @@ export const DEFAULT_TRICYCLE_FARE_ZONES: TricycleFareZone[] = [
     code: "ILAYA-II",
     name: "ILAYA II ZONE",
     subtitle: "Official Tricycle Fare Matrix",
+    municipality: "Boac",
+    province: "Marinduque",
+    country: "Philippines",
     discountColumnLabel: ILAYA_II_DISCOUNT_COLUMN_LABEL,
     isActive: true,
     sortOrder: 1,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: SEASIDE_ZONE_ID,
+    code: "SEASIDE",
+    name: "SEASIDE ZONE",
+    subtitle: "Official Tricycle Fare Matrix",
+    municipality: "Boac",
+    province: "Marinduque",
+    country: "Philippines",
+    discountColumnLabel: SEASIDE_DISCOUNT_COLUMN_LABEL,
+    isActive: true,
+    sortOrder: 2,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
   }
@@ -41,7 +71,7 @@ export const DEFAULT_TRICYCLE_FARE_ZONES: TricycleFareZone[] = [
  * Verified barangay center coordinates come strictly from PhilAtlas PSGC data
  * already verified in `src/data/marinduqueSettlements.ts` (Maybo, Malbog, Tumapon in Boac).
  * Local crossings/sitios without exact verified public coordinates are explicitly marked
- * `locationVerified: false` with `latitude: null, longitude: null` ("Awaiting Location Verification").
+ * `locationVerified: false` with `latitude: null, longitude: null` ("LOCATION PENDING VERIFICATION").
  */
 export const ILAYA_II_SEED_RECORDS: TricycleFareRecord[] = [
   {
@@ -164,6 +194,260 @@ export const ILAYA_II_SEED_RECORDS: TricycleFareRecord[] = [
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
   }
+];
+
+/**
+ * Official Phase 2 SEASIDE ZONE Fare Matrix (16 destinations in Boac, Marinduque).
+ * Verified destinations carry real PSGC / OpenStreetMap coordinates (`locationVerified: true`).
+ * Remaining sitios, landmarks, and highway sub-sections without verified coordinates stay `null`
+ * and labeled `LOCATION PENDING VERIFICATION` until verified by an administrator.
+ */
+export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
+  {
+    id: "tf_seaside_santol",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "SANTOL",
+    regularFare: 23.0,
+    discountedFare: 18.4,
+    latitude: 13.4459,
+    longitude: 121.83,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Santol, Boac)",
+    sortOrder: 1,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_santol_brgy_road",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "SANTOL (BRGY. ROAD)",
+    regularFare: 27.0,
+    discountedFare: 21.6,
+    latitude: 13.448322,
+    longitude: 121.82849,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "OpenStreetMap · Santol Interior Brgy. Road (Way 912650141, Boac)",
+    sortOrder: 2,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_capitol",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "CAPITOL",
+    regularFare: 23.0,
+    discountedFare: 18.4,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 3,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_capitol_gov_center",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "CAPITOL GOV. CENTER (CSC, COA, LTO, DOST, etc.)",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 4,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_bangbangalon_labas_loob",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "BANGBANGALON LABAS/LOOB",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 5,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_laylay_sto_nino",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "LAYLAY (STO. NIÑO)",
+    regularFare: 32.0,
+    discountedFare: 25.6,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 6,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_laylay_church",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "LAYLAY (CHURCH)",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 7,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_capala_dapdap_tree",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "CAPALA (DAPDAP TREE)",
+    regularFare: 27.0,
+    discountedFare: 21.6,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 8,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_ihatub_hulo",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "IHATUB (HULO)",
+    regularFare: 67.0,
+    discountedFare: 53.6,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 9,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_ihatub_marelco",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "IHATUB (MARELCO)",
+    regularFare: 29.0,
+    discountedFare: 23.2,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 10,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_balaring_caganhao_custodio",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "BALARING/CAGANHAO (CUSTODIO RES.)",
+    regularFare: 31.0,
+    discountedFare: 24.8,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 11,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_amoingon",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "AMOINGON",
+    regularFare: 33.0,
+    discountedFare: 26.4,
+    latitude: 13.3983,
+    longitude: 121.8266,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Amoingon, Boac)",
+    sortOrder: 12,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_amoingon_highway_ilaya",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "AMOINGON (HIGHWAY – ILAYA)",
+    regularFare: 23.0,
+    discountedFare: 18.4,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 13,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_bunganay",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "BUNGANAY",
+    regularFare: 35.0,
+    discountedFare: 28.0,
+    latitude: 13.3909,
+    longitude: 121.827,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Bunganay, Boac)",
+    sortOrder: 14,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_bunganay_ilaya",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "BUNGANAY ILAYA",
+    regularFare: 61.0,
+    discountedFare: 48.8,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 15,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_seaside_cawit",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "CAWIT",
+    regularFare: 37.0,
+    discountedFare: 29.6,
+    latitude: 13.382,
+    longitude: 121.825,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Cawit, Boac)",
+    sortOrder: 16,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  }
+];
+
+export const ALL_DEFAULT_SEED_RECORDS: TricycleFareRecord[] = [
+  ...ILAYA_II_SEED_RECORDS,
+  ...SEASIDE_ZONE_SEED_RECORDS
 ];
 
 export function formatMatrixPeso(amount: number): string {
@@ -297,7 +581,7 @@ export function formatRecordCoordLabel(
   record: Pick<TricycleFareRecord, "latitude" | "longitude" | "locationVerified">
 ): string {
   if (!record.locationVerified || !hasRecordCoordinates(record)) {
-    return "Awaiting Location Verification";
+    return LOCATION_PENDING_LABEL;
   }
   const lat = record.latitude as number;
   const lng = record.longitude as number;
@@ -356,6 +640,58 @@ export function getActivePlottableFareRecords(
   return pins;
 }
 
+export type FareRecordLocationStatusFilter = "all" | "verified" | "pending" | "hidden";
+
+export function isRecordLocationPending(
+  record: Pick<TricycleFareRecord, "latitude" | "longitude" | "locationVerified">
+): boolean {
+  return !record.locationVerified || !hasRecordCoordinates(record);
+}
+
+export function filterFareRecordsByStatus(
+  records: TricycleFareRecord[],
+  status: FareRecordLocationStatusFilter
+): TricycleFareRecord[] {
+  if (status === "verified") {
+    return records.filter((r) => isRecordPlottableOnMap(r));
+  }
+  if (status === "pending") {
+    return records.filter((r) => isRecordLocationPending(r));
+  }
+  if (status === "hidden") {
+    return records.filter(
+      (r) => r.locationVerified && hasRecordCoordinates(r) && !r.mapVisibility
+    );
+  }
+  return records;
+}
+
+/**
+ * Returns every destination awaiting location verification (`LOCATION PENDING VERIFICATION`),
+ * sorted deterministically by zone order and destination sort order.
+ * Optionally scoped to a single `zoneId`.
+ */
+export function getPendingVerificationRecords(
+  records: TricycleFareRecord[],
+  zones: TricycleFareZone[],
+  zoneId?: string
+): ActivePlottableFarePin[] {
+  const targetZones = zoneId
+    ? zones.filter((z) => z.id === zoneId)
+    : getActiveFareZones(zones);
+  const out: ActivePlottableFarePin[] = [];
+  for (const zone of targetZones) {
+    const zonePending = records
+      .filter((r) => r.zoneId === zone.id && isRecordLocationPending(r))
+      .slice()
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.createdAtMs - b.createdAtMs);
+    for (const record of zonePending) {
+      out.push({ zone, record });
+    }
+  }
+  return out;
+}
+
 /**
  * Matches a geographic coordinate (e.g., a PSGC barangay settlement or searched place)
  * to a verified, visible fare record strictly by Haversine distance (`<= maxKm`).
@@ -389,6 +725,9 @@ export function computeZoneMapViewport(
 ): { lat: number; lng: number; zoom: number } {
   const plottable = getPlottableFareRecords(records, zoneId);
   if (plottable.length === 0) {
+    if (zoneId === SEASIDE_ZONE_ID) {
+      return { ...SEASIDE_DEFAULT_VIEWPORT };
+    }
     return { ...ILAYA_II_DEFAULT_VIEWPORT };
   }
   if (plottable.length === 1) {
@@ -431,7 +770,17 @@ export function normalizeZonesNonDestructive(
   if (list.length === 0) {
     return DEFAULT_TRICYCLE_FARE_ZONES.map((z) => ({ ...z }));
   }
-  const byId = new Map(list.map((z) => [z.id, z]));
+  const seedById = new Map(DEFAULT_TRICYCLE_FARE_ZONES.map((z) => [z.id, z]));
+  const byId = new Map<string, TricycleFareZone>();
+  for (const z of list) {
+    const seed = seedById.get(z.id);
+    byId.set(z.id, {
+      ...z,
+      municipality: z.municipality ?? seed?.municipality,
+      province: z.province ?? seed?.province,
+      country: z.country ?? seed?.country
+    });
+  }
   for (const seedZone of DEFAULT_TRICYCLE_FARE_ZONES) {
     if (!byId.has(seedZone.id)) {
       byId.set(seedZone.id, { ...seedZone });
@@ -449,9 +798,9 @@ export function normalizeFareRecordsNonDestructive(
   existing: Array<Partial<TricycleFareRecord>> | null | undefined
 ): TricycleFareRecord[] {
   if (!Array.isArray(existing) || existing.length === 0) {
-    return ILAYA_II_SEED_RECORDS.map((r) => ({ ...r }));
+    return ALL_DEFAULT_SEED_RECORDS.map((r) => ({ ...r }));
   }
-  const seedById = new Map(ILAYA_II_SEED_RECORDS.map((s) => [s.id, s]));
+  const seedById = new Map(ALL_DEFAULT_SEED_RECORDS.map((s) => [s.id, s]));
 
   return existing
     .filter(
@@ -474,24 +823,35 @@ export function normalizeFareRecordsNonDestructive(
     .map((r, idx) => {
       const seed = seedById.get(r.id);
       const hasLegacyMissingGeo = r.latitude === undefined && r.longitude === undefined;
-      const lat = hasLegacyMissingGeo
+      const isUntouchedPendingSeed =
+        Boolean(seed?.locationVerified) &&
+        seed?.latitude !== null &&
+        seed?.longitude !== null &&
+        r.latitude === null &&
+        r.longitude === null &&
+        !r.locationVerified &&
+        !r.coordinateSource &&
+        (r.updatedAtMs === undefined || r.updatedAtMs === SEED_TIMESTAMP_MS);
+      const shouldAdoptSeedGeo = hasLegacyMissingGeo || isUntouchedPendingSeed;
+
+      const lat = shouldAdoptSeedGeo
         ? (seed?.latitude ?? null)
         : typeof r.latitude === "number" && Number.isFinite(r.latitude)
           ? r.latitude
           : null;
-      const lng = hasLegacyMissingGeo
+      const lng = shouldAdoptSeedGeo
         ? (seed?.longitude ?? null)
         : typeof r.longitude === "number" && Number.isFinite(r.longitude)
           ? r.longitude
           : null;
       const hasCoords = lat !== null && lng !== null;
-      const locationVerified = hasLegacyMissingGeo
+      const locationVerified = shouldAdoptSeedGeo
         ? Boolean(seed?.locationVerified && hasCoords)
         : Boolean(r.locationVerified && hasCoords);
       const mapVisibility =
         typeof r.mapVisibility === "boolean" ? r.mapVisibility : seed?.mapVisibility ?? true;
       const coordinateSource =
-        hasLegacyMissingGeo
+        shouldAdoptSeedGeo
           ? (seed?.coordinateSource ?? null)
           : r.coordinateSource !== undefined
             ? r.coordinateSource
@@ -515,6 +875,67 @@ export function normalizeFareRecordsNonDestructive(
     })
     .slice()
     .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.createdAtMs - b.createdAtMs);
+}
+
+/**
+ * Safely runs incremental phase migrations (e.g. Phase 2 SEASIDE ZONE) on persisted
+ * fare databases without modifying, overwriting, or duplicating existing zone records.
+ */
+export function migrateFareRecordsWithZoneSeeds(
+  existing: Array<Partial<TricycleFareRecord>> | null | undefined,
+  alreadySeededZoneIds: string[] | null | undefined
+): {
+  records: TricycleFareRecord[];
+  seededZoneIds: string[];
+  changed: boolean;
+} {
+  const seededSet = new Set(Array.isArray(alreadySeededZoneIds) ? alreadySeededZoneIds : []);
+  const hadRaw = Array.isArray(existing) && existing.length > 0;
+  const normalized = normalizeFareRecordsNonDestructive(existing);
+  const normById = new Map(normalized.map((r) => [r.id, r]));
+  const existingIds = new Set(normalized.map((r) => r.id));
+
+  let changed =
+    !hadRaw ||
+    Boolean(
+      existing?.some((r) => {
+        if (!r || typeof r.id !== "string") return false;
+        if (r.latitude === undefined && r.longitude === undefined) return true;
+        const norm = normById.get(r.id);
+        return Boolean(norm && r.locationVerified !== norm.locationVerified);
+      })
+    );
+
+  const seedGroups: Array<{ zoneId: string; seeds: TricycleFareRecord[] }> = [
+    { zoneId: ILAYA_II_ZONE_ID, seeds: ILAYA_II_SEED_RECORDS },
+    { zoneId: SEASIDE_ZONE_ID, seeds: SEASIDE_ZONE_SEED_RECORDS }
+  ];
+
+  const merged = [...normalized];
+  for (const group of seedGroups) {
+    const hasZoneRecord = merged.some((r) => r.zoneId === group.zoneId);
+    if (!hasZoneRecord && !seededSet.has(group.zoneId)) {
+      for (const seed of group.seeds) {
+        if (!existingIds.has(seed.id)) {
+          merged.push({ ...seed });
+          existingIds.add(seed.id);
+        }
+      }
+      seededSet.add(group.zoneId);
+      changed = true;
+    } else if (hasZoneRecord && !seededSet.has(group.zoneId)) {
+      seededSet.add(group.zoneId);
+      changed = true;
+    }
+  }
+
+  return {
+    records: merged
+      .slice()
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.createdAtMs - b.createdAtMs),
+    seededZoneIds: Array.from(seededSet),
+    changed
+  };
 }
 
 export function getActiveFareZones(zones: TricycleFareZone[]): TricycleFareZone[] {
@@ -674,7 +1095,7 @@ export function createTricycleFareRecord(params: {
   const nextRecords = [...params.records, created];
   const coordNote = created.locationVerified
     ? ` · Pin ${formatRecordCoordLabel(created)}`
-    : " · Awaiting Location Verification";
+    : ` · ${LOCATION_PENDING_LABEL}`;
   const auditEntry: TricycleFareAuditEntry = {
     id: `tfa_${nowMs}_${Math.floor(Math.random() * 1000)}`,
     zoneId: zone.id,

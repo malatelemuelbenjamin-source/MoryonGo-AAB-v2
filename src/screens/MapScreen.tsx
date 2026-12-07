@@ -187,6 +187,7 @@ export const MapScreen: React.FC = () => {
     setActiveModal,
     navigateTab,
     openSubScreen,
+    openTricycleZonePortal,
     addSavedPlace,
     shareTextOrCopy,
     showToast
@@ -1154,7 +1155,7 @@ export const MapScreen: React.FC = () => {
             </div>
 
             <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
-              <span className="tfm-map-noid-badge">NO ID NO DISCOUNT</span>
+              <span className="tfm-map-noid-badge">NO I.D NO DISCOUNT</span>
               <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
                 Official Zone Matrix
               </span>
@@ -1187,7 +1188,7 @@ export const MapScreen: React.FC = () => {
                 className="outline-btn"
                 type="button"
                 style={{ minHeight: 40, width: "auto", padding: "0 12px" }}
-                onClick={() => openSubScreen("tricycle_fare_matrix")}
+                onClick={() => openTricycleZonePortal(fZone.id)}
               >
                 Fare Matrix
               </button>
@@ -1246,7 +1247,7 @@ export const MapScreen: React.FC = () => {
                 <span className="label-xs" style={{ color: "var(--primary)" }}>
                   🛺 {matchedFare.zone.name} · {matchedFare.record.destination}
                 </span>
-                <span className="tfm-map-noid-badge">NO ID NO DISCOUNT</span>
+                <span className="tfm-map-noid-badge">NO I.D NO DISCOUNT</span>
               </div>
               <div className="tfm-map-popup-fares">
                 <div className="tfm-map-fare-box" style={{ background: "var(--surface)" }}>
@@ -1266,7 +1267,7 @@ export const MapScreen: React.FC = () => {
                 type="button"
                 className="outline-btn"
                 style={{ minHeight: 32, padding: "0 10px", fontSize: "0.75rem" }}
-                onClick={() => openSubScreen("tricycle_fare_matrix")}
+                onClick={() => openTricycleZonePortal(matchedFare.zone.id)}
               >
                 Open {matchedFare.zone.name} Fare Matrix
               </button>

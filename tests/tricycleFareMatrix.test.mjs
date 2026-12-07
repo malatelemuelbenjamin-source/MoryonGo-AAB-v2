@@ -1,21 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  ALL_DEFAULT_SEED_RECORDS,
   DEFAULT_TRICYCLE_FARE_ZONES,
   ILAYA_II_DISCOUNT_COLUMN_LABEL,
   ILAYA_II_SEED_RECORDS,
   ILAYA_II_ZONE_ID,
+  LOCATION_PENDING_LABEL,
+  SEASIDE_DISCOUNT_COLUMN_LABEL,
+  SEASIDE_ZONE_ID,
+  SEASIDE_ZONE_SEED_RECORDS,
   computeZoneMapViewport,
   createTricycleFareRecord,
   deleteTricycleFareRecord,
+  filterFareRecordsByStatus,
   filterFareRecordsByZoneAndQuery,
   findMatchingFareRecordForPoint,
   formatMatrixPeso,
   formatRecordCoordLabel,
   getActiveFareZones,
   getActivePlottableFareRecords,
+  getPendingVerificationRecords,
   getPlottableFareRecords,
+  isRecordLocationPending,
   isRecordPlottableOnMap,
+  migrateFareRecordsWithZoneSeeds,
   normalizeFareRecordsNonDestructive,
   normalizeZonesNonDestructive,
   updateTricycleFareRecord,
@@ -23,10 +32,14 @@ import {
 } from "/tmp/tricycleFareMatrixService.bundle.mjs";
 
 test("ILAYA II ZONE seed contains exact 8 destinations, regular fares, and Senior Citizen/PWD Student fares", () => {
-  assert.equal(DEFAULT_TRICYCLE_FARE_ZONES.length, 1);
-  assert.equal(DEFAULT_TRICYCLE_FARE_ZONES[0].id, ILAYA_II_ZONE_ID);
-  assert.equal(DEFAULT_TRICYCLE_FARE_ZONES[0].name, "ILAYA II ZONE");
-  assert.equal(DEFAULT_TRICYCLE_FARE_ZONES[0].isActive, true);
+  assert.equal(DEFAULT_TRICYCLE_FARE_ZONES.length, 2);
+  const ilayaZone = DEFAULT_TRICYCLE_FARE_ZONES.find((z) => z.id === ILAYA_II_ZONE_ID);
+  assert.ok(ilayaZone);
+  assert.equal(ilayaZone.name, "ILAYA II ZONE");
+  assert.equal(ilayaZone.municipality, "Boac");
+  assert.equal(ilayaZone.province, "Marinduque");
+  assert.equal(ilayaZone.country, "Philippines");
+  assert.equal(ilayaZone.isActive, true);
   assert.equal(
     ILAYA_II_DISCOUNT_COLUMN_LABEL,
     "Senior Citizen/PWD Student Fare (No ID No Discount)"
@@ -57,9 +70,78 @@ test("ILAYA II ZONE seed contains exact 8 destinations, regular fares, and Senio
     } else {
       assert.equal(rec.latitude, null);
       assert.equal(rec.longitude, null);
-      assert.equal(formatRecordCoordLabel(rec), "Awaiting Location Verification");
+      assert.equal(formatRecordCoordLabel(rec), LOCATION_PENDING_LABEL);
     }
   });
+});
+
+test("SEASIDE ZONE registration & seed contain exact 16 destinations, exact fares, and verified-only coordinates", () => {
+  const seasideZone = DEFAULT_TRICYCLE_FARE_ZONES.find((z) => z.id === SEASIDE_ZONE_ID);
+  assert.ok(seasideZone);
+  assert.equal(seasideZone.name, "SEASIDE ZONE");
+  assert.equal(seasideZone.municipality, "Boac");
+  assert.equal(seasideZone.province, "Marinduque");
+  assert.equal(seasideZone.country, "Philippines");
+  assert.equal(seasideZone.isActive, true);
+  assert.equal(
+    seasideZone.discountColumnLabel,
+    "Senior Citizen/PWD Student Fare (No I.D No Discount)"
+  );
+  assert.equal(
+    SEASIDE_DISCOUNT_COLUMN_LABEL,
+    "Senior Citizen/PWD Student Fare (No I.D No Discount)"
+  );
+
+  assert.equal(SEASIDE_ZONE_SEED_RECORDS.length, 16);
+  const expected = [
+    ["SANTOL", "₱23.00", "₱18.40", true],
+    ["SANTOL (BRGY. ROAD)", "₱27.00", "₱21.60", true],
+    ["CAPITOL", "₱23.00", "₱18.40", false],
+    ["CAPITOL GOV. CENTER (CSC, COA, LTO, DOST, etc.)", "₱25.00", "₱20.00", false],
+    ["BANGBANGALON LABAS/LOOB", "₱25.00", "₱20.00", false],
+    ["LAYLAY (STO. NIÑO)", "₱32.00", "₱25.60", false],
+    ["LAYLAY (CHURCH)", "₱25.00", "₱20.00", false],
+    ["CAPALA (DAPDAP TREE)", "₱27.00", "₱21.60", false],
+    ["IHATUB (HULO)", "₱67.00", "₱53.60", false],
+    ["IHATUB (MARELCO)", "₱29.00", "₱23.20", false],
+    ["BALARING/CAGANHAO (CUSTODIO RES.)", "₱31.00", "₱24.80", false],
+    ["AMOINGON", "₱33.00", "₱26.40", true],
+    ["AMOINGON (HIGHWAY – ILAYA)", "₱23.00", "₱18.40", false],
+    ["BUNGANAY", "₱35.00", "₱28.00", true],
+    ["BUNGANAY ILAYA", "₱61.00", "₱48.80", false],
+    ["CAWIT", "₱37.00", "₱29.60", true]
+  ];
+
+  SEASIDE_ZONE_SEED_RECORDS.forEach((rec, idx) => {
+    assert.equal(rec.zoneId, SEASIDE_ZONE_ID);
+    assert.equal(rec.destination, expected[idx][0]);
+    assert.equal(formatMatrixPeso(rec.regularFare), expected[idx][1]);
+    assert.equal(formatMatrixPeso(rec.discountedFare), expected[idx][2]);
+    assert.equal(rec.locationVerified, expected[idx][3]);
+    assert.equal(rec.mapVisibility, true);
+    if (expected[idx][3]) {
+      assert.equal(typeof rec.latitude, "number");
+      assert.equal(typeof rec.longitude, "number");
+      assert.equal(isRecordPlottableOnMap(rec), true);
+    } else {
+      assert.equal(rec.latitude, null);
+      assert.equal(rec.longitude, null);
+      assert.equal(isRecordPlottableOnMap(rec), false);
+      assert.equal(formatRecordCoordLabel(rec), "LOCATION PENDING VERIFICATION");
+    }
+  });
+
+  const plottable = getPlottableFareRecords(SEASIDE_ZONE_SEED_RECORDS, SEASIDE_ZONE_ID);
+  assert.deepEqual(
+    plottable.map((r) => r.destination),
+    ["SANTOL", "SANTOL (BRGY. ROAD)", "AMOINGON", "BUNGANAY", "CAWIT"]
+  );
+  const coordKeys = new Set(plottable.map((r) => `${r.latitude},${r.longitude}`));
+  assert.equal(coordKeys.size, 5);
+
+  const vp = computeZoneMapViewport(SEASIDE_ZONE_SEED_RECORDS, SEASIDE_ZONE_ID);
+  assert.ok(vp.lat > 13.38 && vp.lat < 13.45);
+  assert.ok(vp.lng > 121.82 && vp.lng < 121.84);
 });
 
 test("verified PhilAtlas coordinates for MAYBO, MALBOG, and TUMAPON are distinct and plottable", () => {
@@ -147,7 +229,7 @@ test("non-destructive migration backfills seed coordinates on legacy stored reco
   assert.equal(alreadyUpdated[0].mapVisibility, false);
 });
 
-test("multi-zone support activates only ILAYA II ZONE by default and preserves future zones", () => {
+test("multi-zone support activates ILAYA II ZONE and SEASIDE ZONE by default and preserves future zones", () => {
   const futureZone = {
     id: "poblacion_zone",
     code: "POB",
@@ -155,15 +237,61 @@ test("multi-zone support activates only ILAYA II ZONE by default and preserves f
     subtitle: "Future Zone",
     discountColumnLabel: ILAYA_II_DISCOUNT_COLUMN_LABEL,
     isActive: false,
-    sortOrder: 2,
+    sortOrder: 3,
     createdAtMs: 1735689600000,
     updatedAtMs: 1735689600000
   };
   const zones = normalizeZonesNonDestructive([...DEFAULT_TRICYCLE_FARE_ZONES, futureZone]);
-  assert.equal(zones.length, 2);
+  assert.equal(zones.length, 3);
   const active = getActiveFareZones(zones);
-  assert.equal(active.length, 1);
-  assert.equal(active[0].name, "ILAYA II ZONE");
+  assert.equal(active.length, 2);
+  assert.deepEqual(
+    active.map((z) => z.name),
+    ["ILAYA II ZONE", "SEASIDE ZONE"]
+  );
+});
+
+test("Phase 2 incremental migration adds SEASIDE ZONE without overwriting Phase 1 ILAYA II ZONE edits", () => {
+  const phase1SavedZones = [
+    {
+      id: ILAYA_II_ZONE_ID,
+      code: "ILAYA-II",
+      name: "ILAYA II ZONE",
+      subtitle: "Official Tricycle Fare Matrix",
+      discountColumnLabel: ILAYA_II_DISCOUNT_COLUMN_LABEL,
+      isActive: true,
+      sortOrder: 1,
+      createdAtMs: 1735689600000,
+      updatedAtMs: 1735699999000
+    }
+  ];
+  const migratedZones = normalizeZonesNonDestructive(phase1SavedZones);
+  assert.equal(migratedZones.length, 2);
+  assert.equal(migratedZones[0].municipality, "Boac");
+  assert.equal(migratedZones[1].id, SEASIDE_ZONE_ID);
+  assert.equal(migratedZones[1].isActive, true);
+
+  const phase1SavedRecords = ILAYA_II_SEED_RECORDS.map((r) =>
+    r.destination === "MAYBO" ? { ...r, regularFare: 36.0, discountedFare: 28.8 } : { ...r }
+  );
+  const migrated = migrateFareRecordsWithZoneSeeds(phase1SavedRecords, null);
+  assert.equal(migrated.changed, true);
+  assert.equal(migrated.records.filter((r) => r.zoneId === ILAYA_II_ZONE_ID).length, 8);
+  assert.equal(migrated.records.filter((r) => r.zoneId === SEASIDE_ZONE_ID).length, 16);
+  const mayboAfter = migrated.records.find(
+    (r) => r.zoneId === ILAYA_II_ZONE_ID && r.destination === "MAYBO"
+  );
+  assert.equal(mayboAfter.regularFare, 36.0);
+  assert.equal(mayboAfter.discountedFare, 28.8);
+  assert.ok(migrated.seededZoneIds.includes(ILAYA_II_ZONE_ID));
+  assert.ok(migrated.seededZoneIds.includes(SEASIDE_ZONE_ID));
+
+  // If admin intentionally removes all SEASIDE ZONE records later, subsequent loads do not re-seed
+  const afterAdminClear = migrateFareRecordsWithZoneSeeds(
+    migrated.records.filter((r) => r.zoneId !== SEASIDE_ZONE_ID),
+    migrated.seededZoneIds
+  );
+  assert.equal(afterAdminClear.records.filter((r) => r.zoneId === SEASIDE_ZONE_ID).length, 0);
 });
 
 test("coordinate validation rejects half-specified, unverified-without-coords, and out-of-Marinduque coordinates", () => {
@@ -407,4 +535,204 @@ test("admin create/update rejects duplicate coordinates already assigned to anot
   assert.equal(duplicateCoordUpdate.ok, false);
   assert.match(duplicateCoordUpdate.error, /distinct coordinates/i);
 });
+
+test("SEASIDE ZONE search, cross-zone pin matching, and admin zone isolation work without impacting ILAYA II ZONE", () => {
+  const santolMatches = filterFareRecordsByZoneAndQuery(
+    ALL_DEFAULT_SEED_RECORDS,
+    SEASIDE_ZONE_ID,
+    "santol"
+  );
+  assert.deepEqual(
+    santolMatches.map((r) => r.destination),
+    ["SANTOL", "SANTOL (BRGY. ROAD)"]
+  );
+
+  const marelcoMatches = filterFareRecordsByZoneAndQuery(
+    ALL_DEFAULT_SEED_RECORDS,
+    SEASIDE_ZONE_ID,
+    "marelco"
+  );
+  assert.deepEqual(
+    marelcoMatches.map((r) => r.destination),
+    ["IHATUB (MARELCO)"]
+  );
+
+  const stoNinoMatches = filterFareRecordsByZoneAndQuery(
+    ALL_DEFAULT_SEED_RECORDS,
+    SEASIDE_ZONE_ID,
+    "sto. niño"
+  );
+  assert.deepEqual(
+    stoNinoMatches.map((r) => r.destination),
+    ["LAYLAY (STO. NIÑO)"]
+  );
+
+  // Zero leakage from SEASIDE ZONE into ILAYA II ZONE
+  assert.equal(
+    filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, ILAYA_II_ZONE_ID, "santol").length,
+    0
+  );
+
+  // Multi-zone active pins across both zones: 3 Ilaya II + 5 Seaside = 8 pins
+  const allPins = getActivePlottableFareRecords(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES
+  );
+  assert.equal(allPins.length, 8);
+
+  const santolMatch = findMatchingFareRecordForPoint(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES,
+    13.4459,
+    121.83,
+    0.45
+  );
+  assert.ok(santolMatch);
+  assert.equal(santolMatch.zone.id, SEASIDE_ZONE_ID);
+  assert.equal(santolMatch.record.destination, "SANTOL");
+
+  const santolBrgyRoadMatch = findMatchingFareRecordForPoint(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES,
+    13.448322,
+    121.82849,
+    0.45
+  );
+  assert.ok(santolBrgyRoadMatch);
+  assert.equal(santolBrgyRoadMatch.zone.id, SEASIDE_ZONE_ID);
+  assert.equal(santolBrgyRoadMatch.record.destination, "SANTOL (BRGY. ROAD)");
+
+  // Admin edits CAPITOL in SEASIDE ZONE with verified coordinate & updated fare: ILAYA II remains untouched
+  const capitol = SEASIDE_ZONE_SEED_RECORDS.find((r) => r.destination === "CAPITOL");
+  const updatedCapitol = updateTricycleFareRecord({
+    role: "authorized_monitor",
+    actor: "Admin Monitor",
+    recordId: capitol.id,
+    patch: {
+      destination: "CAPITOL",
+      regularFare: 24.0,
+      discountedFare: 19.2,
+      latitude: 13.4435,
+      longitude: 121.829,
+      locationVerified: true,
+      mapVisibility: true,
+      coordinateSource: "Admin GPS Survey"
+    },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES,
+    records: ALL_DEFAULT_SEED_RECORDS,
+    nowMs: 1735701000000
+  });
+  assert.equal(updatedCapitol.ok, true);
+  assert.equal(updatedCapitol.auditEntry.zoneName, "SEASIDE ZONE");
+  assert.equal(getPlottableFareRecords(updatedCapitol.nextRecords, SEASIDE_ZONE_ID).length, 6);
+  assert.equal(getPlottableFareRecords(updatedCapitol.nextRecords, ILAYA_II_ZONE_ID).length, 3);
+  assert.deepEqual(
+    updatedCapitol.nextRecords.filter((r) => r.zoneId === ILAYA_II_ZONE_ID),
+    ILAYA_II_SEED_RECORDS
+  );
+});
+
+test("getPendingVerificationRecords and filterFareRecordsByStatus list all pending destinations accurately", () => {
+  const allPending = getPendingVerificationRecords(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES
+  );
+  // 5 pending in ILAYA II ZONE + 11 pending in SEASIDE ZONE = 16 total
+  assert.equal(allPending.length, 16);
+  assert.equal(allPending.filter((x) => x.zone.id === ILAYA_II_ZONE_ID).length, 5);
+  assert.equal(allPending.filter((x) => x.zone.id === SEASIDE_ZONE_ID).length, 11);
+
+  allPending.forEach(({ record }) => {
+    assert.equal(isRecordLocationPending(record), true);
+    assert.equal(formatRecordCoordLabel(record), LOCATION_PENDING_LABEL);
+  });
+
+  const seasidePendingOnly = filterFareRecordsByStatus(SEASIDE_ZONE_SEED_RECORDS, "pending");
+  assert.equal(seasidePendingOnly.length, 11);
+  assert.equal(
+    seasidePendingOnly.some((r) => r.destination === "CAPITOL GOV. CENTER (CSC, COA, LTO, DOST, etc.)"),
+    true
+  );
+  assert.equal(
+    seasidePendingOnly.some((r) => r.destination === "SANTOL"),
+    false
+  );
+  assert.equal(
+    seasidePendingOnly.some((r) => r.destination === "SANTOL (BRGY. ROAD)"),
+    false
+  );
+
+  const seasideVerifiedOnly = filterFareRecordsByStatus(SEASIDE_ZONE_SEED_RECORDS, "verified");
+  assert.deepEqual(
+    seasideVerifiedOnly.map((r) => r.destination),
+    ["SANTOL", "SANTOL (BRGY. ROAD)", "AMOINGON", "BUNGANAY", "CAWIT"]
+  );
+
+  // Verifying CAPITOL updates pending count from 16 to 15 without affecting ILAYA II ZONE
+  const capitol = SEASIDE_ZONE_SEED_RECORDS.find((r) => r.destination === "CAPITOL");
+  const verifiedCapitol = updateTricycleFareRecord({
+    role: "authorized_monitor",
+    actor: "Admin Monitor",
+    recordId: capitol.id,
+    patch: {
+      destination: "CAPITOL",
+      regularFare: 23,
+      discountedFare: 18.4,
+      latitude: 13.4435,
+      longitude: 121.829,
+      locationVerified: true,
+      mapVisibility: true
+    },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES,
+    records: ALL_DEFAULT_SEED_RECORDS
+  });
+  assert.equal(verifiedCapitol.ok, true);
+  assert.equal(
+    getPendingVerificationRecords(verifiedCapitol.nextRecords, DEFAULT_TRICYCLE_FARE_ZONES).length,
+    15
+  );
+  assert.equal(
+    getPendingVerificationRecords(
+      verifiedCapitol.nextRecords,
+      DEFAULT_TRICYCLE_FARE_ZONES,
+      SEASIDE_ZONE_ID
+    ).length,
+    10
+  );
+});
+
+test("migrateFareRecordsWithZoneSeeds upgrades untouched unverified SANTOL (BRGY. ROAD) without overriding admin-cleared edits", () => {
+  const untouchedSeed = {
+    id: "tf_seaside_santol_brgy_road",
+    zoneId: SEASIDE_ZONE_ID,
+    destination: "SANTOL (BRGY. ROAD)",
+    regularFare: 27.0,
+    discountedFare: 21.6,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 2,
+    createdAtMs: 1735689600000,
+    updatedAtMs: 1735689600000
+  };
+  const upgraded = migrateFareRecordsWithZoneSeeds([untouchedSeed], [SEASIDE_ZONE_ID]);
+  assert.equal(upgraded.changed, true);
+  const upgradedSantolRoad = upgraded.records.find((r) => r.id === "tf_seaside_santol_brgy_road");
+  assert.equal(upgradedSantolRoad.locationVerified, true);
+  assert.equal(upgradedSantolRoad.latitude, 13.448322);
+  assert.equal(upgradedSantolRoad.longitude, 121.82849);
+
+  // If an admin explicitly cleared coordinates later (updatedAtMs newer than seed), preserve it
+  const adminCleared = {
+    ...untouchedSeed,
+    updatedAtMs: 1735799999000
+  };
+  const preserved = migrateFareRecordsWithZoneSeeds([adminCleared], [SEASIDE_ZONE_ID]);
+  const keptSantolRoad = preserved.records.find((r) => r.id === "tf_seaside_santol_brgy_road");
+  assert.equal(keptSantolRoad.locationVerified, false);
+  assert.equal(keptSantolRoad.latitude, null);
+});
+
 

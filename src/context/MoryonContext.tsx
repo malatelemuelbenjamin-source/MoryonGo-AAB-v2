@@ -117,10 +117,12 @@ import type {
   TricycleFareZone
 } from "../types/tricycleFareMatrix";
 import {
+  ILAYA_II_ZONE_ID,
+  SEASIDE_ZONE_ID,
   createTricycleFareRecord as createMatrixRecord,
   deleteTricycleFareRecord as deleteMatrixRecord,
   getActiveFareZones,
-  normalizeFareRecordsNonDestructive,
+  migrateFareRecordsWithZoneSeeds,
   normalizeZonesNonDestructive,
   updateTricycleFareRecord as updateMatrixRecord
 } from "../services/tricycleFareMatrixService";
@@ -338,15 +340,18 @@ function loadInitialPrefs(): UserPrefs {
   return loaded;
 }
 
-function parseUrlLocation(): { tab: MainTab; subScreen: SubScreen } {
+function parseUrlLocation(): { tab: MainTab; subScreen: SubScreen; fareZoneId?: string } {
   const p = window.location.pathname.replace(/^\/+|\/+$/g, "").toLowerCase();
   if (p === "routes") return { tab: "routes", subScreen: null };
   if (p === "community") return { tab: "community", subScreen: null };
   if (p === "saved") return { tab: "saved", subScreen: null };
   if (p === "more") return { tab: "more", subScreen: null };
   if (p === "fare") return { tab: "more", subScreen: "fare_guide" };
+  if (p === "seaside-zone") {
+    return { tab: "more", subScreen: "tricycle_fare_matrix", fareZoneId: SEASIDE_ZONE_ID };
+  }
   if (p === "tricycle-fare-matrix" || p === "ilaya-ii-zone") {
-    return { tab: "more", subScreen: "tricycle_fare_matrix" };
+    return { tab: "more", subScreen: "tricycle_fare_matrix", fareZoneId: ILAYA_II_ZONE_ID };
   }
   if (p === "driver" || p === "driver-portal") return { tab: "more", subScreen: "driver_portal" };
   if (p === "dashboard" || p === "live-dashboard") return { tab: "more", subScreen: "live_dashboard" };
@@ -362,6 +367,7 @@ interface MoryonContextValue {
   infoTopic: InfoTopic;
   navigateTab: (next: MainTab) => void;
   openSubScreen: (sub: SubScreen, topic?: InfoTopic) => void;
+  openTricycleZonePortal: (zoneId: string) => void;
   goBackFromSub: () => void;
 
   // Modals & Toast
@@ -574,6 +580,8 @@ interface MoryonContextValue {
   activeTricycleFareZones: TricycleFareZone[];
   tricycleFareRecords: TricycleFareRecord[];
   tricycleFareAuditLogs: TricycleFareAuditEntry[];
+  selectedFareZoneId: string;
+  setSelectedFareZoneId: (zoneId: string) => void;
   selectedFareRecordId: string | null;
   setSelectedFareRecordId: (id: string | null) => void;
   addTricycleFareRecord: (input: TricycleFareRecordInput) => TricycleFareMutationResult;
@@ -676,6 +684,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     readJson<PlaceCorrection[]>(STORAGE_KEYS.placeCorrections, [])
   );
   const [selectedPlace, setSelectedPlace] = useState<MarinduquePlace | null>(null);
+  const [selectedFareZoneId, setSelectedFareZoneId] = useState<string>(
+    () => initialLoc.fareZoneId || ILAYA_II_ZONE_ID
+  );
   const [selectedFareRecordId, setSelectedFareRecordId] = useState<string | null>(null);
   const [isLoadingPlaces, setIsLoadingPlaces] = useState(false);
   const [placesError, setPlacesError] = useState<string | null>(null);
@@ -736,7 +747,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [tricycleFareZones] = useState<TricycleFareZone[]>(() => {
     const raw = readJson<TricycleFareZone[] | null>(STORAGE_KEYS.tricycleFareZones, null);
     const normalized = normalizeZonesNonDestructive(raw);
-    if (!raw || raw.length === 0) {
+    if (!raw || JSON.stringify(raw) !== JSON.stringify(normalized)) {
       writeJson(STORAGE_KEYS.tricycleFareZones, normalized);
     }
     return normalized;
@@ -746,15 +757,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       STORAGE_KEYS.tricycleFareRecords,
       null
     );
-    const normalized = normalizeFareRecordsNonDestructive(raw);
-    const needsGeoBackfill =
-      !raw ||
-      raw.length === 0 ||
-      raw.some((r) => r && r.latitude === undefined && r.longitude === undefined);
-    if (needsGeoBackfill) {
-      writeJson(STORAGE_KEYS.tricycleFareRecords, normalized);
+    const seededZoneIds = readJson<string[] | null>(STORAGE_KEYS.tricycleFareSeededZones, null);
+    const migrated = migrateFareRecordsWithZoneSeeds(raw, seededZoneIds);
+    if (migrated.changed) {
+      writeJson(STORAGE_KEYS.tricycleFareRecords, migrated.records);
+      writeJson(STORAGE_KEYS.tricycleFareSeededZones, migrated.seededZoneIds);
+    } else if (!seededZoneIds) {
+      writeJson(STORAGE_KEYS.tricycleFareSeededZones, migrated.seededZoneIds);
     }
-    return normalized;
+    return migrated.records;
   });
   const [tricycleFareAuditLogs, setTricycleFareAuditLogs] = useState<TricycleFareAuditEntry[]>(() =>
     readJson<TricycleFareAuditEntry[]>(STORAGE_KEYS.tricycleFareAudit, []) || []
@@ -1410,6 +1421,18 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
           setPlacesLoadedOnce(true);
         });
+
+        if (mapLayers.roads_streets && !envLoadingRef.current.roads_streets) {
+          envLoadingRef.current.roads_streets = true;
+          fetchOsmEnvLayer("roads_streets")
+            .then((list) => {
+              if (!active || !list.length) return;
+              setEnvFeatures((prev) => ({ ...prev, roads_streets: list }));
+            })
+            .finally(() => {
+              envLoadingRef.current.roads_streets = false;
+            });
+        }
       };
 
       if (active) {
@@ -1437,6 +1460,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const parsed = parseUrlLocation();
       setTab(parsed.tab);
       setSubScreen(parsed.subScreen);
+      if (parsed.fareZoneId) {
+        setSelectedFareZoneId(parsed.fareZoneId);
+      }
     };
     const onOnline = () => {
       setIsOffline(false);
@@ -1504,6 +1530,14 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (window.location.pathname !== nextUrl) window.history.pushState({}, "", nextUrl);
   }, []);
 
+  const openTricycleZonePortal = useCallback((zoneId: string) => {
+    setSelectedFareZoneId(zoneId);
+    setTab("more");
+    setSubScreen("tricycle_fare_matrix");
+    const nextUrl = zoneId === SEASIDE_ZONE_ID ? "/seaside-zone" : "/ilaya-ii-zone";
+    if (window.location.pathname !== nextUrl) window.history.pushState({}, "", nextUrl);
+  }, []);
+
   const goBackFromSub = useCallback(() => {
     setSubScreen(null);
     setTab("more");
@@ -1551,7 +1585,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         mapLayers.subdivisions_sitios ||
         mapLayers.roads_streets
       );
-      const minZoom = mode3d ? 14.2 : 13.8;
+      const minZoom = mode3d ? 14.0 : 12.5;
       if ((!mode3d && !wantsDetailed) || cam.zoom < minZoom) {
         setIsLoadingBuildings(false);
         return;
@@ -1560,17 +1594,45 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const cLng = Math.max(121.79, Math.min(122.21, cam.lng));
       const cellLat = Math.floor(cLat / OSM_CELL_SIZE);
       const cellLng = Math.floor(cLng / OSM_CELL_SIZE);
-      if (getCachedBuildingTile(cellLat, cellLng)) {
-        const cached = collectNearbyCachedCellData(cellLat, cellLng);
-        setBuildings(cached.buildings.length ? cached.buildings : collectNearbyCachedBuildings(cellLat, cellLng));
-        if (cached.settlements.length) {
+      const mergeCellOutputs = (cellData: {
+        settlements: IslandSettlement[];
+        streets: MapStreetLabel[];
+        places?: MarinduquePlace[];
+      }) => {
+        if (cellData.settlements.length) {
           setCellSettlements((prev) => {
             const m = new Map(prev.map((s) => [s.id, s]));
-            for (const s of cached.settlements) m.set(s.id, s);
+            for (const s of cellData.settlements) m.set(s.id, s);
             return Array.from(m.values()).slice(-600);
           });
         }
-        setCellStreets(cached.streets);
+        if (cellData.streets.length) {
+          setCellStreets((prev) => {
+            const m = new Map(prev.map((sr) => [sr.id, sr]));
+            for (const sr of cellData.streets) m.set(sr.id, sr);
+            const arr = Array.from(m.values());
+            return arr.length > 3000 ? arr.slice(arr.length - 3000) : arr;
+          });
+        }
+        if (cellData.places && cellData.places.length) {
+          setOsmPlaces((prev) => {
+            const byId = new Map(prev.map((p) => [p.id, p]));
+            let changed = false;
+            for (const p of cellData.places!) {
+              if (!byId.has(p.id)) {
+                byId.set(p.id, p);
+                changed = true;
+              }
+            }
+            return changed ? Array.from(byId.values()) : prev;
+          });
+        }
+      };
+
+      if (getCachedBuildingTile(cellLat, cellLng)) {
+        const cached = collectNearbyCachedCellData(cellLat, cellLng);
+        setBuildings(cached.buildings.length ? cached.buildings : collectNearbyCachedBuildings(cellLat, cellLng));
+        mergeCellOutputs(cached);
         setIsLoadingBuildings(false);
         setBuildingError(null);
         return;
@@ -1583,14 +1645,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const result = await fetchBuildingCell(cellLat, cellLng);
           if (seq !== buildingFetchSeqRef.current) return;
           setBuildings(result.buildings);
-          if (result.settlements.length) {
-            setCellSettlements((prev) => {
-              const m = new Map(prev.map((s) => [s.id, s]));
-              for (const s of result.settlements) m.set(s.id, s);
-              return Array.from(m.values()).slice(-600);
-            });
-          }
-          setCellStreets(result.streets);
+          mergeCellOutputs(result);
           setBuildingError(result.error);
           setIsLoadingBuildings(false);
         },
@@ -3746,6 +3801,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     infoTopic,
     navigateTab,
     openSubScreen,
+    openTricycleZonePortal,
     goBackFromSub,
     activeModal,
     setActiveModal,
@@ -3914,6 +3970,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     activeTricycleFareZones,
     tricycleFareRecords,
     tricycleFareAuditLogs,
+    selectedFareZoneId,
+    setSelectedFareZoneId,
     selectedFareRecordId,
     setSelectedFareRecordId,
     addTricycleFareRecord,
