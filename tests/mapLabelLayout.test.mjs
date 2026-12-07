@@ -8,6 +8,7 @@ import {
 
 test("formatMapDestinationLabel formats uppercase destinations cleanly without truncating important acronyms", () => {
   assert.equal(formatMapDestinationLabel("CAPITOL"), "Capitol");
+  assert.equal(formatMapDestinationLabel("DAIG"), "Daig");
   assert.equal(
     formatMapDestinationLabel("CAPITOL GOV. CENTER (CSC, COA, LTO, DOST, etc.)"),
     "Capitol Gov. Center"

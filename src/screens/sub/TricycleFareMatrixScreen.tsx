@@ -297,7 +297,7 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                       ? "Search destination (e.g., SANTOL, CAPITOL, LAYLAY, CAWIT)…"
                       : zoneId === ILAYA_I_ZONE_ID
                         ? "Search destination (e.g., DAYPAY, BALIMBING, PAWA, BANTAY, PUYOG)…"
-                        : "Search destination (e.g., MAYBO, CROSSING, DAC)…"
+                        : "Search destination (e.g., MAYBO, DAIG, CROSSING)…"
                   }
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}

@@ -13,7 +13,6 @@ const UPPER_ACRONYMS = new Set([
   "LTO",
   "DOST",
   "MARELCO",
-  "DAC",
   "PH",
   "II",
   "III",

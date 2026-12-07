@@ -57,7 +57,7 @@ test("ILAYA II ZONE seed contains exact 8 destinations, regular fares, and Senio
     ["MAYBO", "₱32.00", "₱25.60", true],
     ["MALBOG", "₱32.00", "₱25.60", true],
     ["TUMAPON", "₱32.00", "₱25.60", true],
-    ["DAC", "₱32.00", "₱25.60", false]
+    ["DAIG", "₱32.00", "₱25.60", true]
   ];
 
   ILAYA_II_SEED_RECORDS.forEach((rec, idx) => {
@@ -159,18 +159,24 @@ test("SEASIDE ZONE registration & seed contain exact 16 destinations, exact fare
   assert.ok(vp.lng > 121.81 && vp.lng < 121.84);
 });
 
-test("verified PhilAtlas coordinates for MAYBO, MALBOG, and TUMAPON are distinct and plottable", () => {
+test("verified PhilAtlas coordinates for MAYBO, MALBOG, TUMAPON, and DAIG are distinct and plottable", () => {
   const plottable = getPlottableFareRecords(ILAYA_II_SEED_RECORDS, ILAYA_II_ZONE_ID);
   assert.deepEqual(
     plottable.map((r) => r.destination),
-    ["MAYBO", "MALBOG", "TUMAPON"]
+    ["MAYBO", "MALBOG", "TUMAPON", "DAIG"]
   );
   const coordKeys = new Set(plottable.map((r) => `${r.latitude},${r.longitude}`));
-  assert.equal(coordKeys.size, 3);
+  assert.equal(coordKeys.size, 4);
 
   const maybo = plottable.find((r) => r.destination === "MAYBO");
   assert.equal(maybo.latitude, 13.4192);
   assert.equal(maybo.longitude, 121.8545);
+
+  const daig = plottable.find((r) => r.destination === "DAIG");
+  assert.ok(daig);
+  assert.equal(daig.latitude, 13.4427);
+  assert.equal(daig.longitude, 121.8485);
+  assert.equal(daig.locationVerified, true);
 
   const vp = computeZoneMapViewport(ILAYA_II_SEED_RECORDS, ILAYA_II_ZONE_ID);
   assert.ok(vp.lat > 13.41 && vp.lat < 13.44);
@@ -412,7 +418,7 @@ test("authorized monitor can verify coordinates, update fares, toggle marker vis
   assert.equal(isRecordPlottableOnMap(verifiedCrossing.record), true);
   assert.equal(formatMatrixPeso(verifiedCrossing.record.regularFare), "₱80.00");
   assert.equal(verifiedCrossing.auditEntry.newLocationVerified, true);
-  assert.equal(getPlottableFareRecords(verifiedCrossing.nextRecords, ILAYA_II_ZONE_ID).length, 4);
+  assert.equal(getPlottableFareRecords(verifiedCrossing.nextRecords, ILAYA_II_ZONE_ID).length, 5);
 
   // Admin disables marker visibility without deleting the fare record
   const hiddenCrossing = updateTricycleFareRecord({
@@ -431,7 +437,7 @@ test("authorized monitor can verify coordinates, update fares, toggle marker vis
   });
   assert.equal(hiddenCrossing.ok, true);
   assert.equal(isRecordPlottableOnMap(hiddenCrossing.record), false);
-  assert.equal(getPlottableFareRecords(hiddenCrossing.nextRecords, ILAYA_II_ZONE_ID).length, 3);
+  assert.equal(getPlottableFareRecords(hiddenCrossing.nextRecords, ILAYA_II_ZONE_ID).length, 4);
   assert.equal(hiddenCrossing.nextRecords.length, 8);
 
   // Admin adds a new verified destination and deletes it cleanly
@@ -508,10 +514,10 @@ test("getActivePlottableFareRecords deduplicates duplicate destinations or exact
   ];
 
   const pins = getActivePlottableFareRecords(duplicateRecords, DEFAULT_TRICYCLE_FARE_ZONES);
-  assert.equal(pins.length, 3);
+  assert.equal(pins.length, 4);
   assert.deepEqual(
     pins.map((p) => p.record.destination),
-    ["MAYBO", "MALBOG", "TUMAPON"]
+    ["MAYBO", "MALBOG", "TUMAPON", "DAIG"]
   );
 });
 
@@ -592,12 +598,22 @@ test("SEASIDE ZONE search, cross-zone pin matching, and admin zone isolation wor
     0
   );
 
-  // Multi-zone active pins across all three zones: 3 Ilaya II + 16 Seaside + 19 Ilaya I = 38 pins
+  // Multi-zone active pins across all three zones: 4 Ilaya II + 16 Seaside + 19 Ilaya I = 39 pins
   const allPins = getActivePlottableFareRecords(
     ALL_DEFAULT_SEED_RECORDS,
     DEFAULT_TRICYCLE_FARE_ZONES
   );
-  assert.equal(allPins.length, 38);
+  assert.equal(allPins.length, 39);
+  for (let i = 0; i < allPins.length; i++) {
+    for (let j = i + 1; j < allPins.length; j++) {
+      const a = allPins[i].record;
+      const b = allPins[j].record;
+      const collides =
+        Math.abs(a.latitude - b.latitude) < 0.00015 &&
+        Math.abs(a.longitude - b.longitude) < 0.00015;
+      assert.equal(collides, false, `${a.destination} collides with ${b.destination}`);
+    }
+  }
 
   const santolMatch = findMatchingFareRecordForPoint(
     ALL_DEFAULT_SEED_RECORDS,
@@ -688,21 +704,21 @@ test("SEASIDE ZONE search, cross-zone pin matching, and admin zone isolation wor
   assert.equal(updatedLaylayChurch.ok, true);
   assert.equal(updatedLaylayChurch.auditEntry.zoneName, "SEASIDE ZONE");
   assert.equal(getPlottableFareRecords(updatedLaylayChurch.nextRecords, SEASIDE_ZONE_ID).length, 16);
-  assert.equal(getPlottableFareRecords(updatedLaylayChurch.nextRecords, ILAYA_II_ZONE_ID).length, 3);
+  assert.equal(getPlottableFareRecords(updatedLaylayChurch.nextRecords, ILAYA_II_ZONE_ID).length, 4);
   assert.deepEqual(
     updatedLaylayChurch.nextRecords.filter((r) => r.zoneId === ILAYA_II_ZONE_ID),
     ILAYA_II_SEED_RECORDS
   );
 });
 
-test("getPendingVerificationRecords and filterFareRecordsByStatus confirm 0 pending in SEASIDE ZONE, 0 pending in ILAYA I ZONE, and 5 in ILAYA II ZONE", () => {
+test("getPendingVerificationRecords and filterFareRecordsByStatus confirm 0 pending in SEASIDE ZONE, 0 pending in ILAYA I ZONE, and 4 in ILAYA II ZONE", () => {
   const allPending = getPendingVerificationRecords(
     ALL_DEFAULT_SEED_RECORDS,
     DEFAULT_TRICYCLE_FARE_ZONES
   );
-  // 5 pending in ILAYA II ZONE + 0 pending in SEASIDE ZONE + 0 pending in ILAYA I ZONE = 5 total
-  assert.equal(allPending.length, 5);
-  assert.equal(allPending.filter((x) => x.zone.id === ILAYA_II_ZONE_ID).length, 5);
+  // 4 pending in ILAYA II ZONE + 0 pending in SEASIDE ZONE + 0 pending in ILAYA I ZONE = 4 total
+  assert.equal(allPending.length, 4);
+  assert.equal(allPending.filter((x) => x.zone.id === ILAYA_II_ZONE_ID).length, 4);
   assert.equal(allPending.filter((x) => x.zone.id === SEASIDE_ZONE_ID).length, 0);
   assert.equal(allPending.filter((x) => x.zone.id === ILAYA_I_ZONE_ID).length, 0);
 
@@ -723,7 +739,7 @@ test("getPendingVerificationRecords and filterFareRecordsByStatus confirm 0 pend
   const ilayaIVerifiedOnly = filterFareRecordsByStatus(ILAYA_I_ZONE_SEED_RECORDS, "verified");
   assert.equal(ilayaIVerifiedOnly.length, 19);
 
-  // Verifying CROSSING in ILAYA II ZONE updates pending count from 5 to 4 without affecting SEASIDE ZONE or ILAYA I ZONE
+  // Verifying CROSSING in ILAYA II ZONE updates pending count from 4 to 3 without affecting SEASIDE ZONE or ILAYA I ZONE
   const crossing = ILAYA_II_SEED_RECORDS.find((r) => r.destination === "CROSSING");
   const verifiedCrossing = updateTricycleFareRecord({
     role: "authorized_monitor",
@@ -744,7 +760,7 @@ test("getPendingVerificationRecords and filterFareRecordsByStatus confirm 0 pend
   assert.equal(verifiedCrossing.ok, true);
   assert.equal(
     getPendingVerificationRecords(verifiedCrossing.nextRecords, DEFAULT_TRICYCLE_FARE_ZONES).length,
-    4
+    3
   );
   assert.equal(
     getPendingVerificationRecords(
@@ -829,6 +845,32 @@ test("migrateFareRecordsWithZoneSeeds upgrades untouched unverified SEASIDE ZONE
   assert.equal(upgradedMarelco.locationVerified, true);
   assert.equal(upgradedMarelco.latitude, 13.42296);
   assert.equal(upgradedMarelco.longitude, 121.822252);
+
+  // Untouched legacy DAC seed in ILAYA II ZONE auto-upgrades to DAIG with verified PhilAtlas coordinates
+  const untouchedLegacyDac = {
+    id: "tf_ilaya2_dac",
+    zoneId: ILAYA_II_ZONE_ID,
+    destination: "DAC",
+    regularFare: 32.0,
+    discountedFare: 25.6,
+    latitude: null,
+    longitude: null,
+    locationVerified: false,
+    mapVisibility: true,
+    coordinateSource: null,
+    sortOrder: 8,
+    createdAtMs: 1735689600000,
+    updatedAtMs: 1735689600000
+  };
+  const dacUpgraded = migrateFareRecordsWithZoneSeeds([untouchedLegacyDac], [ILAYA_II_ZONE_ID]);
+  assert.equal(dacUpgraded.changed, true);
+  const upgradedDaig = dacUpgraded.records.find((r) => r.id === "tf_ilaya2_dac");
+  assert.equal(upgradedDaig.destination, "DAIG");
+  assert.equal(upgradedDaig.regularFare, 32.0);
+  assert.equal(upgradedDaig.discountedFare, 25.6);
+  assert.equal(upgradedDaig.latitude, 13.4427);
+  assert.equal(upgradedDaig.longitude, 121.8485);
+  assert.equal(upgradedDaig.locationVerified, true);
 
   // If an admin explicitly cleared coordinates later (updatedAtMs newer than seed), preserve it
   const adminCleared = {

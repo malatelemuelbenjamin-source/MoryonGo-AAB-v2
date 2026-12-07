@@ -24,11 +24,11 @@ export const ILAYA_I_DISCOUNT_COLUMN_LABEL =
 
 export const LOCATION_PENDING_LABEL = "LOCATION PENDING VERIFICATION";
 
-// Fallback map focus around Ilaya II / Maybo / Malbog / Tumapon corridor in Boac, Marinduque
+// Fallback map focus around Ilaya II / Maybo / Malbog / Tumapon / Daig corridor in Boac, Marinduque
 export const ILAYA_II_DEFAULT_VIEWPORT = {
-  lat: 13.4258,
-  lng: 121.8547,
-  zoom: 14.1
+  lat: 13.43095,
+  lng: 121.85205,
+  zoom: 13.7
 } as const;
 
 // Fallback map focus around Boac seaside coastal corridor (Santol to Cawit)
@@ -94,7 +94,7 @@ export const DEFAULT_TRICYCLE_FARE_ZONES: TricycleFareZone[] = [
 
 /**
  * Verified barangay center coordinates come strictly from PhilAtlas PSGC data
- * already verified in `src/data/marinduqueSettlements.ts` (Maybo, Malbog, Tumapon in Boac).
+ * already verified in `src/data/marinduqueSettlements.ts` (Maybo, Malbog, Tumapon, Daig in Boac).
  * Local crossings/sitios without exact verified public coordinates are explicitly marked
  * `locationVerified: false` with `latitude: null, longitude: null` ("LOCATION PENDING VERIFICATION").
  */
@@ -207,14 +207,14 @@ export const ILAYA_II_SEED_RECORDS: TricycleFareRecord[] = [
   {
     id: "tf_ilaya2_dac",
     zoneId: ILAYA_II_ZONE_ID,
-    destination: "DAC",
+    destination: "DAIG",
     regularFare: 32.0,
     discountedFare: 25.6,
-    latitude: null,
-    longitude: null,
-    locationVerified: false,
+    latitude: 13.4427,
+    longitude: 121.8485,
+    locationVerified: true,
     mapVisibility: true,
-    coordinateSource: null,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Daig, Boac)",
     sortOrder: 8,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
@@ -1156,6 +1156,11 @@ export function normalizeFareRecordsNonDestructive(
     )
     .map((r, idx) => {
       const seed = seedById.get(r.id);
+      const isUntouchedLegacyDacSeed =
+        r.id === "tf_ilaya2_dac" &&
+        Boolean(seed) &&
+        r.destination.trim().toUpperCase() === "DAC" &&
+        (r.updatedAtMs === undefined || r.updatedAtMs === SEED_TIMESTAMP_MS);
       const hasLegacyMissingGeo = r.latitude === undefined && r.longitude === undefined;
       const isUntouchedPendingSeed =
         Boolean(seed?.locationVerified) &&
@@ -1194,7 +1199,7 @@ export function normalizeFareRecordsNonDestructive(
       return {
         id: r.id,
         zoneId: r.zoneId,
-        destination: r.destination,
+        destination: isUntouchedLegacyDacSeed && seed ? seed.destination : r.destination,
         regularFare: r.regularFare,
         discountedFare: r.discountedFare,
         latitude: lat,
@@ -1236,7 +1241,10 @@ export function migrateFareRecordsWithZoneSeeds(
         if (!r || typeof r.id !== "string") return false;
         if (r.latitude === undefined && r.longitude === undefined) return true;
         const norm = normById.get(r.id);
-        return Boolean(norm && r.locationVerified !== norm.locationVerified);
+        return Boolean(
+          norm &&
+            (r.locationVerified !== norm.locationVerified || r.destination !== norm.destination)
+        );
       })
     );
 
