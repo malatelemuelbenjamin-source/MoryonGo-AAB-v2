@@ -387,7 +387,7 @@ export const DataTransparencySection: React.FC = () => {
           <div>
             <div className="title-md">🔎 Weather Data Transparency &amp; Reliability</div>
             <div className="body-sm">
-              Connection: <strong>{isOffline ? "Offline (cached data only)" : "Online"}</strong> · 100% public keyless endpoints (no API key required) · All datasets strictly labeled
+              Connection: <strong>{isOffline ? "Offline (cached data only)" : "Online"}</strong> · Public Marinduque weather &amp; hazard feeds · All datasets strictly labeled
             </div>
           </div>
           <button
@@ -419,7 +419,6 @@ export const DataTransparencySection: React.FC = () => {
                   <div className="label-xs" style={{ color: "#0284C7", fontWeight: 700 }}>{p.type}</div>
                 </div>
                 <div className="row" style={{ gap: 6 }}>
-                  <span className="layer-count-pill">No API key</span>
                   <span className={`status-pill ${p.status.tone}`}>{p.status.label}</span>
                 </div>
               </div>
