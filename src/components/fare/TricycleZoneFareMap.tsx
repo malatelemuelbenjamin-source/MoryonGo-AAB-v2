@@ -15,13 +15,19 @@ import {
 } from "../../services/osmService";
 import {
   LOCATION_PENDING_LABEL,
+  OFFICIAL_MAX_CAPACITY_LABEL,
   computeZoneMapViewport,
   formatMatrixPeso,
+  formatPublicRecordCoordLabel,
   formatRecordCoordLabel,
+  getDirectionalRouteInfo,
+  getZoneCorridorSegments,
   getZoneMapMarkers,
+  getZoneOriginRoutePath,
   hasRecordCoordinates,
   isRecordLocationPending,
-  roundCoord
+  roundCoord,
+  stripOriginPrefix
 } from "../../services/tricycleFareMatrixService";
 import type {
   IslandSettlement,
@@ -30,7 +36,7 @@ import type {
   MarinduquePlace,
   OsmBuilding
 } from "../../types/moryon";
-import type { TricycleFareRecord } from "../../types/tricycleFareMatrix";
+import type { TricycleFareRecord, TricycleFareZoneOrigin } from "../../types/tricycleFareMatrix";
 import {
   latToWorldY,
   lngToWorldX,
@@ -141,6 +147,8 @@ interface HitBuildingPoly {
 interface TricycleZoneFareMapProps {
   zoneId: string;
   zoneName: string;
+  zoneOrigin?: TricycleFareZoneOrigin | null;
+  zoneCapacityNotice?: string | null;
   records: TricycleFareRecord[];
   selectedRecordId: string | null;
   selectedSublocationId?: string | null;
@@ -149,12 +157,15 @@ interface TricycleZoneFareMapProps {
   previewDraft?: PreviewDraftMarker | null;
   focusNonce?: number;
   compactHeight?: number;
+  isAdminMode?: boolean;
   onPickCoordinate?: (lat: number, lng: number, suggestedSource?: string) => void;
 }
 
 export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
   zoneId,
   zoneName,
+  zoneOrigin = null,
+  zoneCapacityNotice = null,
   records,
   selectedRecordId,
   selectedSublocationId,
@@ -163,8 +174,10 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
   previewDraft = null,
   focusNonce = 0,
   compactHeight,
+  isAdminMode,
   onPickCoordinate
 }) => {
+  const effectiveAdminMode = isAdminMode ?? Boolean(onPickCoordinate || previewDraft);
   const {
     buildings: contextBuildings,
     mergedPlaces,
@@ -180,6 +193,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
 
   const [tileTick, setTileTick] = useState(0);
   const [showPendingDrawer, setShowPendingDrawer] = useState(false);
+  const [showOriginPopup, setShowOriginPopup] = useState(false);
   const [showBuildingsLayer, setShowBuildingsLayer] = useState(true);
   const [inspectedLandmark, setInspectedLandmark] = useState<{
     name: string;
@@ -198,7 +212,7 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 640, h: compactHeight || 360 });
 
   const initialViewport = useMemo(
-    () => computeZoneMapViewport(records, zoneId),
+    () => computeZoneMapViewport(records, zoneId, zoneOrigin),
     // Only recompute initial viewport reference when zoneId changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [zoneId]
@@ -243,6 +257,80 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     }
     return selectedRecord.sublocations.find((s) => s.id === selectedSublocationId) || null;
   }, [selectedRecord, selectedSublocationId]);
+
+  const corridorSegments = useMemo(() => getZoneCorridorSegments(zoneId), [zoneId]);
+
+  const directionalRouteInfo = useMemo(() => {
+    if (zoneOrigin) return null;
+    if (
+      previewDraft &&
+      typeof previewDraft.latitude === "number" &&
+      typeof previewDraft.longitude === "number"
+    ) {
+      return getDirectionalRouteInfo(
+        zoneId,
+        {
+          id: selectedRecord?.id || "__preview__",
+          destination: previewDraft.destination || selectedRecord?.destination || "",
+          latitude: previewDraft.latitude,
+          longitude: previewDraft.longitude
+        },
+        records
+      );
+    }
+    if (
+      selectedRecord &&
+      selectedRecord.locationVerified &&
+      hasRecordCoordinates(selectedRecord)
+    ) {
+      return getDirectionalRouteInfo(
+        zoneId,
+        {
+          id: selectedRecord.id,
+          destination: selectedRecord.destination,
+          latitude: activeSublocation ? activeSublocation.latitude : selectedRecord.latitude,
+          longitude: activeSublocation ? activeSublocation.longitude : selectedRecord.longitude
+        },
+        records
+      );
+    }
+    return null;
+  }, [zoneId, zoneOrigin, previewDraft, selectedRecord, activeSublocation, records]);
+
+  const activeRoutePath = useMemo(() => {
+    if (!zoneOrigin) return directionalRouteInfo?.path ?? null;
+    if (
+      previewDraft &&
+      typeof previewDraft.latitude === "number" &&
+      typeof previewDraft.longitude === "number"
+    ) {
+      return getZoneOriginRoutePath(
+        zoneId,
+        {
+          id: selectedRecord?.id || "__preview__",
+          latitude: previewDraft.latitude,
+          longitude: previewDraft.longitude
+        },
+        zoneOrigin
+      );
+    }
+    if (
+      selectedRecord &&
+      selectedRecord.locationVerified &&
+      hasRecordCoordinates(selectedRecord)
+    ) {
+      return getZoneOriginRoutePath(
+        zoneId,
+        {
+          id: selectedRecord.id,
+          latitude: activeSublocation ? activeSublocation.latitude : selectedRecord.latitude,
+          longitude: activeSublocation ? activeSublocation.longitude : selectedRecord.longitude
+        },
+        zoneOrigin
+      );
+    }
+    return null;
+  }, [zoneId, zoneOrigin, previewDraft, selectedRecord, activeSublocation, directionalRouteInfo]);
 
   const mergedBuildings = useMemo(() => {
     const byId = new Map<string, OsmBuilding>();
@@ -354,11 +442,12 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     };
   }, []);
 
-  // Re-center and collapse pending drawer when switching zones
+  // Re-center and collapse pending/origin drawers when switching zones
   useEffect(() => {
     setShowPendingDrawer(false);
+    setShowOriginPopup(false);
     setInspectedLandmark(null);
-    const vp = computeZoneMapViewport(records, zoneId);
+    const vp = computeZoneMapViewport(records, zoneId, zoneOrigin);
     animateCameraTo(vp.lat, vp.lng, vp.zoom);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoneId]);
@@ -390,10 +479,11 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
       selectedRecord.locationVerified &&
       hasRecordCoordinates(selectedRecord)
     ) {
+      setShowOriginPopup(false);
       animateCameraTo(
         selectedRecord.latitude as number,
         selectedRecord.longitude as number,
-        Math.max(cameraRef.current.zoom, 15.3)
+        Math.max(cameraRef.current.zoom, 15.1)
       );
     }
   }, [selectedRecord, activeSublocation, previewDraft, focusNonce, animateCameraTo]);
@@ -573,8 +663,27 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
   };
 
   const handleRecenter = () => {
-    const vp = computeZoneMapViewport(records, zoneId);
+    const vp = computeZoneMapViewport(records, zoneId, zoneOrigin);
     animateCameraTo(vp.lat, vp.lng, vp.zoom);
+  };
+
+  const handleFitTwoPoints = (latA: number, lngA: number, latB: number, lngB: number) => {
+    const minLat = Math.min(latA, latB);
+    const maxLat = Math.max(latA, latB);
+    const minLng = Math.min(lngA, lngB);
+    const maxLng = Math.max(lngA, lngB);
+    const span = Math.max(maxLat - minLat, maxLng - minLng);
+    let zoom = 14.4;
+    if (span > 0.08) zoom = 12.1;
+    else if (span > 0.04) zoom = 12.9;
+    else if (span > 0.02) zoom = 13.7;
+    else if (span < 0.008) zoom = 15.0;
+    animateCameraTo((minLat + maxLat) / 2, (minLng + maxLng) / 2, zoom);
+  };
+
+  const handleFitOriginRoute = (destLat: number, destLng: number) => {
+    if (!zoneOrigin) return;
+    handleFitTwoPoints(zoneOrigin.latitude, zoneOrigin.longitude, destLat, destLng);
   };
 
   // Draw Web Mercator basemap canvas (real OSM/CARTO/Satellite tiles + OSM buildings + roads + landmarks + settlements)
@@ -931,6 +1040,131 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
       ctx.restore();
     }
     landmarkHitsRef.current = nextLandmarkHits;
+
+    // Draw ambient OSM road corridor lines for origin-based zones (e.g., Special Zone I)
+    if (corridorSegments.length > 0) {
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = isDarkSurface
+        ? "rgba(94, 234, 212, 0.38)"
+        : "rgba(15, 118, 110, 0.34)";
+      ctx.lineWidth = 2.6;
+      for (const seg of corridorSegments) {
+        if (seg.length < 2) continue;
+        ctx.beginPath();
+        seg.forEach(([lat, lng], idx) => {
+          const [sx, sy] = toScreen(lng, lat);
+          if (idx === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Draw highlighted route polyline from origin or directional start to selected destination
+    if (activeRoutePath && activeRoutePath.length >= 2) {
+      const routeColor = previewDraft
+        ? "#d97706"
+        : directionalRouteInfo?.isReturn
+          ? "#0f766e"
+          : "#b3122c";
+      const screenPts = activeRoutePath.map(([lat, lng]) => toScreen(lng, lat));
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const tracePath = () => {
+        ctx.beginPath();
+        screenPts.forEach(([sx, sy], idx) => {
+          if (idx === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        });
+      };
+      // Outer high-contrast halo casing
+      tracePath();
+      ctx.strokeStyle = isDarkSurface
+        ? "rgba(15, 23, 42, 0.88)"
+        : "rgba(255, 255, 255, 0.94)";
+      ctx.lineWidth = 7.5;
+      ctx.stroke();
+      // Inner primary route stroke
+      tracePath();
+      ctx.strokeStyle = routeColor;
+      ctx.lineWidth = 4.0;
+      ctx.stroke();
+      // Subtle directional dash glint for route legibility
+      ctx.setLineDash([8, 12]);
+      tracePath();
+      ctx.strokeStyle = previewDraft
+        ? "rgba(254, 243, 199, 0.78)"
+        : directionalRouteInfo?.isReturn
+          ? "rgba(204, 251, 241, 0.78)"
+          : "rgba(255, 228, 230, 0.72)";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Directional chevron arrowheads & ringed departure dot for bidirectional corridors
+      if (directionalRouteInfo) {
+        let totalLen = 0;
+        for (let i = 1; i < screenPts.length; i++) {
+          totalLen += Math.hypot(
+            screenPts[i][0] - screenPts[i - 1][0],
+            screenPts[i][1] - screenPts[i - 1][1]
+          );
+        }
+        const spacing = 68;
+        let nextArrowDist = Math.min(38, totalLen * 0.35);
+        let walked = 0;
+        for (let i = 1; i < screenPts.length && totalLen >= 42; i++) {
+          const [x0, y0] = screenPts[i - 1];
+          const [x1, y1] = screenPts[i];
+          const segLen = Math.hypot(x1 - x0, y1 - y0);
+          if (segLen < 0.5) continue;
+          const angle = Math.atan2(y1 - y0, x1 - x0);
+          while (walked + segLen >= nextArrowDist && nextArrowDist <= totalLen - 26) {
+            const frac = (nextArrowDist - walked) / segLen;
+            const ax = x0 + (x1 - x0) * frac;
+            const ay = y0 + (y1 - y0) * frac;
+            ctx.save();
+            ctx.translate(ax, ay);
+            ctx.rotate(angle);
+            ctx.beginPath();
+            ctx.moveTo(-5.5, -5.2);
+            ctx.lineTo(4.2, 0);
+            ctx.lineTo(-5.5, 5.2);
+            ctx.strokeStyle = isDarkSurface
+              ? "rgba(15, 23, 42, 0.92)"
+              : "rgba(255, 255, 255, 0.96)";
+            ctx.lineWidth = 4.6;
+            ctx.stroke();
+            ctx.strokeStyle = routeColor;
+            ctx.lineWidth = 2.4;
+            ctx.stroke();
+            ctx.restore();
+            nextArrowDist += spacing;
+          }
+          walked += segLen;
+        }
+
+        const [fromLat, fromLng] = directionalRouteInfo.fromCoord;
+        const [fx, fy] = toScreen(fromLng, fromLat);
+        ctx.beginPath();
+        ctx.arc(fx, fy, 7.2, 0, Math.PI * 2);
+        ctx.fillStyle = isDarkSurface ? "#0f172a" : "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = routeColor;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(fx, fy, 2.6, 0, Math.PI * 2);
+        ctx.fillStyle = routeColor;
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }, [
     camera,
     mapStyle,
@@ -941,7 +1175,11 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     zoneCellStreets,
     mergedSettlements,
     mergedZonePlaces,
-    plottableMarkers
+    plottableMarkers,
+    corridorSegments,
+    activeRoutePath,
+    directionalRouteInfo,
+    previewDraft
   ]);
 
   // Project marker coordinates to screen space
@@ -956,12 +1194,14 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     [camera, size]
   );
 
-  // Compute non-overlapping label placements so pins & text stay legible at every zoom level
+  const isDesktopMap = size.w >= 560;
+
+  // Compute non-overlapping label placements so pins & fares stay legible at every zoom level
   const markerLayouts = useMemo(() => {
     const inputs = plottableMarkers
       .map((marker, idx) => {
         const { x, y } = projectPoint(marker.latitude, marker.longitude);
-        if (x < -80 || x > size.w + 80 || y < -60 || y > size.h + 60) {
+        if (x < -90 || x > size.w + 90 || y < -70 || y > size.h + 70) {
           return null;
         }
         const isGroupMatch = selectedRecordId === marker.record.id;
@@ -971,12 +1211,17 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
           (!marker.sublocationId ||
             !selectedSublocationId ||
             selectedSublocationId === marker.sublocationId);
+        const conciseLabel = zoneOrigin
+          ? stripOriginPrefix(marker.label, zoneOrigin.name)
+          : marker.label;
         return {
           id: marker.markerKey,
           x,
           y,
-          destination: marker.label,
+          destination: conciseLabel,
           fareText: formatMatrixPeso(marker.record.regularFare),
+          discountedFareText: formatMatrixPeso(marker.record.discountedFare),
+          stacked: isDesktopMap,
           isSelected: isMarkerSelected,
           priority: (marker.record.sortOrder ?? idx + 1) * 10 + (idx % 10)
         };
@@ -988,10 +1233,12 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     projectPoint,
     size.w,
     size.h,
+    isDesktopMap,
     previewDraft,
     selectedRecordId,
     selectedSublocationId,
-    camera.zoom
+    camera.zoom,
+    zoneOrigin
   ]);
 
   const cycleMapStyle = () => {
@@ -1049,15 +1296,15 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           <span className="status-pill verified">{zoneName} MAP</span>
           <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
-            {plottableMarkers.length} verified marker{plottableMarkers.length === 1 ? "" : "s"}
+            {plottableMarkers.length} fare marker{plottableMarkers.length === 1 ? "" : "s"}
           </span>
-          {pendingRecords.length > 0 ? (
+          {effectiveAdminMode && pendingRecords.length > 0 ? (
             <button
               type="button"
               className={`tfm-map-pending-toggle${showPendingDrawer ? " is-active" : ""}`}
               data-testid="tfm_map_pending_toggle"
               onClick={() => setShowPendingDrawer((v) => !v)}
-              title="View all destinations awaiting location verification in this zone"
+              title="View destinations without saved GPS coordinates in this zone"
             >
               ⏳ {pendingRecords.length} Pending Verification
             </button>
@@ -1110,10 +1357,45 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
 
         {/* Individual clickable markers with screen-space non-overlapping label placement */}
         <div className="tfm-map-markers-layer">
+          {zoneOrigin
+            ? (() => {
+                const { x, y } = projectPoint(zoneOrigin.latitude, zoneOrigin.longitude);
+                if (x < -110 || x > size.w + 110 || y < -60 || y > size.h + 60) {
+                  return null;
+                }
+                return (
+                  <button
+                    key="tfm_zone_origin"
+                    type="button"
+                    data-tfm-interactive="true"
+                    data-testid="tfm_map_origin_marker"
+                    aria-label={`Origin: ${zoneOrigin.name} — All ${zoneName} fares start here`}
+                    title={`ORIGIN: ${zoneOrigin.name} (${zoneOrigin.latitude.toFixed(5)}, ${zoneOrigin.longitude.toFixed(5)})`}
+                    className={`tfm-map-origin-marker${showOriginPopup ? " is-selected" : ""}`}
+                    style={{ left: `${x}px`, top: `${y}px` }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setInspectedLandmark(null);
+                      setShowPendingDrawer(false);
+                      onSelectRecord(null, null);
+                      setShowOriginPopup((v) => !v);
+                    }}
+                  >
+                    <span className="tfm-map-origin-pin" aria-hidden="true">
+                      ★
+                    </span>
+                    <span className="tfm-map-origin-label">
+                      ORIGIN · {zoneOrigin.name}
+                    </span>
+                  </button>
+                );
+              })()
+            : null}
+
           {plottableMarkers.map((marker) => {
             const { record: rec } = marker;
             const { x, y } = projectPoint(marker.latitude, marker.longitude);
-            if (x < -80 || x > size.w + 80 || y < -60 || y > size.h + 60) {
+            if (x < -90 || x > size.w + 90 || y < -70 || y > size.h + 70) {
               return null;
             }
             const isSelected =
@@ -1124,9 +1406,17 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                 selectedSublocationId === marker.sublocationId);
             const layout = markerLayouts.get(marker.markerKey);
             const placement = layout?.placement || "top";
-            const isCompact = !isSelected && Boolean(layout?.compact);
+            const labelMode = isSelected ? "full" : layout?.mode || "full";
+            const isCompact = labelMode === "dot";
+            const isMini = labelMode === "mini";
+            const baseLabel = zoneOrigin
+              ? stripOriginPrefix(marker.label, zoneOrigin.name)
+              : marker.label;
             const displayName =
-              layout?.displayName || formatMapDestinationLabel(marker.label, { full: isSelected });
+              layout?.displayName || formatMapDestinationLabel(baseLabel, { full: isSelected });
+            const regText = formatMatrixPeso(rec.regularFare);
+            const discText = formatMatrixPeso(rec.discountedFare);
+            const useStackedCard = isDesktopMap || isSelected;
 
             return (
               <button
@@ -1134,24 +1424,40 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                 type="button"
                 data-tfm-interactive="true"
                 data-testid={`tfm_map_marker_${marker.markerKey}`}
-                aria-label={`${marker.sublocationName ? `${marker.sublocationName} (${rec.destination})` : rec.destination} — Regular ${formatMatrixPeso(rec.regularFare)}, Discounted ${formatMatrixPeso(rec.discountedFare)}`}
+                aria-label={`${marker.sublocationName ? `${marker.sublocationName} (${rec.destination})` : rec.destination} — Regular ${regText}, Discounted ${discText}`}
                 aria-pressed={isSelected}
-                title={`${marker.sublocationName ? `${marker.sublocationName} · ` : ""}${rec.destination} · ${formatMatrixPeso(rec.regularFare)}`}
-                className={`tfm-map-marker pos-${placement}${isSelected ? " is-selected" : ""}${isCompact ? " is-compact" : ""}`}
+                title={`${marker.sublocationName ? `${marker.sublocationName} · ` : ""}${rec.destination} · REGULAR: ${regText} · DISCOUNTED: ${discText}`}
+                className={`tfm-map-marker pos-${placement}${isSelected ? " is-selected" : ""}${isCompact ? " is-compact" : ""}${isMini ? " is-mini" : ""}${useStackedCard ? " is-stacked" : " is-mobile"}`}
                 style={{ left: `${x}px`, top: `${y}px` }}
                 onClick={(e) => {
                   e.stopPropagation();
                   setInspectedLandmark(null);
+                  setShowOriginPopup(false);
                   onSelectRecord(rec.id, marker.sublocationId);
                 }}
               >
                 <span className="tfm-map-marker-pin" aria-hidden="true">
                   <span className="tfm-map-marker-dot" />
                 </span>
+                {isMini ? (
+                  <span className="tfm-map-marker-mini-chip" aria-hidden="true">
+                    {regText}
+                  </span>
+                ) : null}
                 <span className="tfm-map-marker-label">
                   <span className="tfm-map-marker-name">{displayName}</span>
-                  <span className="tfm-map-marker-sep" aria-hidden="true">·</span>
-                  <span className="tfm-map-marker-fare">{formatMatrixPeso(rec.regularFare)}</span>
+                  {useStackedCard ? (
+                    <span className="tfm-map-marker-fares">
+                      <span className="tfm-map-marker-fare-row reg">REGULAR: {regText}</span>
+                      <span className="tfm-map-marker-fare-row disc">DISCOUNTED: {discText}</span>
+                    </span>
+                  ) : (
+                    <span className="tfm-map-marker-fares-inline">
+                      <span className="tfm-map-marker-fare">{regText}</span>
+                      <span className="tfm-map-marker-sep" aria-hidden="true">·</span>
+                      <span className="tfm-map-marker-fare-disc">SC/PWD {discText}</span>
+                    </span>
+                  )}
                 </span>
               </button>
             );
@@ -1162,12 +1468,12 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
           typeof previewDraft.longitude === "number"
             ? (() => {
                 const { x, y } = projectPoint(previewDraft.latitude, previewDraft.longitude);
-                if (x < -80 || x > size.w + 80 || y < -60 || y > size.h + 60) {
+                if (x < -90 || x > size.w + 90 || y < -70 || y > size.h + 70) {
                   return null;
                 }
                 return (
                   <div
-                    className="tfm-map-marker pos-top is-selected is-preview"
+                    className="tfm-map-marker pos-top is-selected is-preview is-stacked"
                     data-testid="tfm_map_preview_marker"
                     style={{ left: `${x}px`, top: `${y}px` }}
                   >
@@ -1178,9 +1484,13 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                       <span className="tfm-map-marker-name">
                         Preview: {formatMapDestinationLabel(previewDraft.destination || "Destination", { full: true })}
                       </span>
-                      <span className="tfm-map-marker-sep" aria-hidden="true">·</span>
-                      <span className="tfm-map-marker-fare">
-                        {formatMatrixPeso(previewDraft.regularFare)}
+                      <span className="tfm-map-marker-fares">
+                        <span className="tfm-map-marker-fare-row reg">
+                          REGULAR: {formatMatrixPeso(previewDraft.regularFare)}
+                        </span>
+                        <span className="tfm-map-marker-fare-row disc">
+                          DISCOUNTED: {formatMatrixPeso(previewDraft.discountedFare)}
+                        </span>
                       </span>
                     </span>
                   </div>
@@ -1213,8 +1523,8 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
           </button>
         </div>
 
-        {/* Pending Verification Drawer inside map viewport (non-geographic listing of all unverified stops) */}
-        {showPendingDrawer && pendingRecords.length > 0 ? (
+        {/* Admin-only unpositioned destinations drawer (never shown on public portal) */}
+        {effectiveAdminMode && showPendingDrawer && pendingRecords.length > 0 ? (
           <div
             className="tfm-map-pending-drawer"
             role="region"
@@ -1297,11 +1607,40 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                     ? "ADMIN COORDINATE PREVIEW"
                     : activePopupData.sublocationName
                       ? `${zoneName} · ${activePopupData.sublocationName.toUpperCase()}`
-                      : `${zoneName} · DESTINATION`}
+                      : zoneOrigin
+                        ? zoneName
+                        : directionalRouteInfo
+                          ? `${zoneName} · ${directionalRouteInfo.fromLabel} → ${directionalRouteInfo.toLabel}`
+                          : `${zoneName} · DESTINATION`}
                 </div>
+                {zoneOrigin ? (
+                  <div className="tfm-map-popup-origin" data-testid="tfm_popup_origin">
+                    ORIGIN: {zoneOrigin.name.toUpperCase()}
+                  </div>
+                ) : directionalRouteInfo ? (
+                  <div
+                    className="tfm-map-popup-origin"
+                    data-testid="tfm_popup_direction"
+                    style={{
+                      color: directionalRouteInfo.isReturn ? "#0f766e" : "#b3122c"
+                    }}
+                  >
+                    ⇄ DIRECTION: {directionalRouteInfo.directionTag}
+                  </div>
+                ) : null}
                 <div className="tfm-map-popup-title" data-testid="tfm_popup_destination">
-                  DESTINATION: {activePopupData.destination}
+                  DESTINATION:{" "}
+                  {zoneOrigin
+                    ? stripOriginPrefix(activePopupData.destination, zoneOrigin.name).toUpperCase()
+                    : activePopupData.destination}
                 </div>
+                {zoneOrigin &&
+                stripOriginPrefix(activePopupData.destination, zoneOrigin.name) !==
+                  activePopupData.destination ? (
+                  <div className="tfm-map-popup-route-sub">
+                    {activePopupData.destination}
+                  </div>
+                ) : null}
               </div>
               {!activePopupData.isPreview ? (
                 <button
@@ -1359,22 +1698,117 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                 className={`tfm-map-coord-status ${
                   activePopupData.locationVerified && hasRecordCoordinates(activePopupData)
                     ? "is-verified"
-                    : "is-pending"
+                    : effectiveAdminMode
+                      ? "is-pending"
+                      : "is-verified"
                 }`}
                 data-testid="tfm_popup_coord_status"
               >
                 {activePopupData.locationVerified && hasRecordCoordinates(activePopupData)
-                  ? `📍 ${formatRecordCoordLabel(activePopupData)}`
-                  : `⏳ ${LOCATION_PENDING_LABEL}`}
+                  ? `📍 ${formatPublicRecordCoordLabel(activePopupData)}`
+                  : effectiveAdminMode
+                    ? `⏳ ${formatRecordCoordLabel(activePopupData)}`
+                    : "✓ Official MTRB Fare"}
               </span>
             </div>
+
+            <div className="tfm-map-popup-capacity" data-testid="tfm_popup_capacity">
+              <span aria-hidden="true">👥</span>
+              <span>{zoneCapacityNotice || OFFICIAL_MAX_CAPACITY_LABEL}</span>
+            </div>
+
+            {zoneOrigin &&
+            typeof activePopupData.latitude === "number" &&
+            typeof activePopupData.longitude === "number" ? (
+              <button
+                type="button"
+                className="tfm-map-mini-btn"
+                data-testid="tfm_popup_fit_route_btn"
+                style={{ alignSelf: "flex-start" }}
+                onClick={() =>
+                  handleFitOriginRoute(
+                    activePopupData.latitude as number,
+                    activePopupData.longitude as number
+                  )
+                }
+              >
+                ↔ Show Full Route from {zoneOrigin.name}
+              </button>
+            ) : directionalRouteInfo ? (
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="tfm-map-mini-btn"
+                  data-testid="tfm_popup_fit_route_btn"
+                  onClick={() =>
+                    handleFitTwoPoints(
+                      directionalRouteInfo.fromCoord[0],
+                      directionalRouteInfo.fromCoord[1],
+                      directionalRouteInfo.toCoord[0],
+                      directionalRouteInfo.toCoord[1]
+                    )
+                  }
+                >
+                  ↔ Show Full Route ({directionalRouteInfo.fromLabel} → {directionalRouteInfo.toLabel})
+                </button>
+                {!activePopupData.isPreview && directionalRouteInfo.reverseRecord ? (
+                  <button
+                    type="button"
+                    className="tfm-map-mini-btn"
+                    data-testid="tfm_popup_switch_direction_btn"
+                    onClick={() => onSelectRecord(directionalRouteInfo.reverseRecord!.id, null)}
+                  >
+                    ⇄ Switch to {directionalRouteInfo.reverseRecord.destination} (
+                    {formatMatrixPeso(directionalRouteInfo.reverseRecord.regularFare)})
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
 
             {activePopupData.locationVerified && activePopupData.coordinateSource ? (
               <div className="tfm-map-popup-source">{activePopupData.coordinateSource}</div>
             ) : !activePopupData.locationVerified ? (
               <div className="tfm-map-popup-source">
-                Exact coordinates are pending admin verification; no marker is published on the map and the official fare above applies.
+                {effectiveAdminMode
+                  ? "Exact GPS coordinates are not yet positioned; use the admin map picker to save a confirmed location."
+                  : "Official MTRB fare rate applies immediately. Destination is listed in the official zone fare matrix."}
               </div>
+            ) : null}
+          </div>
+        ) : showOriginPopup && zoneOrigin && !showPendingDrawer ? (
+          <div
+            className="tfm-map-popup"
+            role="dialog"
+            aria-label={`Origin point ${zoneOrigin.name}`}
+            data-tfm-interactive="true"
+            data-testid="tfm_origin_popup"
+          >
+            <div className="tfm-map-popup-head">
+              <div>
+                <div className="tfm-map-popup-kicker">{zoneName} · OFFICIAL ORIGIN POINT</div>
+                <div className="tfm-map-popup-title">ORIGIN: {zoneOrigin.name.toUpperCase()}</div>
+              </div>
+              <button
+                type="button"
+                className="tfm-map-popup-close"
+                aria-label="Close origin popup"
+                onClick={() => setShowOriginPopup(false)}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="body-sm" style={{ fontSize: "0.75rem" }}>
+              Every official destination fare in <strong>{zoneName}</strong> is measured from{" "}
+              <strong>{zoneOrigin.name}</strong>. Select any destination marker to view its fare and route.
+            </div>
+            <div className="tfm-map-popup-foot">
+              <span className="status-pill verified">★ ORIGIN JUNCTION</span>
+              <span className="tfm-map-coord-status is-verified">
+                📍 {zoneOrigin.latitude.toFixed(6)}, {zoneOrigin.longitude.toFixed(6)}
+              </span>
+            </div>
+            {zoneOrigin.coordinateSource ? (
+              <div className="tfm-map-popup-source">{zoneOrigin.coordinateSource}</div>
             ) : null}
           </div>
         ) : !showPendingDrawer ? (
@@ -1383,9 +1817,11 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
               ? `${inspectedLandmark.name} (${inspectedLandmark.lat.toFixed(5)}, ${inspectedLandmark.lng.toFixed(5)}) — ${inspectedLandmark.subtitle}`
               : onPickCoordinate
                 ? "Tap any landmark, building, or spot on the map to set GPS coordinates."
-                : pendingRecords.length > 0
-                  ? "Tap a marker to view official fares, or zoom in to reveal all stop labels."
-                  : "Tap any marker to view official fares, or zoom in to reveal all stop labels."}
+                : zoneOrigin
+                  ? `Origin: ${zoneOrigin.name}. Tap any destination marker to view its official fare and route.`
+                  : corridorSegments.length > 0
+                    ? "Tap BAYAN - MANSIWAT (₱33.00) or MANSIWAT - BAYAN (₱23.00) to view the directional route & official fare."
+                    : "Tap any marker to view official fares, or zoom in to reveal all stop labels."}
           </div>
         ) : null}
       </div>

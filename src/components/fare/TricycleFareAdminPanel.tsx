@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMoryon } from "../../context/MoryonContext";
 import {
   ILAYA_I_ZONE_ID,
@@ -8,6 +8,8 @@ import {
   POBLACION_ZONE_ID,
   RIVERSIDE_ZONE_ID,
   SEASIDE_ZONE_ID,
+  SPECIAL_ZONE_I_ID,
+  SPECIAL_ZONE_II_ID,
   doesRecordMatchQuery,
   filterFareRecordsByStatus,
   filterFareRecordsByZoneAndQuery,
@@ -179,6 +181,7 @@ export const TricycleFareAdminPanel: React.FC = () => {
     addTricycleFareRecord,
     updateTricycleFareRecord,
     deleteTricycleFareRecord,
+    updateTricycleFareZone,
     openTricycleZonePortal,
     buildings,
     mergedPlaces,
@@ -246,6 +249,147 @@ export const TricycleFareAdminPanel: React.FC = () => {
   );
 
   const zoneId = selectedZone?.id || ILAYA_II_ZONE_ID;
+
+  // Zone-level settings editor state (Publish status, Origin point, Night Trip notice, Capacity notice)
+  const [zoneSettingsOpen, setZoneSettingsOpen] = useState(false);
+  const [pickingOriginCoord, setPickingOriginCoord] = useState(false);
+  const [zoneIsActive, setZoneIsActive] = useState(true);
+  const [zoneHasOrigin, setZoneHasOrigin] = useState(false);
+  const [zoneOriginName, setZoneOriginName] = useState("");
+  const [zoneOriginLat, setZoneOriginLat] = useState("");
+  const [zoneOriginLng, setZoneOriginLng] = useState("");
+  const [zoneOriginSource, setZoneOriginSource] = useState("");
+  const [zoneHasNightNotice, setZoneHasNightNotice] = useState(false);
+  const [nightTitle, setNightTitle] = useState("SPECIAL NIGHT TRIP FARE");
+  const [nightPeriod, setNightPeriod] = useState("9:00 PM – 4:00 AM");
+  const [nightBaseKm, setNightBaseKm] = useState("3");
+  const [nightBaseLabel, setNightBaseLabel] = useState("First three (3) kilometers");
+  const [nightBaseFare, setNightBaseFare] = useState("135.00");
+  const [nightAddFare, setNightAddFare] = useState("10.00");
+  const [nightAddLabel, setNightAddLabel] = useState("₱10.00 for every kilometer thereafter.");
+  const [nightNote, setNightNote] = useState("");
+  const [zoneCapacityNotice, setZoneCapacityNotice] = useState("");
+  const [zoneSettingsFeedback, setZoneSettingsFeedback] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!selectedZone) return;
+    setPickingOriginCoord(false);
+    setZoneSettingsFeedback(null);
+    setZoneIsActive(selectedZone.isActive);
+    setZoneHasOrigin(Boolean(selectedZone.origin));
+    setZoneOriginName(selectedZone.origin?.name || "");
+    setZoneOriginLat(
+      selectedZone.origin ? String(selectedZone.origin.latitude) : ""
+    );
+    setZoneOriginLng(
+      selectedZone.origin ? String(selectedZone.origin.longitude) : ""
+    );
+    setZoneOriginSource(selectedZone.origin?.coordinateSource || "");
+    setZoneHasNightNotice(Boolean(selectedZone.nightTripNotice));
+    setNightTitle(selectedZone.nightTripNotice?.title || "SPECIAL NIGHT TRIP FARE");
+    setNightPeriod(selectedZone.nightTripNotice?.operatingPeriod || "9:00 PM – 4:00 AM");
+    setNightBaseKm(
+      selectedZone.nightTripNotice ? String(selectedZone.nightTripNotice.baseDistanceKm) : "3"
+    );
+    setNightBaseLabel(
+      selectedZone.nightTripNotice?.baseDistanceLabel || "First three (3) kilometers"
+    );
+    setNightBaseFare(
+      selectedZone.nightTripNotice
+        ? selectedZone.nightTripNotice.baseFare.toFixed(2)
+        : "135.00"
+    );
+    setNightAddFare(
+      selectedZone.nightTripNotice
+        ? selectedZone.nightTripNotice.additionalPerKmFare.toFixed(2)
+        : "10.00"
+    );
+    setNightAddLabel(
+      selectedZone.nightTripNotice?.additionalLabel ||
+        "₱10.00 for every kilometer thereafter."
+    );
+    setNightNote(selectedZone.nightTripNotice?.note || "");
+    setZoneCapacityNotice(selectedZone.passengerCapacityNotice || "");
+    setZoneSettingsOpen(
+      Boolean(
+        selectedZone.origin ||
+          selectedZone.nightTripNotice ||
+          selectedZone.passengerCapacityNotice
+      )
+    );
+  }, [selectedZone]);
+
+  const handleSaveZoneSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedZone || !isAuthorized) return;
+    setZoneSettingsFeedback(null);
+
+    const originLatNum = parseOptionalCoord(zoneOriginLat);
+    const originLngNum = parseOptionalCoord(zoneOriginLng);
+    if (zoneHasOrigin) {
+      if (!zoneOriginName.trim()) {
+        setZoneSettingsFeedback({ kind: "err", text: "Origin name is required." });
+        return;
+      }
+      if (
+        originLatNum === null ||
+        originLngNum === null ||
+        Number.isNaN(originLatNum) ||
+        Number.isNaN(originLngNum)
+      ) {
+        setZoneSettingsFeedback({
+          kind: "err",
+          text: "Enter valid numeric latitude and longitude for the origin point."
+        });
+        return;
+      }
+    }
+
+    const baseKmNum = Number(nightBaseKm.trim());
+    const baseFareNum = Number(nightBaseFare.trim());
+    const addFareNum = Number(nightAddFare.trim());
+
+    const res = updateTricycleFareZone(selectedZone.id, {
+      isActive: zoneIsActive,
+      origin: zoneHasOrigin
+        ? {
+            name: zoneOriginName.trim(),
+            latitude: originLatNum as number,
+            longitude: originLngNum as number,
+            coordinateSource: zoneOriginSource.trim() || null
+          }
+        : null,
+      nightTripNotice: zoneHasNightNotice
+        ? {
+            title: nightTitle.trim() || "SPECIAL NIGHT TRIP FARE",
+            operatingPeriod: nightPeriod.trim(),
+            baseDistanceKm: baseKmNum,
+            baseDistanceLabel: nightBaseLabel.trim(),
+            baseFare: baseFareNum,
+            additionalPerKmFare: addFareNum,
+            additionalLabel: nightAddLabel.trim(),
+            note: nightNote.trim() || null
+          }
+        : null,
+      passengerCapacityNotice: zoneCapacityNotice.trim() || null
+    });
+
+    if (!res.ok) {
+      setZoneSettingsFeedback({
+        kind: "err",
+        text: res.error || "Unable to save zone settings."
+      });
+      return;
+    }
+    setPickingOriginCoord(false);
+    setZoneSettingsFeedback({
+      kind: "ok",
+      text: `Saved ${selectedZone.name} settings and recorded audit entry.`
+    });
+  };
 
   const zoneById = useMemo(
     () => new Map(tricycleFareZones.map((z) => [z.id, z])),
@@ -432,6 +576,18 @@ export const TricycleFareAdminPanel: React.FC = () => {
   const handleMapPickCoordinate = (lat: number, lng: number, suggestedSource?: string) => {
     if (!isAuthorized) return;
     const resolvedSource = suggestedSource?.trim() || "Admin Map Verification · Boac";
+    if (pickingOriginCoord) {
+      setZoneHasOrigin(true);
+      setZoneOriginLat(String(lat));
+      setZoneOriginLng(String(lng));
+      setZoneOriginSource(suggestedSource?.trim() || zoneOriginSource.trim() || resolvedSource);
+      setPickingOriginCoord(false);
+      setZoneSettingsFeedback({
+        kind: "ok",
+        text: `Picked origin coordinates (${lat.toFixed(6)}, ${lng.toFixed(6)}). Click Save Zone Settings to publish.`
+      });
+      return;
+    }
     if (editingId) {
       setEditError(null);
       setEditLatitude(String(lat));
@@ -750,9 +906,11 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 Admin Map Preview ({selectedZone?.name || "ILAYA II ZONE"})
               </div>
               <div className="body-sm">
-                {editingId
-                  ? `Editing "${editDestination || "destination"}" — tap directly on the map or enter GPS coordinates below, then click Save Changes.`
-                  : "Inspect saved markers or tap anywhere on the map to populate GPS coordinates for the Add Destination form."}
+                {pickingOriginCoord
+                  ? `Picking ORIGIN point for ${selectedZone?.name || "zone"} — tap directly on the map to set origin coordinates.`
+                  : editingId
+                    ? `Editing "${editDestination || "destination"}" — tap directly on the map or enter GPS coordinates below, then click Save Changes.`
+                    : "Inspect saved markers or tap anywhere on the map to populate GPS coordinates for the Add Destination form."}
               </div>
             </div>
             {previewDraft ? (
@@ -769,6 +927,8 @@ export const TricycleFareAdminPanel: React.FC = () => {
           <TricycleZoneFareMap
             zoneId={zoneId}
             zoneName={selectedZone?.name || "ILAYA II ZONE"}
+            zoneOrigin={selectedZone?.origin ?? null}
+            zoneCapacityNotice={selectedZone?.passengerCapacityNotice ?? null}
             records={zoneRecords}
             selectedRecordId={previewRecordId}
             onSelectRecord={(id) => {
@@ -779,8 +939,283 @@ export const TricycleFareAdminPanel: React.FC = () => {
             previewDraft={previewDraft}
             focusNonce={previewFocusNonce}
             compactHeight={320}
+            isAdminMode={true}
             onPickCoordinate={handleMapPickCoordinate}
           />
+        </div>
+      ) : null}
+
+      {isAuthorized && selectedZone ? (
+        <div className="moryon-card pad-14 stack-10" data-testid="tfm_admin_zone_settings_card">
+          <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div>
+              <div className="title-md">
+                Zone Status, Origin &amp; Official Notices ({selectedZone.name})
+              </div>
+              <div className="body-sm">
+                Publish/unpublish this zone or update its origin coordinates, Special Night Trip Fare notice, and Passenger Capacity notice without affecting other zones.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="outline-btn"
+              style={{ width: "auto", minHeight: 32, padding: "0 12px", fontSize: "0.75rem" }}
+              data-testid="tfm_admin_zone_settings_toggle"
+              onClick={() => setZoneSettingsOpen((v) => !v)}
+            >
+              {zoneSettingsOpen ? "Hide Settings" : "Configure Zone"}
+            </button>
+          </div>
+
+          {zoneSettingsOpen ? (
+            <form className="stack-10" onSubmit={handleSaveZoneSettings}>
+              <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
+                <label className="row" style={{ gap: 6, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={zoneIsActive}
+                    onChange={(e) => setZoneIsActive(e.target.checked)}
+                    data-testid="tfm_zone_active_checkbox"
+                  />
+                  <span className="body-sm">
+                    <strong>Published (Active)</strong> on public commuter portal &amp; map
+                  </span>
+                </label>
+                <label className="row" style={{ gap: 6, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={zoneHasOrigin}
+                    onChange={(e) => setZoneHasOrigin(e.target.checked)}
+                    data-testid="tfm_zone_origin_checkbox"
+                  />
+                  <span className="body-sm">Origin-based zone structure</span>
+                </label>
+                <label className="row" style={{ gap: 6, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={zoneHasNightNotice}
+                    onChange={(e) => setZoneHasNightNotice(e.target.checked)}
+                    data-testid="tfm_zone_night_checkbox"
+                  />
+                  <span className="body-sm">Special Night Trip Fare notice</span>
+                </label>
+              </div>
+
+              {zoneHasOrigin ? (
+                <div
+                  className="stack-8"
+                  style={{
+                    borderRadius: 10,
+                    padding: "10px 12px",
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--line)"
+                  }}
+                >
+                  <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <span className="label-xs" style={{ color: "#1d4ed8", fontWeight: 800 }}>
+                      ★ ORIGIN POINT INFORMATION
+                    </span>
+                    <button
+                      type="button"
+                      className="outline-btn"
+                      style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                      data-testid="tfm_pick_origin_map_btn"
+                      onClick={() => {
+                        setShowMapPreview(true);
+                        setPickingOriginCoord((v) => !v);
+                        mapPreviewCardRef.current?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "start"
+                        });
+                      }}
+                    >
+                      {pickingOriginCoord ? "Cancel Origin Pick" : "📍 Pick Origin on Map"}
+                    </button>
+                  </div>
+                  <div className="nv-admin-form-grid">
+                    <label className="stack-6">
+                      <span className="label-xs">ORIGIN NAME *</span>
+                      <input
+                        className="field-input"
+                        type="text"
+                        placeholder="e.g., CAWIT CROSSING"
+                        value={zoneOriginName}
+                        onChange={(e) => setZoneOriginName(e.target.value)}
+                        data-testid="tfm_zone_origin_name_input"
+                      />
+                    </label>
+                    <label className="stack-6">
+                      <span className="label-xs">ORIGIN LATITUDE *</span>
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.000001"
+                        value={zoneOriginLat}
+                        onChange={(e) => setZoneOriginLat(e.target.value)}
+                        data-testid="tfm_zone_origin_lat_input"
+                      />
+                    </label>
+                    <label className="stack-6">
+                      <span className="label-xs">ORIGIN LONGITUDE *</span>
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.000001"
+                        value={zoneOriginLng}
+                        onChange={(e) => setZoneOriginLng(e.target.value)}
+                        data-testid="tfm_zone_origin_lng_input"
+                      />
+                    </label>
+                    <label className="stack-6">
+                      <span className="label-xs">ORIGIN SOURCE</span>
+                      <input
+                        className="field-input"
+                        type="text"
+                        placeholder="e.g., OpenStreetMap · node/7168626204"
+                        value={zoneOriginSource}
+                        onChange={(e) => setZoneOriginSource(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+
+              {zoneHasNightNotice ? (
+                <div
+                  className="stack-8"
+                  style={{
+                    borderRadius: 10,
+                    padding: "10px 12px",
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--line)"
+                  }}
+                >
+                  <span className="label-xs" style={{ color: "#1e40af", fontWeight: 800 }}>
+                    🌙 SPECIAL NIGHT TRIP FARE NOTICE (SEPARATE FROM REGULAR MATRIX)
+                  </span>
+                  <div className="nv-admin-form-grid">
+                    <label className="stack-6">
+                      <span className="label-xs">NOTICE TITLE</span>
+                      <input
+                        className="field-input"
+                        type="text"
+                        value={nightTitle}
+                        onChange={(e) => setNightTitle(e.target.value)}
+                      />
+                    </label>
+                    <label className="stack-6">
+                      <span className="label-xs">OPERATING PERIOD *</span>
+                      <input
+                        className="field-input"
+                        type="text"
+                        placeholder="e.g., 9:00 PM – 4:00 AM"
+                        value={nightPeriod}
+                        onChange={(e) => setNightPeriod(e.target.value)}
+                        data-testid="tfm_zone_night_period_input"
+                      />
+                    </label>
+                    <label className="stack-6">
+                      <span className="label-xs">BASE DISTANCE (KM) *</span>
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.5"
+                        min="0.5"
+                        value={nightBaseKm}
+                        onChange={(e) => setNightBaseKm(e.target.value)}
+                      />
+                    </label>
+                    <label className="stack-6">
+                      <span className="label-xs">BASE DISTANCE LABEL</span>
+                      <input
+                        className="field-input"
+                        type="text"
+                        value={nightBaseLabel}
+                        onChange={(e) => setNightBaseLabel(e.target.value)}
+                      />
+                    </label>
+                    <label className="stack-6">
+                      <span className="label-xs">BASE FARE (₱) *</span>
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={nightBaseFare}
+                        onChange={(e) => setNightBaseFare(e.target.value)}
+                        data-testid="tfm_zone_night_base_fare_input"
+                      />
+                    </label>
+                    <label className="stack-6">
+                      <span className="label-xs">ADDITIONAL PER KM (₱) *</span>
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={nightAddFare}
+                        onChange={(e) => setNightAddFare(e.target.value)}
+                        data-testid="tfm_zone_night_add_fare_input"
+                      />
+                    </label>
+                    <label className="stack-6">
+                      <span className="label-xs">ADDITIONAL DISTANCE LABEL</span>
+                      <input
+                        className="field-input"
+                        type="text"
+                        value={nightAddLabel}
+                        onChange={(e) => setNightAddLabel(e.target.value)}
+                      />
+                    </label>
+                    <label className="stack-6">
+                      <span className="label-xs">EXPLANATORY NOTE</span>
+                      <input
+                        className="field-input"
+                        type="text"
+                        value={nightNote}
+                        onChange={(e) => setNightNote(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+
+              <label className="stack-6">
+                <span className="label-xs">PASSENGER CAPACITY NOTICE (OPTIONAL)</span>
+                <input
+                  className="field-input"
+                  type="text"
+                  placeholder="e.g., MAXIMUM CAPACITY OF FIVE (5) PASSENGERS."
+                  value={zoneCapacityNotice}
+                  onChange={(e) => setZoneCapacityNotice(e.target.value)}
+                  data-testid="tfm_zone_capacity_input"
+                />
+              </label>
+
+              {zoneSettingsFeedback ? (
+                <div
+                  className="body-sm"
+                  style={{
+                    color: zoneSettingsFeedback.kind === "err" ? "#b91c1c" : "var(--leaf)",
+                    fontWeight: 600
+                  }}
+                >
+                  {zoneSettingsFeedback.text}
+                </div>
+              ) : null}
+
+              <div className="row" style={{ gap: 8 }}>
+                <button
+                  type="submit"
+                  className="crimson-btn"
+                  style={{ width: "auto", minHeight: 38, padding: "0 16px" }}
+                  data-testid="tfm_save_zone_settings_btn"
+                >
+                  Save {selectedZone.name} Settings
+                </button>
+              </div>
+            </form>
+          ) : null}
         </div>
       ) : null}
 
@@ -813,7 +1248,11 @@ export const TricycleFareAdminPanel: React.FC = () => {
                         ? "e.g., LUPAC (BRIDGE)"
                         : zoneId === POBLACION_ZONE_ID
                           ? "e.g., Maygayo"
-                          : "e.g., CROSSING"
+                          : zoneId === SPECIAL_ZONE_I_ID
+                            ? "e.g., Cawit Crossing to Sitio Kansurok"
+                            : zoneId === SPECIAL_ZONE_II_ID
+                              ? "e.g., BAYAN - MANSIWAT"
+                              : "e.g., CROSSING"
                 }
                 value={newDestination}
                 onChange={(e) => setNewDestination(e.target.value)}
@@ -838,7 +1277,11 @@ export const TricycleFareAdminPanel: React.FC = () => {
                         ? "e.g., 25.00"
                         : zoneId === POBLACION_ZONE_ID
                           ? "e.g., 23.00"
-                          : "e.g., 78.00"
+                          : zoneId === SPECIAL_ZONE_I_ID
+                            ? "e.g., 49.00"
+                            : zoneId === SPECIAL_ZONE_II_ID
+                              ? "e.g., 33.00"
+                              : "e.g., 78.00"
                 }
                 value={newRegularFare}
                 onChange={(e) => setNewRegularFare(e.target.value)}
@@ -863,7 +1306,11 @@ export const TricycleFareAdminPanel: React.FC = () => {
                         ? "e.g., 20.00"
                         : zoneId === POBLACION_ZONE_ID
                           ? "e.g., 18.40"
-                          : "e.g., 62.40"
+                          : zoneId === SPECIAL_ZONE_I_ID
+                            ? "e.g., 39.20"
+                            : zoneId === SPECIAL_ZONE_II_ID
+                              ? "e.g., 26.40"
+                              : "e.g., 62.40"
                 }
                 value={newDiscountedFare}
                 onChange={(e) => setNewDiscountedFare(e.target.value)}
@@ -886,7 +1333,11 @@ export const TricycleFareAdminPanel: React.FC = () => {
                         ? "e.g., 13.4573"
                         : zoneId === POBLACION_ZONE_ID
                           ? "e.g., 13.4470"
-                          : "e.g., 13.4192"
+                          : zoneId === SPECIAL_ZONE_I_ID
+                            ? "e.g., 13.3817"
+                            : zoneId === SPECIAL_ZONE_II_ID
+                              ? "e.g., 13.4296"
+                              : "e.g., 13.4192"
                 }
                 value={newLatitude}
                 onChange={(e) => {
@@ -913,7 +1364,11 @@ export const TricycleFareAdminPanel: React.FC = () => {
                         ? "e.g., 121.8261"
                         : zoneId === POBLACION_ZONE_ID
                           ? "e.g., 121.8373"
-                          : "e.g., 121.8545"
+                          : zoneId === SPECIAL_ZONE_I_ID
+                            ? "e.g., 121.8601"
+                            : zoneId === SPECIAL_ZONE_II_ID
+                              ? "e.g., 121.8466"
+                              : "e.g., 121.8545"
                 }
                 value={newLongitude}
                 onChange={(e) => {

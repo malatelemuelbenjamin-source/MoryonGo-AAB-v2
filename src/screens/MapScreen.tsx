@@ -20,10 +20,13 @@ import { buildBilingualNavStep, formatShareableTripSteps, latestDriverFare } fro
 import { searchMarinduqueOnline } from "../services/osmService";
 import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
 import {
+  OFFICIAL_MAX_CAPACITY_LABEL,
   findMatchingFareRecordForPoint,
   formatMatrixPeso,
-  formatRecordCoordLabel,
-  hasRecordCoordinates
+  formatPublicRecordCoordLabel,
+  getDirectionalRouteInfo,
+  hasRecordCoordinates,
+  searchActiveFareRecords
 } from "../services/tricycleFareMatrixService";
 import { formatManilaTime } from "../services/weatherValidation";
 import type { MarinduquePlace, SearchHit } from "../types/moryon";
@@ -46,7 +49,7 @@ import {
 } from "../utils/gpsEngine";
 import { KalmanLocationFilter, type KalmanSmoothedFix } from "../utils/kalmanLocationFilter";
 
-type SearchFilterTab = "all" | "barangay" | "place" | "stop" | "online";
+type SearchFilterTab = "all" | "fare" | "barangay" | "place" | "stop" | "online";
 
 interface RecentSearchEntry {
   id: string;
@@ -114,6 +117,7 @@ export const MapScreen: React.FC = () => {
     savedPlaces,
     driverProfile,
     mapLayers,
+    setMapLayerEnabled,
     satelliteLabelsEnabled,
     tileHealth,
     isOffline,
@@ -437,9 +441,50 @@ export const MapScreen: React.FC = () => {
     };
   }, [isSearchFocused]);
 
+  const fareSearchHits = useMemo<SearchHit[]>(() => {
+    const q = mapSearch.trim();
+    if (!q) return [];
+    const matches = searchActiveFareRecords(tricycleFareRecords, activeTricycleFareZones, q, 14);
+    return matches.map(({ record, zone, matchedSublocation, score }) => {
+      const targetLat = matchedSublocation
+        ? matchedSublocation.latitude
+        : record.locationVerified && typeof record.latitude === "number"
+          ? record.latitude
+          : undefined;
+      const targetLng = matchedSublocation
+        ? matchedSublocation.longitude
+        : record.locationVerified && typeof record.longitude === "number"
+          ? record.longitude
+          : undefined;
+      const hasPin = typeof targetLat === "number" && typeof targetLng === "number";
+      const regText = formatMatrixPeso(record.regularFare);
+      const discText = formatMatrixPeso(record.discountedFare);
+      return {
+        kind: "fare" as const,
+        id: `fare_${record.id}${matchedSublocation ? `_${matchedSublocation.id}` : ""}`,
+        title: matchedSublocation
+          ? `${matchedSublocation.name} · ${record.destination}`
+          : record.destination,
+        subtitle: `${zone.name} · REG ${regText} · DISC ${discText}`,
+        icon: "🛺",
+        lat: targetLat,
+        lng: targetLng,
+        fareRecordId: record.id,
+        fareZoneId: zone.id,
+        fareZoneName: zone.name,
+        regularFare: record.regularFare,
+        discountedFare: record.discountedFare,
+        municipality: zone.municipality || "Boac",
+        sourceLabel: regText,
+        isVerifiedCoord: hasPin,
+        score
+      };
+    });
+  }, [mapSearch, tricycleFareRecords, activeTricycleFareZones]);
+
   const localHits = useMemo(() => {
     if (!mapSearch.trim()) return [];
-    return searchAllMarinduque({
+    const baseHits = searchAllMarinduque({
       query: mapSearch,
       mergedPlaces,
       stops,
@@ -450,7 +495,9 @@ export const MapScreen: React.FC = () => {
       streets: cellStreets,
       savedPlaces
     });
-  }, [mapSearch, mergedPlaces, stops, municipalities, buildings, envFeatures, settlements, cellStreets, savedPlaces]);
+    if (fareSearchHits.length === 0) return baseHits;
+    return [...fareSearchHits, ...baseHits].sort((a, b) => b.score - a.score);
+  }, [mapSearch, fareSearchHits, mergedPlaces, stops, municipalities, buildings, envFeatures, settlements, cellStreets, savedPlaces]);
 
   const triggerOnlineSearch = useCallback(
     async (rawQuery: string, signal?: AbortSignal) => {
@@ -529,11 +576,13 @@ export const MapScreen: React.FC = () => {
   const allCombinedHits = useMemo(() => [...localHits, ...dedupedOnlineHits], [localHits, dedupedOnlineHits]);
 
   const filterCounts = useMemo(() => {
+    let fare = 0;
     let barangay = 0;
     let place = 0;
     let stop = 0;
     for (const h of localHits) {
-      if (h.kind === "barangay" || h.kind === "subdivision" || h.kind === "municipality") barangay++;
+      if (h.kind === "fare") fare++;
+      else if (h.kind === "barangay" || h.kind === "subdivision" || h.kind === "municipality") barangay++;
       else if (h.kind === "stop") stop++;
       else if (h.kind === "place" || h.kind === "building" || h.kind === "street" || h.kind === "feature" || h.kind === "saved") {
         place++;
@@ -541,6 +590,7 @@ export const MapScreen: React.FC = () => {
     }
     return {
       all: allCombinedHits.length,
+      fare,
       barangay,
       place,
       stop,
@@ -550,6 +600,7 @@ export const MapScreen: React.FC = () => {
 
   const visibleHits = useMemo(() => {
     if (searchFilter === "all") return allCombinedHits;
+    if (searchFilter === "fare") return localHits.filter((h) => h.kind === "fare");
     if (searchFilter === "barangay") {
       return localHits.filter((h) => h.kind === "barangay" || h.kind === "subdivision" || h.kind === "municipality");
     }
@@ -585,6 +636,26 @@ export const MapScreen: React.FC = () => {
         setMapSearch("");
         setActiveModal({ type: "places_directory" });
         if (layerDef) showToast(`Showing ${h.title}`);
+        return;
+      }
+
+      if (h.kind === "fare" && h.fareRecordId) {
+        setFollowUserLocation(false);
+        setIsSearchFocused(false);
+        setMapSearch("");
+        setSearchFilter("all");
+        setHighlightedRouteId(null);
+        searchInputRef.current?.blur();
+        if (mapLayers.tricycle_fare_pins === false) {
+          setMapLayerEnabled("tricycle_fare_pins", true);
+        }
+        setSelectedPlace(null);
+        setSelectedStop(null);
+        setSelectedBuilding(null);
+        setSelectedFareRecordId(h.fareRecordId);
+        if (typeof h.lat === "number" && typeof h.lng === "number" && isFinite(h.lat) && isFinite(h.lng)) {
+          flyToExact(h.lat, h.lng, Math.max(camera.zoom, 15.2));
+        }
         return;
       }
 
@@ -706,10 +777,12 @@ export const MapScreen: React.FC = () => {
       camera.zoom,
       fil,
       flyToExact,
+      mapLayers.tricycle_fare_pins,
       pushRecentSearch,
       setActiveModal,
       setFollowUserLocation,
       setHighlightedRouteId,
+      setMapLayerEnabled,
       setMapSearch,
       setSelectedBuilding,
       setSelectedFareRecordId,
@@ -1116,21 +1189,48 @@ export const MapScreen: React.FC = () => {
       const fZone = fRec
         ? activeTricycleFareZones.find((z) => z.id === fRec.zoneId) || null
         : null;
-      if (fRec && fZone && hasRecordCoordinates(fRec)) {
-        const fLat = fRec.latitude as number;
-        const fLng = fRec.longitude as number;
+      if (fRec && fZone) {
+        const hasPinCoords = fRec.locationVerified && hasRecordCoordinates(fRec);
+        const fLat = hasPinCoords ? (fRec.latitude as number) : null;
+        const fLng = hasPinCoords ? (fRec.longitude as number) : null;
+        const dirInfo = hasPinCoords
+          ? getDirectionalRouteInfo(
+              fZone.id,
+              fRec,
+              tricycleFareRecords.filter((r) => r.zoneId === fZone.id)
+            )
+          : null;
         return (
           <div className="moryon-card pad-14 stack-10" data-testid="map_selected_fare_card">
             <div className="row-between" style={{ gap: 8 }}>
               <div className="grow">
                 <div className="row" style={{ gap: 6, flexWrap: "wrap", marginBottom: 4 }}>
                   <span className="mode-badge tricycle">🛺 {fZone.name}</span>
-                  <span className="status-pill verified">VERIFIED PIN</span>
+                  <span className="status-pill verified">
+                    {hasPinCoords ? "OFFICIAL FARE · MAP PIN" : "OFFICIAL MTRB FARE"}
+                  </span>
+                  {fZone.origin ? (
+                    <span className="status-pill" style={{ background: "rgba(29,78,216,0.14)", color: "#1d4ed8" }}>
+                      ★ ORIGIN: {fZone.origin.name.toUpperCase()}
+                    </span>
+                  ) : dirInfo ? (
+                    <span
+                      className="status-pill"
+                      style={{
+                        background: dirInfo.isReturn
+                          ? "rgba(15,118,110,0.14)"
+                          : "rgba(179,18,44,0.14)",
+                        color: dirInfo.isReturn ? "#0f766e" : "#b3122c"
+                      }}
+                    >
+                      ⇄ {dirInfo.directionTag}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="title-md">DESTINATION: {fRec.destination}</div>
                 <div className="body-sm">
-                  {formatRecordCoordLabel(fRec)}
-                  {fRec.coordinateSource ? ` · ${fRec.coordinateSource}` : ""}
+                  {formatPublicRecordCoordLabel(fRec)}
+                  {hasPinCoords && fRec.coordinateSource ? ` · ${fRec.coordinateSource}` : ""}
                 </div>
               </div>
               <button
@@ -1161,37 +1261,65 @@ export const MapScreen: React.FC = () => {
               </span>
             </div>
 
+            <div className="tfm-map-popup-capacity" data-testid="map_selected_fare_capacity">
+              <span aria-hidden="true">👥</span>
+              <span>{fZone.passengerCapacityNotice || OFFICIAL_MAX_CAPACITY_LABEL}</span>
+            </div>
+
             <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-              <button
-                className="crimson-btn"
-                type="button"
-                style={{ minHeight: 40, flex: 1 }}
-                onClick={() =>
-                  planAndFocusTrip(originPoint, {
-                    name: fRec.destination,
-                    lat: fLat,
-                    lng: fLng
-                  })
-                }
-              >
-                {fil ? "Ruta Papunta" : "Navigate Here"}
-              </button>
+              {fLat !== null && fLng !== null ? (
+                <>
+                  <button
+                    className="crimson-btn"
+                    type="button"
+                    style={{ minHeight: 40, flex: 1 }}
+                    onClick={() =>
+                      planAndFocusTrip(originPoint, {
+                        name: fRec.destination,
+                        lat: fLat,
+                        lng: fLng
+                      })
+                    }
+                  >
+                    {fil ? "Ruta Papunta" : "Navigate Here"}
+                  </button>
+                  <button
+                    className="outline-btn"
+                    type="button"
+                    style={{ minHeight: 40, width: "auto", padding: "0 12px" }}
+                    onClick={() => flyToExact(fLat, fLng, Math.max(camera.zoom, 15.2))}
+                  >
+                    {fil ? "I-zoom" : "View"}
+                  </button>
+                </>
+              ) : null}
               <button
                 className="outline-btn"
                 type="button"
-                style={{ minHeight: 40, width: "auto", padding: "0 12px" }}
-                onClick={() => flyToExact(fLat, fLng, Math.max(camera.zoom, 15.2))}
-              >
-                {fil ? "I-zoom" : "View"}
-              </button>
-              <button
-                className="outline-btn"
-                type="button"
-                style={{ minHeight: 40, width: "auto", padding: "0 12px" }}
+                style={{ minHeight: 40, width: fLat === null ? "100%" : "auto", padding: "0 12px" }}
                 onClick={() => openTricycleZonePortal(fZone.id)}
               >
-                Fare Matrix
+                {fZone.name} Matrix
               </button>
+              {dirInfo?.reverseRecord && hasRecordCoordinates(dirInfo.reverseRecord) ? (
+                <button
+                  className="outline-btn"
+                  type="button"
+                  data-testid="map_selected_fare_reverse_btn"
+                  style={{ minHeight: 40, width: "100%", padding: "0 12px" }}
+                  onClick={() => {
+                    const rev = dirInfo.reverseRecord!;
+                    setSelectedFareRecordId(rev.id);
+                    flyToExact(
+                      rev.latitude as number,
+                      rev.longitude as number,
+                      Math.max(camera.zoom, 14.8)
+                    );
+                  }}
+                >
+                  ⇄ {dirInfo.reverseRecord.destination} ({formatMatrixPeso(dirInfo.reverseRecord.regularFare)})
+                </button>
+              ) : null}
             </div>
           </div>
         );
@@ -1245,7 +1373,9 @@ export const MapScreen: React.FC = () => {
             >
               <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
                 <span className="label-xs" style={{ color: "var(--primary)" }}>
-                  🛺 {matchedFare.zone.name} · {matchedFare.record.destination}
+                  🛺 {matchedFare.zone.name}
+                  {matchedFare.zone.origin ? ` (From ${matchedFare.zone.origin.name})` : ""} ·{" "}
+                  {matchedFare.record.destination}
                 </span>
                 <span className="tfm-map-noid-badge">NO I.D NO DISCOUNT</span>
               </div>
@@ -1262,6 +1392,10 @@ export const MapScreen: React.FC = () => {
                     {formatMatrixPeso(matchedFare.record.discountedFare)}
                   </strong>
                 </div>
+              </div>
+              <div className="tfm-map-popup-capacity" style={{ fontSize: "0.66rem", padding: "3px 8px" }}>
+                <span aria-hidden="true">👥</span>
+                <span>{matchedFare.zone.passengerCapacityNotice || OFFICIAL_MAX_CAPACITY_LABEL}</span>
               </div>
               <button
                 type="button"
@@ -1788,6 +1922,7 @@ export const MapScreen: React.FC = () => {
                         {(
                           [
                             ["all", fil ? "Lahat" : "All", filterCounts.all],
+                            ["fare", fil ? "Pamasahe" : "Fares", filterCounts.fare],
                             ["barangay", fil ? "Barangay" : "Barangays", filterCounts.barangay],
                             ["place", fil ? "Lugar" : "Places", filterCounts.place],
                             ["stop", fil ? "Himpilan" : "Stops", filterCounts.stop],

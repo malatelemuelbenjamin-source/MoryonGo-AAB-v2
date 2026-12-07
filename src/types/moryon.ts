@@ -751,6 +751,7 @@ export interface SearchHit {
     | "category"
     | "place"
     | "stop"
+    | "fare"
     | "municipality"
     | "barangay"
     | "building"
@@ -769,6 +770,11 @@ export interface SearchHit {
   categoryKey?: string;
   place?: MarinduquePlace;
   stop?: StopData | null;
+  fareRecordId?: string;
+  fareZoneId?: string;
+  fareZoneName?: string;
+  regularFare?: number;
+  discountedFare?: number;
   municipality?: string;
   barangay?: string;
   building?: OsmBuilding;

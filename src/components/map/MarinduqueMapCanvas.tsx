@@ -2207,11 +2207,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       stopHits.push({ stop: s, x, y });
     }
 
-    // Verified Tricycle Zone Fare Pins & Non-Overlapping Price Tags (zOrder 35)
+    // Official Tricycle Zone Fare Pins & Non-Overlapping Price Cards (zOrder 35)
     const fareHits: HitFarePin[] = [];
-    if (showTricycleFares && activeFarePins.length > 0 && (zoom >= 12.2 || selectedFareRecordId !== null)) {
+    if (showTricycleFares && activeFarePins.length > 0 && (zoom >= 11.4 || selectedFareRecordId !== null)) {
       ctx.save();
-      const detailed = zoom >= 14.3;
+      const isDesktopCanvas = w >= 640;
+      const showStackedCard = (isDesktopCanvas && zoom >= 13.4) || zoom >= 14.8;
+      const detailed = zoom >= 13.4;
       const orderedPins = activeFarePins.slice().sort((a, b) => {
         const aSel = selectedFareRecordId === a.record.id ? 1 : 0;
         const bSel = selectedFareRecordId === b.record.id ? 1 : 0;
@@ -2224,7 +2226,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const pLat = pin.latitude ?? (rec.latitude as number);
         const pLng = pin.longitude ?? (rec.longitude as number);
         const isSel = selectedFareRecordId === rec.id;
-        if (zoom < 12.2 && !isSel) continue;
+        if (zoom < 11.4 && !isSel) continue;
 
         // Avoid doubling pin/label if selectedPlace is already pinned at the exact same coordinate
         if (
@@ -2236,7 +2238,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         }
 
         const [fx, fy] = toScreen(pLng, pLat);
-        if (fx < -90 || fx > w + 90 || fy < -60 || fy > h + 60) continue;
+        if (fx < -110 || fx > w + 110 || fy < -70 || fy > h + 70) continue;
 
         if (isSel) {
           ctx.beginPath();
@@ -2258,21 +2260,38 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
         const cleanName = formatMapDestinationLabel(pin.label || rec.destination, {
           full: isSel,
-          maxLen: detailed ? 21 : 17
+          maxLen: detailed ? 21 : 16
         });
-        const regLbl = detailed || isSel ? formatMatrixPeso(rec.regularFare) : `₱${Math.round(rec.regularFare)}`;
-        const discLbl = isSel || zoom >= 15.0 ? `Disc ${formatMatrixPeso(rec.discountedFare)}` : "";
-        const topLine = `${cleanName} · ${regLbl}`;
+        const regPeso = formatMatrixPeso(rec.regularFare);
+        const discPeso = formatMatrixPeso(rec.discountedFare);
+        const useThreeLine = isSel || showStackedCard;
 
-        ctx.font = `600 10px ${MAP_FONT_FAMILY}`;
-        const topW = ctx.measureText(topLine).width;
-        let subW = 0;
-        if (discLbl) {
-          ctx.font = `600 8.5px ${MAP_FONT_FAMILY}`;
-          subW = ctx.measureText(discLbl).width;
+        let boxW = 0;
+        let boxH = 0;
+        const regLine = `REGULAR: ${regPeso}`;
+        const discLine = `DISCOUNTED: ${discPeso}`;
+        const compactTop = `${cleanName} · ${detailed ? regPeso : `₱${Math.round(rec.regularFare)}`}`;
+        const compactSub = zoom >= 12.8 ? `SC/PWD ${discPeso}` : "";
+
+        if (useThreeLine) {
+          ctx.font = `700 10px ${MAP_FONT_FAMILY}`;
+          const nameW = ctx.measureText(cleanName).width;
+          ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
+          const regW = ctx.measureText(regLine).width;
+          const discW = ctx.measureText(discLine).width;
+          boxW = Math.round(Math.max(nameW, regW, discW) + 14);
+          boxH = 40;
+        } else {
+          ctx.font = `600 9.5px ${MAP_FONT_FAMILY}`;
+          const topW = ctx.measureText(compactTop).width;
+          let subW = 0;
+          if (compactSub) {
+            ctx.font = `600 8px ${MAP_FONT_FAMILY}`;
+            subW = ctx.measureText(compactSub).width;
+          }
+          boxW = Math.round(Math.max(topW, subW) + 12);
+          boxH = compactSub ? 28 : 19;
         }
-        const boxW = Math.round(Math.max(topW, subW) + 14);
-        const boxH = discLbl ? 29 : 20;
 
         // Try 4 directions around the pin dot so fare cards never overlap each other
         const candidatePositions: Array<[number, number]> = [
@@ -2290,16 +2309,18 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
             bottom: cy0 + boxH
           };
           if (isSel) {
+            const clampedL = Math.max(6, Math.min(w - boxW - 6, cand.left));
+            const clampedT = Math.max(6, Math.min(h - boxH - 6, cand.top));
             chosenBox = {
-              left: Math.max(6, Math.min(w - boxW - 6, cand.left)),
-              top: Math.max(6, Math.min(h - boxH - 6, cand.top)),
-              right: Math.max(6, Math.min(w - boxW - 6, cand.left)) + boxW,
-              bottom: Math.max(6, Math.min(h - boxH - 6, cand.top)) + boxH
+              left: clampedL,
+              top: clampedT,
+              right: clampedL + boxW,
+              bottom: clampedT + boxH
             };
             canvasLabelBoxes.push(chosenBox);
             break;
           }
-          if (tryPlaceCanvasRect(canvasLabelBoxes, cand, w, h, 5)) {
+          if (tryPlaceCanvasRect(canvasLabelBoxes, cand, w, h, 4)) {
             chosenBox = cand;
             break;
           }
@@ -2317,20 +2338,67 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ctx.stroke();
 
           ctx.textAlign = "left";
-          ctx.font = `${isSel ? 700 : 600} 10px ${MAP_FONT_FAMILY}`;
-          ctx.fillStyle = isSel ? "#FFFFFF" : mapTheme.cardTitle;
-          ctx.fillText(topLine, boxX + 7, boxY + (discLbl ? 12.5 : 13.5));
+          if (useThreeLine) {
+            ctx.font = `700 10px ${MAP_FONT_FAMILY}`;
+            ctx.fillStyle = isSel ? "#FFFFFF" : mapTheme.cardTitle;
+            ctx.fillText(cleanName, boxX + 7, boxY + 12.5);
 
-          if (discLbl) {
+            ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
+            ctx.fillStyle = isSel ? "#FFFFFF" : isDarkSurface ? "#FDA4AF" : "#B3122C";
+            ctx.fillText(regLine, boxX + 7, boxY + 24);
+
             ctx.font = `600 8.5px ${MAP_FONT_FAMILY}`;
-            ctx.fillStyle = isSel ? "rgba(255,255,255,0.9)" : mapTheme.cardAccent;
-            ctx.fillText(discLbl, boxX + 7, boxY + 23.5);
+            ctx.fillStyle = isSel ? "#CCFBF1" : mapTheme.cardAccent;
+            ctx.fillText(discLine, boxX + 7, boxY + 34.5);
+          } else {
+            ctx.font = `600 9.5px ${MAP_FONT_FAMILY}`;
+            ctx.fillStyle = mapTheme.cardTitle;
+            ctx.fillText(compactTop, boxX + 6, boxY + (compactSub ? 12 : 13));
+
+            if (compactSub) {
+              ctx.font = `600 8px ${MAP_FONT_FAMILY}`;
+              ctx.fillStyle = mapTheme.cardAccent;
+              ctx.fillText(compactSub, boxX + 6, boxY + 22.5);
+            }
           }
 
           fareHits.push({ pin, x: fx, y: fy, boxX, boxY, boxW, boxH });
         } else {
-          // Even when crowded at low zoom, keep the pin dot itself tappable
-          fareHits.push({ pin, x: fx, y: fy, boxX: fx - 10, boxY: fy - 10, boxW: 20, boxH: 20 });
+          // Fallback compact price chip (e.g., ₱32) so fares stay readable directly on the map
+          const miniTxt = `₱${Math.round(rec.regularFare)}`;
+          ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
+          const miniW = Math.round(ctx.measureText(miniTxt).width + 9);
+          const miniH = 16;
+          const miniCands: Array<[number, number]> = [
+            [fx - miniW / 2, fy - miniH - 7],
+            [fx + 7, fy - miniH / 2],
+            [fx - miniW - 7, fy - miniH / 2],
+            [fx - miniW / 2, fy + 7]
+          ];
+          let miniBox: LabelRect | null = null;
+          for (const [mx0, my0] of miniCands) {
+            const mc: LabelRect = { left: mx0, top: my0, right: mx0 + miniW, bottom: my0 + miniH };
+            if (tryPlaceCanvasRect(canvasLabelBoxes, mc, w, h, 2)) {
+              miniBox = mc;
+              break;
+            }
+          }
+          if (miniBox) {
+            ctx.fillStyle = mapTheme.cardBg;
+            ctx.beginPath();
+            ctx.roundRect(miniBox.left, miniBox.top, miniW, miniH, 5);
+            ctx.fill();
+            ctx.strokeStyle = isDarkSurface ? "rgba(253,164,175,0.48)" : "rgba(179,18,44,0.34)";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.textAlign = "center";
+            ctx.fillStyle = isDarkSurface ? "#FDA4AF" : "#B3122C";
+            ctx.fillText(miniTxt, miniBox.left + miniW / 2, miniBox.top + 11);
+            ctx.textAlign = "left";
+            fareHits.push({ pin, x: fx, y: fy, boxX: miniBox.left, boxY: miniBox.top, boxW: miniW, boxH: miniH });
+          } else {
+            fareHits.push({ pin, x: fx, y: fy, boxX: fx - 10, boxY: fy - 10, boxW: 20, boxH: 20 });
+          }
         }
       }
       ctx.restore();

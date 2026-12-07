@@ -10,7 +10,9 @@ import {
   ILAYA_II_ZONE_ID,
   POBLACION_ZONE_ID,
   RIVERSIDE_ZONE_ID,
-  SEASIDE_ZONE_ID
+  SEASIDE_ZONE_ID,
+  SPECIAL_ZONE_I_ID,
+  SPECIAL_ZONE_II_ID
 } from "../services/tricycleFareMatrixService";
 import type { UserPrefs } from "../types/moryon";
 import type {
@@ -823,6 +825,34 @@ export const MoreScreen: React.FC = () => {
             <div className="grow">
               <div className="title-sm">POBLACION ZONE Fare Matrix</div>
               <div className="body-sm">Boac, Marinduque · 4 entries (8 mapped stops) · Interactive Map &amp; Matrix</div>
+            </div>
+            <span style={{ color: "var(--ink-soft)" }}>›</span>
+          </button>
+          <div className="h-divider" />
+          <button
+            className="more-row"
+            type="button"
+            data-testid="more_special_zone_i_btn"
+            onClick={() => openTricycleZonePortal(SPECIAL_ZONE_I_ID)}
+          >
+            <span className="more-row-icon">★</span>
+            <div className="grow">
+              <div className="title-sm">SPECIAL ZONE I Fare Matrix (Cawit Crossing)</div>
+              <div className="body-sm">Boac, Marinduque · Origin: Cawit Crossing · 9 verified destinations &amp; routes</div>
+            </div>
+            <span style={{ color: "var(--ink-soft)" }}>›</span>
+          </button>
+          <div className="h-divider" />
+          <button
+            className="more-row"
+            type="button"
+            data-testid="more_special_zone_ii_btn"
+            onClick={() => openTricycleZonePortal(SPECIAL_ZONE_II_ID)}
+          >
+            <span className="more-row-icon">⇄</span>
+            <div className="grow">
+              <div className="title-sm">SPECIAL ZONE II Fare Matrix (Bayan ↔ Mansiwat)</div>
+              <div className="body-sm">Boac, Marinduque · 2 directional fares (₱33.00 / ₱23.00) &amp; mapped routes</div>
             </div>
             <span style={{ color: "var(--ink-soft)" }}>›</span>
           </button>

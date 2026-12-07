@@ -7,7 +7,11 @@ import type {
   TricycleFareRecordInput,
   TricycleFareRecordPatch,
   TricycleFareSublocation,
-  TricycleFareZone
+  TricycleFareZone,
+  TricycleFareZoneMutationResult,
+  TricycleFareZoneOrigin,
+  TricycleFareZonePatch,
+  TricycleZoneNightTripNotice
 } from "../types/tricycleFareMatrix";
 import { haversineKm } from "../utils/geoMath";
 
@@ -30,6 +34,66 @@ export const RIVERSIDE_DISCOUNT_COLUMN_LABEL =
 export const POBLACION_ZONE_ID = "poblacion_zone";
 export const POBLACION_DISCOUNT_COLUMN_LABEL =
   "Senior Citizen/PWD Student Fare (No I.D No Discount)";
+
+export const SPECIAL_ZONE_I_ID = "special_zone_i";
+export const SPECIAL_ZONE_I_DISCOUNT_COLUMN_LABEL =
+  "Senior Citizen/PWD Student Fare (No I.D No Discount)";
+
+export const SPECIAL_ZONE_I_ORIGIN: TricycleFareZoneOrigin = {
+  name: "CAWIT CROSSING",
+  latitude: 13.378766,
+  longitude: 121.826252,
+  coordinateSource:
+    "OpenStreetMap · node/7168626204 (Marinduque Circumferential Rd & Cawit–Tugos Rd Junction, Brgy. Cawit, Boac)"
+};
+
+export const SPECIAL_ZONE_I_NIGHT_TRIP_NOTICE: TricycleZoneNightTripNotice = {
+  title: "SPECIAL NIGHT TRIP FARE",
+  operatingPeriod: "9:00 PM – 4:00 AM",
+  baseDistanceKm: 3,
+  baseDistanceLabel: "First three (3) kilometers",
+  baseFare: 135.0,
+  additionalPerKmFare: 10.0,
+  additionalLabel: "₱10.00 for every kilometer thereafter.",
+  note: "Official Special Night Trip Fare applies separately from the nine (9) regular origin-based destination fares from Cawit Crossing."
+};
+
+export const SPECIAL_ZONE_I_PASSENGER_CAPACITY_NOTICE =
+  "MAXIMUM CAPACITY OF FIVE (5) PASSENGERS.";
+
+export const SPECIAL_ZONE_II_ID = "special_zone_ii";
+export const SPECIAL_ZONE_II_DISCOUNT_COLUMN_LABEL =
+  "Senior Citizen/PWD Student Fare (No I.D No Discount)";
+
+export const SPECIAL_ZONE_II_NIGHT_TRIP_NOTICE: TricycleZoneNightTripNotice = {
+  title: "SPECIAL NIGHT TRIP FARE",
+  operatingPeriod: "9:00 PM – 4:00 AM",
+  baseDistanceKm: 3,
+  baseDistanceLabel: "First three (3) kilometers",
+  baseFare: 135.0,
+  additionalPerKmFare: 10.0,
+  additionalLabel: "₱10.00 for every kilometer thereafter.",
+  note: "Official Special Night Trip Fare applies separately from the two (2) regular directional fares (BAYAN - MANSIWAT and MANSIWAT - BAYAN)."
+};
+
+export const SPECIAL_ZONE_II_PASSENGER_CAPACITY_NOTICE =
+  "MAXIMUM CAPACITY OF FIVE (5) PASSENGERS.";
+
+export const SPECIAL_ZONE_II_BAYAN_COORD = {
+  name: "BAYAN",
+  latitude: 13.4488,
+  longitude: 121.84,
+  coordinateSource:
+    "PhilAtlas PSGC & OpenStreetMap · node/10804280693 (Brgy. San Miguel Poblacion / Boac Town Proper, Boac, Marinduque)"
+} as const;
+
+export const SPECIAL_ZONE_II_MANSIWAT_COORD = {
+  name: "MANSIWAT",
+  latitude: 13.4296,
+  longitude: 121.8466,
+  coordinateSource:
+    "PhilAtlas PSGC & OpenStreetMap · node/7634629045 (Brgy. Mansiwat proper, Boac, Marinduque)"
+} as const;
 
 export const LOCATION_PENDING_LABEL = "LOCATION PENDING VERIFICATION";
 
@@ -66,6 +130,20 @@ export const POBLACION_DEFAULT_VIEWPORT = {
   lat: 13.4454,
   lng: 121.8419,
   zoom: 14.3
+} as const;
+
+// Fallback map focus around Special Zone I (Cawit Crossing to Brgy. Tugos / Sitio Kansurok / Brgy. Duyay corridor, Boac)
+export const SPECIAL_ZONE_I_DEFAULT_VIEWPORT = {
+  lat: 13.3806,
+  lng: 121.8554,
+  zoom: 12.9
+} as const;
+
+// Fallback map focus around Special Zone II (Boac Bayan / Poblacion ↔ Brgy. Mansiwat corridor)
+export const SPECIAL_ZONE_II_DEFAULT_VIEWPORT = {
+  lat: 13.4392,
+  lng: 121.8433,
+  zoom: 14.0
 } as const;
 
 const SEED_TIMESTAMP_MS = 1735689600000;
@@ -138,6 +216,39 @@ export const DEFAULT_TRICYCLE_FARE_ZONES: TricycleFareZone[] = [
     discountColumnLabel: POBLACION_DISCOUNT_COLUMN_LABEL,
     isActive: true,
     sortOrder: 5,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: SPECIAL_ZONE_I_ID,
+    code: "SPECIAL-I",
+    name: "SPECIAL ZONE I",
+    subtitle: "Origin: CAWIT CROSSING · Official Tricycle Fare Matrix",
+    municipality: "Boac",
+    province: "Marinduque",
+    country: "Philippines",
+    discountColumnLabel: SPECIAL_ZONE_I_DISCOUNT_COLUMN_LABEL,
+    origin: { ...SPECIAL_ZONE_I_ORIGIN },
+    nightTripNotice: { ...SPECIAL_ZONE_I_NIGHT_TRIP_NOTICE },
+    passengerCapacityNotice: SPECIAL_ZONE_I_PASSENGER_CAPACITY_NOTICE,
+    isActive: true,
+    sortOrder: 6,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: SPECIAL_ZONE_II_ID,
+    code: "SPECIAL-II",
+    name: "SPECIAL ZONE II",
+    subtitle: "Directional: BAYAN ↔ MANSIWAT · Official Tricycle Fare Matrix",
+    municipality: "Boac",
+    province: "Marinduque",
+    country: "Philippines",
+    discountColumnLabel: SPECIAL_ZONE_II_DISCOUNT_COLUMN_LABEL,
+    nightTripNotice: { ...SPECIAL_ZONE_II_NIGHT_TRIP_NOTICE },
+    passengerCapacityNotice: SPECIAL_ZONE_II_PASSENGER_CAPACITY_NOTICE,
+    isActive: true,
+    sortOrder: 7,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
   }
@@ -1322,13 +1433,660 @@ export const POBLACION_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
   }
 ];
 
+/**
+ * PHASE 6 — SPECIAL ZONE I (Origin-Based from CAWIT CROSSING, Boac, Marinduque)
+ * Exact 9 official destination records. All coordinates resolved via PhilAtlas PSGC
+ * (`src/data/marinduqueSettlements.ts`) and OpenStreetMap Cawit–Tugos–Duyay road geometry.
+ * Zero pending verifications.
+ */
+export const SPECIAL_ZONE_I_SEED_RECORDS: TricycleFareRecord[] = [
+  {
+    id: "tf_spec1_cawit_ilaya",
+    zoneId: SPECIAL_ZONE_I_ID,
+    destination: "Cawit Crossing to Cawit Ilaya",
+    regularFare: 19.0,
+    discountedFare: 15.2,
+    latitude: 13.379955,
+    longitude: 121.83379,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · node/7168626221 (Cawit–Tugos Rd & Cawit Ilaya junction, Brgy. Cawit, Boac)",
+    aliases: ["Cawit Ilaya", "Ilaya"],
+    sortOrder: 1,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_spec1_purok_7",
+    zoneId: SPECIAL_ZONE_I_ID,
+    destination: "Cawit Crossing to Purok 7",
+    regularFare: 29.0,
+    discountedFare: 23.2,
+    latitude: 13.378712,
+    longitude: 121.836271,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · node/7168626246 (way/767784844 Cawit Purok 7 interior branch, Brgy. Cawit, Boac)",
+    aliases: ["Purok 7", "Cawit Purok 7"],
+    sortOrder: 2,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_spec1_cawit_sitio_mangyan",
+    zoneId: SPECIAL_ZONE_I_ID,
+    destination: "Cawit Crossing to Cawit Sitio Mangyan",
+    regularFare: 29.0,
+    discountedFare: 23.2,
+    latitude: 13.382354,
+    longitude: 121.843202,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · node/7168626245 (way/767784843 upper Cawit Sitio Mangyan sector, Boac)",
+    aliases: ["Cawit Sitio Mangyan", "Sitio Mangyan", "Mangyan"],
+    sortOrder: 3,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_spec1_brgy_tugos",
+    zoneId: SPECIAL_ZONE_I_ID,
+    destination: "Cawit Crossing to Brgy. Tugos",
+    regularFare: 49.0,
+    discountedFare: 39.2,
+    latitude: 13.3817,
+    longitude: 121.8601,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "PhilAtlas PSGC & OpenStreetMap · node/7628633624 (Brgy. Tugos proper, Boac, Marinduque)",
+    aliases: ["Brgy. Tugos", "Barangay Tugos", "Tugos"],
+    sortOrder: 4,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_spec1_sitio_kansurok",
+    zoneId: SPECIAL_ZONE_I_ID,
+    destination: "Cawit Crossing to Sitio Kansurok",
+    regularFare: 99.0,
+    discountedFare: 79.2,
+    latitude: 13.387837,
+    longitude: 121.882507,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · node/8505864649 (way/867897661 Brgy. Tugos NE upland Sitio Kansurok, Boac)",
+    aliases: ["Sitio Kansurok", "Kansurok", "Cansurok"],
+    sortOrder: 5,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_spec1_bundok_duyay",
+    zoneId: SPECIAL_ZONE_I_ID,
+    destination: "Cawit Crossing to Bundok Duyay",
+    regularFare: 59.0,
+    discountedFare: 47.2,
+    latitude: 13.375852,
+    longitude: 121.868607,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · node/7628633745 (way/917803716 Tugos–Duyay ridge road, Bundok Duyay, Boac)",
+    aliases: ["Bundok Duyay", "Duyay Ridge"],
+    sortOrder: 6,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_spec1_duyay_brgy_hall",
+    zoneId: SPECIAL_ZONE_I_ID,
+    destination: "Cawit Crossing to Duyay Brgy. Hall",
+    regularFare: 59.0,
+    discountedFare: 47.2,
+    latitude: 13.3733,
+    longitude: 121.8745,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "PhilAtlas PSGC & OpenStreetMap · way/816790928 (Brgy. Duyay Barangay Hall, Boac, Marinduque)",
+    aliases: ["Duyay Brgy. Hall", "Duyay Barangay Hall", "Duyay"],
+    sortOrder: 7,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_spec1_sitio_alulod",
+    zoneId: SPECIAL_ZONE_I_ID,
+    destination: "Cawit Crossing to Sitio Alulod",
+    regularFare: 69.0,
+    discountedFare: 55.2,
+    latitude: 13.373608,
+    longitude: 121.879771,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · node/7628633702 (way/816790928 mid-upper Duyay interior road, Sitio Alulod, Boac)",
+    aliases: ["Sitio Alulod", "Alulod"],
+    sortOrder: 8,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_spec1_sitio_banhigan",
+    zoneId: SPECIAL_ZONE_I_ID,
+    destination: "Cawit Crossing to Sitio Banhigan",
+    regularFare: 99.0,
+    discountedFare: 79.2,
+    latitude: 13.373368,
+    longitude: 121.884352,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · node/7628633684 (way/816790928 eastern Duyay upland terminus / Ginaras Falls corridor, Boac)",
+    aliases: ["Sitio Banhigan", "Banhigan", "Ginaras Falls"],
+    sortOrder: 9,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  }
+];
+
+/**
+ * PHASE 7 — SPECIAL ZONE II (Directional: BAYAN ↔ MANSIWAT, Boac, Marinduque)
+ * Exact 2 official directional fare records with asymmetric outbound & return fares.
+ * Coordinates verified via PhilAtlas PSGC (`src/data/marinduqueSettlements.ts`) & OpenStreetMap.
+ * Zero pending verifications.
+ */
+export const SPECIAL_ZONE_II_SEED_RECORDS: TricycleFareRecord[] = [
+  {
+    id: "tf_spec2_bayan_mansiwat",
+    zoneId: SPECIAL_ZONE_II_ID,
+    destination: "BAYAN - MANSIWAT",
+    regularFare: 33.0,
+    discountedFare: 26.4,
+    latitude: SPECIAL_ZONE_II_MANSIWAT_COORD.latitude,
+    longitude: SPECIAL_ZONE_II_MANSIWAT_COORD.longitude,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: SPECIAL_ZONE_II_MANSIWAT_COORD.coordinateSource,
+    aliases: [
+      "Mansiwat",
+      "Brgy. Mansiwat",
+      "Mansiwa",
+      "Bayan",
+      "Bayan to Mansiwat",
+      "Boac Town Proper to Mansiwat",
+      "Special Zone II",
+      "Special Zone 2"
+    ],
+    sortOrder: 1,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_spec2_mansiwat_bayan",
+    zoneId: SPECIAL_ZONE_II_ID,
+    destination: "MANSIWAT - BAYAN",
+    regularFare: 23.0,
+    discountedFare: 18.4,
+    latitude: SPECIAL_ZONE_II_BAYAN_COORD.latitude,
+    longitude: SPECIAL_ZONE_II_BAYAN_COORD.longitude,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: SPECIAL_ZONE_II_BAYAN_COORD.coordinateSource,
+    aliases: [
+      "Bayan",
+      "Boac Bayan",
+      "Boac Town Proper",
+      "San Miguel",
+      "Mansiwat",
+      "Mansiwa",
+      "Mansiwat to Bayan",
+      "Mansiwat Return",
+      "Special Zone II",
+      "Special Zone 2"
+    ],
+    sortOrder: 2,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  }
+];
+
 export const ALL_DEFAULT_SEED_RECORDS: TricycleFareRecord[] = [
   ...ILAYA_II_SEED_RECORDS,
   ...SEASIDE_ZONE_SEED_RECORDS,
   ...ILAYA_I_ZONE_SEED_RECORDS,
   ...RIVERSIDE_ZONE_SEED_RECORDS,
-  ...POBLACION_ZONE_SEED_RECORDS
+  ...POBLACION_ZONE_SEED_RECORDS,
+  ...SPECIAL_ZONE_I_SEED_RECORDS,
+  ...SPECIAL_ZONE_II_SEED_RECORDS
 ];
+
+// Real simplified OpenStreetMap highway segments for the Cawit–Tugos–Duyay corridor ([lat, lng])
+const SEG_CROSSING_TO_ILAYA: [number, number][] = [
+  [13.37877, 121.82625],
+  [13.3794, 121.82901],
+  [13.37885, 121.82952],
+  [13.37876, 121.82963],
+  [13.37905, 121.83106],
+  [13.37909, 121.83173],
+  [13.37955, 121.83275],
+  [13.37995, 121.83379]
+];
+const SEG_ILAYA_TO_PUROK7: [number, number][] = [
+  [13.37995, 121.83379],
+  [13.38008, 121.83429],
+  [13.38034, 121.83453],
+  [13.37977, 121.83491],
+  [13.37932, 121.83513],
+  [13.37871, 121.83627]
+];
+const SEG_ILAYA_TO_MANGYAN: [number, number][] = [
+  [13.37995, 121.83379],
+  [13.38152, 121.83544],
+  [13.38216, 121.83662],
+  [13.38258, 121.83728],
+  [13.38222, 121.83836],
+  [13.38211, 121.83914],
+  [13.38238, 121.84061],
+  [13.38266, 121.84195],
+  [13.3827, 121.84235],
+  [13.38235, 121.8432]
+];
+const SEG_MANGYAN_TO_TUGOS: [number, number][] = [
+  [13.38235, 121.8432],
+  [13.38106, 121.84505],
+  [13.38011, 121.84608],
+  [13.37981, 121.84732],
+  [13.37984, 121.84799],
+  [13.37933, 121.8487],
+  [13.37956, 121.84964],
+  [13.3801, 121.84996],
+  [13.38101, 121.85121],
+  [13.38172, 121.85301],
+  [13.38111, 121.85433],
+  [13.38216, 121.85405],
+  [13.38345, 121.85495],
+  [13.38196, 121.859]
+];
+const SEG_TUGOS_TO_KANSUROK_JCT: [number, number][] = [
+  [13.38194, 121.85938],
+  [13.38178, 121.86001],
+  [13.38148, 121.86111],
+  [13.38165, 121.86161],
+  [13.38082, 121.86303],
+  [13.38102, 121.86383],
+  [13.3807, 121.86539],
+  [13.37984, 121.86544]
+];
+const SEG_KANSUROK_A: [number, number][] = [
+  [13.37984, 121.86544],
+  [13.38114, 121.86662],
+  [13.38203, 121.86728],
+  [13.3819, 121.86846],
+  [13.38078, 121.86948],
+  [13.38108, 121.87094],
+  [13.38156, 121.87141],
+  [13.38273, 121.87275],
+  [13.38222, 121.87324],
+  [13.3824, 121.87366],
+  [13.38322, 121.87527],
+  [13.38383, 121.87749]
+];
+const SEG_KANSUROK_B: [number, number][] = [
+  [13.38383, 121.87749],
+  [13.38478, 121.87794],
+  [13.38557, 121.87844],
+  [13.38585, 121.87908],
+  [13.38577, 121.87956],
+  [13.38608, 121.87992],
+  [13.38657, 121.88053],
+  [13.38784, 121.88251]
+];
+const SEG_KANSUROK_JCT_TO_BUNDOK: [number, number][] = [
+  [13.37984, 121.86544],
+  [13.37926, 121.86567],
+  [13.37817, 121.86649],
+  [13.37707, 121.86747],
+  [13.37619, 121.86842],
+  [13.37585, 121.86861]
+];
+const SEG_BUNDOK_TO_DUYAY_JCT: [number, number][] = [
+  [13.37585, 121.86861],
+  [13.37571, 121.86845],
+  [13.37547, 121.86812],
+  [13.37501, 121.86795],
+  [13.37434, 121.86803],
+  [13.37357, 121.86849]
+];
+const SEG_DUYAY_JCT_TO_HALL: [number, number][] = [
+  [13.37357, 121.86849],
+  [13.37317, 121.86954],
+  [13.3729, 121.8704],
+  [13.37284, 121.87093],
+  [13.37286, 121.87223],
+  [13.37286, 121.87278],
+  [13.37318, 121.87398],
+  [13.3735, 121.8747]
+];
+const SEG_HALL_TO_ALULOD: [number, number][] = [
+  [13.3735, 121.8747],
+  [13.3736, 121.87514],
+  [13.37345, 121.87561],
+  [13.3737, 121.87641],
+  [13.3741, 121.87718],
+  [13.37397, 121.87827],
+  [13.37372, 121.87893],
+  [13.37361, 121.87977]
+];
+const SEG_ALULOD_TO_BANHIGAN: [number, number][] = [
+  [13.37361, 121.87977],
+  [13.37348, 121.88004],
+  [13.37307, 121.88039],
+  [13.373, 121.8813],
+  [13.37284, 121.88236],
+  [13.37289, 121.88338],
+  [13.37308, 121.88392],
+  [13.37337, 121.88435]
+];
+
+function concatRouteSegments(...segments: [number, number][][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const seg of segments) {
+    for (const pt of seg) {
+      const prev = out[out.length - 1];
+      if (
+        !prev ||
+        Math.abs(prev[0] - pt[0]) > 0.00001 ||
+        Math.abs(prev[1] - pt[1]) > 0.00001
+      ) {
+        out.push([pt[0], pt[1]]);
+      }
+    }
+  }
+  return out;
+}
+
+const SPECIAL_ZONE_I_ROUTE_SEGMENTS: Record<string, [number, number][]> = {
+  tf_spec1_cawit_ilaya: concatRouteSegments(SEG_CROSSING_TO_ILAYA),
+  tf_spec1_purok_7: concatRouteSegments(SEG_CROSSING_TO_ILAYA, SEG_ILAYA_TO_PUROK7),
+  tf_spec1_cawit_sitio_mangyan: concatRouteSegments(SEG_CROSSING_TO_ILAYA, SEG_ILAYA_TO_MANGYAN),
+  tf_spec1_brgy_tugos: concatRouteSegments(
+    SEG_CROSSING_TO_ILAYA,
+    SEG_ILAYA_TO_MANGYAN,
+    SEG_MANGYAN_TO_TUGOS,
+    [
+      [13.38194, 121.85938],
+      [13.3817, 121.8601]
+    ]
+  ),
+  tf_spec1_sitio_kansurok: concatRouteSegments(
+    SEG_CROSSING_TO_ILAYA,
+    SEG_ILAYA_TO_MANGYAN,
+    SEG_MANGYAN_TO_TUGOS,
+    SEG_TUGOS_TO_KANSUROK_JCT,
+    SEG_KANSUROK_A,
+    SEG_KANSUROK_B
+  ),
+  tf_spec1_bundok_duyay: concatRouteSegments(
+    SEG_CROSSING_TO_ILAYA,
+    SEG_ILAYA_TO_MANGYAN,
+    SEG_MANGYAN_TO_TUGOS,
+    SEG_TUGOS_TO_KANSUROK_JCT,
+    SEG_KANSUROK_JCT_TO_BUNDOK
+  ),
+  tf_spec1_duyay_brgy_hall: concatRouteSegments(
+    SEG_CROSSING_TO_ILAYA,
+    SEG_ILAYA_TO_MANGYAN,
+    SEG_MANGYAN_TO_TUGOS,
+    SEG_TUGOS_TO_KANSUROK_JCT,
+    SEG_KANSUROK_JCT_TO_BUNDOK,
+    SEG_BUNDOK_TO_DUYAY_JCT,
+    SEG_DUYAY_JCT_TO_HALL,
+    [[13.3733, 121.8745]]
+  ),
+  tf_spec1_sitio_alulod: concatRouteSegments(
+    SEG_CROSSING_TO_ILAYA,
+    SEG_ILAYA_TO_MANGYAN,
+    SEG_MANGYAN_TO_TUGOS,
+    SEG_TUGOS_TO_KANSUROK_JCT,
+    SEG_KANSUROK_JCT_TO_BUNDOK,
+    SEG_BUNDOK_TO_DUYAY_JCT,
+    SEG_DUYAY_JCT_TO_HALL,
+    SEG_HALL_TO_ALULOD
+  ),
+  tf_spec1_sitio_banhigan: concatRouteSegments(
+    SEG_CROSSING_TO_ILAYA,
+    SEG_ILAYA_TO_MANGYAN,
+    SEG_MANGYAN_TO_TUGOS,
+    SEG_TUGOS_TO_KANSUROK_JCT,
+    SEG_KANSUROK_JCT_TO_BUNDOK,
+    SEG_BUNDOK_TO_DUYAY_JCT,
+    SEG_DUYAY_JCT_TO_HALL,
+    SEG_HALL_TO_ALULOD,
+    SEG_ALULOD_TO_BANHIGAN
+  )
+};
+
+/**
+ * Strips the leading `"<Origin> to "` prefix for compact map pins & popup headings
+ * while leaving the full official destination name intact in tables and records.
+ */
+export function stripOriginPrefix(destination: string, originName?: string | null): string {
+  const raw = (destination || "").trim();
+  const origin = (originName || "").trim();
+  if (!raw || !origin) return raw;
+  const escaped = origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const stripped = raw.replace(new RegExp(`^${escaped}\\s+to\\s+`, "i"), "").trim();
+  return stripped || raw;
+}
+
+// Real simplified OpenStreetMap highway route (2.95 km) from Boac Bayan (San Miguel Pob.) to Brgy. Mansiwat ([lat, lng])
+const SEG_BAYAN_TO_MANSIWAT: [number, number][] = [
+  [13.4488, 121.84],
+  [13.44847, 121.83996],
+  [13.44848, 121.83938],
+  [13.44728, 121.83926],
+  [13.44728, 121.83898],
+  [13.44687, 121.83896],
+  [13.44694, 121.83823],
+  [13.44527, 121.83717],
+  [13.4432, 121.83714],
+  [13.44241, 121.83761],
+  [13.44253, 121.83833],
+  [13.44173, 121.83878],
+  [13.43989, 121.83871],
+  [13.43941, 121.83907],
+  [13.43883, 121.83993],
+  [13.43863, 121.84096],
+  [13.43784, 121.84131],
+  [13.43609, 121.84289],
+  [13.43544, 121.84288],
+  [13.43506, 121.84378],
+  [13.43452, 121.84364],
+  [13.43367, 121.84551],
+  [13.43213, 121.84583],
+  [13.43093, 121.84564],
+  [13.4296, 121.8466]
+];
+
+export interface DirectionalRouteInfo {
+  fromLabel: string;
+  toLabel: string;
+  fromCoord: [number, number];
+  toCoord: [number, number];
+  path: [number, number][];
+  isReturn: boolean;
+  directionTag: string;
+  reverseRecord: TricycleFareRecord | null;
+}
+
+/**
+ * Returns subtle ambient OSM corridor branch polylines for zones with mapped road geometry.
+ */
+export function getZoneCorridorSegments(zoneId: string): [number, number][][] {
+  if (zoneId === SPECIAL_ZONE_I_ID) {
+    return [
+      SPECIAL_ZONE_I_ROUTE_SEGMENTS.tf_spec1_sitio_kansurok,
+      concatRouteSegments(
+        SEG_KANSUROK_JCT_TO_BUNDOK,
+        SEG_BUNDOK_TO_DUYAY_JCT,
+        SEG_DUYAY_JCT_TO_HALL,
+        SEG_HALL_TO_ALULOD,
+        SEG_ALULOD_TO_BANHIGAN
+      ),
+      SEG_ILAYA_TO_PUROK7
+    ];
+  }
+  if (zoneId === SPECIAL_ZONE_II_ID) {
+    return [SEG_BAYAN_TO_MANSIWAT];
+  }
+  return [];
+}
+
+/**
+ * Resolves directional route metadata & real OSM road polyline for bidirectional zones
+ * (such as Special Zone II: BAYAN - MANSIWAT vs MANSIWAT - BAYAN). Dynamically adapts
+ * endpoints whenever an authorized monitor edits either record's verified coordinates.
+ */
+export function getDirectionalRouteInfo(
+  zoneId: string,
+  record: Pick<TricycleFareRecord, "id" | "destination" | "latitude" | "longitude">,
+  zoneRecords: TricycleFareRecord[]
+): DirectionalRouteInfo | null {
+  if (zoneId !== SPECIAL_ZONE_II_ID) return null;
+  if (
+    typeof record.latitude !== "number" ||
+    !Number.isFinite(record.latitude) ||
+    typeof record.longitude !== "number" ||
+    !Number.isFinite(record.longitude)
+  ) {
+    return null;
+  }
+
+  const normalized = (record.destination || "").trim().toUpperCase();
+  const isOutbound =
+    record.id === "tf_spec2_bayan_mansiwat" || /^BAYAN\s*[-–—]\s*MANSIWAT/.test(normalized);
+  const isReturn =
+    !isOutbound &&
+    (record.id === "tf_spec2_mansiwat_bayan" || /^MANSIWAT\s*[-–—]\s*BAYAN/.test(normalized));
+  if (!isOutbound && !isReturn) return null;
+
+  const reverseRecord =
+    zoneRecords.find((r) => {
+      if (r.zoneId !== SPECIAL_ZONE_II_ID || r.id === record.id) return false;
+      const d = r.destination.trim().toUpperCase();
+      return isOutbound
+        ? r.id === "tf_spec2_mansiwat_bayan" || /^MANSIWAT\s*[-–—]\s*BAYAN/.test(d)
+        : r.id === "tf_spec2_bayan_mansiwat" || /^BAYAN\s*[-–—]\s*MANSIWAT/.test(d);
+    }) || null;
+
+  const fallbackFrom: [number, number] = isOutbound
+    ? [SPECIAL_ZONE_II_BAYAN_COORD.latitude, SPECIAL_ZONE_II_BAYAN_COORD.longitude]
+    : [SPECIAL_ZONE_II_MANSIWAT_COORD.latitude, SPECIAL_ZONE_II_MANSIWAT_COORD.longitude];
+
+  const fromCoord: [number, number] =
+    reverseRecord &&
+    typeof reverseRecord.latitude === "number" &&
+    Number.isFinite(reverseRecord.latitude) &&
+    typeof reverseRecord.longitude === "number" &&
+    Number.isFinite(reverseRecord.longitude)
+      ? [reverseRecord.latitude, reverseRecord.longitude]
+      : fallbackFrom;
+  const toCoord: [number, number] = [record.latitude, record.longitude];
+
+  const base = isOutbound
+    ? SEG_BAYAN_TO_MANSIWAT.map(([lat, lng]): [number, number] => [lat, lng])
+    : SEG_BAYAN_TO_MANSIWAT.slice()
+        .reverse()
+        .map(([lat, lng]): [number, number] => [lat, lng]);
+
+  const first = base[0];
+  if (Math.abs(first[0] - fromCoord[0]) > 0.00015 || Math.abs(first[1] - fromCoord[1]) > 0.00015) {
+    base.unshift(fromCoord);
+  } else {
+    base[0] = fromCoord;
+  }
+  const last = base[base.length - 1];
+  if (Math.abs(last[0] - toCoord[0]) > 0.00015 || Math.abs(last[1] - toCoord[1]) > 0.00015) {
+    base.push(toCoord);
+  } else {
+    base[base.length - 1] = toCoord;
+  }
+
+  return {
+    fromLabel: isOutbound ? "BAYAN" : "MANSIWAT",
+    toLabel: isOutbound ? "MANSIWAT" : "BAYAN",
+    fromCoord,
+    toCoord,
+    path: base,
+    isReturn,
+    directionTag: isOutbound
+      ? "BAYAN → MANSIWAT (OUTBOUND)"
+      : "MANSIWAT → BAYAN (RETURN)",
+    reverseRecord
+  };
+}
+
+/**
+ * Returns the route polyline `[lat, lng][]` from an origin-based zone's origin point
+ * to the specified destination record. Uses real OSM road geometry for Special Zone I
+ * seeded destinations and gracefully snaps/extends if coordinates are adjusted by an admin.
+ */
+export function getZoneOriginRoutePath(
+  zoneId: string,
+  record: Pick<TricycleFareRecord, "id" | "latitude" | "longitude">,
+  origin?: TricycleFareZoneOrigin | null
+): [number, number][] | null {
+  if (
+    !origin ||
+    typeof origin.latitude !== "number" ||
+    !Number.isFinite(origin.latitude) ||
+    typeof origin.longitude !== "number" ||
+    !Number.isFinite(origin.longitude) ||
+    typeof record.latitude !== "number" ||
+    !Number.isFinite(record.latitude) ||
+    typeof record.longitude !== "number" ||
+    !Number.isFinite(record.longitude)
+  ) {
+    return null;
+  }
+
+  const base =
+    zoneId === SPECIAL_ZONE_I_ID ? SPECIAL_ZONE_I_ROUTE_SEGMENTS[record.id] : undefined;
+  if (!base || base.length < 2) {
+    return [
+      [origin.latitude, origin.longitude],
+      [record.latitude, record.longitude]
+    ];
+  }
+
+  const path = base.map(([lat, lng]): [number, number] => [lat, lng]);
+  const first = path[0];
+  if (
+    Math.abs(first[0] - origin.latitude) > 0.00015 ||
+    Math.abs(first[1] - origin.longitude) > 0.00015
+  ) {
+    path.unshift([origin.latitude, origin.longitude]);
+  } else {
+    path[0] = [origin.latitude, origin.longitude];
+  }
+
+  const last = path[path.length - 1];
+  if (
+    Math.abs(last[0] - record.latitude) > 0.00015 ||
+    Math.abs(last[1] - record.longitude) > 0.00015
+  ) {
+    path.push([record.latitude, record.longitude]);
+  } else {
+    path[path.length - 1] = [record.latitude, record.longitude];
+  }
+  return path;
+}
 
 export function formatMatrixPeso(amount: number): string {
   if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
@@ -1468,6 +2226,85 @@ export function formatRecordCoordLabel(
   const ns = lat >= 0 ? "N" : "S";
   const ew = lng >= 0 ? "E" : "W";
   return `${Math.abs(lat).toFixed(4)}° ${ns}, ${Math.abs(lng).toFixed(4)}° ${ew}`;
+}
+
+export const PUBLIC_FARE_LIST_LABEL = "Official MTRB Fare · Fare List";
+export const OFFICIAL_MAX_CAPACITY_LABEL = "Maximum capacity: Five (5) passengers";
+
+/**
+ * Public-facing coordinate/availability label that never emits "Pending Verification"
+ * or approval-queue terminology for official MTRB tricycle fare records.
+ */
+export function formatPublicRecordCoordLabel(
+  record: Pick<TricycleFareRecord, "latitude" | "longitude" | "locationVerified">
+): string {
+  if (!record.locationVerified || !hasRecordCoordinates(record)) {
+    return PUBLIC_FARE_LIST_LABEL;
+  }
+  const lat = record.latitude as number;
+  const lng = record.longitude as number;
+  const ns = lat >= 0 ? "N" : "S";
+  const ew = lng >= 0 ? "E" : "W";
+  return `${Math.abs(lat).toFixed(4)}° ${ns}, ${Math.abs(lng).toFixed(4)}° ${ew}`;
+}
+
+export interface ActiveFareSearchMatch {
+  record: TricycleFareRecord;
+  zone: TricycleFareZone;
+  matchedSublocation: TricycleFareSublocation | null;
+  score: number;
+}
+
+/**
+ * Searches official tricycle fare records across all active Boac zones independently
+ * (preserving zone attribution and exact official prices). Includes both map-pinned
+ * destinations and list-only official MTRB destinations without mixing zones.
+ */
+export function searchActiveFareRecords(
+  records: TricycleFareRecord[],
+  zones: TricycleFareZone[],
+  rawQuery: string,
+  limit = 14
+): ActiveFareSearchMatch[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return [];
+  const activeZones = getActiveFareZones(zones);
+  const zoneById = new Map(activeZones.map((z) => [z.id, z]));
+  const matches: ActiveFareSearchMatch[] = [];
+
+  for (const rec of records) {
+    const zone = zoneById.get(rec.zoneId);
+    if (!zone) continue;
+    const destLow = rec.destination.toLowerCase();
+    const zoneNameLow = zone.name.toLowerCase();
+    const originLow = zone.origin?.name?.toLowerCase() || "";
+    const matchedSub = findMatchingSublocation(rec, q);
+    const directMatch = doesRecordMatchQuery(rec, q);
+    const zoneMatch = zoneNameLow.includes(q) || (originLow && originLow.includes(q));
+    if (!directMatch && !zoneMatch && !matchedSub) continue;
+
+    let score = 155;
+    if (destLow === q) score = 260;
+    else if (matchedSub && matchedSub.name.toLowerCase() === q) score = 250;
+    else if (destLow.startsWith(q)) score = 232;
+    else if (matchedSub && matchedSub.name.toLowerCase().startsWith(q)) score = 224;
+    else if (destLow.includes(q)) score = 212;
+    else if (directMatch) score = 196;
+    else if (zoneNameLow === q) score = 188;
+    else if (zoneNameLow.includes(q)) score = 172;
+
+    if (isRecordPlottableOnMap(rec)) score += 6;
+    matches.push({ record: rec, zone, matchedSublocation: matchedSub, score });
+  }
+
+  matches.sort(
+    (a, b) =>
+      b.score - a.score ||
+      (a.zone.sortOrder ?? 0) - (b.zone.sortOrder ?? 0) ||
+      (a.record.sortOrder ?? 0) - (b.record.sortOrder ?? 0) ||
+      a.record.destination.localeCompare(b.record.destination)
+  );
+  return matches.slice(0, limit);
 }
 
 export function getPlottableFareRecords(
@@ -1746,10 +2583,24 @@ export function findMatchingFareRecordForPoint(
 
 export function computeZoneMapViewport(
   records: TricycleFareRecord[],
-  zoneId: string
+  zoneId: string,
+  origin?: TricycleFareZoneOrigin | null
 ): { lat: number; lng: number; zoom: number } {
   const markers = getZoneMapMarkers(records, zoneId);
-  if (markers.length === 0) {
+  const points: Array<{ latitude: number; longitude: number }> = markers.map((m) => ({
+    latitude: m.latitude,
+    longitude: m.longitude
+  }));
+  if (
+    origin &&
+    typeof origin.latitude === "number" &&
+    Number.isFinite(origin.latitude) &&
+    typeof origin.longitude === "number" &&
+    Number.isFinite(origin.longitude)
+  ) {
+    points.push({ latitude: origin.latitude, longitude: origin.longitude });
+  }
+  if (points.length === 0) {
     if (zoneId === SEASIDE_ZONE_ID) {
       return { ...SEASIDE_DEFAULT_VIEWPORT };
     }
@@ -1762,12 +2613,18 @@ export function computeZoneMapViewport(
     if (zoneId === POBLACION_ZONE_ID) {
       return { ...POBLACION_DEFAULT_VIEWPORT };
     }
+    if (zoneId === SPECIAL_ZONE_I_ID) {
+      return { ...SPECIAL_ZONE_I_DEFAULT_VIEWPORT };
+    }
+    if (zoneId === SPECIAL_ZONE_II_ID) {
+      return { ...SPECIAL_ZONE_II_DEFAULT_VIEWPORT };
+    }
     return { ...ILAYA_II_DEFAULT_VIEWPORT };
   }
-  if (markers.length === 1) {
+  if (points.length === 1) {
     return {
-      lat: markers[0].latitude,
-      lng: markers[0].longitude,
+      lat: points[0].latitude,
+      lng: points[0].longitude,
       zoom: 15.0
     };
   }
@@ -1775,7 +2632,7 @@ export function computeZoneMapViewport(
   let maxLat = Number.NEGATIVE_INFINITY;
   let minLng = Number.POSITIVE_INFINITY;
   let maxLng = Number.NEGATIVE_INFINITY;
-  for (const m of markers) {
+  for (const m of points) {
     if (m.latitude < minLat) minLat = m.latitude;
     if (m.latitude > maxLat) maxLat = m.latitude;
     if (m.longitude < minLng) minLng = m.longitude;
@@ -1800,22 +2657,45 @@ export function normalizeZonesNonDestructive(
 ): TricycleFareZone[] {
   const list = Array.isArray(existing) ? existing.filter((z) => z && z.id && z.name) : [];
   if (list.length === 0) {
-    return DEFAULT_TRICYCLE_FARE_ZONES.map((z) => ({ ...z }));
+    return DEFAULT_TRICYCLE_FARE_ZONES.map((z) => ({
+      ...z,
+      ...(z.origin ? { origin: { ...z.origin } } : {}),
+      ...(z.nightTripNotice ? { nightTripNotice: { ...z.nightTripNotice } } : {})
+    }));
   }
   const seedById = new Map(DEFAULT_TRICYCLE_FARE_ZONES.map((z) => [z.id, z]));
   const byId = new Map<string, TricycleFareZone>();
   for (const z of list) {
     const seed = seedById.get(z.id);
+    const resolvedOrigin =
+      z.origin !== undefined ? z.origin : seed?.origin ? { ...seed.origin } : undefined;
+    const resolvedNightNotice =
+      z.nightTripNotice !== undefined
+        ? z.nightTripNotice
+        : seed?.nightTripNotice
+          ? { ...seed.nightTripNotice }
+          : undefined;
+    const resolvedCapacity =
+      z.passengerCapacityNotice !== undefined
+        ? z.passengerCapacityNotice
+        : seed?.passengerCapacityNotice;
     byId.set(z.id, {
       ...z,
       municipality: z.municipality ?? seed?.municipality,
       province: z.province ?? seed?.province,
-      country: z.country ?? seed?.country
+      country: z.country ?? seed?.country,
+      ...(resolvedOrigin !== undefined ? { origin: resolvedOrigin } : {}),
+      ...(resolvedNightNotice !== undefined ? { nightTripNotice: resolvedNightNotice } : {}),
+      ...(resolvedCapacity !== undefined ? { passengerCapacityNotice: resolvedCapacity } : {})
     });
   }
   for (const seedZone of DEFAULT_TRICYCLE_FARE_ZONES) {
     if (!byId.has(seedZone.id)) {
-      byId.set(seedZone.id, { ...seedZone });
+      byId.set(seedZone.id, {
+        ...seedZone,
+        ...(seedZone.origin ? { origin: { ...seedZone.origin } } : {}),
+        ...(seedZone.nightTripNotice ? { nightTripNotice: { ...seedZone.nightTripNotice } } : {})
+      });
     }
   }
   return Array.from(byId.values()).sort((a, b) => a.sortOrder - b.sortOrder);
@@ -1961,7 +2841,9 @@ export function migrateFareRecordsWithZoneSeeds(
     { zoneId: SEASIDE_ZONE_ID, seeds: SEASIDE_ZONE_SEED_RECORDS },
     { zoneId: ILAYA_I_ZONE_ID, seeds: ILAYA_I_ZONE_SEED_RECORDS },
     { zoneId: RIVERSIDE_ZONE_ID, seeds: RIVERSIDE_ZONE_SEED_RECORDS },
-    { zoneId: POBLACION_ZONE_ID, seeds: POBLACION_ZONE_SEED_RECORDS }
+    { zoneId: POBLACION_ZONE_ID, seeds: POBLACION_ZONE_SEED_RECORDS },
+    { zoneId: SPECIAL_ZONE_I_ID, seeds: SPECIAL_ZONE_I_SEED_RECORDS },
+    { zoneId: SPECIAL_ZONE_II_ID, seeds: SPECIAL_ZONE_II_SEED_RECORDS }
   ];
 
   const merged = [...normalized];
@@ -2417,4 +3299,177 @@ export function deleteTricycleFareRecord(params: {
     createdAtMs: nowMs
   };
   return { ok: true, record: existing, nextRecords, auditEntry };
+}
+
+export function updateTricycleFareZone(params: {
+  role: MonitorRole;
+  actor: string;
+  zoneId: string;
+  patch: TricycleFareZonePatch;
+  zones: TricycleFareZone[];
+  nowMs?: number;
+}): TricycleFareZoneMutationResult {
+  if (params.role !== "authorized_monitor") {
+    return { ok: false, error: "Authorized administrator access is required." };
+  }
+  const existing = params.zones.find((z) => z.id === params.zoneId);
+  if (!existing) {
+    return { ok: false, error: "Selected fare zone was not found." };
+  }
+
+  const changeParts: string[] = [];
+  let nextIsActive = existing.isActive;
+  if (typeof params.patch.isActive === "boolean" && params.patch.isActive !== existing.isActive) {
+    nextIsActive = params.patch.isActive;
+    changeParts.push(nextIsActive ? "Zone published (Active)" : "Zone unpublished (Inactive)");
+  }
+
+  let nextSubtitle = existing.subtitle;
+  if (params.patch.subtitle !== undefined) {
+    const trimmed = params.patch.subtitle.trim();
+    if (!trimmed) {
+      return { ok: false, error: "Zone subtitle cannot be empty." };
+    }
+    if (trimmed !== existing.subtitle) {
+      nextSubtitle = trimmed;
+      changeParts.push("Subtitle updated");
+    }
+  }
+
+  let nextOrigin: TricycleFareZoneOrigin | null | undefined = existing.origin;
+  if (params.patch.origin !== undefined) {
+    if (params.patch.origin === null) {
+      if (existing.origin) {
+        nextOrigin = null;
+        changeParts.push("Origin cleared");
+      }
+    } else {
+      const originName = (params.patch.origin.name || "").trim();
+      if (!originName) {
+        return { ok: false, error: "Origin name is required." };
+      }
+      const coordCheck = validateFareCoordinates({
+        latitude: params.patch.origin.latitude,
+        longitude: params.patch.origin.longitude,
+        locationVerified: true
+      });
+      if (!coordCheck.valid || coordCheck.latitude === null || coordCheck.longitude === null) {
+        return {
+          ok: false,
+          error: coordCheck.error || "Enter valid Marinduque coordinates for the origin point."
+        };
+      }
+      const sanitizedOrigin: TricycleFareZoneOrigin = {
+        name: originName,
+        latitude: coordCheck.latitude,
+        longitude: coordCheck.longitude,
+        coordinateSource:
+          (params.patch.origin.coordinateSource || "").trim() ||
+          existing.origin?.coordinateSource ||
+          "Verified by Authorized Monitor"
+      };
+      if (
+        !existing.origin ||
+        existing.origin.name !== sanitizedOrigin.name ||
+        existing.origin.latitude !== sanitizedOrigin.latitude ||
+        existing.origin.longitude !== sanitizedOrigin.longitude ||
+        (existing.origin.coordinateSource || "") !== (sanitizedOrigin.coordinateSource || "")
+      ) {
+        changeParts.push(
+          `Origin set to ${sanitizedOrigin.name} (${sanitizedOrigin.latitude.toFixed(6)}, ${sanitizedOrigin.longitude.toFixed(6)})`
+        );
+      }
+      nextOrigin = sanitizedOrigin;
+    }
+  }
+
+  let nextNightNotice: TricycleZoneNightTripNotice | null | undefined = existing.nightTripNotice;
+  if (params.patch.nightTripNotice !== undefined) {
+    if (params.patch.nightTripNotice === null) {
+      if (existing.nightTripNotice) {
+        nextNightNotice = null;
+        changeParts.push("Special night trip notice removed");
+      }
+    } else {
+      const nt = params.patch.nightTripNotice;
+      const title = (nt.title || "SPECIAL NIGHT TRIP FARE").trim();
+      const operatingPeriod = (nt.operatingPeriod || "").trim();
+      const baseDistanceLabel = (nt.baseDistanceLabel || "").trim();
+      const additionalLabel = (nt.additionalLabel || "").trim();
+      if (!operatingPeriod) {
+        return { ok: false, error: "Night trip operating period is required." };
+      }
+      if (!Number.isFinite(nt.baseDistanceKm) || nt.baseDistanceKm <= 0 || nt.baseDistanceKm > 100) {
+        return { ok: false, error: "Base night trip distance (km) must be greater than 0." };
+      }
+      if (!Number.isFinite(nt.baseFare) || nt.baseFare <= 0 || nt.baseFare > 5000) {
+        return { ok: false, error: "Night trip base fare must be a valid amount greater than ₱0.00." };
+      }
+      if (
+        !Number.isFinite(nt.additionalPerKmFare) ||
+        nt.additionalPerKmFare < 0 ||
+        nt.additionalPerKmFare > 5000
+      ) {
+        return {
+          ok: false,
+          error: "Night trip additional per-km fare must be a valid non-negative amount."
+        };
+      }
+      const sanitizedNight: TricycleZoneNightTripNotice = {
+        title: title || "SPECIAL NIGHT TRIP FARE",
+        operatingPeriod,
+        baseDistanceKm: roundFareAmount(nt.baseDistanceKm),
+        baseDistanceLabel: baseDistanceLabel || `First ${nt.baseDistanceKm} kilometers`,
+        baseFare: roundFareAmount(nt.baseFare),
+        additionalPerKmFare: roundFareAmount(nt.additionalPerKmFare),
+        additionalLabel:
+          additionalLabel ||
+          `${formatMatrixPeso(roundFareAmount(nt.additionalPerKmFare))} for every kilometer thereafter.`,
+        note: (nt.note || "").trim() || null
+      };
+      if (JSON.stringify(existing.nightTripNotice || null) !== JSON.stringify(sanitizedNight)) {
+        changeParts.push(
+          `Night trip notice updated (${sanitizedNight.operatingPeriod}: ${formatMatrixPeso(sanitizedNight.baseFare)} base + ${formatMatrixPeso(sanitizedNight.additionalPerKmFare)}/km)`
+        );
+      }
+      nextNightNotice = sanitizedNight;
+    }
+  }
+
+  let nextCapacity: string | null | undefined = existing.passengerCapacityNotice;
+  if (params.patch.passengerCapacityNotice !== undefined) {
+    const trimmedCap = (params.patch.passengerCapacityNotice || "").trim();
+    const resolved = trimmedCap ? trimmedCap : null;
+    if ((existing.passengerCapacityNotice || null) !== resolved) {
+      changeParts.push(
+        resolved ? `Capacity notice set to "${resolved}"` : "Passenger capacity notice cleared"
+      );
+    }
+    nextCapacity = resolved;
+  }
+
+  const nowMs = params.nowMs ?? Date.now();
+  const updated: TricycleFareZone = {
+    ...existing,
+    isActive: nextIsActive,
+    subtitle: nextSubtitle,
+    ...(nextOrigin !== undefined ? { origin: nextOrigin } : {}),
+    ...(nextNightNotice !== undefined ? { nightTripNotice: nextNightNotice } : {}),
+    ...(nextCapacity !== undefined ? { passengerCapacityNotice: nextCapacity } : {}),
+    updatedAtMs: nowMs
+  };
+  const nextZones = params.zones.map((z) => (z.id === existing.id ? updated : z));
+
+  const auditEntry: TricycleFareAuditEntry = {
+    id: `tfa_${nowMs}_${Math.floor(Math.random() * 1000)}`,
+    zoneId: existing.id,
+    zoneName: existing.name,
+    recordId: `zone_${existing.id}`,
+    action: "ZONE_UPDATE",
+    destination: existing.name,
+    summary: `Updated ${existing.name} settings: ${changeParts.join(" · ") || "Zone metadata saved"}`,
+    actor: params.actor,
+    createdAtMs: nowMs
+  };
+  return { ok: true, zone: updated, nextZones, auditEntry };
 }

@@ -116,7 +116,9 @@ import type {
   TricycleFareRecord,
   TricycleFareRecordInput,
   TricycleFareRecordPatch,
-  TricycleFareZone
+  TricycleFareZone,
+  TricycleFareZoneMutationResult,
+  TricycleFareZonePatch
 } from "../types/tricycleFareMatrix";
 import {
   ILAYA_I_ZONE_ID,
@@ -124,12 +126,15 @@ import {
   POBLACION_ZONE_ID,
   RIVERSIDE_ZONE_ID,
   SEASIDE_ZONE_ID,
+  SPECIAL_ZONE_I_ID,
+  SPECIAL_ZONE_II_ID,
   createTricycleFareRecord as createMatrixRecord,
   deleteTricycleFareRecord as deleteMatrixRecord,
   getActiveFareZones,
   migrateFareRecordsWithZoneSeeds,
   normalizeZonesNonDestructive,
-  updateTricycleFareRecord as updateMatrixRecord
+  updateTricycleFareRecord as updateMatrixRecord,
+  updateTricycleFareZone as updateMatrixZone
 } from "../services/tricycleFareMatrixService";
 
 function readContextPerfProfile() {
@@ -352,6 +357,12 @@ function parseUrlLocation(): { tab: MainTab; subScreen: SubScreen; fareZoneId?: 
   if (p === "saved") return { tab: "saved", subScreen: null };
   if (p === "more") return { tab: "more", subScreen: null };
   if (p === "fare") return { tab: "more", subScreen: "fare_guide" };
+  if (p === "special-zone-ii" || p === "bayan-mansiwat" || p === "mansiwat") {
+    return { tab: "more", subScreen: "tricycle_fare_matrix", fareZoneId: SPECIAL_ZONE_II_ID };
+  }
+  if (p === "special-zone-i" || p === "cawit-crossing") {
+    return { tab: "more", subScreen: "tricycle_fare_matrix", fareZoneId: SPECIAL_ZONE_I_ID };
+  }
   if (p === "poblacion-zone") {
     return { tab: "more", subScreen: "tricycle_fare_matrix", fareZoneId: POBLACION_ZONE_ID };
   }
@@ -604,6 +615,10 @@ interface MoryonContextValue {
     patch: TricycleFareRecordPatch
   ) => TricycleFareMutationResult;
   deleteTricycleFareRecord: (recordId: string) => TricycleFareMutationResult;
+  updateTricycleFareZone: (
+    zoneId: string,
+    patch: TricycleFareZonePatch
+  ) => TricycleFareZoneMutationResult;
 
   // Reports & SANI
   rideReports: RideReport[];
@@ -759,7 +774,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
     readJson<AuditLogEntry[]>(STORAGE_KEYS.auditLogs, [])
   );
-  const [tricycleFareZones] = useState<TricycleFareZone[]>(() => {
+  const [tricycleFareZones, setTricycleFareZones] = useState<TricycleFareZone[]>(() => {
     const raw = readJson<TricycleFareZone[] | null>(STORAGE_KEYS.tricycleFareZones, null);
     const normalized = normalizeZonesNonDestructive(raw);
     if (!raw || JSON.stringify(raw) !== JSON.stringify(normalized)) {
@@ -1558,7 +1573,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? "/riverside-zone"
             : zoneId === POBLACION_ZONE_ID
               ? "/poblacion-zone"
-              : "/ilaya-ii-zone";
+              : zoneId === SPECIAL_ZONE_I_ID
+                ? "/special-zone-i"
+                : zoneId === SPECIAL_ZONE_II_ID
+                  ? "/special-zone-ii"
+                  : "/ilaya-ii-zone";
     if (window.location.pathname !== nextUrl) window.history.pushState({}, "", nextUrl);
   }, []);
 
@@ -3740,6 +3759,34 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [driverProfile, monitorRole, tricycleFareZones, tricycleFareRecords, appendAuditLog, showToast]
   );
 
+  const updateTricycleFareZone = useCallback(
+    (zoneId: string, patch: TricycleFareZonePatch): TricycleFareZoneMutationResult => {
+      const actor = driverProfile ? driverProfile.driverName : "Authorized Monitor";
+      const res = updateMatrixZone({
+        role: monitorRole,
+        actor,
+        zoneId,
+        patch,
+        zones: tricycleFareZones
+      });
+      if (!res.ok || !res.nextZones || !res.auditEntry || !res.zone) {
+        showToast(res.error || "Unable to update fare zone settings");
+        return res;
+      }
+      setTricycleFareZones(res.nextZones);
+      writeJson(STORAGE_KEYS.tricycleFareZones, res.nextZones);
+      setTricycleFareAuditLogs((prev) => {
+        const next = [res.auditEntry!, ...prev].slice(0, 200);
+        writeJson(STORAGE_KEYS.tricycleFareAudit, next);
+        return next;
+      });
+      appendAuditLog("UPDATE_FARE_ZONE", "tricycle_fare_zone", zoneId, res.auditEntry.summary);
+      showToast(`Updated ${res.zone.name} settings`);
+      return res;
+    },
+    [driverProfile, monitorRole, tricycleFareZones, appendAuditLog, showToast]
+  );
+
   // Reports & SANI
   const addRideReport = useCallback(
     (rep: Omit<RideReport, "id" | "createdAtMs">) => {
@@ -4005,6 +4052,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     addTricycleFareRecord,
     updateTricycleFareRecord,
     deleteTricycleFareRecord,
+    updateTricycleFareZone,
     rideReports,
     addRideReport,
     routeIssues,

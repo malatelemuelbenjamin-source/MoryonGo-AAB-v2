@@ -7,7 +7,9 @@ import {
   ILAYA_II_ZONE_ID,
   POBLACION_ZONE_ID,
   RIVERSIDE_ZONE_ID,
-  SEASIDE_ZONE_ID
+  SEASIDE_ZONE_ID,
+  SPECIAL_ZONE_I_ID,
+  SPECIAL_ZONE_II_ID
 } from "../../services/tricycleFareMatrixService";
 import type { AllowedOrAllMode } from "../../types/moryon";
 import { applyFareType, formatPeso } from "../../utils/geoMath";
@@ -333,6 +335,77 @@ export const FareGuideScreen: React.FC = () => {
               </div>
             </div>
             <span style={{ color: "var(--primary)" }}>›</span>
+          </div>
+        </div>
+
+        <div
+          className="moryon-card clickable pad-14"
+          style={{ borderColor: "rgba(29,78,216,0.42)" }}
+          data-testid="fare_guide_special_zone_i_card"
+          onClick={() => openTricycleZonePortal(SPECIAL_ZONE_I_ID)}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: "50%",
+                background: "rgba(29,78,216,0.12)",
+                color: "#1d4ed8",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0
+              }}
+            >
+              ★
+            </div>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-sm">SPECIAL ZONE I · Cawit Crossing Fare Portal</span>
+                <span className="status-pill verified">ACTIVE ZONE</span>
+              </div>
+              <div className="body-sm">
+                Boac, Marinduque · Origin: CAWIT CROSSING · 9 verified destinations · Special Night Trip &amp; 5-Passenger Capacity notices.
+              </div>
+            </div>
+            <span style={{ color: "#1d4ed8" }}>›</span>
+          </div>
+        </div>
+
+        <div
+          className="moryon-card clickable pad-14"
+          style={{ borderColor: "rgba(15,118,110,0.45)" }}
+          data-testid="fare_guide_special_zone_ii_card"
+          onClick={() => openTricycleZonePortal(SPECIAL_ZONE_II_ID)}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: "50%",
+                background: "rgba(15,118,110,0.12)",
+                color: "#0f766e",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+                fontWeight: 800
+              }}
+            >
+              ⇄
+            </div>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-sm">SPECIAL ZONE II · BAYAN ↔ MANSIWAT Fare Portal</span>
+                <span className="status-pill verified">ACTIVE ZONE</span>
+              </div>
+              <div className="body-sm">
+                Boac, Marinduque · 2 directional fares (₱33.00 outbound / ₱23.00 return) · Special Night Trip &amp; 5-Passenger Capacity notices.
+              </div>
+            </div>
+            <span style={{ color: "#0f766e" }}>›</span>
           </div>
         </div>
 

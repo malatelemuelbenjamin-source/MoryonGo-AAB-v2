@@ -10,15 +10,30 @@ import {
   ILAYA_II_SEED_RECORDS,
   ILAYA_II_ZONE_ID,
   LOCATION_PENDING_LABEL,
+  OFFICIAL_MAX_CAPACITY_LABEL,
   POBLACION_DISCOUNT_COLUMN_LABEL,
   POBLACION_ZONE_ID,
   POBLACION_ZONE_SEED_RECORDS,
+  PUBLIC_FARE_LIST_LABEL,
   RIVERSIDE_DISCOUNT_COLUMN_LABEL,
   RIVERSIDE_ZONE_ID,
   RIVERSIDE_ZONE_SEED_RECORDS,
   SEASIDE_DISCOUNT_COLUMN_LABEL,
   SEASIDE_ZONE_ID,
   SEASIDE_ZONE_SEED_RECORDS,
+  SPECIAL_ZONE_I_DISCOUNT_COLUMN_LABEL,
+  SPECIAL_ZONE_I_ID,
+  SPECIAL_ZONE_I_NIGHT_TRIP_NOTICE,
+  SPECIAL_ZONE_I_ORIGIN,
+  SPECIAL_ZONE_I_PASSENGER_CAPACITY_NOTICE,
+  SPECIAL_ZONE_I_SEED_RECORDS,
+  SPECIAL_ZONE_II_BAYAN_COORD,
+  SPECIAL_ZONE_II_DISCOUNT_COLUMN_LABEL,
+  SPECIAL_ZONE_II_ID,
+  SPECIAL_ZONE_II_MANSIWAT_COORD,
+  SPECIAL_ZONE_II_NIGHT_TRIP_NOTICE,
+  SPECIAL_ZONE_II_PASSENGER_CAPACITY_NOTICE,
+  SPECIAL_ZONE_II_SEED_RECORDS,
   computeZoneMapViewport,
   createTricycleFareRecord,
   deleteTricycleFareRecord,
@@ -27,23 +42,30 @@ import {
   findMatchingFareRecordForPoint,
   findMatchingSublocation,
   formatMatrixPeso,
+  formatPublicRecordCoordLabel,
   formatRecordCoordLabel,
   getActiveFareZones,
   getActivePlottableFareRecords,
+  getDirectionalRouteInfo,
   getPendingVerificationRecords,
   getPlottableFareRecords,
+  getZoneCorridorSegments,
   getZoneMapMarkers,
+  getZoneOriginRoutePath,
   isRecordLocationPending,
   isRecordPlottableOnMap,
   migrateFareRecordsWithZoneSeeds,
   normalizeFareRecordsNonDestructive,
   normalizeZonesNonDestructive,
+  searchActiveFareRecords,
+  stripOriginPrefix,
   updateTricycleFareRecord,
+  updateTricycleFareZone,
   validateFareCoordinates
 } from "/tmp/tricycleFareMatrixService.bundle.mjs";
 
 test("ILAYA II ZONE seed contains exact 8 destinations, regular fares, and Senior Citizen/PWD Student fares", () => {
-  assert.equal(DEFAULT_TRICYCLE_FARE_ZONES.length, 5);
+  assert.equal(DEFAULT_TRICYCLE_FARE_ZONES.length, 7);
   const ilayaZone = DEFAULT_TRICYCLE_FARE_ZONES.find((z) => z.id === ILAYA_II_ZONE_ID);
   assert.ok(ilayaZone);
   assert.equal(ilayaZone.name, "ILAYA II ZONE");
@@ -271,16 +293,24 @@ test("multi-zone support activates all 5 Boac zones by default and preserves fut
     updatedAtMs: 1735689600000
   };
   const zones = normalizeZonesNonDestructive([...DEFAULT_TRICYCLE_FARE_ZONES, futureZone]);
-  assert.equal(zones.length, 6);
+  assert.equal(zones.length, 8);
   const active = getActiveFareZones(zones);
-  assert.equal(active.length, 5);
+  assert.equal(active.length, 7);
   assert.deepEqual(
     active.map((z) => z.name),
-    ["ILAYA II ZONE", "SEASIDE ZONE", "ILAYA I ZONE", "RIVERSIDE ZONE", "POBLACION ZONE"]
+    [
+      "ILAYA II ZONE",
+      "SEASIDE ZONE",
+      "ILAYA I ZONE",
+      "RIVERSIDE ZONE",
+      "POBLACION ZONE",
+      "SPECIAL ZONE I",
+      "SPECIAL ZONE II"
+    ]
   );
 });
 
-test("Phase 2/3/4/5 incremental migration adds SEASIDE, ILAYA I, RIVERSIDE, and POBLACION ZONE without overwriting Phase 1 ILAYA II ZONE edits", () => {
+test("Phase 2/3/4/5/6 incremental migration adds SEASIDE, ILAYA I, RIVERSIDE, POBLACION, and SPECIAL ZONE I without overwriting Phase 1 ILAYA II ZONE edits", () => {
   const phase1SavedZones = [
     {
       id: ILAYA_II_ZONE_ID,
@@ -295,7 +325,7 @@ test("Phase 2/3/4/5 incremental migration adds SEASIDE, ILAYA I, RIVERSIDE, and 
     }
   ];
   const migratedZones = normalizeZonesNonDestructive(phase1SavedZones);
-  assert.equal(migratedZones.length, 5);
+  assert.equal(migratedZones.length, 7);
   assert.equal(migratedZones[0].municipality, "Boac");
   assert.equal(migratedZones[1].id, SEASIDE_ZONE_ID);
   assert.equal(migratedZones[1].isActive, true);
@@ -305,6 +335,11 @@ test("Phase 2/3/4/5 incremental migration adds SEASIDE, ILAYA I, RIVERSIDE, and 
   assert.equal(migratedZones[3].isActive, true);
   assert.equal(migratedZones[4].id, POBLACION_ZONE_ID);
   assert.equal(migratedZones[4].isActive, true);
+  assert.equal(migratedZones[5].id, SPECIAL_ZONE_I_ID);
+  assert.equal(migratedZones[5].isActive, true);
+  assert.equal(migratedZones[5].origin?.name, "CAWIT CROSSING");
+  assert.equal(migratedZones[6].id, SPECIAL_ZONE_II_ID);
+  assert.equal(migratedZones[6].isActive, true);
 
   const phase1SavedRecords = ILAYA_II_SEED_RECORDS.map((r) =>
     r.destination === "MAYBO" ? { ...r, regularFare: 36.0, discountedFare: 28.8 } : { ...r }
@@ -316,6 +351,8 @@ test("Phase 2/3/4/5 incremental migration adds SEASIDE, ILAYA I, RIVERSIDE, and 
   assert.equal(migrated.records.filter((r) => r.zoneId === ILAYA_I_ZONE_ID).length, 19);
   assert.equal(migrated.records.filter((r) => r.zoneId === RIVERSIDE_ZONE_ID).length, 23);
   assert.equal(migrated.records.filter((r) => r.zoneId === POBLACION_ZONE_ID).length, 4);
+  assert.equal(migrated.records.filter((r) => r.zoneId === SPECIAL_ZONE_I_ID).length, 9);
+  assert.equal(migrated.records.filter((r) => r.zoneId === SPECIAL_ZONE_II_ID).length, 2);
   const mayboAfter = migrated.records.find(
     (r) => r.zoneId === ILAYA_II_ZONE_ID && r.destination === "MAYBO"
   );
@@ -326,6 +363,8 @@ test("Phase 2/3/4/5 incremental migration adds SEASIDE, ILAYA I, RIVERSIDE, and 
   assert.ok(migrated.seededZoneIds.includes(ILAYA_I_ZONE_ID));
   assert.ok(migrated.seededZoneIds.includes(RIVERSIDE_ZONE_ID));
   assert.ok(migrated.seededZoneIds.includes(POBLACION_ZONE_ID));
+  assert.ok(migrated.seededZoneIds.includes(SPECIAL_ZONE_I_ID));
+  assert.ok(migrated.seededZoneIds.includes(SPECIAL_ZONE_II_ID));
 
   // If admin intentionally removes all SEASIDE ZONE records later, subsequent loads do not re-seed
   const afterAdminClear = migrateFareRecordsWithZoneSeeds(
@@ -614,12 +653,12 @@ test("SEASIDE ZONE search, cross-zone pin matching, and admin zone isolation wor
     0
   );
 
-  // Multi-zone active pins across all five zones: 4 Ilaya II + 16 Seaside + 19 Ilaya I + 23 Riverside + 8 Poblacion (5 grouped + 3 entries) = 70 pins
+  // Multi-zone active pins across all seven zones: 4 Ilaya II + 16 Seaside + 19 Ilaya I + 23 Riverside + 8 Poblacion + 9 Special Zone I + 2 Special Zone II = 81 pins
   const allPins = getActivePlottableFareRecords(
     ALL_DEFAULT_SEED_RECORDS,
     DEFAULT_TRICYCLE_FARE_ZONES
   );
-  assert.equal(allPins.length, 70);
+  assert.equal(allPins.length, 81);
   for (let i = 0; i < allPins.length; i++) {
     for (let j = i + 1; j < allPins.length; j++) {
       const aLat = allPins[i].latitude ?? allPins[i].record.latitude;
@@ -1698,6 +1737,689 @@ test("POBLACION ZONE alias search, sublocation matching, Phase 5 migration, and 
     RIVERSIDE_ZONE_SEED_RECORDS
   );
 });
+
+test("PHASE 6 — SPECIAL ZONE I registration, exact 9 Cawit Crossing records, notices, verified coords, and zero pending", () => {
+  const specialZone = DEFAULT_TRICYCLE_FARE_ZONES.find((z) => z.id === SPECIAL_ZONE_I_ID);
+  assert.ok(specialZone);
+  assert.equal(specialZone.name, "SPECIAL ZONE I");
+  assert.equal(specialZone.code, "SPECIAL-I");
+  assert.equal(specialZone.municipality, "Boac");
+  assert.equal(specialZone.province, "Marinduque");
+  assert.equal(specialZone.country, "Philippines");
+  assert.equal(specialZone.isActive, true);
+  assert.equal(
+    SPECIAL_ZONE_I_DISCOUNT_COLUMN_LABEL,
+    "Senior Citizen/PWD Student Fare (No I.D No Discount)"
+  );
+  assert.equal(specialZone.discountColumnLabel, SPECIAL_ZONE_I_DISCOUNT_COLUMN_LABEL);
+
+  // Origin CAWIT CROSSING verified
+  assert.ok(specialZone.origin);
+  assert.equal(specialZone.origin.name, "CAWIT CROSSING");
+  assert.equal(specialZone.origin.latitude, SPECIAL_ZONE_I_ORIGIN.latitude);
+  assert.equal(specialZone.origin.longitude, SPECIAL_ZONE_I_ORIGIN.longitude);
+  assert.equal(
+    validateFareCoordinates({
+      latitude: specialZone.origin.latitude,
+      longitude: specialZone.origin.longitude,
+      locationVerified: true
+    }).valid,
+    true
+  );
+
+  // Official Separate Night Trip Fare Notice
+  assert.ok(specialZone.nightTripNotice);
+  assert.equal(specialZone.nightTripNotice.title, "SPECIAL NIGHT TRIP FARE");
+  assert.equal(specialZone.nightTripNotice.operatingPeriod, "9:00 PM – 4:00 AM");
+  assert.equal(specialZone.nightTripNotice.baseDistanceKm, 3);
+  assert.equal(specialZone.nightTripNotice.baseFare, 135.0);
+  assert.equal(specialZone.nightTripNotice.additionalPerKmFare, 10.0);
+  assert.equal(
+    specialZone.nightTripNotice.additionalLabel,
+    "₱10.00 for every kilometer thereafter."
+  );
+  assert.equal(SPECIAL_ZONE_I_NIGHT_TRIP_NOTICE.baseFare, 135.0);
+
+  // Official Passenger Capacity Notice (scoped only to Special Zone I)
+  assert.equal(
+    specialZone.passengerCapacityNotice,
+    "MAXIMUM CAPACITY OF FIVE (5) PASSENGERS."
+  );
+  assert.equal(
+    SPECIAL_ZONE_I_PASSENGER_CAPACITY_NOTICE,
+    "MAXIMUM CAPACITY OF FIVE (5) PASSENGERS."
+  );
+  for (const other of DEFAULT_TRICYCLE_FARE_ZONES.filter((z) => z.id !== SPECIAL_ZONE_I_ID)) {
+    assert.equal(other.origin, undefined);
+    if (other.id !== SPECIAL_ZONE_II_ID) {
+      assert.equal(other.nightTripNotice, undefined);
+      assert.equal(other.passengerCapacityNotice, undefined);
+    }
+  }
+
+  // Exact 9 official destination records and fares (verbatim names & exact amounts)
+  assert.equal(SPECIAL_ZONE_I_SEED_RECORDS.length, 9);
+  const expected = [
+    ["Cawit Crossing to Cawit Ilaya", 19.0, 15.2],
+    ["Cawit Crossing to Purok 7", 29.0, 23.2],
+    ["Cawit Crossing to Cawit Sitio Mangyan", 29.0, 23.2],
+    ["Cawit Crossing to Brgy. Tugos", 49.0, 39.2],
+    ["Cawit Crossing to Sitio Kansurok", 99.0, 79.2],
+    ["Cawit Crossing to Bundok Duyay", 59.0, 47.2],
+    ["Cawit Crossing to Duyay Brgy. Hall", 59.0, 47.2],
+    ["Cawit Crossing to Sitio Alulod", 69.0, 55.2],
+    ["Cawit Crossing to Sitio Banhigan", 99.0, 79.2]
+  ];
+  assert.deepEqual(
+    SPECIAL_ZONE_I_SEED_RECORDS.map((r) => [r.destination, r.regularFare, r.discountedFare]),
+    expected
+  );
+
+  // Zero pending verification — all 9 verified, visible, inside Marinduque bounds, and distinct from origin
+  for (const rec of SPECIAL_ZONE_I_SEED_RECORDS) {
+    assert.equal(rec.zoneId, SPECIAL_ZONE_I_ID);
+    assert.equal(rec.locationVerified, true);
+    assert.equal(rec.mapVisibility, true);
+    assert.equal(isRecordLocationPending(rec), false);
+    assert.equal(isRecordPlottableOnMap(rec), true);
+    assert.ok(typeof rec.latitude === "number" && typeof rec.longitude === "number");
+    assert.ok(rec.coordinateSource && rec.coordinateSource.length > 8);
+    const notOnOrigin =
+      Math.abs(rec.latitude - SPECIAL_ZONE_I_ORIGIN.latitude) >= 0.00015 ||
+      Math.abs(rec.longitude - SPECIAL_ZONE_I_ORIGIN.longitude) >= 0.00015;
+    assert.equal(notOnOrigin, true, `${rec.destination} collides with origin`);
+  }
+
+  assert.equal(filterFareRecordsByStatus(SPECIAL_ZONE_I_SEED_RECORDS, "pending").length, 0);
+  const markers = getZoneMapMarkers(SPECIAL_ZONE_I_SEED_RECORDS, SPECIAL_ZONE_I_ID);
+  assert.equal(markers.length, 9);
+
+  // Real OSM corridor & origin-to-destination route paths exist for all 9 seeded destinations
+  const corridors = getZoneCorridorSegments(SPECIAL_ZONE_I_ID);
+  assert.equal(corridors.length, 3);
+  for (const rec of SPECIAL_ZONE_I_SEED_RECORDS) {
+    const path = getZoneOriginRoutePath(SPECIAL_ZONE_I_ID, rec, SPECIAL_ZONE_I_ORIGIN);
+    assert.ok(Array.isArray(path) && path.length >= 6, `Expected OSM road path for ${rec.destination}`);
+    assert.deepEqual(path[0], [SPECIAL_ZONE_I_ORIGIN.latitude, SPECIAL_ZONE_I_ORIGIN.longitude]);
+    assert.deepEqual(path[path.length - 1], [rec.latitude, rec.longitude]);
+  }
+
+  // Graceful route fallback for custom added destinations & stripOriginPrefix check
+  const customPath = getZoneOriginRoutePath(
+    SPECIAL_ZONE_I_ID,
+    { id: "tf_custom_stop", latitude: 13.385, longitude: 121.85 },
+    SPECIAL_ZONE_I_ORIGIN
+  );
+  assert.equal(customPath.length, 2);
+  assert.equal(
+    stripOriginPrefix("Cawit Crossing to Sitio Kansurok", "CAWIT CROSSING"),
+    "Sitio Kansurok"
+  );
+  assert.equal(stripOriginPrefix("Cawit Crossing to Purok 7", "CAWIT CROSSING"), "Purok 7");
+
+  // Viewport includes origin Cawit Crossing and easternmost Duyay/Tugos destinations
+  const vp = computeZoneMapViewport(
+    SPECIAL_ZONE_I_SEED_RECORDS,
+    SPECIAL_ZONE_I_ID,
+    SPECIAL_ZONE_I_ORIGIN
+  );
+  assert.ok(vp.lat > 13.37 && vp.lat < 13.39);
+  assert.ok(vp.lng > 121.845 && vp.lng < 121.865);
+});
+
+test("PHASE 6 — SPECIAL ZONE I search isolation, Phase 5->6 migration, and admin zone/record mutations", () => {
+  // Partial search checks across all 9 destinations
+  const queries = [
+    ["cawit ilaya", ["Cawit Crossing to Cawit Ilaya"]],
+    ["purok 7", ["Cawit Crossing to Purok 7"]],
+    ["mangyan", ["Cawit Crossing to Cawit Sitio Mangyan"]],
+    ["tugos", ["Cawit Crossing to Brgy. Tugos"]],
+    ["kansurok", ["Cawit Crossing to Sitio Kansurok"]],
+    ["bundok", ["Cawit Crossing to Bundok Duyay"]],
+    ["brgy. hall", ["Cawit Crossing to Duyay Brgy. Hall"]],
+    ["duyay", ["Cawit Crossing to Bundok Duyay", "Cawit Crossing to Duyay Brgy. Hall"]],
+    ["alulod", ["Cawit Crossing to Sitio Alulod"]],
+    ["banhigan", ["Cawit Crossing to Sitio Banhigan"]],
+    ["ginaras", ["Cawit Crossing to Sitio Banhigan"]]
+  ];
+  for (const [q, expectedDests] of queries) {
+    const hits = filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, SPECIAL_ZONE_I_ID, q);
+    assert.deepEqual(
+      hits.map((h) => h.destination),
+      expectedDests,
+      `Mismatch for query "${q}"`
+    );
+  }
+
+  // Zero cross-zone leakage into Phases 1-5
+  assert.equal(
+    filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, SEASIDE_ZONE_ID, "kansurok").length,
+    0
+  );
+  assert.equal(
+    filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, POBLACION_ZONE_ID, "banhigan").length,
+    0
+  );
+  assert.equal(
+    filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, SPECIAL_ZONE_I_ID, "murallon").length,
+    0
+  );
+  assert.equal(
+    filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, SPECIAL_ZONE_I_ID, "santol").length,
+    0
+  );
+
+  // Total pending verification remains strictly 4 (all in ILAYA II ZONE, 0 in Special Zone I)
+  const pendingAll = getPendingVerificationRecords(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES
+  );
+  assert.equal(pendingAll.length, 4);
+  assert.equal(pendingAll.filter((p) => p.zone.id === SPECIAL_ZONE_I_ID).length, 0);
+
+  // Phase 5 -> Phase 6 non-destructive migration preserves existing edits across all 5 zones
+  const phase5Persisted = [
+    ...ILAYA_II_SEED_RECORDS,
+    ...SEASIDE_ZONE_SEED_RECORDS,
+    ...ILAYA_I_ZONE_SEED_RECORDS,
+    ...RIVERSIDE_ZONE_SEED_RECORDS,
+    ...POBLACION_ZONE_SEED_RECORDS
+  ].map((r) =>
+    r.destination === "Maygayo" ? { ...r, regularFare: 27.0, discountedFare: 21.6 } : { ...r }
+  );
+  const migrated = migrateFareRecordsWithZoneSeeds(phase5Persisted, [
+    ILAYA_II_ZONE_ID,
+    SEASIDE_ZONE_ID,
+    ILAYA_I_ZONE_ID,
+    RIVERSIDE_ZONE_ID,
+    POBLACION_ZONE_ID
+  ]);
+  assert.equal(migrated.changed, true);
+  assert.equal(migrated.records.filter((r) => r.zoneId === SPECIAL_ZONE_I_ID).length, 9);
+  assert.equal(migrated.records.find((r) => r.destination === "Maygayo")?.regularFare, 27.0);
+  assert.equal(migrated.records.filter((r) => r.zoneId === SEASIDE_ZONE_ID).length, 16);
+
+  // Admin role enforcement on zone settings update
+  const deniedZoneEdit = updateTricycleFareZone({
+    role: "commuter",
+    actor: "Guest",
+    zoneId: SPECIAL_ZONE_I_ID,
+    patch: { isActive: false },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES
+  });
+  assert.equal(deniedZoneEdit.ok, false);
+
+  // Validation rejects invalid night-trip fare & out-of-bounds origin
+  const badNight = updateTricycleFareZone({
+    role: "authorized_monitor",
+    actor: "Admin",
+    zoneId: SPECIAL_ZONE_I_ID,
+    patch: {
+      nightTripNotice: {
+        ...SPECIAL_ZONE_I_NIGHT_TRIP_NOTICE,
+        baseFare: 0
+      }
+    },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES
+  });
+  assert.equal(badNight.ok, false);
+
+  const badOrigin = updateTricycleFareZone({
+    role: "authorized_monitor",
+    actor: "Admin",
+    zoneId: SPECIAL_ZONE_I_ID,
+    patch: {
+      origin: { name: "CAWIT CROSSING", latitude: 14.5995, longitude: 120.9842 }
+    },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES
+  });
+  assert.equal(badOrigin.ok, false);
+
+  // Valid admin update to Special Zone I origin, night-trip notice, capacity, & publish status is isolated
+  const okZoneEdit = updateTricycleFareZone({
+    role: "authorized_monitor",
+    actor: "Boac Admin",
+    zoneId: SPECIAL_ZONE_I_ID,
+    patch: {
+      isActive: false,
+      origin: {
+        name: "CAWIT CROSSING",
+        latitude: 13.3788,
+        longitude: 121.8263,
+        coordinateSource: "Verified Field GPS"
+      },
+      nightTripNotice: {
+        ...SPECIAL_ZONE_I_NIGHT_TRIP_NOTICE,
+        baseFare: 140.0
+      },
+      passengerCapacityNotice: "MAXIMUM CAPACITY OF FIVE (5) PASSENGERS."
+    },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES,
+    nowMs: 1735705000000
+  });
+  assert.equal(okZoneEdit.ok, true);
+  assert.equal(okZoneEdit.zone.isActive, false);
+  assert.equal(okZoneEdit.zone.nightTripNotice.baseFare, 140.0);
+  assert.equal(okZoneEdit.auditEntry.action, "ZONE_UPDATE");
+  assert.equal(okZoneEdit.auditEntry.zoneId, SPECIAL_ZONE_I_ID);
+  assert.equal(getActiveFareZones(okZoneEdit.nextZones).length, 6);
+  assert.deepEqual(
+    okZoneEdit.nextZones.filter((z) => z.id !== SPECIAL_ZONE_I_ID),
+    DEFAULT_TRICYCLE_FARE_ZONES.filter((z) => z.id !== SPECIAL_ZONE_I_ID)
+  );
+  // Confirm regular destination fare rows remain untouched by night trip notice change
+  assert.equal(
+    SPECIAL_ZONE_I_SEED_RECORDS.find((r) => r.destination === "Cawit Crossing to Sitio Kansurok")
+      ?.regularFare,
+    99.0
+  );
+
+  // Scoped admin destination fare update inside Special Zone I does not alter other zones
+  const kansurok = SPECIAL_ZONE_I_SEED_RECORDS.find(
+    (r) => r.destination === "Cawit Crossing to Sitio Kansurok"
+  );
+  const okRecEdit = updateTricycleFareRecord({
+    role: "authorized_monitor",
+    actor: "Boac Admin",
+    recordId: kansurok.id,
+    patch: {
+      destination: kansurok.destination,
+      regularFare: 100.0,
+      discountedFare: 80.0
+    },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES,
+    records: ALL_DEFAULT_SEED_RECORDS,
+    nowMs: 1735705001000
+  });
+  assert.equal(okRecEdit.ok, true);
+  assert.equal(okRecEdit.auditEntry.zoneId, SPECIAL_ZONE_I_ID);
+  assert.equal(okRecEdit.auditEntry.zoneName, "SPECIAL ZONE I");
+  assert.deepEqual(
+    okRecEdit.nextRecords.filter((r) => r.zoneId === POBLACION_ZONE_ID),
+    POBLACION_ZONE_SEED_RECORDS
+  );
+});
+
+test("SPECIAL ZONE II registration, exact 2 asymmetric directional fare records, notices, verified coords, and real OSM directional routes", () => {
+  const zone = DEFAULT_TRICYCLE_FARE_ZONES.find((z) => z.id === SPECIAL_ZONE_II_ID);
+  assert.ok(zone);
+  assert.equal(zone.name, "SPECIAL ZONE II");
+  assert.equal(zone.code, "SPECIAL-II");
+  assert.equal(zone.municipality, "Boac");
+  assert.equal(zone.province, "Marinduque");
+  assert.equal(zone.country, "Philippines");
+  assert.equal(zone.isActive, true);
+  assert.equal(zone.sortOrder, 7);
+  assert.equal(
+    zone.discountColumnLabel,
+    "Senior Citizen/PWD Student Fare (No I.D No Discount)"
+  );
+  assert.equal(
+    SPECIAL_ZONE_II_DISCOUNT_COLUMN_LABEL,
+    "Senior Citizen/PWD Student Fare (No I.D No Discount)"
+  );
+
+  // Separate Night Trip Fare & Passenger Capacity notices (never merged into regular fares)
+  assert.ok(zone.nightTripNotice);
+  assert.deepEqual(zone.nightTripNotice, SPECIAL_ZONE_II_NIGHT_TRIP_NOTICE);
+  assert.equal(zone.nightTripNotice.title, "SPECIAL NIGHT TRIP FARE");
+  assert.equal(zone.nightTripNotice.operatingPeriod, "9:00 PM – 4:00 AM");
+  assert.equal(zone.nightTripNotice.baseDistanceKm, 3);
+  assert.equal(zone.nightTripNotice.baseDistanceLabel, "First three (3) kilometers");
+  assert.equal(zone.nightTripNotice.baseFare, 135.0);
+  assert.equal(zone.nightTripNotice.additionalPerKmFare, 10.0);
+  assert.equal(
+    zone.nightTripNotice.additionalLabel,
+    "₱10.00 for every kilometer thereafter."
+  );
+  assert.equal(
+    zone.passengerCapacityNotice,
+    "MAXIMUM CAPACITY OF FIVE (5) PASSENGERS."
+  );
+  assert.equal(
+    SPECIAL_ZONE_II_PASSENGER_CAPACITY_NOTICE,
+    "MAXIMUM CAPACITY OF FIVE (5) PASSENGERS."
+  );
+
+  // Exact 2 official asymmetric directional fare records (no duplicate records, no invented destinations)
+  assert.equal(SPECIAL_ZONE_II_SEED_RECORDS.length, 2);
+  const outbound = SPECIAL_ZONE_II_SEED_RECORDS.find((r) => r.destination === "BAYAN - MANSIWAT");
+  const inbound = SPECIAL_ZONE_II_SEED_RECORDS.find((r) => r.destination === "MANSIWAT - BAYAN");
+  assert.ok(outbound);
+  assert.ok(inbound);
+  assert.equal(formatMatrixPeso(outbound.regularFare), "₱33.00");
+  assert.equal(formatMatrixPeso(outbound.discountedFare), "₱26.40");
+  assert.equal(formatMatrixPeso(inbound.regularFare), "₱23.00");
+  assert.equal(formatMatrixPeso(inbound.discountedFare), "₱18.40");
+  assert.notEqual(outbound.regularFare, inbound.regularFare);
+  assert.notEqual(outbound.discountedFare, inbound.discountedFare);
+
+  // Verified geography, zero pending verification, exact 2 plottable map markers
+  assert.equal(outbound.latitude, SPECIAL_ZONE_II_MANSIWAT_COORD.latitude);
+  assert.equal(outbound.longitude, SPECIAL_ZONE_II_MANSIWAT_COORD.longitude);
+  assert.equal(inbound.latitude, SPECIAL_ZONE_II_BAYAN_COORD.latitude);
+  assert.equal(inbound.longitude, SPECIAL_ZONE_II_BAYAN_COORD.longitude);
+  for (const rec of SPECIAL_ZONE_II_SEED_RECORDS) {
+    assert.equal(rec.zoneId, SPECIAL_ZONE_II_ID);
+    assert.equal(rec.locationVerified, true);
+    assert.equal(rec.mapVisibility, true);
+    assert.equal(isRecordLocationPending(rec), false);
+    assert.equal(isRecordPlottableOnMap(rec), true);
+    assert.equal(
+      validateFareCoordinates({
+        latitude: rec.latitude,
+        longitude: rec.longitude,
+        locationVerified: rec.locationVerified
+      }).valid,
+      true
+    );
+  }
+  assert.equal(filterFareRecordsByStatus(SPECIAL_ZONE_II_SEED_RECORDS, "pending").length, 0);
+  assert.equal(filterFareRecordsByStatus(SPECIAL_ZONE_II_SEED_RECORDS, "verified").length, 2);
+  const markers = getZoneMapMarkers(SPECIAL_ZONE_II_SEED_RECORDS, SPECIAL_ZONE_II_ID);
+  assert.equal(markers.length, 2);
+
+  // Ambient corridor segment & directional OSM road routes
+  const corridors = getZoneCorridorSegments(SPECIAL_ZONE_II_ID);
+  assert.equal(corridors.length, 1);
+  assert.equal(corridors[0].length, 25);
+
+  const outRoute = getDirectionalRouteInfo(
+    SPECIAL_ZONE_II_ID,
+    outbound,
+    SPECIAL_ZONE_II_SEED_RECORDS
+  );
+  const inRoute = getDirectionalRouteInfo(
+    SPECIAL_ZONE_II_ID,
+    inbound,
+    SPECIAL_ZONE_II_SEED_RECORDS
+  );
+  assert.ok(outRoute);
+  assert.ok(inRoute);
+  assert.equal(outRoute.isReturn, false);
+  assert.equal(inRoute.isReturn, true);
+  assert.equal(outRoute.fromLabel, "BAYAN");
+  assert.equal(outRoute.toLabel, "MANSIWAT");
+  assert.equal(inRoute.fromLabel, "MANSIWAT");
+  assert.equal(inRoute.toLabel, "BAYAN");
+  assert.equal(outRoute.reverseRecord?.id, inbound.id);
+  assert.equal(inRoute.reverseRecord?.id, outbound.id);
+  assert.equal(outRoute.path.length, 25);
+  assert.equal(inRoute.path.length, 25);
+  assert.deepEqual(outRoute.path[0], [
+    SPECIAL_ZONE_II_BAYAN_COORD.latitude,
+    SPECIAL_ZONE_II_BAYAN_COORD.longitude
+  ]);
+  assert.deepEqual(outRoute.path[outRoute.path.length - 1], [
+    SPECIAL_ZONE_II_MANSIWAT_COORD.latitude,
+    SPECIAL_ZONE_II_MANSIWAT_COORD.longitude
+  ]);
+  assert.deepEqual(inRoute.path[0], [
+    SPECIAL_ZONE_II_MANSIWAT_COORD.latitude,
+    SPECIAL_ZONE_II_MANSIWAT_COORD.longitude
+  ]);
+  assert.deepEqual(inRoute.path[inRoute.path.length - 1], [
+    SPECIAL_ZONE_II_BAYAN_COORD.latitude,
+    SPECIAL_ZONE_II_BAYAN_COORD.longitude
+  ]);
+
+  // Non-Special-Zone-II returns null
+  assert.equal(
+    getDirectionalRouteInfo(SPECIAL_ZONE_I_ID, SPECIAL_ZONE_I_SEED_RECORDS[0], SPECIAL_ZONE_I_SEED_RECORDS),
+    null
+  );
+
+  // Admin coordinate adjustment dynamically updates route endpoints for both directions
+  const adjustedRecords = SPECIAL_ZONE_II_SEED_RECORDS.map((r) =>
+    r.id === outbound.id ? { ...r, latitude: 13.4301, longitude: 121.8471 } : r
+  );
+  const adjOut = getDirectionalRouteInfo(
+    SPECIAL_ZONE_II_ID,
+    adjustedRecords.find((r) => r.id === outbound.id),
+    adjustedRecords
+  );
+  const adjIn = getDirectionalRouteInfo(
+    SPECIAL_ZONE_II_ID,
+    adjustedRecords.find((r) => r.id === inbound.id),
+    adjustedRecords
+  );
+  assert.deepEqual(adjOut.path[adjOut.path.length - 1], [13.4301, 121.8471]);
+  assert.deepEqual(adjIn.path[0], [13.4301, 121.8471]);
+  assert.equal(adjOut.toCoord[0], 13.4301);
+  assert.equal(adjIn.fromCoord[0], 13.4301);
+
+  const vp = computeZoneMapViewport(SPECIAL_ZONE_II_SEED_RECORDS, SPECIAL_ZONE_II_ID);
+  assert.ok(vp.lat > 13.425 && vp.lat < 13.455);
+  assert.ok(vp.lng > 121.835 && vp.lng < 121.855);
+});
+
+test("SPECIAL ZONE II search, zero cross-zone leakage, Phase 6 to Phase 7 migration, and admin RBAC/isolation", () => {
+  // All required query keywords find both directional records without duplicates
+  for (const q of ["Special Zone II", "Bayan", "Mansiwat", "Mansiwa"]) {
+    const matches = filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, SPECIAL_ZONE_II_ID, q);
+    assert.equal(matches.length, 2, `Expected 2 records for query "${q}"`);
+    assert.deepEqual(
+      matches.map((r) => r.destination),
+      ["BAYAN - MANSIWAT", "MANSIWAT - BAYAN"]
+    );
+  }
+
+  const outExact = filterFareRecordsByZoneAndQuery(
+    ALL_DEFAULT_SEED_RECORDS,
+    SPECIAL_ZONE_II_ID,
+    "Bayan - Mansiwat"
+  );
+  assert.deepEqual(
+    outExact.map((r) => r.destination),
+    ["BAYAN - MANSIWAT"]
+  );
+
+  const inExact = filterFareRecordsByZoneAndQuery(
+    ALL_DEFAULT_SEED_RECORDS,
+    SPECIAL_ZONE_II_ID,
+    "Mansiwat - Bayan"
+  );
+  assert.deepEqual(
+    inExact.map((r) => r.destination),
+    ["MANSIWAT - BAYAN"]
+  );
+
+  // Zero cross-zone leakage into Special Zone I or Phases 1-5
+  for (const otherZoneId of [
+    ILAYA_II_ZONE_ID,
+    SEASIDE_ZONE_ID,
+    ILAYA_I_ZONE_ID,
+    RIVERSIDE_ZONE_ID,
+    POBLACION_ZONE_ID,
+    SPECIAL_ZONE_I_ID
+  ]) {
+    assert.equal(
+      filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, otherZoneId, "mansiwat").length,
+      0,
+      `Unexpected mansiwat leakage into ${otherZoneId}`
+    );
+  }
+  assert.equal(
+    filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, SPECIAL_ZONE_II_ID, "cawit").length,
+    0
+  );
+
+  // Total pending verification remains strictly 4 (0 in Special Zone II)
+  const allPending = getPendingVerificationRecords(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES
+  );
+  assert.equal(allPending.length, 4);
+  assert.equal(allPending.filter((p) => p.zone.id === SPECIAL_ZONE_II_ID).length, 0);
+
+  // Non-destructive Phase 6 -> Phase 7 migration preserves Special Zone I custom edits
+  const phase6Records = ALL_DEFAULT_SEED_RECORDS.filter((r) => r.zoneId !== SPECIAL_ZONE_II_ID).map(
+    (r) =>
+      r.id === "tf_spec1_cawit_ilaya"
+        ? { ...r, regularFare: 21.0, discountedFare: 16.8 }
+        : { ...r }
+  );
+  const phase6Seeded = [
+    ILAYA_II_ZONE_ID,
+    SEASIDE_ZONE_ID,
+    ILAYA_I_ZONE_ID,
+    RIVERSIDE_ZONE_ID,
+    POBLACION_ZONE_ID,
+    SPECIAL_ZONE_I_ID
+  ];
+  const migrated = migrateFareRecordsWithZoneSeeds(phase6Records, phase6Seeded);
+  assert.equal(migrated.changed, true);
+  assert.equal(migrated.records.filter((r) => r.zoneId === SPECIAL_ZONE_II_ID).length, 2);
+  assert.equal(migrated.records.filter((r) => r.zoneId === SPECIAL_ZONE_I_ID).length, 9);
+  assert.equal(
+    migrated.records.find((r) => r.id === "tf_spec1_cawit_ilaya")?.regularFare,
+    21.0
+  );
+  assert.ok(migrated.seededZoneIds.includes(SPECIAL_ZONE_II_ID));
+
+  // Commuter role cannot modify Special Zone II records or zone settings
+  const outbound = SPECIAL_ZONE_II_SEED_RECORDS[0];
+  assert.equal(
+    updateTricycleFareRecord({
+      role: "commuter",
+      actor: "Commuter",
+      recordId: outbound.id,
+      patch: { destination: outbound.destination, regularFare: 50, discountedFare: 40 },
+      zones: DEFAULT_TRICYCLE_FARE_ZONES,
+      records: ALL_DEFAULT_SEED_RECORDS
+    }).ok,
+    false
+  );
+  assert.equal(
+    updateTricycleFareZone({
+      role: "commuter",
+      actor: "Commuter",
+      zoneId: SPECIAL_ZONE_II_ID,
+      patch: { isActive: false },
+      zones: DEFAULT_TRICYCLE_FARE_ZONES
+    }).ok,
+    false
+  );
+
+  // Authorized admin edits Special Zone II record & zone settings with audit logs and zero impact on other zones
+  const recEdit = updateTricycleFareRecord({
+    role: "authorized_monitor",
+    actor: "Boac Admin",
+    recordId: outbound.id,
+    patch: {
+      destination: outbound.destination,
+      regularFare: 34.0,
+      discountedFare: 27.2,
+      latitude: 13.4297,
+      longitude: 121.8467,
+      locationVerified: true,
+      coordinateSource: "Verified Admin Field GPS"
+    },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES,
+    records: ALL_DEFAULT_SEED_RECORDS,
+    nowMs: 1735706000000
+  });
+  assert.equal(recEdit.ok, true);
+  assert.equal(recEdit.auditEntry.zoneId, SPECIAL_ZONE_II_ID);
+  assert.equal(recEdit.auditEntry.zoneName, "SPECIAL ZONE II");
+  assert.deepEqual(
+    recEdit.nextRecords.filter((r) => r.zoneId === SPECIAL_ZONE_I_ID),
+    SPECIAL_ZONE_I_SEED_RECORDS
+  );
+  // Return direction fare stays untouched when outbound fare is updated
+  const inboundAfter = recEdit.nextRecords.find((r) => r.destination === "MANSIWAT - BAYAN");
+  assert.equal(inboundAfter.regularFare, 23.0);
+  assert.equal(inboundAfter.discountedFare, 18.4);
+
+  const zoneEdit = updateTricycleFareZone({
+    role: "authorized_monitor",
+    actor: "Boac Admin",
+    zoneId: SPECIAL_ZONE_II_ID,
+    patch: {
+      isActive: false,
+      nightTripNotice: {
+        ...SPECIAL_ZONE_II_NIGHT_TRIP_NOTICE,
+        baseFare: 140.0
+      }
+    },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES,
+    nowMs: 1735706001000
+  });
+  assert.equal(zoneEdit.ok, true);
+  assert.equal(zoneEdit.auditEntry.action, "ZONE_UPDATE");
+  assert.equal(zoneEdit.auditEntry.zoneId, SPECIAL_ZONE_II_ID);
+  assert.equal(getActiveFareZones(zoneEdit.nextZones).length, 6);
+  assert.deepEqual(
+    zoneEdit.nextZones.filter((z) => z.id !== SPECIAL_ZONE_II_ID),
+    DEFAULT_TRICYCLE_FARE_ZONES.filter((z) => z.id !== SPECIAL_ZONE_II_ID)
+  );
+});
+
+test("Direct map fare display helpers omit Pending Verification text in public labels and search all 7 Boac zones independently", () => {
+  const forbidden = /pending|awaiting|unverified|approval/i;
+  assert.equal(forbidden.test(PUBLIC_FARE_LIST_LABEL), false);
+  assert.equal(OFFICIAL_MAX_CAPACITY_LABEL, "Maximum capacity: Five (5) passengers");
+
+  for (const rec of ALL_DEFAULT_SEED_RECORDS) {
+    const publicLabel = formatPublicRecordCoordLabel(rec);
+    assert.equal(
+      forbidden.test(publicLabel),
+      false,
+      `Forbidden wording leaked into public label for ${rec.destination}: ${publicLabel}`
+    );
+  }
+
+  // Unpositioned official ILAYA II records stay unverified internally (no fake GPS) yet return clean public label
+  const crossing = ILAYA_II_SEED_RECORDS.find((r) => r.destination === "CROSSING");
+  assert.equal(crossing.locationVerified, false);
+  assert.equal(crossing.latitude, null);
+  assert.equal(formatPublicRecordCoordLabel(crossing), PUBLIC_FARE_LIST_LABEL);
+
+  // Confirmed pins render degree coordinates publicly
+  const maybo = ILAYA_II_SEED_RECORDS.find((r) => r.destination === "MAYBO");
+  assert.match(formatPublicRecordCoordLabel(maybo), /13\.4192° N, 121\.8545° E/);
+
+  // Main-map cross-zone search finds both pinned and list-only official MTRB destinations without mixing zones
+  const mayboHits = searchActiveFareRecords(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES,
+    "maybo"
+  );
+  assert.ok(mayboHits.some((h) => h.zone.id === ILAYA_II_ZONE_ID && h.record.destination === "MAYBO"));
+
+  const bahayIgatHits = searchActiveFareRecords(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES,
+    "bahay igat"
+  );
+  assert.equal(bahayIgatHits.length, 1);
+  assert.equal(bahayIgatHits[0].zone.id, ILAYA_II_ZONE_ID);
+  assert.equal(bahayIgatHits[0].record.regularFare, 68.0);
+  assert.equal(bahayIgatHits[0].record.discountedFare, 54.4);
+
+  // Search works across all 7 active Boac zones with exact zone attribution
+  const sampleChecks = [
+    ["tumapon", ILAYA_II_ZONE_ID],
+    ["capitol", SEASIDE_ZONE_ID],
+    ["pawa", ILAYA_I_ZONE_ID],
+    ["lupac", RIVERSIDE_ZONE_ID],
+    ["murallon", POBLACION_ZONE_ID],
+    ["kansurok", SPECIAL_ZONE_I_ID],
+    ["mansiwat", SPECIAL_ZONE_II_ID]
+  ];
+  for (const [query, expectedZoneId] of sampleChecks) {
+    const hits = searchActiveFareRecords(
+      ALL_DEFAULT_SEED_RECORDS,
+      DEFAULT_TRICYCLE_FARE_ZONES,
+      query
+    );
+    assert.ok(
+      hits.some((h) => h.zone.id === expectedZoneId),
+      `Expected search "${query}" to return a hit in ${expectedZoneId}`
+    );
+  }
+});
+
 
 
 

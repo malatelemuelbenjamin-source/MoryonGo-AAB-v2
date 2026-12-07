@@ -131,23 +131,53 @@ export interface MarkerLayoutInput {
   y: number;
   destination: string;
   fareText: string;
+  discountedFareText?: string;
+  stacked?: boolean;
   isSelected: boolean;
   priority: number;
 }
 
+export type MarkerLabelMode = "full" | "mini" | "dot";
+
 export interface MarkerLayoutResult {
   placement: MarkerLabelPlacement;
   compact: boolean;
+  mode: MarkerLabelMode;
   displayName: string;
   labelBox: LabelRect | null;
 }
 
-function estimateLabelSize(displayName: string, fareText: string): { w: number; h: number } {
+function estimateLabelSize(
+  displayName: string,
+  fareText: string,
+  discountedFareText?: string,
+  stacked?: boolean
+): { w: number; h: number } {
+  if (stacked && discountedFareText) {
+    const regLine = `REGULAR: ${fareText}`;
+    const discLine = `DISCOUNTED: ${discountedFareText}`;
+    const maxChars = Math.max(displayName.length, regLine.length, discLine.length);
+    const w = Math.max(106, Math.min(188, Math.round(maxChars * 5.8 + 18)));
+    const h = 42;
+    return { w, h };
+  }
+  if (discountedFareText) {
+    const priceLine = `${fareText} · ${discountedFareText}`;
+    const maxChars = Math.max(displayName.length, priceLine.length);
+    const w = Math.max(82, Math.min(164, Math.round(maxChars * 5.9 + 16)));
+    const h = 30;
+    return { w, h };
+  }
   // Approximate width for 11px Plus Jakarta Sans + fare text + padding
   const chars = displayName.length + fareText.length + 2;
   const w = Math.max(66, Math.min(182, Math.round(chars * 6.3 + 20)));
   const h = 23;
   return { w, h };
+}
+
+function estimateMiniFareSize(fareText: string): { w: number; h: number } {
+  const w = Math.max(40, Math.round(fareText.length * 6.0 + 12));
+  return { w, h: 18 };
 }
 
 function rectForPlacement(
@@ -157,7 +187,7 @@ function rectForPlacement(
   h: number,
   placement: MarkerLabelPlacement
 ): LabelRect {
-  const pinGap = 11;
+  const pinGap = 10;
   if (placement === "top") {
     return { left: x - w / 2, top: y - pinGap - h, right: x + w / 2, bottom: y - pinGap };
   }
@@ -172,8 +202,8 @@ function rectForPlacement(
 
 /**
  * Computes non-overlapping screen-space label placements for HTML fare markers.
- * Selected markers always show full labels; crowded unselected markers collapse cleanly
- * into compact pins (label reveals on hover/focus/tap or zoom-in) instead of stacking text.
+ * Selected markers always show full stacked labels; crowded unselected markers gracefully
+ * degrade from full fare card -> mini fare price chip -> clean pin dot (revealing full card on hover/tap).
  */
 export function computeMarkerLabelLayouts(
   items: MarkerLayoutInput[],
@@ -186,10 +216,10 @@ export function computeMarkerLabelLayouts(
 
   // Reserve small exclusion boxes around every visible pin dot so no label covers another pin
   const pinBoxes: LabelRect[] = items.map((m) => ({
-    left: m.x - 7,
-    top: m.y - 7,
-    right: m.x + 7,
-    bottom: m.y + 7
+    left: m.x - 6,
+    top: m.y - 6,
+    right: m.x + 6,
+    bottom: m.y + 6
   }));
 
   const placedLabels: LabelRect[] = [];
@@ -198,16 +228,32 @@ export function computeMarkerLabelLayouts(
     return a.priority - b.priority;
   });
 
-  // At low/medium zoom keep labels concise; reveal more detail when zoomed in
-  const maxNameLen = zoom >= 14.5 ? 24 : 18;
+  const maxNameLen = zoom >= 14.5 ? 24 : viewportW < 560 ? 15 : 19;
   const dirs: MarkerLabelPlacement[] = ["top", "right", "left", "bottom"];
+
+  const fitsBox = (candidate: LabelRect, selfId: string, pad = 4): boolean => {
+    if (!isInsideViewport(candidate, viewportW, viewportH, 4)) return false;
+    for (const existing of placedLabels) {
+      if (rectsOverlap(candidate, existing, pad)) return false;
+    }
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].id === selfId) continue;
+      if (rectsOverlap(candidate, pinBoxes[i], 2)) return false;
+    }
+    return true;
+  };
 
   for (const item of sorted) {
     const displayName = formatMapDestinationLabel(item.destination, {
       full: item.isSelected,
       maxLen: maxNameLen
     });
-    const { w, h } = estimateLabelSize(displayName, item.fareText);
+    const { w, h } = estimateLabelSize(
+      displayName,
+      item.fareText,
+      item.discountedFareText,
+      item.stacked || item.isSelected
+    );
 
     if (item.isSelected) {
       const box = rectForPlacement(item.x, item.y, w, h, "top");
@@ -215,6 +261,7 @@ export function computeMarkerLabelLayouts(
       result.set(item.id, {
         placement: "top",
         compact: false,
+        mode: "full",
         displayName,
         labelBox: box
       });
@@ -226,25 +273,7 @@ export function computeMarkerLabelLayouts(
 
     for (const dir of dirs) {
       const candidate = rectForPlacement(item.x, item.y, w, h, dir);
-      if (!isInsideViewport(candidate, viewportW, viewportH, 6)) continue;
-
-      let collides = false;
-      for (const existing of placedLabels) {
-        if (rectsOverlap(candidate, existing, 5)) {
-          collides = true;
-          break;
-        }
-      }
-      if (!collides) {
-        for (let i = 0; i < items.length; i++) {
-          if (items[i].id === item.id) continue;
-          if (rectsOverlap(candidate, pinBoxes[i], 3)) {
-            collides = true;
-            break;
-          }
-        }
-      }
-      if (!collides) {
+      if (fitsBox(candidate, item.id, 4)) {
         chosenPlacement = dir;
         chosenBox = candidate;
         break;
@@ -256,14 +285,39 @@ export function computeMarkerLabelLayouts(
       result.set(item.id, {
         placement: chosenPlacement,
         compact: false,
+        mode: "full",
+        displayName,
+        labelBox: chosenBox
+      });
+      continue;
+    }
+
+    // Fallback 1: sleek compact fare price pill (e.g., ₱32.00) so passengers still see prices directly
+    const mini = estimateMiniFareSize(item.fareText);
+    for (const dir of dirs) {
+      const candidate = rectForPlacement(item.x, item.y, mini.w, mini.h, dir);
+      if (fitsBox(candidate, item.id, 3)) {
+        chosenPlacement = dir;
+        chosenBox = candidate;
+        break;
+      }
+    }
+
+    if (chosenPlacement && chosenBox) {
+      placedLabels.push(chosenBox);
+      result.set(item.id, {
+        placement: chosenPlacement,
+        compact: false,
+        mode: "mini",
         displayName,
         labelBox: chosenBox
       });
     } else {
-      // Crowded at current zoom — show sleek pin dot cleanly; label appears on hover/focus/tap
+      // Fallback 2: extremely crowded cluster — sleek pin dot; full stacked card reveals on hover/focus/tap
       result.set(item.id, {
         placement: "top",
         compact: true,
+        mode: "dot",
         displayName,
         labelBox: null
       });
