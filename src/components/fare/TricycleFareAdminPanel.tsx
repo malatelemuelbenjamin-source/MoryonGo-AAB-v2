@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useMoryon } from "../../context/MoryonContext";
 import {
+  ILAYA_I_ZONE_ID,
   ILAYA_II_DISCOUNT_COLUMN_LABEL,
   ILAYA_II_ZONE_ID,
   LOCATION_PENDING_LABEL,
@@ -792,7 +793,13 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 className="field-input"
                 type="text"
                 required
-                placeholder={zoneId === SEASIDE_ZONE_ID ? "e.g., CAPITOL" : "e.g., CROSSING"}
+                placeholder={
+                  zoneId === SEASIDE_ZONE_ID
+                    ? "e.g., CAPITOL"
+                    : zoneId === ILAYA_I_ZONE_ID
+                      ? "e.g., PAWA"
+                      : "e.g., CROSSING"
+                }
                 value={newDestination}
                 onChange={(e) => setNewDestination(e.target.value)}
                 data-testid="tfm_add_destination_input"
@@ -807,7 +814,13 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 step="0.01"
                 min="0.01"
                 required
-                placeholder={zoneId === SEASIDE_ZONE_ID ? "e.g., 25.00" : "e.g., 78.00"}
+                placeholder={
+                  zoneId === SEASIDE_ZONE_ID
+                    ? "e.g., 25.00"
+                    : zoneId === ILAYA_I_ZONE_ID
+                      ? "e.g., 37.00"
+                      : "e.g., 78.00"
+                }
                 value={newRegularFare}
                 onChange={(e) => setNewRegularFare(e.target.value)}
                 data-testid="tfm_add_regular_input"
@@ -822,7 +835,13 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 step="0.01"
                 min="0.01"
                 required
-                placeholder={zoneId === SEASIDE_ZONE_ID ? "e.g., 20.00" : "e.g., 62.40"}
+                placeholder={
+                  zoneId === SEASIDE_ZONE_ID
+                    ? "e.g., 20.00"
+                    : zoneId === ILAYA_I_ZONE_ID
+                      ? "e.g., 29.60"
+                      : "e.g., 62.40"
+                }
                 value={newDiscountedFare}
                 onChange={(e) => setNewDiscountedFare(e.target.value)}
                 data-testid="tfm_add_discounted_input"
@@ -835,7 +854,13 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 className="field-input"
                 type="number"
                 step="0.000001"
-                placeholder={zoneId === SEASIDE_ZONE_ID ? "e.g., 13.4459" : "e.g., 13.4192"}
+                placeholder={
+                  zoneId === SEASIDE_ZONE_ID
+                    ? "e.g., 13.4459"
+                    : zoneId === ILAYA_I_ZONE_ID
+                      ? "e.g., 13.4519"
+                      : "e.g., 13.4192"
+                }
                 value={newLatitude}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -852,7 +877,13 @@ export const TricycleFareAdminPanel: React.FC = () => {
                 className="field-input"
                 type="number"
                 step="0.000001"
-                placeholder={zoneId === SEASIDE_ZONE_ID ? "e.g., 121.8300" : "e.g., 121.8545"}
+                placeholder={
+                  zoneId === SEASIDE_ZONE_ID
+                    ? "e.g., 121.8300"
+                    : zoneId === ILAYA_I_ZONE_ID
+                      ? "e.g., 121.8786"
+                      : "e.g., 121.8545"
+                }
                 value={newLongitude}
                 onChange={(e) => {
                   const val = e.target.value;

@@ -119,6 +119,7 @@ import type {
   TricycleFareZone
 } from "../types/tricycleFareMatrix";
 import {
+  ILAYA_I_ZONE_ID,
   ILAYA_II_ZONE_ID,
   SEASIDE_ZONE_ID,
   createTricycleFareRecord as createMatrixRecord,
@@ -349,6 +350,9 @@ function parseUrlLocation(): { tab: MainTab; subScreen: SubScreen; fareZoneId?: 
   if (p === "saved") return { tab: "saved", subScreen: null };
   if (p === "more") return { tab: "more", subScreen: null };
   if (p === "fare") return { tab: "more", subScreen: "fare_guide" };
+  if (p === "ilaya-i-zone") {
+    return { tab: "more", subScreen: "tricycle_fare_matrix", fareZoneId: ILAYA_I_ZONE_ID };
+  }
   if (p === "seaside-zone") {
     return { tab: "more", subScreen: "tricycle_fare_matrix", fareZoneId: SEASIDE_ZONE_ID };
   }
@@ -1537,7 +1541,12 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setSelectedFareZoneId(zoneId);
     setTab("more");
     setSubScreen("tricycle_fare_matrix");
-    const nextUrl = zoneId === SEASIDE_ZONE_ID ? "/seaside-zone" : "/ilaya-ii-zone";
+    const nextUrl =
+      zoneId === SEASIDE_ZONE_ID
+        ? "/seaside-zone"
+        : zoneId === ILAYA_I_ZONE_ID
+          ? "/ilaya-i-zone"
+          : "/ilaya-ii-zone";
     if (window.location.pathname !== nextUrl) window.history.pushState({}, "", nextUrl);
   }, []);
 

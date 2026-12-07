@@ -2,7 +2,11 @@ import React, { useMemo, useState } from "react";
 import { SubHeader } from "../../components/SubHeader";
 import { modeLabel } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
-import { ILAYA_II_ZONE_ID, SEASIDE_ZONE_ID } from "../../services/tricycleFareMatrixService";
+import {
+  ILAYA_I_ZONE_ID,
+  ILAYA_II_ZONE_ID,
+  SEASIDE_ZONE_ID
+} from "../../services/tricycleFareMatrixService";
 import type { AllowedOrAllMode } from "../../types/moryon";
 import { applyFareType, formatPeso } from "../../utils/geoMath";
 
@@ -222,6 +226,41 @@ export const FareGuideScreen: React.FC = () => {
               </div>
             </div>
             <span style={{ color: "#0369a1" }}>›</span>
+          </div>
+        </div>
+
+        <div
+          className="moryon-card clickable pad-14"
+          style={{ borderColor: "rgba(180,83,9,0.42)" }}
+          data-testid="fare_guide_ilaya_i_card"
+          onClick={() => openTricycleZonePortal(ILAYA_I_ZONE_ID)}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: "50%",
+                background: "rgba(180,83,9,0.12)",
+                color: "#b45309",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0
+              }}
+            >
+              ⛰️
+            </div>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-sm">ILAYA I ZONE · Tricycle Fare Matrix Portal</span>
+                <span className="status-pill verified">ACTIVE ZONE</span>
+              </div>
+              <div className="body-sm">
+                Boac, Marinduque · 19 official destinations · Regular Fare &amp; Senior Citizen/PWD Student Fare (No I.D No Discount).
+              </div>
+            </div>
+            <span style={{ color: "#b45309" }}>›</span>
           </div>
         </div>
 

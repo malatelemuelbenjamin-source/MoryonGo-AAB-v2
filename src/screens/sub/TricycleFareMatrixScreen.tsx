@@ -3,6 +3,7 @@ import { SubHeader } from "../../components/SubHeader";
 import { TricycleZoneFareMap } from "../../components/fare/TricycleZoneFareMap";
 import { useMoryon } from "../../context/MoryonContext";
 import {
+  ILAYA_I_ZONE_ID,
   ILAYA_II_DISCOUNT_COLUMN_LABEL,
   ILAYA_II_ZONE_ID,
   LOCATION_PENDING_LABEL,
@@ -294,7 +295,9 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                   placeholder={
                     zoneId === SEASIDE_ZONE_ID
                       ? "Search destination (e.g., SANTOL, CAPITOL, LAYLAY, CAWIT)…"
-                      : "Search destination (e.g., MAYBO, CROSSING, DAC)…"
+                      : zoneId === ILAYA_I_ZONE_ID
+                        ? "Search destination (e.g., DAYPAY, BALIMBING, PAWA, BANTAY, PUYOG)…"
+                        : "Search destination (e.g., MAYBO, CROSSING, DAC)…"
                   }
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}

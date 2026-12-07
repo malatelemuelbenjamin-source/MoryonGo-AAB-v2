@@ -18,6 +18,10 @@ export const SEASIDE_ZONE_ID = "seaside_zone";
 export const SEASIDE_DISCOUNT_COLUMN_LABEL =
   "Senior Citizen/PWD Student Fare (No I.D No Discount)";
 
+export const ILAYA_I_ZONE_ID = "ilaya_i_zone";
+export const ILAYA_I_DISCOUNT_COLUMN_LABEL =
+  "Senior Citizen/PWD Student Fare (No I.D No Discount)";
+
 export const LOCATION_PENDING_LABEL = "LOCATION PENDING VERIFICATION";
 
 // Fallback map focus around Ilaya II / Maybo / Malbog / Tumapon corridor in Boac, Marinduque
@@ -32,6 +36,13 @@ export const SEASIDE_DEFAULT_VIEWPORT = {
   lat: 13.414,
   lng: 121.827,
   zoom: 13.0
+} as const;
+
+// Fallback map focus around Boac Ilaya I upland corridor (Agot / Pawa / Agumaymayan / Bantay / Puyog / Ogbac)
+export const ILAYA_I_DEFAULT_VIEWPORT = {
+  lat: 13.438,
+  lng: 121.8847,
+  zoom: 13.1
 } as const;
 
 const SEED_TIMESTAMP_MS = 1735689600000;
@@ -62,6 +73,20 @@ export const DEFAULT_TRICYCLE_FARE_ZONES: TricycleFareZone[] = [
     discountColumnLabel: SEASIDE_DISCOUNT_COLUMN_LABEL,
     isActive: true,
     sortOrder: 2,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: ILAYA_I_ZONE_ID,
+    code: "ILAYA-I",
+    name: "ILAYA I ZONE",
+    subtitle: "Official Tricycle Fare Matrix",
+    municipality: "Boac",
+    province: "Marinduque",
+    country: "Philippines",
+    discountColumnLabel: ILAYA_I_DISCOUNT_COLUMN_LABEL,
+    isActive: true,
+    sortOrder: 3,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
   }
@@ -448,9 +473,312 @@ export const SEASIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
   }
 ];
 
+/**
+ * Official Phase 3 ILAYA I ZONE Fare Matrix (19 destinations in Boac, Marinduque).
+ * All 19 destinations carry verified PhilAtlas PSGC or OpenStreetMap road/junction coordinates
+ * (`locationVerified: true`) so every stop in ILAYA I ZONE appears accurately on the interactive map
+ * with zero pending-verification placeholders.
+ */
+export const ILAYA_I_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
+  {
+    id: "tf_ilaya1_daypay_brgy_hall",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "DAYPAY BRGY. HALL",
+    regularFare: 29.0,
+    discountedFare: 23.2,
+    latitude: 13.4521,
+    longitude: 121.854,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "Verified PSGC · PhilAtlas & OSM Dr. Damian Reyes Rd (Brgy. Daypay, Boac)",
+    sortOrder: 1,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_agot_proper",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "AGOT (PROPER)",
+    regularFare: 29.0,
+    discountedFare: 23.2,
+    latitude: 13.4503,
+    longitude: 121.86,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Agot, Boac)",
+    sortOrder: 2,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_apitong_dulo",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "APITONG (DULO)",
+    regularFare: 31.0,
+    discountedFare: 24.8,
+    latitude: 13.458062,
+    longitude: 121.85885,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "OpenStreetMap · Apitong Northern Road Corridor (Way 733780168, Boac)",
+    sortOrder: 3,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_sawi_crossing",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "SAWI (CROSSING)",
+    regularFare: 29.0,
+    discountedFare: 23.2,
+    latitude: 13.445168,
+    longitude: 121.855394,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Sawi Crossing / Dr. Damian Reyes Rd Junction (Node 6872436104, Boac)",
+    sortOrder: 4,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_sawi_taberna",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "SAWI (TABERNA)",
+    regularFare: 31.0,
+    discountedFare: 24.8,
+    latitude: 13.443479,
+    longitude: 121.856922,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Brgy. Sawi Interior Corridor (Node 7634732223 / Way 733781373, Boac)",
+    sortOrder: 5,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_boton_tony_macapugay",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "BOTON (TONY MACAPUGAY)",
+    regularFare: 31.0,
+    discountedFare: 24.8,
+    latitude: 13.4424,
+    longitude: 121.8674,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas & OSM Tertiary Rd (Brgy. Boton, Boac)",
+    sortOrder: 6,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_balimbing_tagwak_crossing",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "BALIMBING (TAGWAK CROSSING)",
+    regularFare: 33.0,
+    discountedFare: 26.4,
+    latitude: 13.439577,
+    longitude: 121.873004,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "OpenStreetMap · Balimbing–Tagwak Crossing (Node 12376286437, Boac)",
+    sortOrder: 7,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_tagwak_pawa_boundary",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "TAGWAK-PAWA-BOUNDARY",
+    regularFare: 35.0,
+    discountedFare: 28.0,
+    latitude: 13.448377,
+    longitude: 121.8749,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "OpenStreetMap · Tagwak–Pawa Boundary Road Head (Way 817482821, Boac)",
+    sortOrder: 8,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_balimbing_rotonda",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "BALIMBING ROTONDA",
+    regularFare: 35.0,
+    discountedFare: 28.0,
+    latitude: 13.433669,
+    longitude: 121.881055,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "OpenStreetMap · Balimbing Rotonda / Center Junction (Node 7591768875, Boac)",
+    sortOrder: 9,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_pawa",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "PAWA",
+    regularFare: 37.0,
+    discountedFare: 29.6,
+    latitude: 13.4519,
+    longitude: 121.8786,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Pawa, Boac)",
+    sortOrder: 10,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_agumaymayan_waiting_shed",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "AGUMAYMAYAN (WAITING SHED)",
+    regularFare: 37.0,
+    discountedFare: 29.6,
+    latitude: 13.431083,
+    longitude: 121.886136,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Agumaymayan Junction / Waiting Shed Turnoff (Node 7632175871, Boac)",
+    sortOrder: 11,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_agumaymayan_proper",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "AGUMAYMAYAN (PROPER)",
+    regularFare: 53.0,
+    discountedFare: 42.4,
+    latitude: 13.4403,
+    longitude: 121.8881,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Agumaymayan, Boac)",
+    sortOrder: 12,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_bantay",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "BANTAY",
+    regularFare: 43.0,
+    discountedFare: 34.4,
+    latitude: 13.4256,
+    longitude: 121.9002,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Bantay, Boac)",
+    sortOrder: 13,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_bantay_sitio_ingas_taas",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "BANTAY (SITIO INGAS TAAS)",
+    regularFare: 53.0,
+    discountedFare: 42.4,
+    latitude: 13.431887,
+    longitude: 121.904007,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Bantay–Puyog Ridge Road / Sitio Ingas Taas Sector (Way 817061982, Boac)",
+    sortOrder: 14,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_puyog",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "PUYOG",
+    regularFare: 43.0,
+    discountedFare: 34.4,
+    latitude: 13.4439,
+    longitude: 121.906,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Puyog, Boac)",
+    sortOrder: 15,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_puyog_sitio_ingas_baba",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "PUYOG (SITIO INGAS BABA)",
+    regularFare: 63.0,
+    discountedFare: 50.4,
+    latitude: 13.438651,
+    longitude: 121.910486,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Puyog Interior Upland Road / Sitio Ingas Baba Sector (Way 817061982, Boac)",
+    sortOrder: 16,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_panugduan",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "PANUGDUAN",
+    regularFare: 53.0,
+    discountedFare: 42.4,
+    latitude: 13.429779,
+    longitude: 121.901666,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Interior Brgy. Bantay / Panugduan Upland Corridor (Way 817061982, Boac)",
+    sortOrder: 17,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_ogbac",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "OGBAC",
+    regularFare: 53.0,
+    discountedFare: 42.4,
+    latitude: 13.4164,
+    longitude: 121.9033,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Ogbac, Boac)",
+    sortOrder: 18,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_ilaya1_patak_patak",
+    zoneId: ILAYA_I_ZONE_ID,
+    destination: "PATAK-PATAK",
+    regularFare: 63.0,
+    discountedFare: 50.4,
+    latitude: 13.409935,
+    longitude: 121.902891,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Ogbac Southern Upland Road Terminus (Way 816814469, Boac)",
+    sortOrder: 19,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  }
+];
+
 export const ALL_DEFAULT_SEED_RECORDS: TricycleFareRecord[] = [
   ...ILAYA_II_SEED_RECORDS,
-  ...SEASIDE_ZONE_SEED_RECORDS
+  ...SEASIDE_ZONE_SEED_RECORDS,
+  ...ILAYA_I_ZONE_SEED_RECORDS
 ];
 
 export function formatMatrixPeso(amount: number): string {
@@ -731,6 +1059,9 @@ export function computeZoneMapViewport(
     if (zoneId === SEASIDE_ZONE_ID) {
       return { ...SEASIDE_DEFAULT_VIEWPORT };
     }
+    if (zoneId === ILAYA_I_ZONE_ID) {
+      return { ...ILAYA_I_DEFAULT_VIEWPORT };
+    }
     return { ...ILAYA_II_DEFAULT_VIEWPORT };
   }
   if (plottable.length === 1) {
@@ -911,7 +1242,8 @@ export function migrateFareRecordsWithZoneSeeds(
 
   const seedGroups: Array<{ zoneId: string; seeds: TricycleFareRecord[] }> = [
     { zoneId: ILAYA_II_ZONE_ID, seeds: ILAYA_II_SEED_RECORDS },
-    { zoneId: SEASIDE_ZONE_ID, seeds: SEASIDE_ZONE_SEED_RECORDS }
+    { zoneId: SEASIDE_ZONE_ID, seeds: SEASIDE_ZONE_SEED_RECORDS },
+    { zoneId: ILAYA_I_ZONE_ID, seeds: ILAYA_I_ZONE_SEED_RECORDS }
   ];
 
   const merged = [...normalized];

@@ -5,7 +5,11 @@ import { useNightVision } from "../context/NightVisionContext";
 import { useWeather } from "../context/WeatherContext";
 import { describeSolarPhase } from "../services/nightVisionEngine";
 import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
-import { ILAYA_II_ZONE_ID, SEASIDE_ZONE_ID } from "../services/tricycleFareMatrixService";
+import {
+  ILAYA_I_ZONE_ID,
+  ILAYA_II_ZONE_ID,
+  SEASIDE_ZONE_ID
+} from "../services/tricycleFareMatrixService";
 import type { UserPrefs } from "../types/moryon";
 import type {
   NightAnimationIntensity,
@@ -775,6 +779,20 @@ export const MoreScreen: React.FC = () => {
             <div className="grow">
               <div className="title-sm">SEASIDE ZONE Fare Matrix</div>
               <div className="body-sm">Boac, Marinduque · 16 destinations · Interactive Map &amp; Matrix</div>
+            </div>
+            <span style={{ color: "var(--ink-soft)" }}>›</span>
+          </button>
+          <div className="h-divider" />
+          <button
+            className="more-row"
+            type="button"
+            data-testid="more_ilaya_i_zone_btn"
+            onClick={() => openTricycleZonePortal(ILAYA_I_ZONE_ID)}
+          >
+            <span className="more-row-icon">⛰️</span>
+            <div className="grow">
+              <div className="title-sm">ILAYA I ZONE Fare Matrix</div>
+              <div className="body-sm">Boac, Marinduque · 19 destinations · Interactive Map &amp; Matrix</div>
             </div>
             <span style={{ color: "var(--ink-soft)" }}>›</span>
           </button>
