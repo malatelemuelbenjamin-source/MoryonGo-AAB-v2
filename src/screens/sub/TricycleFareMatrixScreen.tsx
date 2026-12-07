@@ -7,6 +7,7 @@ import {
   ILAYA_II_DISCOUNT_COLUMN_LABEL,
   ILAYA_II_ZONE_ID,
   LOCATION_PENDING_LABEL,
+  RIVERSIDE_ZONE_ID,
   SEASIDE_ZONE_ID,
   filterFareRecordsByStatus,
   filterFareRecordsByZoneAndQuery,
@@ -36,7 +37,6 @@ export const TricycleFareMatrixScreen: React.FC = () => {
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState<number>(0);
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
-  const crossZoneTargetRef = useRef<{ zoneId: string; recordId: string } | null>(null);
 
   const activeZone = useMemo(
     () =>
@@ -49,12 +49,6 @@ export const TricycleFareMatrixScreen: React.FC = () => {
   const zoneId = activeZone?.id || ILAYA_II_ZONE_ID;
 
   useEffect(() => {
-    if (crossZoneTargetRef.current && crossZoneTargetRef.current.zoneId === zoneId) {
-      setSelectedRecordId(crossZoneTargetRef.current.recordId);
-      setFocusNonce((n) => n + 1);
-      crossZoneTargetRef.current = null;
-      return;
-    }
     setSelectedRecordId(null);
   }, [zoneId]);
 
@@ -250,7 +244,9 @@ export const TricycleFareMatrixScreen: React.FC = () => {
               </div>
             </div>
             <span className="label-xs" style={{ color: "var(--leaf)" }}>
-              {plottableCount} ON MAP · {awaitingCount} PENDING VERIFICATION
+              {awaitingCount > 0
+                ? `${plottableCount} ON MAP · ${awaitingCount} PENDING VERIFICATION`
+                : `${plottableCount} ON MAP · ALL ${zoneRecords.length} VERIFIED`}
             </span>
           </div>
 
@@ -297,7 +293,9 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                       ? "Search destination (e.g., SANTOL, CAPITOL, LAYLAY, CAWIT)…"
                       : zoneId === ILAYA_I_ZONE_ID
                         ? "Search destination (e.g., DAYPAY, BALIMBING, PAWA, BANTAY, PUYOG)…"
-                        : "Search destination (e.g., MAYBO, DAIG, CROSSING)…"
+                        : zoneId === RIVERSIDE_ZONE_ID
+                          ? "Search destination (e.g., BANTAD, LUPAC, PORAS, BALOGO, BULIASNIN)…"
+                          : "Search destination (e.g., MAYBO, DAIG, CROSSING)…"
                   }
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
@@ -311,17 +309,19 @@ export const TricycleFareMatrixScreen: React.FC = () => {
                   >
                     All ({zoneRecords.length})
                   </button>
-                  <button
-                    type="button"
-                    data-testid="tfm_filter_pending"
-                    className={`filter-chip${statusFilter === "pending" ? " active" : ""}`}
-                    onClick={() => {
-                      setStatusFilter("pending");
-                      setExpandAllList(true);
-                    }}
-                  >
-                    ⏳ Pending Verification ({awaitingCount})
-                  </button>
+                  {awaitingCount > 0 ? (
+                    <button
+                      type="button"
+                      data-testid="tfm_filter_pending"
+                      className={`filter-chip${statusFilter === "pending" ? " active" : ""}`}
+                      onClick={() => {
+                        setStatusFilter("pending");
+                        setExpandAllList(true);
+                      }}
+                    >
+                      ⏳ Pending Verification ({awaitingCount})
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     data-testid="tfm_filter_verified"
@@ -527,97 +527,84 @@ export const TricycleFareMatrixScreen: React.FC = () => {
           )}
         </div>
 
-        {/* Complete Cross-Zone Directory of Destinations with LOCATION PENDING VERIFICATION */}
-        <div className="moryon-card pad-14 stack-10" data-testid="tfm_all_pending_card">
-          <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
-            <div>
-              <div className="title-md">
-                All Destinations Pending Location Verification ({allPendingByZone.total})
+        {/* Pending Location Verification Directory (only shown for zones with awaiting records) */}
+        {awaitingCount > 0 ? (
+          <div className="moryon-card pad-14 stack-10" data-testid="tfm_all_pending_card">
+            <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+              <div>
+                <div className="title-md">
+                  Destinations Pending Location Verification ({awaitingCount})
+                </div>
+                <div className="body-sm">
+                  Official fares in {activeZone?.name || "this zone"} awaiting admin GPS coordinate verification.
+                </div>
               </div>
-              <div className="body-sm">
-                Complete list across all active tricycle zones whose official fares are published and whose exact GPS coordinates are awaiting admin verification.
-              </div>
+              <span className="tfm-coord-pill is-pending">⏳ {LOCATION_PENDING_LABEL}</span>
             </div>
-            <span className="tfm-coord-pill is-pending">⏳ {LOCATION_PENDING_LABEL}</span>
-          </div>
 
-          {allPendingByZone.total === 0 ? (
-            <div
-              className="body-sm"
-              style={{ borderRadius: 10, background: "var(--surface-2)", padding: "10px 12px" }}
-            >
-              All destinations across active zones now have verified GPS coordinates.
-            </div>
-          ) : (
             <div className="stack-10">
-              {allPendingByZone.groups.map((group) => (
-                <div
-                  key={group.zoneId}
-                  className="tfm-pending-zone-group"
-                  data-testid={`tfm_all_pending_group_${group.zoneId}`}
-                >
-                  <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <div className="row" style={{ gap: 6 }}>
-                      <strong style={{ fontSize: "0.84rem" }}>{group.zoneName}</strong>
-                      {group.municipality ? (
-                        <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                          · {group.municipality}
-                        </span>
-                      ) : null}
+              {allPendingByZone.groups
+                .filter((group) => group.zoneId === zoneId)
+                .map((group) => (
+                  <div
+                    key={group.zoneId}
+                    className="tfm-pending-zone-group"
+                    data-testid={`tfm_all_pending_group_${group.zoneId}`}
+                  >
+                    <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <div className="row" style={{ gap: 6 }}>
+                        <strong style={{ fontSize: "0.84rem" }}>{group.zoneName}</strong>
+                        {group.municipality ? (
+                          <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                            · {group.municipality}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className="label-xs" style={{ color: "#b45309" }}>
+                        {group.items.length} PENDING
+                      </span>
                     </div>
-                    <span className="label-xs" style={{ color: "#b45309" }}>
-                      {group.items.length} PENDING
-                    </span>
-                  </div>
 
-                  <div className="tfm-pending-grid">
-                    {group.items.map(({ record }) => (
-                      <button
-                        key={record.id}
-                        type="button"
-                        data-testid={`tfm_all_pending_item_${record.id}`}
-                        className="tfm-pending-card-btn"
-                        onClick={() => {
-                          setStatusFilter("pending");
-                          setExpandAllList(true);
-                          if (group.zoneId !== zoneId) {
-                            crossZoneTargetRef.current = {
-                              zoneId: group.zoneId,
-                              recordId: record.id
-                            };
-                            openTricycleZonePortal(group.zoneId);
-                          } else {
+                    <div className="tfm-pending-grid">
+                      {group.items.map(({ record }) => (
+                        <button
+                          key={record.id}
+                          type="button"
+                          data-testid={`tfm_all_pending_item_${record.id}`}
+                          className="tfm-pending-card-btn"
+                          onClick={() => {
+                            setStatusFilter("pending");
+                            setExpandAllList(true);
                             setSelectedRecordId(record.id);
                             setFocusNonce((n) => n + 1);
-                          }
-                          mapSectionRef.current?.scrollIntoView({
-                            behavior: "smooth",
-                            block: "start"
-                          });
-                        }}
-                      >
-                        <div className="row-between" style={{ gap: 8 }}>
-                          <span className="tfm-dest-item-name">{record.destination}</span>
-                          <span className="tfm-dest-item-reg">
-                            {formatMatrixPeso(record.regularFare)}
-                          </span>
-                        </div>
-                        <div className="row-between" style={{ gap: 8, fontSize: "0.7rem" }}>
-                          <span style={{ color: "var(--leaf)", fontWeight: 700 }}>
-                            Discounted: {formatMatrixPeso(record.discountedFare)}
-                          </span>
-                          <span style={{ color: "#b45309", fontWeight: 700 }}>
-                            {LOCATION_PENDING_LABEL}
-                          </span>
-                        </div>
-                      </button>
-                    ))}
+                            mapSectionRef.current?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start"
+                            });
+                          }}
+                        >
+                          <div className="row-between" style={{ gap: 8 }}>
+                            <span className="tfm-dest-item-name">{record.destination}</span>
+                            <span className="tfm-dest-item-reg">
+                              {formatMatrixPeso(record.regularFare)}
+                            </span>
+                          </div>
+                          <div className="row-between" style={{ gap: 8, fontSize: "0.7rem" }}>
+                            <span style={{ color: "var(--leaf)", fontWeight: 700 }}>
+                              Discounted: {formatMatrixPeso(record.discountedFare)}
+                            </span>
+                            <span style={{ color: "#b45309", fontWeight: 700 }}>
+                              {LOCATION_PENDING_LABEL}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
             </div>
-          )}
-        </div>
+          </div>
+        ) : null}
 
         <div className="moryon-card pad-14 stack-10">
           <div className="title-md">Passenger Discount Reminder</div>

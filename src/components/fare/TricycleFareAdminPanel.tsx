@@ -5,6 +5,7 @@ import {
   ILAYA_II_DISCOUNT_COLUMN_LABEL,
   ILAYA_II_ZONE_ID,
   LOCATION_PENDING_LABEL,
+  RIVERSIDE_ZONE_ID,
   SEASIDE_ZONE_ID,
   filterFareRecordsByStatus,
   filterFareRecordsByZoneAndQuery,
@@ -798,7 +799,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                     ? "e.g., CAPITOL"
                     : zoneId === ILAYA_I_ZONE_ID
                       ? "e.g., PAWA"
-                      : "e.g., CROSSING"
+                      : zoneId === RIVERSIDE_ZONE_ID
+                        ? "e.g., LUPAC (BRIDGE)"
+                        : "e.g., CROSSING"
                 }
                 value={newDestination}
                 onChange={(e) => setNewDestination(e.target.value)}
@@ -819,7 +822,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                     ? "e.g., 25.00"
                     : zoneId === ILAYA_I_ZONE_ID
                       ? "e.g., 37.00"
-                      : "e.g., 78.00"
+                      : zoneId === RIVERSIDE_ZONE_ID
+                        ? "e.g., 25.00"
+                        : "e.g., 78.00"
                 }
                 value={newRegularFare}
                 onChange={(e) => setNewRegularFare(e.target.value)}
@@ -840,7 +845,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                     ? "e.g., 20.00"
                     : zoneId === ILAYA_I_ZONE_ID
                       ? "e.g., 29.60"
-                      : "e.g., 62.40"
+                      : zoneId === RIVERSIDE_ZONE_ID
+                        ? "e.g., 20.00"
+                        : "e.g., 62.40"
                 }
                 value={newDiscountedFare}
                 onChange={(e) => setNewDiscountedFare(e.target.value)}
@@ -859,7 +866,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                     ? "e.g., 13.4459"
                     : zoneId === ILAYA_I_ZONE_ID
                       ? "e.g., 13.4519"
-                      : "e.g., 13.4192"
+                      : zoneId === RIVERSIDE_ZONE_ID
+                        ? "e.g., 13.4573"
+                        : "e.g., 13.4192"
                 }
                 value={newLatitude}
                 onChange={(e) => {
@@ -882,7 +891,9 @@ export const TricycleFareAdminPanel: React.FC = () => {
                     ? "e.g., 121.8300"
                     : zoneId === ILAYA_I_ZONE_ID
                       ? "e.g., 121.8786"
-                      : "e.g., 121.8545"
+                      : zoneId === RIVERSIDE_ZONE_ID
+                        ? "e.g., 121.8261"
+                        : "e.g., 121.8545"
                 }
                 value={newLongitude}
                 onChange={(e) => {

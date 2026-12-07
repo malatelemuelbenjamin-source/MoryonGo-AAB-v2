@@ -18,6 +18,7 @@ const UPPER_ACRONYMS = new Set([
   "III",
   "IV",
   "MSC",
+  "DAR",
   "PNP",
   "BFP",
   "RHU",

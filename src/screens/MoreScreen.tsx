@@ -8,6 +8,7 @@ import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
 import {
   ILAYA_I_ZONE_ID,
   ILAYA_II_ZONE_ID,
+  RIVERSIDE_ZONE_ID,
   SEASIDE_ZONE_ID
 } from "../services/tricycleFareMatrixService";
 import type { UserPrefs } from "../types/moryon";
@@ -793,6 +794,20 @@ export const MoreScreen: React.FC = () => {
             <div className="grow">
               <div className="title-sm">ILAYA I ZONE Fare Matrix</div>
               <div className="body-sm">Boac, Marinduque · 19 destinations · Interactive Map &amp; Matrix</div>
+            </div>
+            <span style={{ color: "var(--ink-soft)" }}>›</span>
+          </button>
+          <div className="h-divider" />
+          <button
+            className="more-row"
+            type="button"
+            data-testid="more_riverside_zone_btn"
+            onClick={() => openTricycleZonePortal(RIVERSIDE_ZONE_ID)}
+          >
+            <span className="more-row-icon">🏞️</span>
+            <div className="grow">
+              <div className="title-sm">RIVERSIDE ZONE Fare Matrix</div>
+              <div className="body-sm">Boac, Marinduque · 23 destinations · Interactive Map &amp; Matrix</div>
             </div>
             <span style={{ color: "var(--ink-soft)" }}>›</span>
           </button>

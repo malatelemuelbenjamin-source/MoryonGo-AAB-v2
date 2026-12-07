@@ -10,6 +10,9 @@ import {
   ILAYA_II_SEED_RECORDS,
   ILAYA_II_ZONE_ID,
   LOCATION_PENDING_LABEL,
+  RIVERSIDE_DISCOUNT_COLUMN_LABEL,
+  RIVERSIDE_ZONE_ID,
+  RIVERSIDE_ZONE_SEED_RECORDS,
   SEASIDE_DISCOUNT_COLUMN_LABEL,
   SEASIDE_ZONE_ID,
   SEASIDE_ZONE_SEED_RECORDS,
@@ -35,7 +38,7 @@ import {
 } from "/tmp/tricycleFareMatrixService.bundle.mjs";
 
 test("ILAYA II ZONE seed contains exact 8 destinations, regular fares, and Senior Citizen/PWD Student fares", () => {
-  assert.equal(DEFAULT_TRICYCLE_FARE_ZONES.length, 3);
+  assert.equal(DEFAULT_TRICYCLE_FARE_ZONES.length, 4);
   const ilayaZone = DEFAULT_TRICYCLE_FARE_ZONES.find((z) => z.id === ILAYA_II_ZONE_ID);
   assert.ok(ilayaZone);
   assert.equal(ilayaZone.name, "ILAYA II ZONE");
@@ -263,16 +266,16 @@ test("multi-zone support activates ILAYA II ZONE and SEASIDE ZONE by default and
     updatedAtMs: 1735689600000
   };
   const zones = normalizeZonesNonDestructive([...DEFAULT_TRICYCLE_FARE_ZONES, futureZone]);
-  assert.equal(zones.length, 4);
+  assert.equal(zones.length, 5);
   const active = getActiveFareZones(zones);
-  assert.equal(active.length, 3);
+  assert.equal(active.length, 4);
   assert.deepEqual(
     active.map((z) => z.name),
-    ["ILAYA II ZONE", "SEASIDE ZONE", "ILAYA I ZONE"]
+    ["ILAYA II ZONE", "SEASIDE ZONE", "ILAYA I ZONE", "RIVERSIDE ZONE"]
   );
 });
 
-test("Phase 2 incremental migration adds SEASIDE ZONE without overwriting Phase 1 ILAYA II ZONE edits", () => {
+test("Phase 2/3/4 incremental migration adds SEASIDE, ILAYA I, and RIVERSIDE ZONE without overwriting Phase 1 ILAYA II ZONE edits", () => {
   const phase1SavedZones = [
     {
       id: ILAYA_II_ZONE_ID,
@@ -287,12 +290,14 @@ test("Phase 2 incremental migration adds SEASIDE ZONE without overwriting Phase 
     }
   ];
   const migratedZones = normalizeZonesNonDestructive(phase1SavedZones);
-  assert.equal(migratedZones.length, 3);
+  assert.equal(migratedZones.length, 4);
   assert.equal(migratedZones[0].municipality, "Boac");
   assert.equal(migratedZones[1].id, SEASIDE_ZONE_ID);
   assert.equal(migratedZones[1].isActive, true);
   assert.equal(migratedZones[2].id, ILAYA_I_ZONE_ID);
   assert.equal(migratedZones[2].isActive, true);
+  assert.equal(migratedZones[3].id, RIVERSIDE_ZONE_ID);
+  assert.equal(migratedZones[3].isActive, true);
 
   const phase1SavedRecords = ILAYA_II_SEED_RECORDS.map((r) =>
     r.destination === "MAYBO" ? { ...r, regularFare: 36.0, discountedFare: 28.8 } : { ...r }
@@ -302,6 +307,7 @@ test("Phase 2 incremental migration adds SEASIDE ZONE without overwriting Phase 
   assert.equal(migrated.records.filter((r) => r.zoneId === ILAYA_II_ZONE_ID).length, 8);
   assert.equal(migrated.records.filter((r) => r.zoneId === SEASIDE_ZONE_ID).length, 16);
   assert.equal(migrated.records.filter((r) => r.zoneId === ILAYA_I_ZONE_ID).length, 19);
+  assert.equal(migrated.records.filter((r) => r.zoneId === RIVERSIDE_ZONE_ID).length, 23);
   const mayboAfter = migrated.records.find(
     (r) => r.zoneId === ILAYA_II_ZONE_ID && r.destination === "MAYBO"
   );
@@ -310,6 +316,7 @@ test("Phase 2 incremental migration adds SEASIDE ZONE without overwriting Phase 
   assert.ok(migrated.seededZoneIds.includes(ILAYA_II_ZONE_ID));
   assert.ok(migrated.seededZoneIds.includes(SEASIDE_ZONE_ID));
   assert.ok(migrated.seededZoneIds.includes(ILAYA_I_ZONE_ID));
+  assert.ok(migrated.seededZoneIds.includes(RIVERSIDE_ZONE_ID));
 
   // If admin intentionally removes all SEASIDE ZONE records later, subsequent loads do not re-seed
   const afterAdminClear = migrateFareRecordsWithZoneSeeds(
@@ -598,12 +605,12 @@ test("SEASIDE ZONE search, cross-zone pin matching, and admin zone isolation wor
     0
   );
 
-  // Multi-zone active pins across all three zones: 4 Ilaya II + 16 Seaside + 19 Ilaya I = 39 pins
+  // Multi-zone active pins across all four zones: 4 Ilaya II + 16 Seaside + 19 Ilaya I + 23 Riverside = 62 pins
   const allPins = getActivePlottableFareRecords(
     ALL_DEFAULT_SEED_RECORDS,
     DEFAULT_TRICYCLE_FARE_ZONES
   );
-  assert.equal(allPins.length, 39);
+  assert.equal(allPins.length, 62);
   for (let i = 0; i < allPins.length; i++) {
     for (let j = i + 1; j < allPins.length; j++) {
       const a = allPins[i].record;
@@ -711,16 +718,17 @@ test("SEASIDE ZONE search, cross-zone pin matching, and admin zone isolation wor
   );
 });
 
-test("getPendingVerificationRecords and filterFareRecordsByStatus confirm 0 pending in SEASIDE ZONE, 0 pending in ILAYA I ZONE, and 4 in ILAYA II ZONE", () => {
+test("getPendingVerificationRecords and filterFareRecordsByStatus confirm 0 pending in SEASIDE, ILAYA I, and RIVERSIDE ZONE, and 4 in ILAYA II ZONE", () => {
   const allPending = getPendingVerificationRecords(
     ALL_DEFAULT_SEED_RECORDS,
     DEFAULT_TRICYCLE_FARE_ZONES
   );
-  // 4 pending in ILAYA II ZONE + 0 pending in SEASIDE ZONE + 0 pending in ILAYA I ZONE = 4 total
+  // 4 pending in ILAYA II ZONE + 0 pending in SEASIDE, ILAYA I, and RIVERSIDE ZONE = 4 total
   assert.equal(allPending.length, 4);
   assert.equal(allPending.filter((x) => x.zone.id === ILAYA_II_ZONE_ID).length, 4);
   assert.equal(allPending.filter((x) => x.zone.id === SEASIDE_ZONE_ID).length, 0);
   assert.equal(allPending.filter((x) => x.zone.id === ILAYA_I_ZONE_ID).length, 0);
+  assert.equal(allPending.filter((x) => x.zone.id === RIVERSIDE_ZONE_ID).length, 0);
 
   allPending.forEach(({ record }) => {
     assert.equal(isRecordLocationPending(record), true);
@@ -739,7 +747,13 @@ test("getPendingVerificationRecords and filterFareRecordsByStatus confirm 0 pend
   const ilayaIVerifiedOnly = filterFareRecordsByStatus(ILAYA_I_ZONE_SEED_RECORDS, "verified");
   assert.equal(ilayaIVerifiedOnly.length, 19);
 
-  // Verifying CROSSING in ILAYA II ZONE updates pending count from 4 to 3 without affecting SEASIDE ZONE or ILAYA I ZONE
+  const riversidePendingOnly = filterFareRecordsByStatus(RIVERSIDE_ZONE_SEED_RECORDS, "pending");
+  assert.equal(riversidePendingOnly.length, 0);
+
+  const riversideVerifiedOnly = filterFareRecordsByStatus(RIVERSIDE_ZONE_SEED_RECORDS, "verified");
+  assert.equal(riversideVerifiedOnly.length, 23);
+
+  // Verifying CROSSING in ILAYA II ZONE updates pending count from 4 to 3 without affecting other zones
   const crossing = ILAYA_II_SEED_RECORDS.find((r) => r.destination === "CROSSING");
   const verifiedCrossing = updateTricycleFareRecord({
     role: "authorized_monitor",
@@ -775,6 +789,14 @@ test("getPendingVerificationRecords and filterFareRecordsByStatus confirm 0 pend
       verifiedCrossing.nextRecords,
       DEFAULT_TRICYCLE_FARE_ZONES,
       ILAYA_I_ZONE_ID
+    ).length,
+    0
+  );
+  assert.equal(
+    getPendingVerificationRecords(
+      verifiedCrossing.nextRecords,
+      DEFAULT_TRICYCLE_FARE_ZONES,
+      RIVERSIDE_ZONE_ID
     ).length,
     0
   );
@@ -1035,7 +1057,7 @@ test("ILAYA I ZONE partial search, coordinate matching, Phase 3 upgrade migratio
   assert.equal(pawaPin.zone.id, ILAYA_I_ZONE_ID);
   assert.equal(pawaPin.record.destination, "PAWA");
 
-  // Incremental migration from Phase 1 + Phase 2 persisted DB adds all 19 ILAYA I records safely
+  // Incremental migration from Phase 1 + Phase 2 persisted DB adds all 19 ILAYA I and 23 RIVERSIDE records safely
   const phase2Persisted = [...ILAYA_II_SEED_RECORDS, ...SEASIDE_ZONE_SEED_RECORDS].map((r) =>
     r.destination === "CAPITOL" ? { ...r, regularFare: 24.0, discountedFare: 19.2 } : { ...r }
   );
@@ -1047,6 +1069,7 @@ test("ILAYA I ZONE partial search, coordinate matching, Phase 3 upgrade migratio
   assert.equal(migrated.records.filter((r) => r.zoneId === ILAYA_II_ZONE_ID).length, 8);
   assert.equal(migrated.records.filter((r) => r.zoneId === SEASIDE_ZONE_ID).length, 16);
   assert.equal(migrated.records.filter((r) => r.zoneId === ILAYA_I_ZONE_ID).length, 19);
+  assert.equal(migrated.records.filter((r) => r.zoneId === RIVERSIDE_ZONE_ID).length, 23);
   const preservedCapitol = migrated.records.find(
     (r) => r.zoneId === SEASIDE_ZONE_ID && r.destination === "CAPITOL"
   );
@@ -1129,6 +1152,292 @@ test("ILAYA I ZONE partial search, coordinate matching, Phase 3 upgrade migratio
     SEASIDE_ZONE_SEED_RECORDS
   );
 });
+
+test("RIVERSIDE ZONE registration & seed contain exact 23 destinations, exact fares, and all 23 verified coordinates with zero pending", () => {
+  const riversideZone = DEFAULT_TRICYCLE_FARE_ZONES.find((z) => z.id === RIVERSIDE_ZONE_ID);
+  assert.ok(riversideZone);
+  assert.equal(riversideZone.name, "RIVERSIDE ZONE");
+  assert.equal(riversideZone.municipality, "Boac");
+  assert.equal(riversideZone.province, "Marinduque");
+  assert.equal(riversideZone.country, "Philippines");
+  assert.equal(riversideZone.isActive, true);
+  assert.equal(
+    riversideZone.discountColumnLabel,
+    "Senior Citizen/PWD Student Fare (No I.D No Discount)"
+  );
+  assert.equal(
+    RIVERSIDE_DISCOUNT_COLUMN_LABEL,
+    "Senior Citizen/PWD Student Fare (No I.D No Discount)"
+  );
+
+  assert.equal(RIVERSIDE_ZONE_SEED_RECORDS.length, 23);
+  const expected = [
+    ["BANTAD (LEANOS HOUSE)", "₱23.00", "₱18.40"],
+    ["BANTAD (TRIVIO CROSSING)", "₱25.00", "₱20.00"],
+    ["BANTAD (DAR)", "₱25.00", "₱20.00"],
+    ["BANTAUYAN (ST. CLAIRE)", "₱27.00", "₱21.60"],
+    ["TANZA (MSC BULIASNIN BOUNDARY)", "₱25.00", "₱20.00"],
+    ["MALIGAYA", "₱35.00", "₱28.00"],
+    ["TABI (LABAS/LOOB)", "₱23.00", "₱18.40"],
+    ["PORAS (CHURCH)", "₱23.00", "₱18.40"],
+    ["PORAS (PILI BOUNDARY)", "₱25.00", "₱20.00"],
+    ["LUPAC (BRIDGE)", "₱25.00", "₱20.00"],
+    ["LUPAC (BAYANA/CHAPEL/CENTRO)", "₱27.00", "₱21.60"],
+    ["TABIGUE LABAS", "₱27.00", "₱21.60"],
+    ["TABIGUE (DULO)", "₱29.00", "₱23.20"],
+    ["LUPAC (APLAYA)", "₱29.00", "₱23.20"],
+    ["LUPAC (MAMULO)", "₱31.00", "₱24.80"],
+    ["BALOGO (OLIVAR)", "₱25.00", "₱20.00"],
+    ["BALOGO (APLAYA)", "₱27.00", "₱21.60"],
+    ["PILI", "₱27.00", "₱21.60"],
+    ["BALOGO BRGY. ROAD (APLAYA)", "₱29.00", "₱23.20"],
+    ["BULIASNIN CHAPEL", "₱23.00", "₱18.40"],
+    ["BULIASNIN (GUNZING LEAL)", "₱25.00", "₱20.00"],
+    ["BULIASNIN – MABOLO", "₱27.00", "₱21.60"],
+    ["BULIASNIN APLAYA", "₱29.00", "₱23.20"]
+  ];
+
+  RIVERSIDE_ZONE_SEED_RECORDS.forEach((rec, idx) => {
+    assert.equal(rec.zoneId, RIVERSIDE_ZONE_ID);
+    assert.equal(rec.destination, expected[idx][0]);
+    assert.equal(formatMatrixPeso(rec.regularFare), expected[idx][1]);
+    assert.equal(formatMatrixPeso(rec.discountedFare), expected[idx][2]);
+    assert.equal(rec.locationVerified, true);
+    assert.equal(rec.mapVisibility, true);
+    assert.equal(typeof rec.latitude, "number");
+    assert.equal(typeof rec.longitude, "number");
+    assert.equal(isRecordPlottableOnMap(rec), true);
+    assert.equal(isRecordLocationPending(rec), false);
+    const check = validateFareCoordinates({
+      latitude: rec.latitude,
+      longitude: rec.longitude,
+      locationVerified: rec.locationVerified
+    });
+    assert.equal(check.valid, true, `${rec.destination} coordinate validation failed`);
+  });
+
+  // Verify no coordinate collision (< 0.00015 deg) among all 23 RIVERSIDE ZONE records
+  for (let i = 0; i < RIVERSIDE_ZONE_SEED_RECORDS.length; i++) {
+    for (let j = i + 1; j < RIVERSIDE_ZONE_SEED_RECORDS.length; j++) {
+      const a = RIVERSIDE_ZONE_SEED_RECORDS[i];
+      const b = RIVERSIDE_ZONE_SEED_RECORDS[j];
+      const collides =
+        Math.abs(a.latitude - b.latitude) < 0.00015 &&
+        Math.abs(a.longitude - b.longitude) < 0.00015;
+      assert.equal(collides, false, `${a.destination} collides with ${b.destination}`);
+    }
+  }
+
+  const plottable = getPlottableFareRecords(RIVERSIDE_ZONE_SEED_RECORDS, RIVERSIDE_ZONE_ID);
+  assert.equal(plottable.length, 23);
+  assert.deepEqual(
+    plottable.map((r) => r.destination),
+    expected.map((e) => e[0])
+  );
+  const coordKeys = new Set(plottable.map((r) => `${r.latitude},${r.longitude}`));
+  assert.equal(coordKeys.size, 23);
+
+  const pending = filterFareRecordsByStatus(RIVERSIDE_ZONE_SEED_RECORDS, "pending");
+  assert.equal(pending.length, 0);
+
+  const vp = computeZoneMapViewport(RIVERSIDE_ZONE_SEED_RECORDS, RIVERSIDE_ZONE_ID);
+  assert.ok(vp.lat > 13.45 && vp.lat < 13.48);
+  assert.ok(vp.lng > 121.81 && vp.lng < 121.85);
+});
+
+test("RIVERSIDE ZONE partial search, coordinate matching, Phase 4 upgrade migration, and zone-scoped admin CRUD work without affecting Phases 1-3", () => {
+  const lupacMatches = filterFareRecordsByZoneAndQuery(
+    ALL_DEFAULT_SEED_RECORDS,
+    RIVERSIDE_ZONE_ID,
+    "lupac"
+  );
+  assert.deepEqual(
+    lupacMatches.map((r) => r.destination),
+    ["LUPAC (BRIDGE)", "LUPAC (BAYANA/CHAPEL/CENTRO)", "LUPAC (APLAYA)", "LUPAC (MAMULO)"]
+  );
+
+  const aplayaMatches = filterFareRecordsByZoneAndQuery(
+    ALL_DEFAULT_SEED_RECORDS,
+    RIVERSIDE_ZONE_ID,
+    "aplaya"
+  );
+  assert.deepEqual(
+    aplayaMatches.map((r) => r.destination),
+    [
+      "LUPAC (APLAYA)",
+      "BALOGO (APLAYA)",
+      "BALOGO BRGY. ROAD (APLAYA)",
+      "BULIASNIN APLAYA"
+    ]
+  );
+
+  const buliasninMatches = filterFareRecordsByZoneAndQuery(
+    ALL_DEFAULT_SEED_RECORDS,
+    RIVERSIDE_ZONE_ID,
+    "buliasnin"
+  );
+  assert.equal(buliasninMatches.length, 5);
+
+  const bantadMatches = filterFareRecordsByZoneAndQuery(
+    ALL_DEFAULT_SEED_RECORDS,
+    RIVERSIDE_ZONE_ID,
+    "bantad"
+  );
+  assert.deepEqual(
+    bantadMatches.map((r) => r.destination),
+    ["BANTAD (LEANOS HOUSE)", "BANTAD (TRIVIO CROSSING)", "BANTAD (DAR)"]
+  );
+
+  // Zero cross-zone leakage across all 4 zones
+  assert.equal(
+    filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, ILAYA_I_ZONE_ID, "lupac").length,
+    0
+  );
+  assert.equal(
+    filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, SEASIDE_ZONE_ID, "buliasnin").length,
+    0
+  );
+  assert.equal(
+    filterFareRecordsByZoneAndQuery(ALL_DEFAULT_SEED_RECORDS, ILAYA_II_ZONE_ID, "poras").length,
+    0
+  );
+
+  const trivioPin = findMatchingFareRecordForPoint(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES,
+    13.456603,
+    121.847829,
+    0.1
+  );
+  assert.ok(trivioPin);
+  assert.equal(trivioPin.zone.id, RIVERSIDE_ZONE_ID);
+  assert.equal(trivioPin.record.destination, "BANTAD (TRIVIO CROSSING)");
+
+  const stClairePin = findMatchingFareRecordForPoint(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES,
+    13.467014,
+    121.851584,
+    0.1
+  );
+  assert.ok(stClairePin);
+  assert.equal(stClairePin.zone.id, RIVERSIDE_ZONE_ID);
+  assert.equal(stClairePin.record.destination, "BANTAUYAN (ST. CLAIRE)");
+
+  const lupacBridgePin = findMatchingFareRecordForPoint(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES,
+    13.457266,
+    121.826076,
+    0.1
+  );
+  assert.ok(lupacBridgePin);
+  assert.equal(lupacBridgePin.zone.id, RIVERSIDE_ZONE_ID);
+  assert.equal(lupacBridgePin.record.destination, "LUPAC (BRIDGE)");
+
+  const porasChurchPin = findMatchingFareRecordForPoint(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES,
+    13.458106,
+    121.831866,
+    0.1
+  );
+  assert.ok(porasChurchPin);
+  assert.equal(porasChurchPin.zone.id, RIVERSIDE_ZONE_ID);
+  assert.equal(porasChurchPin.record.destination, "PORAS (CHURCH)");
+
+  const buliasninChapelPin = findMatchingFareRecordForPoint(
+    ALL_DEFAULT_SEED_RECORDS,
+    DEFAULT_TRICYCLE_FARE_ZONES,
+    13.459939,
+    121.83747,
+    0.1
+  );
+  assert.ok(buliasninChapelPin);
+  assert.equal(buliasninChapelPin.zone.id, RIVERSIDE_ZONE_ID);
+  assert.equal(buliasninChapelPin.record.destination, "BULIASNIN CHAPEL");
+
+  // Incremental migration from Phase 1 + Phase 2 + Phase 3 persisted DB adds all 23 RIVERSIDE ZONE records safely
+  const phase3Persisted = [
+    ...ILAYA_II_SEED_RECORDS,
+    ...SEASIDE_ZONE_SEED_RECORDS,
+    ...ILAYA_I_ZONE_SEED_RECORDS
+  ].map((r) =>
+    r.destination === "PAWA" ? { ...r, regularFare: 39.0, discountedFare: 31.2 } : { ...r }
+  );
+  const migrated = migrateFareRecordsWithZoneSeeds(phase3Persisted, [
+    ILAYA_II_ZONE_ID,
+    SEASIDE_ZONE_ID,
+    ILAYA_I_ZONE_ID
+  ]);
+  assert.equal(migrated.changed, true);
+  assert.equal(migrated.records.filter((r) => r.zoneId === ILAYA_II_ZONE_ID).length, 8);
+  assert.equal(migrated.records.filter((r) => r.zoneId === SEASIDE_ZONE_ID).length, 16);
+  assert.equal(migrated.records.filter((r) => r.zoneId === ILAYA_I_ZONE_ID).length, 19);
+  assert.equal(migrated.records.filter((r) => r.zoneId === RIVERSIDE_ZONE_ID).length, 23);
+  const preservedPawa = migrated.records.find(
+    (r) => r.zoneId === ILAYA_I_ZONE_ID && r.destination === "PAWA"
+  );
+  assert.equal(preservedPawa.regularFare, 39.0);
+
+  // Commuter cannot mutate RIVERSIDE ZONE records
+  const bantad = RIVERSIDE_ZONE_SEED_RECORDS.find(
+    (r) => r.destination === "BANTAD (LEANOS HOUSE)"
+  );
+  const commuterAttempt = updateTricycleFareRecord({
+    role: "commuter",
+    actor: "Commuter",
+    recordId: bantad.id,
+    patch: {
+      destination: "BANTAD (LEANOS HOUSE)",
+      regularFare: 25,
+      discountedFare: 20,
+      latitude: 13.4522,
+      longitude: 121.8458,
+      locationVerified: true
+    },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES,
+    records: ALL_DEFAULT_SEED_RECORDS
+  });
+  assert.equal(commuterAttempt.ok, false);
+
+  // Authorized administrator updates BANTAD (LEANOS HOUSE) without modifying Phases 1-3
+  const adminUpdate = updateTricycleFareRecord({
+    role: "authorized_monitor",
+    actor: "Admin Monitor",
+    recordId: bantad.id,
+    patch: {
+      destination: "BANTAD (LEANOS HOUSE)",
+      regularFare: 24.0,
+      discountedFare: 19.2,
+      latitude: 13.45221,
+      longitude: 121.84576,
+      locationVerified: true,
+      mapVisibility: true,
+      coordinateSource: "Verified Field Survey"
+    },
+    zones: DEFAULT_TRICYCLE_FARE_ZONES,
+    records: ALL_DEFAULT_SEED_RECORDS,
+    nowMs: 1735703000000
+  });
+  assert.equal(adminUpdate.ok, true);
+  assert.equal(adminUpdate.auditEntry.zoneId, RIVERSIDE_ZONE_ID);
+  assert.equal(adminUpdate.auditEntry.zoneName, "RIVERSIDE ZONE");
+  assert.equal(getPlottableFareRecords(adminUpdate.nextRecords, RIVERSIDE_ZONE_ID).length, 23);
+  assert.deepEqual(
+    adminUpdate.nextRecords.filter((r) => r.zoneId === ILAYA_II_ZONE_ID),
+    ILAYA_II_SEED_RECORDS
+  );
+  assert.deepEqual(
+    adminUpdate.nextRecords.filter((r) => r.zoneId === SEASIDE_ZONE_ID),
+    SEASIDE_ZONE_SEED_RECORDS
+  );
+  assert.deepEqual(
+    adminUpdate.nextRecords.filter((r) => r.zoneId === ILAYA_I_ZONE_ID),
+    ILAYA_I_ZONE_SEED_RECORDS
+  );
+});
+
 
 
 

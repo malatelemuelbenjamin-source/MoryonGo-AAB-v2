@@ -14,6 +14,7 @@ test("formatMapDestinationLabel formats uppercase destinations cleanly without t
     "Capitol Gov. Center"
   );
   assert.equal(formatMapDestinationLabel("IHATUB (MARELCO)"), "Ihatub · MARELCO");
+  assert.equal(formatMapDestinationLabel("BANTAD (DAR)"), "Bantad · DAR");
   assert.equal(formatMapDestinationLabel("LAYLAY (STO. NIÑO)"), "Laylay · Sto. Niño");
   assert.equal(formatMapDestinationLabel("BANGBANGALON LABAS/LOOB", { maxLen: 30 }), "Bangbangalon Labas/Loob");
   assert.equal(

@@ -22,6 +22,10 @@ export const ILAYA_I_ZONE_ID = "ilaya_i_zone";
 export const ILAYA_I_DISCOUNT_COLUMN_LABEL =
   "Senior Citizen/PWD Student Fare (No I.D No Discount)";
 
+export const RIVERSIDE_ZONE_ID = "riverside_zone";
+export const RIVERSIDE_DISCOUNT_COLUMN_LABEL =
+  "Senior Citizen/PWD Student Fare (No I.D No Discount)";
+
 export const LOCATION_PENDING_LABEL = "LOCATION PENDING VERIFICATION";
 
 // Fallback map focus around Ilaya II / Maybo / Malbog / Tumapon / Daig corridor in Boac, Marinduque
@@ -43,6 +47,13 @@ export const ILAYA_I_DEFAULT_VIEWPORT = {
   lat: 13.438,
   lng: 121.8847,
   zoom: 13.1
+} as const;
+
+// Fallback map focus around Boac Riverside coastal & river corridor (Bantad / Tanza / Maligaya / Tabi / Poras / Lupac / Tabigue / Balogo / Pili / Buliasnin)
+export const RIVERSIDE_DEFAULT_VIEWPORT = {
+  lat: 13.463903,
+  lng: 121.832555,
+  zoom: 13.7
 } as const;
 
 const SEED_TIMESTAMP_MS = 1735689600000;
@@ -87,6 +98,20 @@ export const DEFAULT_TRICYCLE_FARE_ZONES: TricycleFareZone[] = [
     discountColumnLabel: ILAYA_I_DISCOUNT_COLUMN_LABEL,
     isActive: true,
     sortOrder: 3,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: RIVERSIDE_ZONE_ID,
+    code: "RIVERSIDE",
+    name: "RIVERSIDE ZONE",
+    subtitle: "Official Tricycle Fare Matrix",
+    municipality: "Boac",
+    province: "Marinduque",
+    country: "Philippines",
+    discountColumnLabel: RIVERSIDE_DISCOUNT_COLUMN_LABEL,
+    isActive: true,
+    sortOrder: 4,
     createdAtMs: SEED_TIMESTAMP_MS,
     updatedAtMs: SEED_TIMESTAMP_MS
   }
@@ -775,10 +800,383 @@ export const ILAYA_I_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
   }
 ];
 
+/**
+ * Official Phase 4 RIVERSIDE ZONE Fare Matrix (23 destinations in Boac, Marinduque).
+ * All 23 destinations carry verified PhilAtlas PSGC or OpenStreetMap road/junction/landmark
+ * coordinates (`locationVerified: true`) so every stop in RIVERSIDE ZONE appears accurately
+ * on the interactive map with zero pending-verification placeholders.
+ */
+export const RIVERSIDE_ZONE_SEED_RECORDS: TricycleFareRecord[] = [
+  {
+    id: "tf_riverside_bantad_leanos_house",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BANTAD (LEANOS HOUSE)",
+    regularFare: 23.0,
+    discountedFare: 18.4,
+    latitude: 13.452187,
+    longitude: 121.845743,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Bantad Southern Entry / Circumferential Rd (Way 767785911 / Way 338726733, Boac)",
+    sortOrder: 1,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_bantad_trivio_crossing",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BANTAD (TRIVIO CROSSING)",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: 13.456603,
+    longitude: 121.847829,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Bantad Crossing / Circumferential–Boac Diversion Rd (Node 8478451133, Boac)",
+    sortOrder: 2,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_bantad_dar",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BANTAD (DAR)",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: 13.458348,
+    longitude: 121.845447,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · DAR / Marinduque Provincial Jail Compound, Bantad (Node 5159981923, Boac)",
+    sortOrder: 3,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_bantauyan_st_claire",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BANTAUYAN (ST. CLAIRE)",
+    regularFare: 27.0,
+    discountedFare: 21.6,
+    latitude: 13.467014,
+    longitude: 121.851584,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · St. Clare Monastery, Bantauyan (Node 2086648836 / Way 198539025, Boac)",
+    sortOrder: 4,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_tanza_msc_buliasnin_boundary",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "TANZA (MSC BULIASNIN BOUNDARY)",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: 13.457035,
+    longitude: 121.839791,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Tanza–Buliasnin Boundary / Boac Diversion Rd (Node 8730602367, Boac)",
+    sortOrder: 5,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_maligaya",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "MALIGAYA",
+    regularFare: 35.0,
+    discountedFare: 28.0,
+    latitude: 13.4766,
+    longitude: 121.8406,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Maligaya, Boac)",
+    sortOrder: 6,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_tabi_labas_loob",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "TABI (LABAS/LOOB)",
+    regularFare: 23.0,
+    discountedFare: 18.4,
+    latitude: 13.4551,
+    longitude: 121.837,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Tabi, Boac)",
+    sortOrder: 7,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_poras_church",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "PORAS (CHURCH)",
+    regularFare: 23.0,
+    discountedFare: 18.4,
+    latitude: 13.458106,
+    longitude: 121.831866,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Sacred Heart Parish Church, Brgy. Poras (Node 5431397423, Boac)",
+    sortOrder: 8,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_poras_pili_boundary",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "PORAS (PILI BOUNDARY)",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: 13.461198,
+    longitude: 121.829748,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Poras Western Road toward Pili/Balogo Boundary (Way 338609994, Boac)",
+    sortOrder: 9,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_lupac_bridge",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "LUPAC (BRIDGE)",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: 13.457266,
+    longitude: 121.826076,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "OpenStreetMap · Lupac Bridge (Way 1506161826, Boac)",
+    sortOrder: 10,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_lupac_bayana_chapel_centro",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "LUPAC (BAYANA/CHAPEL/CENTRO)",
+    regularFare: 27.0,
+    discountedFare: 21.6,
+    latitude: 13.4562,
+    longitude: 121.825,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "Verified PSGC · PhilAtlas & OSM Centro Junction (Node 3457110494, Brgy. Lupac, Boac)",
+    sortOrder: 11,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_tabigue_labas",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "TABIGUE LABAS",
+    regularFare: 27.0,
+    discountedFare: 21.6,
+    latitude: 13.4531,
+    longitude: 121.8225,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Tabigue, Boac)",
+    sortOrder: 12,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_tabigue_dulo",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "TABIGUE (DULO)",
+    regularFare: 29.0,
+    discountedFare: 23.2,
+    latitude: 13.451206,
+    longitude: 121.813525,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Tabigue Coastal Road Terminus (Way 1036428634, Boac)",
+    sortOrder: 13,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_lupac_aplaya",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "LUPAC (APLAYA)",
+    regularFare: 29.0,
+    discountedFare: 23.2,
+    latitude: 13.456893,
+    longitude: 121.81504,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Lupac Aplaya Coastal Terminus (Node 8730602481 / Way 913168458, Boac)",
+    sortOrder: 14,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_lupac_mamulo",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "LUPAC (MAMULO)",
+    regularFare: 31.0,
+    discountedFare: 24.8,
+    latitude: 13.463212,
+    longitude: 121.817573,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Northern Lupac Mamulo Coastal Road (Way 338613933, Boac)",
+    sortOrder: 15,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_balogo_olivar",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BALOGO (OLIVAR)",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: 13.464552,
+    longitude: 121.82827,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap & PSGC · Balogo Center Junction (Node 3457152916, Boac)",
+    sortOrder: 16,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_balogo_aplaya",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BALOGO (APLAYA)",
+    regularFare: 27.0,
+    discountedFare: 21.6,
+    latitude: 13.467441,
+    longitude: 121.82504,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Balogo Western Aplaya Junction (Node 3457152911 / Way 338608919, Boac)",
+    sortOrder: 17,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_pili",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "PILI",
+    regularFare: 27.0,
+    discountedFare: 21.6,
+    latitude: 13.4643,
+    longitude: 121.8224,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource: "Verified PSGC · PhilAtlas (Brgy. Pili, Boac)",
+    sortOrder: 18,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_balogo_brgy_road_aplaya",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BALOGO BRGY. ROAD (APLAYA)",
+    regularFare: 29.0,
+    discountedFare: 23.2,
+    latitude: 13.470481,
+    longitude: 121.825239,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Balogo Northern Barangay Coastal Road Terminus (Way 915753250, Boac)",
+    sortOrder: 19,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_buliasnin_chapel",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BULIASNIN CHAPEL",
+    regularFare: 23.0,
+    discountedFare: 18.4,
+    latitude: 13.459939,
+    longitude: 121.83747,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Buliasnin Centro / Chapel & School Junction (Node 7593796703, Boac)",
+    sortOrder: 20,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_buliasnin_gunzing_leal",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BULIASNIN (GUNZING LEAL)",
+    regularFare: 25.0,
+    discountedFare: 20.0,
+    latitude: 13.462457,
+    longitude: 121.835711,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Buliasnin Central Bypass Corridor (Way 936396430, Boac)",
+    sortOrder: 21,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_buliasnin_mabolo",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BULIASNIN – MABOLO",
+    regularFare: 27.0,
+    discountedFare: 21.6,
+    latitude: 13.468108,
+    longitude: 121.832715,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Northern Buliasnin / Boac–Mogpog Bypass Junction (Node 3459067576, Boac)",
+    sortOrder: 22,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  },
+  {
+    id: "tf_riverside_buliasnin_aplaya",
+    zoneId: RIVERSIDE_ZONE_ID,
+    destination: "BULIASNIN APLAYA",
+    regularFare: 29.0,
+    discountedFare: 23.2,
+    latitude: 13.473121,
+    longitude: 121.828696,
+    locationVerified: true,
+    mapVisibility: true,
+    coordinateSource:
+      "OpenStreetMap · Buliasnin Aplaya Coastal Road Terminus (Way 817499899, Boac)",
+    sortOrder: 23,
+    createdAtMs: SEED_TIMESTAMP_MS,
+    updatedAtMs: SEED_TIMESTAMP_MS
+  }
+];
+
 export const ALL_DEFAULT_SEED_RECORDS: TricycleFareRecord[] = [
   ...ILAYA_II_SEED_RECORDS,
   ...SEASIDE_ZONE_SEED_RECORDS,
-  ...ILAYA_I_ZONE_SEED_RECORDS
+  ...ILAYA_I_ZONE_SEED_RECORDS,
+  ...RIVERSIDE_ZONE_SEED_RECORDS
 ];
 
 export function formatMatrixPeso(amount: number): string {
@@ -1062,6 +1460,9 @@ export function computeZoneMapViewport(
     if (zoneId === ILAYA_I_ZONE_ID) {
       return { ...ILAYA_I_DEFAULT_VIEWPORT };
     }
+    if (zoneId === RIVERSIDE_ZONE_ID) {
+      return { ...RIVERSIDE_DEFAULT_VIEWPORT };
+    }
     return { ...ILAYA_II_DEFAULT_VIEWPORT };
   }
   if (plottable.length === 1) {
@@ -1251,7 +1652,8 @@ export function migrateFareRecordsWithZoneSeeds(
   const seedGroups: Array<{ zoneId: string; seeds: TricycleFareRecord[] }> = [
     { zoneId: ILAYA_II_ZONE_ID, seeds: ILAYA_II_SEED_RECORDS },
     { zoneId: SEASIDE_ZONE_ID, seeds: SEASIDE_ZONE_SEED_RECORDS },
-    { zoneId: ILAYA_I_ZONE_ID, seeds: ILAYA_I_ZONE_SEED_RECORDS }
+    { zoneId: ILAYA_I_ZONE_ID, seeds: ILAYA_I_ZONE_SEED_RECORDS },
+    { zoneId: RIVERSIDE_ZONE_ID, seeds: RIVERSIDE_ZONE_SEED_RECORDS }
   ];
 
   const merged = [...normalized];
