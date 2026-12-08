@@ -1031,7 +1031,7 @@ export const MoreScreen: React.FC = () => {
         </div>
 
         <p className="body-sm" style={{ textAlign: "center", padding: "8px 0" }}>
-          MoryonGo Version 1.1.0 · Built for Marinduque commuters
+          MoryonGo Version 2.5 (4) · Built for Marinduque commuters
           <br />
           Barangay &amp; road data © OpenStreetMap contributors
         </p>

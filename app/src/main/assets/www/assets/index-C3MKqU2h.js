@@ -50683,7 +50683,7 @@ const MoreScreen = () => {
         ] })
       ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "body-sm", style: { textAlign: "center", padding: "8px 0" }, children: [
-        "MoryonGo Version 1.1.0 · Built for Marinduque commuters",
+        "MoryonGo Version 2.5 (4) · Built for Marinduque commuters",
         /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
         "Barangay & road data © OpenStreetMap contributors"
       ] })
