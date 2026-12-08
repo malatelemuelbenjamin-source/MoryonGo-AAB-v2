@@ -18,8 +18,6 @@ import {
   buildRainViewerTileUrl
 } from "../../services/weatherValidation";
 import { buildGibsHimawariTileUrl } from "../../services/weatherAnalytics";
-import type { SunsetAtmosphereState } from "../../services/environmentalAnimationEngine";
-import type { LiveMapCameraSnapshot } from "./EnvAnimationEngine";
 import {
   drawNightLightingLayer,
   drawTwilightAtmosphereWash
@@ -210,21 +208,12 @@ export interface MarinduqueMapCanvasProps {
   showRawUserMarker?: boolean;
   /** Optional Boac tricycle fare zone ID to isolate on the main map without mixing zones. */
   focusedFareZoneId?: string | null;
-  /** Mutable shared camera snapshot written on every draw pass for pixel-locked overlay sync. */
-  liveCameraRef?: React.MutableRefObject<LiveMapCameraSnapshot | null>;
-  /** Coordinated golden-hour / sunset / dusk atmosphere state from environmental coordinator. */
-  sunsetState?: SunsetAtmosphereState | null;
-  /** Municipalities currently observing fresh supported rainfall (localizes wet-road sheen & night glow bloom). */
-  wetMunicipalities?: ReadonlySet<string> | null;
 }
 
 const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   userDisplayOverride = null,
   showRawUserMarker = false,
-  focusedFareZoneId = null,
-  liveCameraRef,
-  sunsetState = null,
-  wetMunicipalities = null
+  focusedFareZoneId = null
 }) => {
   const {
     camera,
@@ -260,10 +249,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     setSelectedBuilding,
     savedPlaces,
     liveMeter,
+    smartRideSession,
     liveMonitorSessions,
     replayedTripId,
     recordedGpsTrips,
     trackingHistory,
+    smartRideHistory,
+    rideLogs,
     userLocation,
     userLiveTelemetry,
     is3DMode,
@@ -332,6 +324,9 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   } = liveMeter;
 
   const activeTrailSegmented = useMemo(() => {
+    if (smartRideSession && smartRideSession.points.length >= 2) {
+      return segmentJourneyPath(smartRideSession.points);
+    }
     if (meterPoints.length >= 2) {
       return segmentJourneyPath(meterPoints);
     }
@@ -340,10 +335,27 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const replayedHist = !replayedRec
       ? trackingHistory.find((h) => h.sessionId === replayedTripId)
       : undefined;
-    const replayPts = replayedRec?.points || replayedHist?.sampledPath || [];
+    const replayedSmart =
+      !replayedRec && !replayedHist
+        ? smartRideHistory.find(
+            (h) => h.sessionId === replayedTripId || h.id === replayedTripId
+          )
+        : undefined;
+    const replayedLog =
+      !replayedRec && !replayedHist && !replayedSmart
+        ? rideLogs.find(
+            (l) => l.id === replayedTripId || l.sourceRecordId === replayedTripId
+          )
+        : undefined;
+    const replayPts =
+      replayedRec?.points ||
+      replayedHist?.sampledPath ||
+      replayedSmart?.sampledPath ||
+      replayedLog?.sampledPath ||
+      [];
     if (replayPts.length < 2) return null;
     return segmentJourneyPath(replayPts);
-  }, [meterPoints, replayedTripId, recordedGpsTrips, trackingHistory]);
+  }, [smartRideSession, meterPoints, replayedTripId, recordedGpsTrips, trackingHistory, smartRideHistory, rideLogs]);
 
   const walkTrailSegmented = useMemo(() => {
     if (meterStatus !== "idle" || !userLiveTelemetry.watching || userLiveTelemetry.trail.length < 2) return null;
@@ -773,19 +785,6 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       };
       return;
     }
-    if (liveCameraRef) {
-      const snap = liveCameraRef.current;
-      if (snap) {
-        snap.lat = lat;
-        snap.lng = lng;
-        snap.zoom = zoom;
-        snap.bearing = bearing;
-        snap.tilt = tilt;
-        snap.interacting = isGestureActive;
-      } else {
-        liveCameraRef.current = { lat, lng, zoom, bearing, tilt, interacting: isGestureActive };
-      }
-    }
     const style = prefs.mapStyle || "osm";
     const effectiveNightFactor =
       style === "night"
@@ -1189,9 +1188,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
       ctx.restore();
 
-      // Subtle golden-hour / sunset twilight wash, satellite night shading & user brightness balance
-      const isSunsetWashOn = Boolean(sunsetState?.isActive && !isSunriseOn && style !== "night");
-      if (effectiveNightFactor > 0.005 || isSunsetWashOn) {
+      // Subtle sunset twilight wash, satellite night shading & user brightness balance
+      if (effectiveNightFactor > 0.005) {
         drawTwilightAtmosphereWash(
           ctx,
           w,
@@ -1200,9 +1198,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           nightPrefs.nightBrightness,
           style === "satellite",
           nightWeatherCat,
-          isSunriseOn,
-          isSunsetWashOn ? sunsetState : null,
-          bearing
+          isSunriseOn
         );
       }
       // Automatic Sunrise & Soft Morning Atmosphere (drawn BELOW roads, routes, GPS, and labels)
@@ -1230,8 +1226,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       reportTileHealth(nextStatus, loadedCount, failedCount, pendingCount);
     } else {
       reportTileHealth("ready", 0, 0, 0);
-      const isSunsetWashOn = Boolean(sunsetState?.isActive && !isSunriseOn);
-      if (effectiveNightFactor > 0.005 || isSunsetWashOn) {
+      if (effectiveNightFactor > 0.005) {
         drawTwilightAtmosphereWash(
           ctx,
           w,
@@ -1240,9 +1235,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           nightPrefs.nightBrightness,
           false,
           nightWeatherCat,
-          isSunriseOn,
-          isSunsetWashOn ? sunsetState : null,
-          bearing
+          isSunriseOn
         );
       }
       if (isSunriseOn) {
@@ -1580,8 +1573,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.save();
         ctx.strokeStyle = col;
         ctx.fillStyle = col;
-        ctx.lineWidth = 1.1;
-        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 1.75;
+        ctx.setLineDash([6, 4]);
         for (const ring of mb.rings || []) {
           if (ring.length < 3) continue;
           const ringStepSq = isMobileGesture ? 9 : 0;
@@ -1618,9 +1611,9 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           }
           if (maxX < -30 || minX > w + 30 || maxY < -30 || minY > h + 30) continue;
           ctx.closePath();
-          ctx.globalAlpha = 0.024;
+          ctx.globalAlpha = 0.055;
           ctx.fill();
-          ctx.globalAlpha = 0.36;
+          ctx.globalAlpha = 0.62;
           ctx.stroke();
         }
         ctx.restore();
@@ -1634,26 +1627,25 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const brgyCount = mRec?.barangays?.length || 0;
         const badgeTxt = brgyCount ? `${mName} · ${brgyCount}` : mName;
         ctx.save();
-        ctx.font = `600 8.5px ${MAP_FONT_FAMILY}`;
-        const tw = ctx.measureText(badgeTxt).width + 16;
-        const boxH = 15.5;
+        ctx.font = `600 10.5px ${MAP_FONT_FAMILY}`;
+        const tw = ctx.measureText(badgeTxt).width + 22;
         const boxLeft = mx - tw / 2;
-        const boxTop = my - 18;
-        canvasLabelBoxes.push({ left: boxLeft, top: boxTop, right: boxLeft + tw, bottom: boxTop + boxH });
+        const boxTop = my - 22;
+        canvasLabelBoxes.push({ left: boxLeft, top: boxTop, right: boxLeft + tw, bottom: boxTop + 20 });
         ctx.fillStyle = mapTheme.cardBg;
         ctx.strokeStyle = mapTheme.cardBorder;
-        ctx.lineWidth = 0.85;
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.roundRect(boxLeft, boxTop, tw, boxH, 5.5);
+        ctx.roundRect(boxLeft, boxTop, tw, 20, 7);
         ctx.fill();
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(boxLeft + 6.5, boxTop + boxH / 2, 2.2, 0, Math.PI * 2);
+        ctx.arc(boxLeft + 9, boxTop + 10, 3.2, 0, Math.PI * 2);
         ctx.fillStyle = col;
         ctx.fill();
         ctx.fillStyle = mapTheme.cardTitle;
         ctx.textAlign = "left";
-        ctx.fillText(badgeTxt, boxLeft + 11.5, boxTop + 10.6);
+        ctx.fillText(badgeTxt, boxLeft + 15, boxTop + 13.5);
         ctx.restore();
         muniHits.push({ name: mName, lat: mLat, lng: mLng, x: mx, y: my - 12 });
       });
@@ -1870,8 +1862,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         animationIntensity: nightPrefs.animationIntensity,
         reducedMotion: effectiveReducedMotion,
         nowMs: Date.now(),
-        weatherCategory: nightWeatherCat,
-        wetMunicipalities
+        weatherCategory: nightWeatherCat
       });
     }
 
@@ -1884,36 +1875,6 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const routeMinStepPx = isGestureActive
       ? perf.routeMinStepPxInteracting
       : perf.routeMinStepPxIdle;
-    const canDrawWetRoadSheen = Boolean(
-      weatherLayers.animatedEffects &&
-        wetMunicipalities &&
-        wetMunicipalities.size > 0 &&
-        !isMobileGesture &&
-        zoom >= 10.2
-    );
-    const wetRings: [number, number][][] = [];
-    if (canDrawWetRoadSheen && wetMunicipalities) {
-      for (const mb of municipalityBoundaries) {
-        const low = (mb.name || "").toLowerCase();
-        for (const wm of wetMunicipalities) {
-          if (low.includes(wm.toLowerCase())) {
-            for (const ring of mb.rings || []) {
-              if (ring.length < 4) continue;
-              const gap = Math.hypot(
-                ring[0][0] - ring[ring.length - 1][0],
-                ring[0][1] - ring[ring.length - 1][1]
-              );
-              if (gap > 0.008) continue;
-              let a2 = 0;
-              for (let k = 0; k < ring.length - 1; k++) {
-                a2 += ring[k][0] * ring[k + 1][1] - ring[k + 1][0] * ring[k][1];
-              }
-              if (Math.abs(a2) * 0.5 >= 0.0008) wetRings.push(ring);
-            }
-          }
-        }
-      }
-    }
     for (const r of mergedRoutes) {
       const isFocusedActive = activeIds ? activeIds.has(r.id) : false;
       if (!showRoutesLayer && r.id !== highlightedRouteId && !isFocusedActive) continue;
@@ -1955,61 +1916,17 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.lineWidth = 14.0;
         ctx.stroke();
       }
-      ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.80)" : "rgba(255,255,255,0.84)";
-      ctx.globalAlpha = dimmed ? 0.12 : focused ? 0.92 : 0.56;
-      ctx.lineWidth = focused ? 5.2 : 2.7;
+      ctx.strokeStyle = isDarkSurface ? "rgba(10,14,20,0.88)" : "rgba(255,255,255,0.88)";
+      ctx.globalAlpha = dimmed ? 0.16 : focused ? 0.96 : 0.72;
+      ctx.lineWidth = focused ? 7.0 : 4.1;
       ctx.stroke();
 
       ctx.strokeStyle = r.color || MAP_ACCENTS.routeFallback;
-      ctx.globalAlpha = dimmed ? 0.16 : focused ? 0.94 : 0.62;
-      ctx.lineWidth = focused ? 3.0 : 1.55;
+      ctx.globalAlpha = dimmed ? 0.22 : focused ? 1.0 : 0.88;
+      ctx.lineWidth = focused ? 4.2 : 2.3;
       ctx.stroke();
 
-      // Subtle localized wet-road specular sheen strictly inside municipalities with current rainfall
-      if (canDrawWetRoadSheen && wetMunicipalities && !dimmed) {
-        ctx.save();
-        ctx.beginPath();
-        if (wetRings.length > 0) {
-          for (const ring of wetRings) {
-            const [fx, fy] = toScreen(ring[0][0], ring[0][1]);
-            ctx.moveTo(fx, fy);
-            for (let i = 1; i < ring.length; i++) {
-              const [rx, ry] = toScreen(ring[i][0], ring[i][1]);
-              ctx.lineTo(rx, ry);
-            }
-            ctx.closePath();
-          }
-        } else {
-          // Conservative tight town-center radius when OSM polygons are not yet loaded
-          const metersPerPx =
-            (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
-          const safeR = Math.max(18, 2400 / Math.max(1, metersPerPx));
-          for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
-            if (!wetMunicipalities.has(def.name)) continue;
-            const [mx, my] = toScreen(def.lng, def.lat);
-            ctx.moveTo(mx + safeR, my);
-            ctx.arc(mx, my, safeR, 0, Math.PI * 2);
-          }
-        }
-        ctx.clip();
-        ctx.beginPath();
-        ctx.moveTo(scratch[0], scratch[1]);
-        for (let i = 1; i < vertCount; i++) {
-          ctx.lineTo(scratch[i * 2], scratch[i * 2 + 1]);
-        }
-        ctx.strokeStyle = isDarkSurface ? "rgba(186, 230, 253, 0.34)" : "rgba(56, 114, 158, 0.28)";
-        ctx.lineWidth = focused ? 4.4 : 2.3;
-        ctx.globalAlpha = 1;
-        ctx.stroke();
-        ctx.strokeStyle = isDarkSurface ? "rgba(224, 242, 254, 0.42)" : "rgba(255, 255, 255, 0.48)";
-        ctx.lineWidth = focused ? 1.1 : 0.7;
-        ctx.setLineDash([6, 10]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
-      }
-
-      if (!dimmed && !isMobileGesture && (focused || zoom >= 11.4)) {
+      if (!dimmed && !isMobileGesture && (focused || zoom >= 10.9)) {
         const mid = worldDeltaToScreen(
           poly.midMx * worldSize - cx,
           poly.midMy * worldSize - cy,
@@ -2020,20 +1937,19 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         );
         if (mid[0] > 16 && mid[0] < w - 16 && mid[1] > 16 && mid[1] < h - 16) {
           const code = r.code || r.id;
-          ctx.globalAlpha = focused ? 0.96 : 0.82;
-          ctx.font = `600 7.1px ${MAP_FONT_FAMILY}`;
-          const pw = ctx.measureText(code).width + 6.5;
-          const ph = 11.5;
+          ctx.globalAlpha = 1;
+          ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
+          const pw = ctx.measureText(code).width + 8;
           const badgeLeft = mid[0] - pw / 2;
-          const badgeTop = mid[1] - ph / 2;
+          const badgeTop = mid[1] - 7;
           if (
             focused ||
             tryPlaceCanvasRect(
               canvasLabelBoxes,
-              { left: badgeLeft, top: badgeTop, right: badgeLeft + pw, bottom: badgeTop + ph },
+              { left: badgeLeft, top: badgeTop, right: badgeLeft + pw, bottom: badgeTop + 14 },
               w,
               h,
-              7
+              6
             )
           ) {
             if (focused) {
@@ -2041,19 +1957,19 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
                 left: badgeLeft,
                 top: badgeTop,
                 right: badgeLeft + pw,
-                bottom: badgeTop + ph
+                bottom: badgeTop + 14
               });
             }
             ctx.fillStyle = r.color || MAP_ACCENTS.routeFallback;
             ctx.beginPath();
-            ctx.roundRect(badgeLeft, badgeTop, pw, ph, 3.5);
+            ctx.roundRect(badgeLeft, badgeTop, pw, 14, 4);
             ctx.fill();
-            ctx.strokeStyle = "rgba(255,255,255,0.86)";
-            ctx.lineWidth = 0.8;
+            ctx.strokeStyle = "rgba(255,255,255,0.92)";
+            ctx.lineWidth = 1.0;
             ctx.stroke();
             ctx.fillStyle = "#FFFFFF";
             ctx.textAlign = "center";
-            ctx.fillText(code, mid[0], mid[1] + 2.4);
+            ctx.fillText(code, mid[0], mid[1] + 2.8);
           }
         }
       }
@@ -2255,22 +2171,22 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
       ctx.save();
       ctx.beginPath();
-      ctx.arc(x, y, 7.2, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(29,120,112,0.12)";
+      ctx.arc(x, y, 9.5, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(15,118,110,0.16)";
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(x, y, 5.2, 0, Math.PI * 2);
+      ctx.arc(x, y, 7.2, 0, Math.PI * 2);
       ctx.fillStyle = MAP_ACCENTS.transitPrimary;
       ctx.fill();
       ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1.1;
+      ctx.lineWidth = 1.4;
       ctx.stroke();
-      ctx.font = `600 6.8px ${MAP_FONT_FAMILY}`;
+      ctx.font = `700 8px ${MAP_FONT_FAMILY}`;
       ctx.fillStyle = "#FFFFFF";
       ctx.textAlign = "center";
-      ctx.fillText(String(cl.count), x, y + 2.3);
+      ctx.fillText(String(cl.count), x, y + 2.8);
       ctx.restore();
-      canvasLabelBoxes.push({ left: x - 8, top: y - 8, right: x + 8, bottom: y + 8 });
+      canvasLabelBoxes.push({ left: x - 10, top: y - 10, right: x + 10, bottom: y + 10 });
       clusterHits.push({ cluster: cl, x, y });
     }
 
@@ -2282,7 +2198,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ["boac", "gasan", "santacruz", "torrijos", "buenavista", "mogpog"].includes(s.id);
       const [x, y] = toScreen(s.lng, s.lat);
       if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
-      const rad = isSel ? 4.9 : isMajor ? 3.2 : 2.2;
+      const rad = isSel ? 6.2 : isMajor ? 4.3 : 3.1;
       ctx.beginPath();
       ctx.arc(x, y, rad, 0, Math.PI * 2);
       ctx.fillStyle = isSel
@@ -2292,7 +2208,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           : MAP_ACCENTS.transitPrimary;
       ctx.fill();
       ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1.05;
+      ctx.lineWidth = 1.3;
       ctx.stroke();
 
       if (isSel || isMajor || zoom >= 11.7) {
@@ -2348,37 +2264,35 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           const [ox, oy] = toScreen(focusedZone.origin.longitude, focusedZone.origin.latitude);
           if (ox >= -80 && ox <= w + 80 && oy >= -50 && oy <= h + 50) {
             ctx.beginPath();
-            ctx.arc(ox, oy, 6.0, 0, Math.PI * 2);
-            ctx.fillStyle = "#355896";
+            ctx.arc(ox, oy, 8.5, 0, Math.PI * 2);
+            ctx.fillStyle = "#1D4ED8";
             ctx.fill();
             ctx.strokeStyle = "#FFFFFF";
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 2;
             ctx.stroke();
-            ctx.font = `600 7.4px ${MAP_FONT_FAMILY}`;
+            ctx.font = `700 9px ${MAP_FONT_FAMILY}`;
             ctx.fillStyle = "#FFFFFF";
             ctx.textAlign = "center";
-            ctx.fillText("★", ox, oy + 2.4);
+            ctx.fillText("★", ox, oy + 3);
             const oLabel = `ORIGIN · ${focusedZone.origin.name.toUpperCase()}`;
-            const oW = Math.round(ctx.measureText(oLabel).width + 10);
-            const oH = 14;
-            const oLeft = Math.max(6, Math.min(w - oW - 6, ox - oW / 2));
-            const oTop = Math.max(6, oy - oH - 9);
+            const oW = Math.round(ctx.measureText(oLabel).width + 12);
+            const oH = 18;
             const oBox: LabelRect = {
-              left: oLeft,
-              top: oTop,
-              right: oLeft + oW,
-              bottom: oTop + oH
+              left: Math.max(6, Math.min(w - oW - 6, ox - oW / 2)),
+              top: Math.max(6, oy - oH - 12),
+              right: Math.max(6, Math.min(w - oW - 6, ox - oW / 2)) + oW,
+              bottom: Math.max(6, oy - oH - 12) + oH
             };
             canvasLabelBoxes.push(oBox);
-            ctx.fillStyle = "rgba(45, 73, 124, 0.92)";
+            ctx.fillStyle = "#1D4ED8";
             ctx.beginPath();
-            ctx.roundRect(oBox.left, oBox.top, oW, oH, 4.5);
+            ctx.roundRect(oBox.left, oBox.top, oW, oH, 6);
             ctx.fill();
-            ctx.strokeStyle = "rgba(255,255,255,0.84)";
-            ctx.lineWidth = 0.9;
+            ctx.strokeStyle = "rgba(255,255,255,0.9)";
+            ctx.lineWidth = 1.2;
             ctx.stroke();
             ctx.fillStyle = "#FFFFFF";
-            ctx.fillText(oLabel, oBox.left + oW / 2, oBox.top + 9.6);
+            ctx.fillText(oLabel, oBox.left + oW / 2, oBox.top + 12);
             ctx.textAlign = "left";
           }
         }
@@ -2404,26 +2318,26 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
         if (isSel) {
           ctx.beginPath();
-          ctx.arc(fx, fy, 11.2, 0, Math.PI * 2);
+          ctx.arc(fx, fy, 15, 0, Math.PI * 2);
           ctx.fillStyle = MAP_ACCENTS.selectedSoft;
           ctx.fill();
           ctx.strokeStyle = MAP_ACCENTS.selectedRing;
-          ctx.lineWidth = 1.1;
+          ctx.lineWidth = 1.4;
           ctx.stroke();
         }
 
-        const pinRadius = isSel ? 5.6 : isZoneFocused || zoom >= 12.0 ? 3.7 : 2.7;
+        const pinRadius = isSel ? 7.2 : isZoneFocused || zoom >= 12.0 ? 5.2 : 3.9;
         ctx.beginPath();
         ctx.arc(fx, fy, pinRadius, 0, Math.PI * 2);
         ctx.fillStyle = isSel ? MAP_ACCENTS.selected : MAP_ACCENTS.transitPrimary;
         ctx.fill();
         ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = zoom >= 11.4 || isZoneFocused || isSel ? 1.3 : 0.9;
+        ctx.lineWidth = zoom >= 11.4 || isZoneFocused || isSel ? 1.8 : 1.2;
         ctx.stroke();
 
         const cleanName = formatMapDestinationLabel(pin.label || rec.destination, {
           full: isSel,
-          maxLen: detailed ? 19 : 14
+          maxLen: detailed ? 21 : 15
         });
         const regPeso = formatMatrixPeso(rec.regularFare);
         const discPeso = formatMatrixPeso(rec.discountedFare);
@@ -2434,34 +2348,34 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const regLine = `REGULAR: ${regPeso}`;
         const discLine = `DISCOUNTED: ${discPeso}`;
         const compactTop = `${cleanName} · ${detailed ? regPeso : `₱${Math.round(rec.regularFare)}`}`;
-        const compactSub = isZoneFocused || zoom >= 12.2 ? `SC/PWD ${discPeso}` : "";
+        const compactSub = isZoneFocused || zoom >= 11.8 ? `SC/PWD ${discPeso}` : "";
 
         if (useThreeLine) {
-          ctx.font = `700 8.3px ${MAP_FONT_FAMILY}`;
+          ctx.font = `700 10px ${MAP_FONT_FAMILY}`;
           const nameW = ctx.measureText(cleanName).width;
-          ctx.font = `600 7.1px ${MAP_FONT_FAMILY}`;
+          ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
           const regW = ctx.measureText(regLine).width;
           const discW = ctx.measureText(discLine).width;
-          boxW = Math.round(Math.max(nameW, regW, discW) + 10);
-          boxH = 31;
+          boxW = Math.round(Math.max(nameW, regW, discW) + 14);
+          boxH = 40;
         } else {
-          ctx.font = `600 7.9px ${MAP_FONT_FAMILY}`;
+          ctx.font = `600 9.5px ${MAP_FONT_FAMILY}`;
           const topW = ctx.measureText(compactTop).width;
           let subW = 0;
           if (compactSub) {
-            ctx.font = `500 6.8px ${MAP_FONT_FAMILY}`;
+            ctx.font = `600 8px ${MAP_FONT_FAMILY}`;
             subW = ctx.measureText(compactSub).width;
           }
-          boxW = Math.round(Math.max(topW, subW) + 9);
-          boxH = compactSub ? 22 : 15;
+          boxW = Math.round(Math.max(topW, subW) + 12);
+          boxH = compactSub ? 28 : 19;
         }
 
         // Try 4 directions around the pin dot so fare cards never overlap each other
         const candidatePositions: Array<[number, number]> = [
-          [fx - boxW / 2, fy - boxH - 7],
-          [fx + 7, fy - boxH / 2],
-          [fx - boxW - 7, fy - boxH / 2],
-          [fx - boxW / 2, fy + 7]
+          [fx - boxW / 2, fy - boxH - 10],
+          [fx + 10, fy - boxH / 2],
+          [fx - boxW - 10, fy - boxH / 2],
+          [fx - boxW / 2, fy + 10]
         ];
         let chosenBox: LabelRect | null = null;
         for (const [cx0, cy0] of candidatePositions) {
@@ -2483,7 +2397,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
             canvasLabelBoxes.push(chosenBox);
             break;
           }
-          if (tryPlaceCanvasRect(canvasLabelBoxes, cand, w, h, 5)) {
+          if (tryPlaceCanvasRect(canvasLabelBoxes, cand, w, h, 4)) {
             chosenBox = cand;
             break;
           }
@@ -2494,34 +2408,34 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           const boxY = chosenBox.top;
           ctx.fillStyle = isSel ? MAP_ACCENTS.selected : mapTheme.cardBg;
           ctx.beginPath();
-          ctx.roundRect(boxX, boxY, boxW, boxH, 5);
+          ctx.roundRect(boxX, boxY, boxW, boxH, 7);
           ctx.fill();
-          ctx.strokeStyle = isSel ? "rgba(255,255,255,0.88)" : mapTheme.cardBorder;
-          ctx.lineWidth = isSel ? 1.15 : 0.75;
+          ctx.strokeStyle = isSel ? "rgba(255,255,255,0.9)" : mapTheme.cardBorder;
+          ctx.lineWidth = isSel ? 1.5 : 1;
           ctx.stroke();
 
           ctx.textAlign = "left";
           if (useThreeLine) {
-            ctx.font = `700 8.3px ${MAP_FONT_FAMILY}`;
+            ctx.font = `700 10px ${MAP_FONT_FAMILY}`;
             ctx.fillStyle = isSel ? "#FFFFFF" : mapTheme.cardTitle;
-            ctx.fillText(cleanName, boxX + 5, boxY + 9.8);
+            ctx.fillText(cleanName, boxX + 7, boxY + 12.5);
 
-            ctx.font = `600 7.1px ${MAP_FONT_FAMILY}`;
-            ctx.fillStyle = isSel ? "#FFFFFF" : isDarkSurface ? "#FDA4AF" : "#A31C34";
-            ctx.fillText(regLine, boxX + 5, boxY + 18.8);
+            ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
+            ctx.fillStyle = isSel ? "#FFFFFF" : isDarkSurface ? "#FDA4AF" : "#B3122C";
+            ctx.fillText(regLine, boxX + 7, boxY + 24);
 
-            ctx.font = `500 7.0px ${MAP_FONT_FAMILY}`;
+            ctx.font = `600 8.5px ${MAP_FONT_FAMILY}`;
             ctx.fillStyle = isSel ? "#CCFBF1" : mapTheme.cardAccent;
-            ctx.fillText(discLine, boxX + 5, boxY + 27.1);
+            ctx.fillText(discLine, boxX + 7, boxY + 34.5);
           } else {
-            ctx.font = `600 7.9px ${MAP_FONT_FAMILY}`;
+            ctx.font = `600 9.5px ${MAP_FONT_FAMILY}`;
             ctx.fillStyle = mapTheme.cardTitle;
-            ctx.fillText(compactTop, boxX + 4.5, boxY + (compactSub ? 9.5 : 10.2));
+            ctx.fillText(compactTop, boxX + 6, boxY + (compactSub ? 12 : 13));
 
             if (compactSub) {
-              ctx.font = `500 6.8px ${MAP_FONT_FAMILY}`;
+              ctx.font = `600 8px ${MAP_FONT_FAMILY}`;
               ctx.fillStyle = mapTheme.cardAccent;
-              ctx.fillText(compactSub, boxX + 4.5, boxY + 17.6);
+              ctx.fillText(compactSub, boxX + 6, boxY + 22.5);
             }
           }
 
@@ -2529,19 +2443,19 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         } else {
           // Fallback compact price chip (e.g., ₱32) so fares stay readable directly on the map
           const miniTxt = `₱${Math.round(rec.regularFare)}`;
-          ctx.font = `600 7.0px ${MAP_FONT_FAMILY}`;
-          const miniW = Math.round(ctx.measureText(miniTxt).width + 6.5);
-          const miniH = 12.5;
+          ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
+          const miniW = Math.round(ctx.measureText(miniTxt).width + 9);
+          const miniH = 16;
           const miniCands: Array<[number, number]> = [
-            [fx - miniW / 2, fy - miniH - 5],
-            [fx + 5, fy - miniH / 2],
-            [fx - miniW - 5, fy - miniH / 2],
-            [fx - miniW / 2, fy + 5]
+            [fx - miniW / 2, fy - miniH - 7],
+            [fx + 7, fy - miniH / 2],
+            [fx - miniW - 7, fy - miniH / 2],
+            [fx - miniW / 2, fy + 7]
           ];
           let miniBox: LabelRect | null = null;
           for (const [mx0, my0] of miniCands) {
             const mc: LabelRect = { left: mx0, top: my0, right: mx0 + miniW, bottom: my0 + miniH };
-            if (tryPlaceCanvasRect(canvasLabelBoxes, mc, w, h, 3)) {
+            if (tryPlaceCanvasRect(canvasLabelBoxes, mc, w, h, 2)) {
               miniBox = mc;
               break;
             }
@@ -2549,14 +2463,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           if (miniBox) {
             ctx.fillStyle = mapTheme.cardBg;
             ctx.beginPath();
-            ctx.roundRect(miniBox.left, miniBox.top, miniW, miniH, 3.8);
+            ctx.roundRect(miniBox.left, miniBox.top, miniW, miniH, 5);
             ctx.fill();
-            ctx.strokeStyle = isDarkSurface ? "rgba(253,164,175,0.32)" : "rgba(163,28,52,0.22)";
-            ctx.lineWidth = 0.7;
+            ctx.strokeStyle = isDarkSurface ? "rgba(253,164,175,0.48)" : "rgba(179,18,44,0.34)";
+            ctx.lineWidth = 1;
             ctx.stroke();
             ctx.textAlign = "center";
-            ctx.fillStyle = isDarkSurface ? "#FDA4AF" : "#A31C34";
-            ctx.fillText(miniTxt, miniBox.left + miniW / 2, miniBox.top + 8.6);
+            ctx.fillStyle = isDarkSurface ? "#FDA4AF" : "#B3122C";
+            ctx.fillText(miniTxt, miniBox.left + miniW / 2, miniBox.top + 11);
             ctx.textAlign = "left";
             fareHits.push({ pin, x: fx, y: fy, boxX: miniBox.left, boxY: miniBox.top, boxW: miniW, boxH: miniH });
           } else {
@@ -2604,25 +2518,24 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
         ctx.save();
         ctx.beginPath();
-        ctx.arc(x, y, 7.0, 0, Math.PI * 2);
+        ctx.arc(x, y, 9.2, 0, Math.PI * 2);
         ctx.fillStyle = cl.color || MAP_ACCENTS.transitActive;
-        ctx.globalAlpha = 0.12;
+        ctx.globalAlpha = 0.16;
         ctx.fill();
-        ctx.globalAlpha = 0.88;
+        ctx.globalAlpha = 1;
         ctx.beginPath();
-        ctx.arc(x, y, 5.0, 0, Math.PI * 2);
+        ctx.arc(x, y, 6.8, 0, Math.PI * 2);
         ctx.fillStyle = cl.color || MAP_ACCENTS.transitActive;
         ctx.fill();
         ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = 1.05;
+        ctx.lineWidth = 1.4;
         ctx.stroke();
-        ctx.globalAlpha = 1;
-        ctx.font = `600 6.5px ${MAP_FONT_FAMILY}`;
+        ctx.font = `700 8px ${MAP_FONT_FAMILY}`;
         ctx.fillStyle = "#FFFFFF";
         ctx.textAlign = "center";
-        ctx.fillText(String(cl.count), x, y + 2.2);
+        ctx.fillText(String(cl.count), x, y + 2.8);
         ctx.restore();
-        canvasLabelBoxes.push({ left: x - 8, top: y - 8, right: x + 8, bottom: y + 8 });
+        canvasLabelBoxes.push({ left: x - 10, top: y - 10, right: x + 10, bottom: y + 10 });
         placeClusterHits.push({ cluster: cl, x, y });
       }
       for (const pl of pSingles) {
@@ -2631,19 +2544,17 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const cat = getPlaceCategoryDef(pl.category);
         const isSel = selectedPlace && selectedPlace.id === pl.id;
         ctx.save();
-        ctx.globalAlpha = isSel ? 1 : 0.84;
         ctx.beginPath();
-        ctx.arc(x, y, isSel ? 5.8 : 3.8, 0, Math.PI * 2);
+        ctx.arc(x, y, isSel ? 7.6 : 5.2, 0, Math.PI * 2);
         ctx.fillStyle = isSel ? MAP_ACCENTS.selected : cat.color;
         ctx.fill();
         ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = isSel ? 1.4 : 0.95;
+        ctx.lineWidth = isSel ? 1.8 : 1.2;
         ctx.stroke();
-        ctx.font = `600 5.4px ${MAP_FONT_FAMILY}`;
+        ctx.font = `700 6.8px ${MAP_FONT_FAMILY}`;
         ctx.fillStyle = "#FFFFFF";
         ctx.textAlign = "center";
-        ctx.fillText(cat.badge, x, y + 1.9);
-        ctx.globalAlpha = 1;
+        ctx.fillText(cat.badge, x, y + 2.4);
         if (!isSel && zoom >= 13.6 && !(perf.deferSecondaryLabelsDuringGesture && isGestureActive)) {
           ctx.font = mapTheme.tier2.font;
           const lbl = pl.name.slice(0, 22);
@@ -2968,6 +2879,76 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ctx.lineWidth = 2.2;
           ctx.stroke();
         }
+        ctx.restore();
+      }
+
+      // Smart Ride Destination Geofence + Marker (shown when Smart Ride is active)
+      if (smartRideSession && smartRideSession.destination) {
+        const dest = smartRideSession.destination;
+        const [dx, dy] = toScreen(dest.lng, dest.lat);
+        const destMetersPerPx = Math.max(
+          0.05,
+          (156543.03392 * Math.cos((dest.lat * Math.PI) / 180)) / Math.pow(2, zoom)
+        );
+        const geoRadiusPx = Math.max(12, Math.min(260, dest.geofenceRadiusM / destMetersPerPx));
+        const inside = smartRideSession.arrival.insideGeofence;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(dx, dy, geoRadiusPx, 0, Math.PI * 2);
+        ctx.fillStyle = inside ? "rgba(16, 185, 129, 0.14)" : "rgba(179, 18, 44, 0.08)";
+        ctx.fill();
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = inside ? "rgba(16, 185, 129, 0.88)" : "rgba(179, 18, 44, 0.72)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Line from latest GPS position to destination when active
+        if (smartRideSession.displayLocation) {
+          const [ux, uy] = toScreen(
+            smartRideSession.displayLocation.lng,
+            smartRideSession.displayLocation.lat
+          );
+          ctx.beginPath();
+          ctx.setLineDash([4, 5]);
+          ctx.moveTo(ux, uy);
+          ctx.lineTo(dx, dy);
+          ctx.strokeStyle = isDarkSurface ? "rgba(255,255,255,0.45)" : "rgba(179,18,44,0.42)";
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Destination pin badge
+        ctx.beginPath();
+        ctx.arc(dx, dy, 10.5, 0, Math.PI * 2);
+        ctx.fillStyle = inside ? "#059669" : "#B3122C";
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        ctx.font = `700 9.5px ${MAP_FONT_FAMILY}`;
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "center";
+        ctx.fillText("B", dx, dy + 3.2);
+
+        const shortLabel =
+          dest.name.length > 26 ? `${dest.name.slice(0, 24)}…` : dest.name;
+        ctx.font = `700 10.5px ${MAP_FONT_FAMILY}`;
+        const tw = ctx.measureText(shortLabel).width;
+        const bx = dx - tw / 2 - 7;
+        const by = dy - 28;
+        ctx.fillStyle = isDarkSurface ? "rgba(15,23,42,0.9)" : "rgba(255,255,255,0.95)";
+        ctx.strokeStyle = inside ? "#059669" : "#B3122C";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw + 14, 17, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = isDarkSurface ? "#F8FAFC" : "#111827";
+        ctx.fillText(shortLabel, dx, by + 11.8);
         ctx.restore();
       }
     }
@@ -3752,6 +3733,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     meterAllowedAudience,
     activeTrailSegmented,
     walkTrailSegmented,
+    smartRideSession,
     liveMonitorSessions,
     userLocation,
     userLiveTelemetry,
@@ -3780,10 +3762,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     displayNightFactor,
     effectiveReducedMotion,
     ambientLightNodes,
-    morningState,
-    liveCameraRef,
-    sunsetState,
-    wetMunicipalities
+    morningState
   ]);
 
   // Gentle, visibility- & gesture-paused ambient night glow breathing timer (zero GPU churn on mobile)

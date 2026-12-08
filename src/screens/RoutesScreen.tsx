@@ -362,6 +362,14 @@ export const RoutesScreen: React.FC = () => {
                       className="outline-btn"
                       type="button"
                       style={{ width: "auto", minHeight: 36, padding: "0 10px", borderRadius: 10 }}
+                      onClick={() => setActiveModal({ type: "fare_calculator", initialRouteId: r.id })}
+                    >
+                      🧮 Fare
+                    </button>
+                    <button
+                      className="outline-btn"
+                      type="button"
+                      style={{ width: "auto", minHeight: 36, padding: "0 10px", borderRadius: 10 }}
                       onClick={() => setActiveModal({ type: "route_details", routeId: r.id })}
                     >
                       Details

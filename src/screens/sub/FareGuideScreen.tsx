@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { FareCalculator } from "../../components/fare/FareCalculator";
 import { SubHeader } from "../../components/SubHeader";
 import { modeLabel } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
@@ -28,7 +29,7 @@ export const FareGuideScreen: React.FC = () => {
     goBackFromSub
   } = useMoryon();
 
-  const [tab, setTab] = useState<"barangays" | "routes">("barangays");
+  const [tab, setTab] = useState<"barangays" | "routes" | "calculator">("barangays");
   const [muniFilter, setMuniFilter] = useState<string>("All");
   const [modeFilter, setModeFilter] = useState<AllowedOrAllMode>("all");
   const [search, setSearch] = useState<string>("");
@@ -124,6 +125,14 @@ export const FareGuideScreen: React.FC = () => {
               onClick={() => setTab("routes")}
             >
               Routes ({mergedRoutes.length})
+            </button>
+            <button
+              className={`filter-chip${tab === "calculator" ? " active" : ""}`}
+              type="button"
+              data-testid="fare_guide_calculator_tab"
+              onClick={() => setTab("calculator")}
+            >
+              🧮 Fare Calculator
             </button>
           </div>
         </div>
@@ -409,7 +418,9 @@ export const FareGuideScreen: React.FC = () => {
           </div>
         </div>
 
-        {tab === "barangays" ? (
+        {tab === "calculator" ? (
+          <FareCalculator mode="panel" />
+        ) : tab === "barangays" ? (
           <>
             <div className="moryon-card pad-14 stack-10">
               <input

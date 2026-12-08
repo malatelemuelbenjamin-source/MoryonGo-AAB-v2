@@ -1,0 +1,897 @@
+# MORIONGO — ULTIMATE ULTRA MASTER IMPLEMENTATION PROMPT
+## EXISTING APP UPDATE: SMART RIDE GPS TRACKING, AUTOMATIC DISTANCE CALCULATION, DESTINATION DETECTION & APPROVED FARE ENGINE
+
+**PROJECT:** Existing MoryonGo Application  
+**IMPLEMENTATION TYPE:** Upgrade Existing Application Only  
+**FEATURE:** Smart Public Transportation Ride Tracking  
+**SUPPORTED TRANSPORTATION:** Jeepney and Tricycle  
+**GPS SOURCE:** Passenger's Smartphone Only  
+**FARE CALCULATION:** Automatic Based on Configured Approved Fare Rules  
+**GEOGRAPHIC COVERAGE:** Marinduque, Philippines  
+**TIMEZONE:** Asia/Manila
+
+---
+
+# PRIMARY DIRECTIVE — UPDATE THE EXISTING MORIONGO APP ONLY
+
+You are working on an already existing MoryonGo application.
+
+Your task is to upgrade its existing GPS tracking and transportation-related functionality by integrating a complete Smart Ride Tracking System.
+
+THIS IS NOT A NEW APPLICATION DEVELOPMENT TASK.
+
+DO NOT CREATE A NEW APP.
+
+DO NOT REBUILD THE EXISTING PROJECT.
+
+DO NOT REPLACE THE EXISTING MAP PROVIDER.
+
+DO NOT REPLACE THE EXISTING GPS OR NAVIGATION SYSTEM.
+
+DO NOT DELETE, DISABLE, OVERWRITE, OR BREAK EXISTING FEATURES.
+
+Work directly within the current source code, existing application architecture, existing map components, existing backend, and existing database.
+
+The new Smart Ride Tracking feature must become an additional integrated capability of MoryonGo.
+
+The passenger's smartphone will be the only GPS tracking device required.
+
+The rider's phone or a separate vehicle GPS device must NOT be required for passenger tracking.
+
+The fare must be calculated automatically using the fare rules configured and approved by authorized administrators.
+
+# PHASE 0 — EXISTING APP INSPECTION AND PROTECTION
+
+Before implementing anything, thoroughly inspect the current MoryonGo application.
+
+Inspect:
+
+- Existing frontend architecture.
+- Existing backend architecture.
+- Existing database and relationships.
+- Existing authentication system.
+- Existing map provider.
+- Existing GPS and geolocation services.
+- Existing live GPS tracking.
+- Existing route calculation.
+- Existing navigation components.
+- Existing map layers and geographic datasets.
+- Existing municipality and barangay boundaries.
+- Existing transportation features, if available.
+- Existing admin dashboard.
+- Existing API integrations.
+- Existing mobile and desktop layouts.
+
+Identify existing components that can be reused.
+
+Create an inventory:
+
+1. Existing and working.
+2. Existing but incomplete.
+3. Existing and requiring improvement.
+4. Missing and safe to implement.
+
+Before risky modifications, create a Git checkpoint or safe backup if supported by the project.
+
+Do not replace existing implementations simply because a new implementation is easier to write.
+
+Preserve all unrelated source files, configurations, records, relationships, and functionality.
+
+# PHASE 1 — SMART RIDE TRACKING ENTRY POINT
+
+Integrate a new Smart Ride Tracking entry point into the existing MoryonGo interface.
+
+Do not redesign the entire application.
+
+Use the existing design system, typography, colors, buttons, cards, navigation, and responsive components.
+
+Suggested user-facing feature name:
+
+SMART RIDE TRACKING
+
+Description:
+
+"Track your jeepney or tricycle journey, automatically calculate your traveled distance, and receive your fare when you reach your destination."
+
+The feature must be easy to access from the existing map or transportation section.
+
+Support existing authenticated-user rules and the current guest-user policy, if applicable.
+
+Do not create duplicate user accounts or authentication systems.
+
+# PHASE 2 — PASSENGER DESTINATION SELECTION
+
+Before starting a ride, the passenger MUST select the intended destination.
+
+Create a destination selection interface integrated with the existing MoryonGo map and search functionality.
+
+The passenger must be able to:
+
+- Use current location as the starting point.
+- Search for a destination.
+- Select a destination from existing map search results.
+- Select a landmark or establishment.
+- Select a location directly on the map.
+- Review the destination marker.
+- Review the proposed route where supported.
+- Change the destination before confirming the ride.
+
+Use existing geographic data for Marinduque.
+
+Support the six municipalities:
+
+1. Boac
+2. Mogpog
+3. Gasan
+4. Buenavista
+5. Torrijos
+6. Santa Cruz
+
+Example:
+
+Starting Location: Passenger's current location in Boac
+
+Destination: Boac Plaza
+
+The selected destination must have a validated geographic coordinate.
+
+Do not invent destinations, coordinates, establishments, or barangay boundaries.
+
+Before proceeding, confirm that the destination is sufficiently precise for GPS arrival detection.
+
+If the selected destination is a broad area, allow the passenger to adjust the arrival point on the map.
+
+# PHASE 3 — TRANSPORTATION TYPE SELECTION
+
+After destination selection, require the passenger to select the vehicle type.
+
+Supported options:
+
+A. JEEPNEY
+
+B. TRICYCLE
+
+Display the vehicle types using the existing MoryonGo visual style.
+
+The passenger must explicitly choose one.
+
+The selected vehicle type determines which fare configuration will be used.
+
+Do not assume the vehicle type based solely on GPS speed.
+
+Do not require rider-side GPS tracking.
+
+Do not require a rider to install another application.
+
+# PHASE 4 — RIDE CONFIGURATION AND FARE PREVIEW
+
+Before starting the ride, show a summary containing:
+
+- Starting location.
+- Destination.
+- Selected transportation type.
+- Estimated route distance, if available.
+- Applicable fare-rule information.
+- Estimated fare or fare guidance, if the configured rules allow an accurate estimate.
+
+Clearly distinguish:
+
+ESTIMATED FARE
+
+from
+
+FINAL CALCULATED FARE.
+
+The estimated fare must not be represented as the final fare because actual traveled distance or applicable fare stages may differ.
+
+If no valid approved fare configuration exists, do not invent a fare.
+
+Instead display:
+
+"Fare information is currently unavailable. Please check with the appropriate transport operator or authorized administrator."
+
+Do not start a fare calculation using arbitrary default rates.
+
+# PHASE 5 — BOARDING CONFIRMATION
+
+Before recording passenger travel distance, require explicit boarding confirmation.
+
+Display:
+
+"Are you already inside the vehicle?"
+
+Options:
+
+- Yes, I'm riding a Jeepney.
+- Yes, I'm riding a Tricycle.
+- Not yet.
+
+The selected confirmation must match the vehicle type chosen earlier.
+
+After confirmation, create a pending ride session.
+
+However, do not immediately count GPS distance merely because the passenger tapped the confirmation button.
+
+Wait until GPS permission, location accuracy, and actual vehicle movement meet the configured tracking requirements.
+
+Display a clear status:
+
+WAITING FOR VEHICLE MOVEMENT
+
+Then transition to:
+
+RIDE TRACKING ACTIVE
+
+Do not start multiple simultaneous ride sessions for the same passenger unless the existing business rules explicitly support them.
+
+# PHASE 6 — PASSENGER PHONE GPS TRACKING ENGINE
+
+The passenger's smartphone is the ONLY required GPS tracking source.
+
+Reuse the existing MoryonGo GPS/geolocation service whenever possible.
+
+Do not create a competing GPS engine if an existing service can safely be extended.
+
+When tracking becomes active:
+
+1. Request the required location permission.
+2. Verify GPS availability.
+3. Record the starting location.
+4. Capture timestamped location samples.
+5. Monitor movement.
+6. Calculate valid traveled distance.
+7. Display the passenger's live location.
+8. Update the trip summary.
+9. Maintain the selected destination.
+10. Detect possible arrival.
+
+Every GPS sample should contain, where available:
+
+- Latitude.
+- Longitude.
+- Timestamp.
+- Horizontal accuracy.
+- Speed.
+- Heading.
+- Source or device metadata.
+
+Never store unnecessary sensitive device information.
+
+Use secure transport and existing data-protection practices.
+
+# PHASE 7 — ACCURATE DISTANCE CALCULATION
+
+Implement a robust distance calculation engine.
+
+Do not calculate actual trip distance using only the straight-line distance between the starting point and destination.
+
+Use valid sequential GPS samples to calculate traveled distance.
+
+Requirements:
+
+- Filter inaccurate GPS readings.
+- Reject impossible location jumps.
+- Reject stale or out-of-order samples.
+- Consider reported horizontal accuracy.
+- Apply reasonable speed and movement validation.
+- Handle GPS drift while the vehicle is stationary.
+- Avoid double-counting repeated coordinates.
+- Avoid adding distance from poor-quality samples.
+- Preserve the valid route history.
+- Handle temporary signal loss.
+- Maintain timestamp consistency.
+
+Use geodesic distance between validated sequential GPS points, with map matching or road-network validation where the existing infrastructure supports it.
+
+Do not force every GPS point onto an incorrect road.
+
+Display:
+
+- Total valid distance traveled.
+- Current speed when reliable.
+- Ride duration.
+- Current position.
+- Destination.
+- Tracking status.
+
+Do not display fake precision.
+
+If GPS accuracy is poor, show an appropriate accuracy warning.
+
+# PHASE 8 — LIVE RIDE TRACKING INTERFACE
+
+Integrate a live tracking panel into the existing map.
+
+Suggested interface:
+
+SMART RIDE TRACKING
+
+Transport: Tricycle / Jeepney
+
+Status: RIDE IN PROGRESS
+
+Starting Point: Passenger's confirmed location
+
+Destination: Selected destination
+
+Distance Traveled: Automatically updated
+
+Ride Duration: Automatically updated
+
+Estimated Fare: Based on current valid fare calculation
+
+GPS Accuracy: Available / Poor / Temporarily Unavailable
+
+The existing map must remain interactive.
+
+The tracking interface must not cover:
+
+- Important road names.
+- GPS marker.
+- Navigation instructions.
+- Route lines.
+- Destination marker.
+- Existing map controls.
+
+Provide clear controls:
+
+- View Trip Details.
+- Cancel Ride.
+- End Ride Manually.
+
+Do not automatically end a ride just because the vehicle stops briefly in traffic.
+
+# PHASE 9 — JEEPNEY FARE CALCULATION ENGINE
+
+Create a dedicated jeepney fare calculator that uses approved and configurable fare rules.
+
+The engine must support route-based or fare-stage-based pricing.
+
+Where applicable, calculate fare based on:
+
+- Applicable minimum fare.
+- Selected jeepney route.
+- Boarding stage.
+- Alighting stage.
+- Fare matrix.
+- Applicable passenger category or discount.
+- Effective date of the fare rule.
+
+The system must not assume that every jeepney route uses a simple per-kilometer rate.
+
+If an approved distance-based fare rule is configured, use that rule.
+
+If a route or fare stage cannot be confidently identified, do not invent a route fare.
+
+Display an appropriate warning and request the necessary configuration or manual verification.
+
+Allow authorized administrators to manage:
+
+- Jeepney routes.
+- Boarding stages.
+- Alighting stages.
+- Fare matrices.
+- Minimum fares.
+- Applicable discounts.
+- Effective dates.
+- Fare rule status.
+
+# PHASE 10 — TRICYCLE FARE CALCULATION ENGINE
+
+Create a dedicated tricycle fare calculator.
+
+Support configurable fare arrangements such as:
+
+- Regular/shared tricycle fare.
+- Special-trip fare.
+- Approved minimum fare.
+- Configured distance-based fare.
+- Approved additional charges, if applicable.
+- Applicable passenger discounts.
+
+The exact pricing method must follow the approved local fare rules and actual transport arrangements.
+
+Do not assume that all tricycle operators use identical fares.
+
+Do not invent a universal Marinduque tricycle rate.
+
+If the configured rules require passenger count, route category, or trip type, collect that information before starting the trip.
+
+If the necessary information is missing, do not generate an authoritative final fare.
+
+# PHASE 11 — CENTRAL AUTOMATIC FARE ENGINE
+
+Create one centralized fare calculation service that selects the correct fare rules based on the confirmed transportation type.
+
+Suggested structure:
+
+SmartFareEngine
+├── FareRuleResolver
+├── JeepneyFareCalculator
+├── TricycleFareCalculator
+├── DistanceFareCalculator
+├── FareStageResolver
+├── PassengerDiscountResolver
+├── FareRoundingHandler
+├── EffectiveDateValidator
+└── FareCalculationAudit
+
+The fare engine must:
+
+- Use only active approved fare configurations.
+- Select the correct vehicle-specific rules.
+- Use validated trip data.
+- Apply the correct fare formula.
+- Respect effective dates.
+- Apply only eligible discounts.
+- Record the fare rule version used.
+- Prevent duplicate calculations.
+- Maintain a reproducible calculation record.
+
+Do not hardcode temporary sample prices into production.
+
+Do not silently change a fare calculation after a trip has completed.
+
+Store the exact applicable fare-rule snapshot or version with the completed trip.
+
+# PHASE 12 — AUTOMATIC DESTINATION ARRIVAL DETECTION
+
+The passenger has already selected a destination before starting the trip.
+
+Use the selected destination coordinates as the arrival target.
+
+Implement a configurable geofence around the destination.
+
+Arrival detection must consider:
+
+- Distance from the selected destination.
+- GPS horizontal accuracy.
+- Consecutive valid location samples.
+- Vehicle movement or stopping state.
+- Time spent inside the destination geofence.
+- GPS signal quality.
+- Possible temporary traffic stops.
+
+Do not declare arrival merely because the passenger passes near the destination.
+
+Do not declare arrival based on one inaccurate GPS point.
+
+Use a configurable dwell-time requirement and consecutive reliable samples.
+
+When arrival conditions are met:
+
+1. Transition to ARRIVAL CANDIDATE.
+2. Verify the location and GPS accuracy.
+3. Confirm the vehicle has stopped or the arrival condition is otherwise satisfied.
+4. Stop accepting additional distance samples after the trip is finalized.
+5. Calculate the final fare using the applicable approved fare rules.
+6. Save the completed trip.
+7. Display the arrival summary.
+
+If GPS accuracy is insufficient, request manual passenger confirmation.
+
+Provide:
+
+"Have you arrived at your destination?"
+
+Options:
+
+- Yes, I have arrived.
+- No, continue tracking.
+
+Do not silently terminate a trip because of GPS drift.
+
+# PHASE 13 — AUTOMATIC RIDE COMPLETION AND FARE DISPLAY
+
+After reliable arrival detection, display a completion screen.
+
+Example:
+
+YOU HAVE ARRIVED AT YOUR DESTINATION!
+
+Destination: Boac Plaza
+
+Transportation: Tricycle
+
+Total Distance: [Actual Validated Distance]
+
+Ride Duration: [Actual Duration]
+
+Fare Basis: [Applicable Fare Rule]
+
+Final Fare: [Calculated Approved Amount]
+
+PAY THE RIDER: [Final Fare]
+
+Display:
+
+"Your trip has been completed. Please pay the rider the indicated fare."
+
+The message must be clear and understandable.
+
+Use a natural user-facing phrase such as:
+
+"You have arrived at Boac Plaza. Your calculated fare is ₱XX.XX. Please pay the rider this amount."
+
+The example amount is a placeholder only.
+
+The actual amount must come from the active fare configuration and validated trip data.
+
+Do not claim that payment was made.
+
+MoryonGo is displaying the calculated amount and payment instruction, not processing a payment unless an existing authorized payment integration is explicitly used.
+
+# PHASE 14 — MANUAL RIDE ENDING AND EXCEPTION HANDLING
+
+Allow passengers to end the ride manually when:
+
+- They arrive but automatic detection fails.
+- GPS becomes unavailable.
+- The passenger changes their travel plan.
+- The vehicle is no longer being used.
+- The passenger needs to cancel the session.
+
+Require appropriate confirmation.
+
+Distinguish:
+
+COMPLETED
+MANUALLY ENDED
+CANCELLED
+INTERRUPTED
+GPS UNAVAILABLE
+ARRIVAL UNCONFIRMED
+
+Do not calculate an authoritative completed-trip fare for cancelled or interrupted trips unless the configured fare rules explicitly support that situation.
+
+Clearly label partial distance and estimated fare when appropriate.
+
+# PHASE 15 — GPS INTERRUPTION AND BACKGROUND RECOVERY
+
+The system must handle:
+
+- Weak GPS signal.
+- Location permission revoked.
+- Network interruption.
+- Application backgrounding.
+- Screen locking.
+- Application refresh.
+- Unexpected application closure.
+- Phone restart, where recovery is technically supported.
+
+Persist the active trip session securely.
+
+On reopening MoryonGo, inspect whether an active trip exists.
+
+If supported location updates were interrupted, do not invent missing coordinates or distance.
+
+Display:
+
+"Your ride tracking was interrupted. Reconnecting to GPS..."
+
+Resume only when the required permissions and location conditions are restored.
+
+Clearly mark tracking gaps in trip records.
+
+Use supported platform capabilities for background location tracking.
+
+Do not claim continuous background GPS tracking if the existing web or mobile runtime cannot guarantee it.
+
+If background tracking requires a native mobile capability, identify that requirement rather than pretending the browser can always track while closed.
+
+# PHASE 16 — ADMIN DASHBOARD: FARE MANAGEMENT
+
+Integrate a Smart Ride Fare Management section into the EXISTING admin dashboard.
+
+Do not create another admin application.
+
+Authorized administrators must be able to:
+
+- Configure jeepney fare rules.
+- Configure tricycle fare rules.
+- Manage route and stage-based fares.
+- Manage minimum fares.
+- Configure additional distance charges.
+- Configure applicable discounts.
+- Set effective dates.
+- Activate or deactivate fare configurations.
+- View fare-rule history.
+- Review completed ride calculations.
+- Inspect fare calculation errors.
+- Correct future configurations without silently altering historical trips.
+
+All fare configuration changes must be:
+
+- Authenticated.
+- Authorized by role.
+- Validated.
+- Audited.
+- Timestamped.
+
+Only authorized administrators may publish fare-rule changes.
+
+A fare configuration must not be labeled APPROVED unless the required approval and verification process has actually been completed.
+
+If the app does not yet have an official approval workflow, provide an admin-controlled verification process and clearly label the source and status of the fare rules.
+
+# PHASE 17 — RIDE HISTORY AND TRIP RECORDS
+
+Add a Smart Ride History section to the existing user account interface.
+
+Display:
+
+- Date and time.
+- Transportation type.
+- Starting point.
+- Destination.
+- Total distance.
+- Ride duration.
+- Final fare, if valid.
+- Fare-rule version.
+- Completion status.
+
+Allow users to inspect past trips.
+
+Do not expose another passenger's private location history.
+
+Do not make individual passenger live routes publicly accessible.
+
+Apply the existing authentication and authorization model.
+
+# PHASE 18 — DATABASE AND BACKEND INTEGRATION
+
+Inspect the existing schema before creating new database structures.
+
+Reuse existing tables and services whenever possible.
+
+Only add new tables or columns when genuinely required.
+
+Possible logical entities, adapted to existing conventions:
+
+- ride_sessions
+- ride_gps_points
+- ride_destinations
+- fare_configurations
+- jeepney_routes
+- jeepney_fare_stages
+- tricycle_fare_rules
+- fare_rule_versions
+- fare_calculation_records
+- ride_completion_records
+- fare_configuration_audit_logs
+
+These are proposed logical structures, not mandatory table names.
+
+Avoid unnecessary database migrations.
+
+Use transactions for ride completion and fare calculation where supported.
+
+Prevent duplicate trip completion and duplicate fare records.
+
+Validate all client-submitted coordinates and fare-related inputs on the backend.
+
+Never trust the client to submit its own final fare amount without server-side validation.
+
+The server must independently recalculate the final fare using the saved trip data and the applicable fare-rule version.
+
+# PHASE 19 — SECURITY AND LOCATION PRIVACY
+
+Location tracking must be transparent and permission-based.
+
+Before tracking begins:
+
+- Explain why location access is required.
+- Explain that the passenger's phone supplies GPS data.
+- Explain when tracking starts and ends.
+- Request the necessary permission.
+- Allow the passenger to cancel before tracking starts.
+
+Only collect location information needed for the active ride.
+
+Stop location collection after trip completion or cancellation.
+
+Apply existing data retention and privacy policies.
+
+Protect ride records using the existing authentication system.
+
+Use secure API authorization.
+
+Do not expose passenger location data to unauthorized users or riders.
+
+Do not track passengers without their explicit action.
+
+# PHASE 20 — MOBILE AND DESKTOP OPTIMIZATION
+
+This feature must work reliably with the existing MoryonGo application, especially on Android devices.
+
+Optimize:
+
+- GPS update frequency.
+- Map rendering.
+- Location processing.
+- Distance calculations.
+- Network requests.
+- Background recovery.
+- Battery usage.
+- Memory consumption.
+- UI rendering.
+- State management.
+
+Avoid excessive GPS sampling.
+
+Use an adaptive location update strategy appropriate for vehicle movement and accuracy.
+
+Do not freeze the existing map.
+
+Do not interfere with existing navigation.
+
+Do not create duplicate map instances.
+
+Do not create unnecessary polling loops.
+
+Desktop functionality must also remain intact.
+
+# PHASE 21 — TESTING AND VALIDATION
+
+Test the actual existing application.
+
+DESTINATION TESTS:
+- Select a destination in Boac.
+- Select a destination in Mogpog.
+- Select a destination in Gasan.
+- Select a destination in Buenavista.
+- Select a destination in Torrijos.
+- Select a destination in Santa Cruz.
+- Change destination before boarding.
+- Reject invalid or imprecise destinations.
+
+TRANSPORT TESTS:
+- Jeepney selection.
+- Tricycle selection.
+- Boarding confirmation.
+- Incorrect vehicle selection.
+- Cancel before boarding.
+
+GPS TESTS:
+- GPS permission granted.
+- GPS permission denied.
+- Poor GPS accuracy.
+- Stationary passenger.
+- Vehicle moving.
+- Temporary traffic stop.
+- GPS drift.
+- Invalid GPS jumps.
+- Temporary GPS interruption.
+- App background and foreground.
+- App refresh during active trip.
+
+FARE TESTS:
+- Valid jeepney fare configuration.
+- Valid tricycle fare configuration.
+- Minimum fare.
+- Additional distance charge.
+- Fare-stage calculation.
+- Applicable discount.
+- Expired fare configuration.
+- Missing fare configuration.
+- Fare rule update during an active trip.
+- Historical fare reproducibility.
+
+ARRIVAL TESTS:
+- Correct destination arrival.
+- Passing near destination without stopping.
+- Temporary traffic stop near destination.
+- GPS inaccuracy near destination.
+- Manual arrival confirmation.
+- Manual ride ending.
+- Cancellation.
+- Duplicate completion prevention.
+
+REGRESSION TESTS:
+- Existing map.
+- Existing GPS tracking.
+- Existing navigation.
+- Existing routes.
+- Existing search.
+- Existing Weather Portal.
+- Existing Night Vision.
+- Existing authentication.
+- Existing admin dashboard.
+- Existing database integrations.
+- Mobile responsiveness.
+- Desktop responsiveness.
+
+Do not report tests as passed unless they have actually been executed.
+
+# PHASE 22 — NON-NEGOTIABLE EXISTING FEATURE PRESERVATION
+
+The existing MoryonGo application must remain intact.
+
+DO NOT:
+
+- Create a new application.
+- Rebuild the current project.
+- Replace the map provider.
+- Replace existing GPS services unnecessarily.
+- Remove current navigation features.
+- Delete existing geographic data.
+- Overwrite existing road coordinates.
+- Break existing municipality or barangay boundaries.
+- Remove Weather Portal features.
+- Remove Night Vision.
+- Change unrelated UI components.
+- Replace authentication.
+- Break existing database relationships.
+- Remove existing admin functionality.
+- Introduce fake fare rates.
+- Claim unverified fare rates are approved.
+- Invent GPS distances.
+- Falsely declare arrival.
+- Record duplicate trips.
+- Calculate fares using unverified data.
+
+Implement the smallest safe set of modifications necessary.
+
+Every new feature must be modular and backward-compatible.
+
+If a modification risks breaking existing functionality, do not apply it until a safe integration approach is identified.
+
+# PHASE 23 — FINAL DELIVERY REPORT
+
+After implementation, provide a detailed report with:
+
+1. Existing application components inspected.
+2. Existing GPS components reused.
+3. Files actually modified.
+4. New components integrated.
+5. Destination selection status.
+6. Passenger GPS tracking status.
+7. Distance calculation status.
+8. Automatic arrival detection status.
+9. Jeepney fare calculator status.
+10. Tricycle fare calculator status.
+11. Admin fare management status.
+12. Ride history status.
+13. Database changes.
+14. Mobile and desktop testing results.
+15. Existing features verified.
+16. Known limitations.
+17. Remaining implementation tasks.
+
+Use honest statuses:
+
+- COMPLETED AND TESTED
+- IMPLEMENTED BUT NOT FULLY TESTED
+- PARTIALLY IMPLEMENTED
+- NOT IMPLEMENTED
+- BLOCKED BY MISSING DATA OR EXTERNAL CAPABILITY
+
+---
+
+# FINAL EXECUTION COMMAND
+
+UPDATE THE EXISTING MORIONGO APPLICATION DIRECTLY.
+
+Implement a complete passenger-phone-based Smart Ride Tracking System for Jeepney and Tricycle transportation.
+
+The passenger must select a destination first, choose their vehicle type, confirm boarding, and then the existing GPS infrastructure must track valid movement and calculate traveled distance.
+
+When the passenger reliably reaches the selected destination, automatically complete the ride, calculate the final fare using the applicable configured approved fare rules, and display:
+
+"You have arrived at [Destination]. Your calculated fare is ₱[Amount]. Please pay the rider this amount."
+
+Use automatic fare calculation, not arbitrary hardcoded prices.
+
+Use the passenger's phone only for GPS tracking.
+
+DO NOT REQUIRE RIDER GPS.
+
+DO NOT CREATE A NEW APP.
+
+DO NOT REBUILD THE EXISTING PROJECT.
+
+DO NOT BREAK ANY EXISTING MORIONGO FEATURE.
+
+PRESERVE THE CURRENT MAP, GPS, NAVIGATION, WEATHER PORTAL, NIGHT VISION, DATABASE, ADMIN DASHBOARD, AND ALL EXISTING FUNCTIONALITY.
+
+**YOUR TASK IS TO UPGRADE THE EXISTING MORIONGO APP, NOT TO REPLACE IT.**

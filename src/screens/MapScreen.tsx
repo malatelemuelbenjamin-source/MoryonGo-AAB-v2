@@ -1,11 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MarinduqueMapCanvas } from "../components/map/MarinduqueMapCanvas";
 import { MapErrorBoundary } from "../components/map/MapErrorBoundary";
-import {
-  EnvAnimationEngine,
-  type LiveMapCameraSnapshot
-} from "../components/map/EnvAnimationEngine";
+import { WeatherAnimationOverlay } from "../components/map/WeatherAnimationOverlay";
 import { RouteNightLightingBadge } from "../components/night/RouteNightLightingBadge";
+import { SmartRideLiveHud } from "../components/smart-ride/SmartRideLiveHud";
 import { RouteWeatherCard } from "../components/weather/RouteWeatherCard";
 import {
   MAP_LAYER_DEFS,
@@ -20,12 +18,8 @@ import { useMoryon } from "../context/MoryonContext";
 import { useNightVision } from "../context/NightVisionContext";
 import { useWeather } from "../context/WeatherContext";
 import { buildBilingualNavStep, formatShareableTripSteps, latestDriverFare } from "../engines/tripPlanner";
-import {
-  evaluateCoordinatedEnvironment,
-  updateRainTransitionMemory,
-  type RainTransitionMemory
-} from "../services/environmentalAnimationEngine";
 import { searchMarinduqueOnline } from "../services/osmService";
+import { validateAndBuildDestination } from "../services/smartRideEngine";
 import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
 import {
   OFFICIAL_MAX_CAPACITY_LABEL,
@@ -47,6 +41,7 @@ import {
   getGreeting,
   haversineKm,
   isWithinMarinduqueBounds,
+  nearestMunicipalityName,
   normalizeSearchToken,
   parseCoordinateQuery,
   searchAllMarinduque
@@ -118,7 +113,6 @@ export const MapScreen: React.FC = () => {
     stops,
     mergedRoutes,
     municipalities,
-    municipalityBoundaries,
     settlements,
     cellStreets,
     mergedPlaces,
@@ -160,6 +154,7 @@ export const MapScreen: React.FC = () => {
     isLoadingPlaces,
     loadOsmPlaces,
     isPickingOnMap,
+    pinPickTarget,
     startMapPinPicker,
     cancelMapPinPicker,
     confirmMapPinPick,
@@ -185,12 +180,17 @@ export const MapScreen: React.FC = () => {
     resumeLiveMeter,
     toggleLiveSharing,
     stopLiveMeter,
+    smartRideSession,
+    pendingSmartRideCheckpoint,
+    smartRideHistory,
+    openSmartRideWizard,
     followUserLocation,
     setFollowUserLocation,
     replayedTripId,
     setReplayedTripId,
     recordedGpsTrips,
     trackingHistory,
+    rideLogs,
     userLocation,
     userLiveTelemetry,
     gpsPermissionState,
@@ -210,11 +210,6 @@ export const MapScreen: React.FC = () => {
   } = useMoryon();
 
   const {
-    municipalityWeather,
-    marineWeather,
-    marineFetchedAtMs,
-    marineLoading,
-    loadMarineWeather,
     activeBundle: wxActiveBundle,
     activeFreshness: wxFreshness,
     selectedTarget: wxTarget,
@@ -232,13 +227,9 @@ export const MapScreen: React.FC = () => {
     nightPrefs,
     solarState,
     morningState,
-    displayNightFactor,
     isNightActive,
     isTransitioning: isNightTransitioning,
     effectiveReducedMotion,
-    ambientLightNodes,
-    lightingRecords,
-    osmLampsCache,
     cycleNightMode
   } = useNightVision();
 
@@ -247,95 +238,6 @@ export const MapScreen: React.FC = () => {
   const [mapPose, setMapPose] = useState<{ bearing: number; tilt: number }>({ bearing: 0, tilt: 0 });
   const [smoothedLiveFix, setSmoothedLiveFix] = useState<KalmanSmoothedFix | null>(null);
 
-  // Shared mutable camera snapshot written directly by MarinduqueMapCanvas (0 React re-renders during drag/zoom)
-  const liveCameraRef = useRef<LiveMapCameraSnapshot | null>(null);
-
-  // Genuine post-rain transition memory per municipality (for optional post-rain decorative rainbow)
-  const rainMemoryRef = useRef<RainTransitionMemory>({});
-  useEffect(() => {
-    rainMemoryRef.current = updateRainTransitionMemory(
-      rainMemoryRef.current,
-      municipalityWeather,
-      solarState.nowMs
-    );
-  }, [municipalityWeather, solarState.nowMs]);
-
-  // Single deferred lazy load of Open-Meteo Marine wave estimates when animated effects are enabled
-  // (reuses WeatherContext's 30-minute cache TTL — zero duplicate polling)
-  const marineAutoAttemptedRef = useRef(false);
-  useEffect(() => {
-    if (
-      marineAutoAttemptedRef.current ||
-      !weatherLayers.animatedEffects ||
-      isOffline ||
-      marineLoading ||
-      marineFetchedAtMs !== null
-    ) {
-      return;
-    }
-    marineAutoAttemptedRef.current = true;
-    const timer = window.setTimeout(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void loadMarineWeather(false);
-    }, 2200);
-    return () => window.clearTimeout(timer);
-  }, [weatherLayers.animatedEffects, isOffline, marineLoading, marineFetchedAtMs, loadMarineWeather]);
-
-  const verifiedLightCount = useMemo(
-    () =>
-      lightingRecords.filter((r) => r.verificationStatus === "verified").length +
-      (osmLampsCache?.lampNodes.length ?? 0),
-    [lightingRecords, osmLampsCache]
-  );
-
-  const coordinatedEnv = useMemo(
-    () =>
-      evaluateCoordinatedEnvironment({
-        nowMs: solarState.nowMs,
-        solarState,
-        morningState,
-        nightPrefs,
-        displayNightFactor,
-        weatherLayers,
-        municipalityWeather,
-        marineWeather,
-        activeMunicipality: wxTarget.municipality ?? "Boac",
-        rainMemory: rainMemoryRef.current,
-        verifiedLightCount,
-        estimatedLightNodeCount: ambientLightNodes.length,
-        mapStyle: prefs.mapStyle || "osm"
-      }),
-    [
-      solarState,
-      morningState,
-      nightPrefs,
-      displayNightFactor,
-      weatherLayers,
-      municipalityWeather,
-      marineWeather,
-      wxTarget.municipality,
-      verifiedLightCount,
-      ambientLightNodes.length,
-      prefs.mapStyle
-    ]
-  );
-
-  const wetMunicipalitiesSet = useMemo<ReadonlySet<string> | null>(() => {
-    if (coordinatedEnv.rainyMunicipalities.length === 0) return null;
-    return new Set(coordinatedEnv.rainyMunicipalities);
-  }, [coordinatedEnv.rainyMunicipalities]);
-
-  const fallbackOverlayCam = useMemo(
-    () => ({
-      lat: camera.lat,
-      lng: camera.lng,
-      zoom: camera.zoom,
-      bearing: mapPose.bearing,
-      tilt: mapPose.tilt
-    }),
-    [camera.lat, camera.lng, camera.zoom, mapPose.bearing, mapPose.tilt]
-  );
-
   // Presentation-only 2D ENU Kalman filter — smooths marker & HUD coordinates without ever
   // mutating raw WGS84 readings persisted in live session records / checkpoints / trip logs.
   const kalmanFilterRef = useRef<KalmanLocationFilter>(new KalmanLocationFilter("jeepney"));
@@ -343,28 +245,44 @@ export const MapScreen: React.FC = () => {
   const kalmanLastGapCountRef = useRef<number>(0);
 
   const isMeterActiveForKalman = liveMeter.status !== "idle";
+  const isSmartRideActiveForKalman = !!smartRideSession;
   const isMeterPausedForKalman = liveMeter.status === "paused";
-  const isWalkActiveForKalman = !isMeterActiveForKalman && userLiveTelemetry.watching;
+  const isWalkActiveForKalman =
+    !isMeterActiveForKalman && !isSmartRideActiveForKalman && userLiveTelemetry.watching;
   const activeRawFix = isMeterActiveForKalman
     ? liveMeter.rawLocation
-    : isWalkActiveForKalman
-      ? userLiveTelemetry.rawLocation
-      : null;
+    : isSmartRideActiveForKalman
+      ? smartRideSession.rawLocation
+      : isWalkActiveForKalman
+        ? userLiveTelemetry.rawLocation
+        : null;
   const activeQualityStatus = isMeterActiveForKalman
     ? liveMeter.qualityStatus
-    : userLiveTelemetry.qualityStatus;
+    : isSmartRideActiveForKalman
+      ? smartRideSession.qualityStatus
+      : userLiveTelemetry.qualityStatus;
   const activeGapCount = isMeterActiveForKalman
     ? liveMeter.gapCount
-    : userLiveTelemetry.gapCount;
+    : isSmartRideActiveForKalman
+      ? smartRideSession.gapCount
+      : userLiveTelemetry.gapCount;
   const activeHasRealFix = isMeterActiveForKalman
     ? liveMeter.lastFixMs > 0
-    : isWalkActiveForKalman && userLiveTelemetry.hasRealFix;
-  const activeKalmanMode = isMeterActiveForKalman ? liveMeter.mode : "walking";
+    : isSmartRideActiveForKalman
+      ? smartRideSession.lastFixMs > 0
+      : isWalkActiveForKalman && userLiveTelemetry.hasRealFix;
+  const activeKalmanMode = isMeterActiveForKalman
+    ? liveMeter.mode
+    : isSmartRideActiveForKalman
+      ? smartRideSession.vehicleType
+      : "walking";
   const activeSessionKey = isMeterActiveForKalman
     ? `meter:${liveMeter.sessionId}:${liveMeter.mode}`
-    : isWalkActiveForKalman
-      ? "walk:walking"
-      : "";
+    : isSmartRideActiveForKalman
+      ? `smart:${smartRideSession.sessionId}:${smartRideSession.vehicleType}`
+      : isWalkActiveForKalman
+        ? "walk:walking"
+        : "";
 
   useEffect(() => {
     const filter = kalmanFilterRef.current;
@@ -461,6 +379,7 @@ export const MapScreen: React.FC = () => {
   const showRecenterPill =
     !followUserLocation &&
     ((liveMeter.status !== "idle" && liveMeter.lastFixMs > 0) ||
+      (!!smartRideSession && smartRideSession.lastFixMs > 0) ||
       (userLiveTelemetry.watching && userLiveTelemetry.hasRealFix));
 
   const resetMapOrientation = useCallback(() => {
@@ -939,6 +858,78 @@ export const MapScreen: React.FC = () => {
     ? mergedRoutes.find((r) => r.id === highlightedRouteId) || null
     : null;
 
+  const launchSmartRideFromMapContext = useCallback(() => {
+    if (smartRideSession) {
+      openSmartRideWizard();
+      return;
+    }
+
+    let initialDest = null;
+    let routeId: string | null = null;
+    let vehicleType: "jeepney" | "tricycle" | undefined = undefined;
+
+    if (activePlan) {
+      const rideLeg = activePlan.legs.find((l) => l.type === "ride");
+      routeId = rideLeg?.routeId || null;
+      if (activePlan.primaryMode === "tricycle" || rideLeg?.mode === "tricycle") {
+        vehicleType = "tricycle";
+      } else if (activePlan.primaryMode === "jeepney" || rideLeg?.mode === "jeepney") {
+        vehicleType = "jeepney";
+      }
+
+      const lastGeo =
+        activePlan.geometry && activePlan.geometry.length > 0
+          ? activePlan.geometry[activePlan.geometry.length - 1]
+          : null;
+      const targetLat = destinationPoint?.lat ?? (lastGeo ? lastGeo[1] : null);
+      const targetLng = destinationPoint?.lng ?? (lastGeo ? lastGeo[0] : null);
+      const targetName = destinationPoint?.name || activePlan.toName;
+      if (typeof targetLat === "number" && typeof targetLng === "number" && targetName) {
+        const built = validateAndBuildDestination({
+          name: targetName,
+          municipality: nearestMunicipalityName(targetLat, targetLng),
+          lat: targetLat,
+          lng: targetLng,
+          sourceKind: "search",
+          sourceLabel: activePlan.toName || "Planned Route Destination"
+        });
+        if (built.valid) initialDest = built.destination;
+      }
+    } else if (highlighted) {
+      routeId = highlighted.id;
+      vehicleType = highlighted.mode === "tricycle" ? "tricycle" : "jeepney";
+      const lastCoord =
+        highlighted.coords && highlighted.coords.length > 0
+          ? highlighted.coords[highlighted.coords.length - 1]
+          : null;
+      if (lastCoord) {
+        const [lng, lat] = lastCoord;
+        const built = validateAndBuildDestination({
+          id: `route_${highlighted.id}`,
+          name: highlighted.destination || highlighted.name,
+          municipality: highlighted.municipality || nearestMunicipalityName(lat, lng),
+          lat,
+          lng,
+          sourceKind: "place",
+          sourceLabel: `${highlighted.code} · ${highlighted.name}`
+        });
+        if (built.valid) initialDest = built.destination;
+      }
+    } else if (destinationPoint) {
+      const built = validateAndBuildDestination({
+        name: destinationPoint.name,
+        municipality: nearestMunicipalityName(destinationPoint.lat, destinationPoint.lng),
+        lat: destinationPoint.lat,
+        lng: destinationPoint.lng,
+        sourceKind: "search",
+        sourceLabel: "Selected Destination"
+      });
+      if (built.valid) initialDest = built.destination;
+    }
+
+    openSmartRideWizard(initialDest, { routeId, vehicleType });
+  }, [activePlan, destinationPoint, highlighted, openSmartRideWizard, smartRideSession]);
+
   const wxCur = wxActiveBundle?.current ?? null;
   const wxAlertCount = pagasa.alerts.filter((a) => a.affectsMarinduque).length;
   const weatherStr = useMemo(() => {
@@ -964,6 +955,8 @@ export const MapScreen: React.FC = () => {
   const replayedTrip = replayedTripId
     ? recordedGpsTrips.find((t) => t.id === replayedTripId) ||
       trackingHistory.find((h) => h.sessionId === replayedTripId) ||
+      smartRideHistory.find((h) => h.sessionId === replayedTripId || h.id === replayedTripId) ||
+      rideLogs.find((l) => l.id === replayedTripId || l.sourceRecordId === replayedTripId) ||
       null
     : null;
 
@@ -971,7 +964,13 @@ export const MapScreen: React.FC = () => {
     if (isPickingOnMap) {
       return (
         <div className="moryon-card pad-14 stack-10">
-          <div className="title-sm">{fil ? "Itapat ang pin sa lokasyon" : "Move map to pick destination"}</div>
+          <div className="title-sm">
+            {pinPickTarget === "smart_ride_destination"
+              ? "Move map pin to Smart Ride destination"
+              : fil
+                ? "Itapat ang pin sa lokasyon"
+                : "Move map to pick destination"}
+          </div>
           <div className="body-sm">
             {camera.lat.toFixed(5)}°, {camera.lng.toFixed(5)}°
           </div>
@@ -1207,10 +1206,20 @@ export const MapScreen: React.FC = () => {
             <button
               className="outline-btn"
               type="button"
-              style={{ width: "auto", minHeight: 44, padding: "0 14px" }}
-              onClick={() => setActiveModal({ type: "live_meter_setup" })}
+              style={{ width: "auto", minHeight: 44, padding: "0 12px" }}
+              data-testid="map_route_fare_calc_btn"
+              onClick={() => setActiveModal({ type: "fare_calculator" })}
             >
-              📡 Live GPS
+              🧮 Fare
+            </button>
+            <button
+              className="outline-btn"
+              type="button"
+              data-testid="map_route_live_tracking_btn"
+              style={{ width: "auto", minHeight: 44, padding: "0 14px", borderColor: "var(--primary)", color: "var(--primary)" }}
+              onClick={launchSmartRideFromMapContext}
+            >
+              🧭 Live Tracking
             </button>
           </div>
         </div>
@@ -1247,6 +1256,25 @@ export const MapScreen: React.FC = () => {
             ) : (
               <span className="ask-chip">Ask driver</span>
             )}
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <button
+              className="outline-btn"
+              type="button"
+              style={{ width: "auto", minHeight: 40, padding: "0 12px" }}
+              onClick={() => setActiveModal({ type: "fare_calculator", initialRouteId: highlighted.id })}
+            >
+              🧮 Fare
+            </button>
+            <button
+              className="crimson-btn grow"
+              type="button"
+              data-testid="highlighted_route_live_tracking_btn"
+              style={{ minHeight: 40 }}
+              onClick={launchSmartRideFromMapContext}
+            >
+              🧭 Live Tracking
+            </button>
           </div>
         </div>
       );
@@ -1306,6 +1334,25 @@ export const MapScreen: React.FC = () => {
               onClick={() => planAndFocusTrip(originPoint, { name: b.name, lat: b.centerLat, lng: b.centerLng })}
             >
               {fil ? "Ruta" : "Directions"}
+            </button>
+            <button
+              className="outline-btn"
+              type="button"
+              style={{ minHeight: 44, width: "auto", padding: "0 12px", borderColor: "var(--primary)", color: "var(--primary)" }}
+              onClick={() => {
+                const built = validateAndBuildDestination({
+                  id: b.id,
+                  name: b.name,
+                  municipality: "Boac",
+                  lat: b.centerLat,
+                  lng: b.centerLng,
+                  sourceKind: "place",
+                  sourceLabel: `${b.subType} Building`
+                });
+                openSmartRideWizard(built.valid ? built.destination : null);
+              }}
+            >
+              🧭 Smart Ride
             </button>
           </div>
         </div>
@@ -1410,6 +1457,27 @@ export const MapScreen: React.FC = () => {
                     }
                   >
                     {fil ? "Ruta Papunta" : "Navigate Here"}
+                  </button>
+                  <button
+                    className="outline-btn"
+                    type="button"
+                    style={{ minHeight: 40, width: "auto", padding: "0 12px", borderColor: "var(--primary)", color: "var(--primary)" }}
+                    onClick={() => {
+                      const built = validateAndBuildDestination({
+                        id: fRec.id,
+                        name: fRec.destination,
+                        municipality: fZone.municipality || "Boac",
+                        lat: fLat,
+                        lng: fLng,
+                        sourceKind: "fare_record",
+                        fareRecordId: fRec.id,
+                        fareZoneId: fZone.id,
+                        sourceLabel: fZone.name
+                      });
+                      openSmartRideWizard(built.valid ? built.destination : null);
+                    }}
+                  >
+                    🧭 Smart Ride
                   </button>
                   <button
                     className="outline-btn"
@@ -1558,6 +1626,27 @@ export const MapScreen: React.FC = () => {
             <button
               className="outline-btn"
               type="button"
+              style={{ minHeight: 40, width: "auto", padding: "0 11px", borderColor: "var(--primary)", color: "var(--primary)" }}
+              onClick={() => {
+                const built = validateAndBuildDestination({
+                  id: pl.id,
+                  name: pl.name,
+                  municipality: pl.municipality || "Boac",
+                  barangay: pl.barangay,
+                  lat: pl.lat,
+                  lng: pl.lng,
+                  sourceKind: "place",
+                  placeId: pl.id,
+                  sourceLabel: pl.subCategory || "Map Place"
+                });
+                openSmartRideWizard(built.valid ? built.destination : null);
+              }}
+            >
+              🧭 Smart Ride
+            </button>
+            <button
+              className="outline-btn"
+              type="button"
               style={{ minHeight: 40, width: "auto", padding: "0 11px" }}
               onClick={() => flyToExact(pl.lat, pl.lng, Math.max(camera.zoom, 15.8))}
             >
@@ -1664,6 +1753,26 @@ export const MapScreen: React.FC = () => {
             <button
               className="outline-btn"
               type="button"
+              style={{ minHeight: 42, width: "auto", padding: "0 12px", borderColor: "var(--primary)", color: "var(--primary)" }}
+              onClick={() => {
+                const built = validateAndBuildDestination({
+                  id: selectedStop.id,
+                  name: selectedStop.name,
+                  municipality: selectedStop.barangay || "Boac",
+                  lat: selectedStop.lat,
+                  lng: selectedStop.lng,
+                  sourceKind: "stop",
+                  stopId: selectedStop.id,
+                  sourceLabel: "Transport Stop"
+                });
+                openSmartRideWizard(built.valid ? built.destination : null);
+              }}
+            >
+              🧭 Smart Ride
+            </button>
+            <button
+              className="outline-btn"
+              type="button"
               style={{ minHeight: 42, width: "auto", padding: "0 12px" }}
               onClick={() =>
                 shareTextOrCopy(
@@ -1694,7 +1803,7 @@ export const MapScreen: React.FC = () => {
       );
     }
 
-    if (!isMapFullscreen) {
+    if (!isMapFullscreen && !smartRideSession && !pendingSmartRideCheckpoint) {
       return (
         <div
           className="moryon-card row-between"
@@ -1750,14 +1859,10 @@ export const MapScreen: React.FC = () => {
           userDisplayOverride={kalmanUserOverride}
           showRawUserMarker={showRawCoords}
           focusedFareZoneId={focusedFareZoneId}
-          liveCameraRef={liveCameraRef}
-          sunsetState={coordinatedEnv.sunset}
-          wetMunicipalities={wetMunicipalitiesSet}
         />
       </MapErrorBoundary>
 
-      <EnvAnimationEngine
-        environment={coordinatedEnv}
+      <WeatherAnimationOverlay
         current={wxCur}
         enabled={weatherLayers.animatedEffects}
         showWindFlow={weatherLayers.windDirection || weatherLayers.windSpeed}
@@ -1765,11 +1870,6 @@ export const MapScreen: React.FC = () => {
         effectiveIsNight={isNightActive}
         morningAtmosphere={morningState}
         reducedMotionOverride={effectiveReducedMotion}
-        municipalityBoundaries={municipalityBoundaries}
-        lightNodes={ambientLightNodes}
-        nightLightsEnabled={nightPrefs.lightingEnabled}
-        liveCameraRef={liveCameraRef}
-        fallbackCamera={fallbackOverlayCam}
       />
 
       {isPickingOnMap && (
@@ -1824,7 +1924,7 @@ export const MapScreen: React.FC = () => {
               className={`circle-btn nv-toggle-btn${isNightActive ? " is-night" : ""}${
                 nightPrefs.mode === "auto" && morningState.isActive
                   ? " is-sunrise"
-                  : isNightTransitioning || (nightPrefs.mode === "auto" && coordinatedEnv.sunset.isActive)
+                  : isNightTransitioning
                     ? " is-twilight"
                     : ""
               }`}
@@ -1835,13 +1935,9 @@ export const MapScreen: React.FC = () => {
                   ? fil
                     ? `${describeMorningStage(morningState.stage, true)} · Pagsikat ${morningState.activeSunriseLabelPht} PHT (${morningState.activeMunicipality}) · Pindutin para palitan`
                     : `${describeMorningStage(morningState.stage, false)} · Sunrise ${morningState.activeSunriseLabelPht} PHT (${morningState.activeMunicipality}) · Tap to switch Auto / Night / Day`
-                  : nightPrefs.mode === "auto" && coordinatedEnv.sunset.isActive
-                    ? fil
-                      ? `${coordinatedEnv.combinationLabelFil} · Paglubog ${solarState.sunsetLabelPht} PHT · Pindutin para palitan`
-                      : `${coordinatedEnv.combinationLabelEn} · Sunset ${solarState.sunsetLabelPht} PHT · Tap to switch Auto / Night / Day`
-                    : fil
-                      ? `Night Vision: ${nightPrefs.mode.toUpperCase()} · Pagsikat ${solarState.sunriseLabelPht} · Paglubog ${solarState.sunsetLabelPht} PHT (Pindutin para palitan)`
-                      : `Night Vision: ${nightPrefs.mode.toUpperCase()} · Sunrise ${solarState.sunriseLabelPht} · Sunset ${solarState.sunsetLabelPht} PHT (Tap to switch Auto / Night / Day)`
+                  : fil
+                    ? `Night Vision: ${nightPrefs.mode.toUpperCase()} · Pagsikat ${solarState.sunriseLabelPht} · Paglubog ${solarState.sunsetLabelPht} PHT (Pindutin para palitan)`
+                    : `Night Vision: ${nightPrefs.mode.toUpperCase()} · Sunrise ${solarState.sunriseLabelPht} · Sunset ${solarState.sunsetLabelPht} PHT (Tap to switch Auto / Night / Day)`
               }
               aria-label={
                 fil
@@ -1857,7 +1953,7 @@ export const MapScreen: React.FC = () => {
                     ? "🌙"
                     : morningState.isActive
                       ? "🌅"
-                      : isNightTransitioning || coordinatedEnv.sunset.isActive
+                      : isNightTransitioning
                         ? "🌇"
                         : isNightActive
                           ? "🌙"
@@ -2282,6 +2378,36 @@ export const MapScreen: React.FC = () => {
           </div>
 
           <div className="quick-pills-row">
+            <button
+              className={`quick-pill${smartRideSession ? " selected" : ""}`}
+              type="button"
+              data-testid="map_smart_ride_quick_pill"
+              style={{
+                borderColor: "var(--primary)",
+                background: smartRideSession ? "var(--primary)" : "var(--primary-soft)",
+                color: smartRideSession ? "#ffffff" : "var(--primary)",
+                fontWeight: 700
+              }}
+              onClick={launchSmartRideFromMapContext}
+            >
+              <span>🧭</span>
+              <span>{smartRideSession ? "Smart Ride Active" : "Smart Ride"}</span>
+            </button>
+            <button
+              className="quick-pill"
+              type="button"
+              data-testid="map_fare_calc_quick_pill"
+              style={{
+                borderColor: "rgba(13,148,136,0.45)",
+                background: "rgba(13,148,136,0.1)",
+                color: "#0f766e",
+                fontWeight: 700
+              }}
+              onClick={() => setActiveModal({ type: "fare_calculator" })}
+            >
+              <span>🧮</span>
+              <span>Fare Calc</span>
+            </button>
             {savedShortcuts.map((pl) => (
               <button
                 key={pl.id}
@@ -2523,13 +2649,30 @@ export const MapScreen: React.FC = () => {
         )}
 
         <button
-          className={`meter-fab${liveMeter.status !== "idle" ? " active" : ""}`}
+          className={`meter-fab${liveMeter.status !== "idle" || !!smartRideSession ? " active" : ""}`}
           type="button"
-          title="Live GPS Digital Fare Meter"
-          aria-label="Live GPS Digital Fare Meter"
+          data-testid="map_live_tracking_fab"
+          title="Live Smart Ride Tracking"
+          aria-label="Live Smart Ride Tracking"
           onClick={() => {
-            if (liveMeter.status === "idle") setActiveModal({ type: "live_meter_setup" });
-            else locateUserOnMap();
+            if (smartRideSession) {
+              if (smartRideSession.displayLocation) {
+                flyToExact(
+                  smartRideSession.displayLocation.lat,
+                  smartRideSession.displayLocation.lng,
+                  Math.max(camera.zoom, 15.6)
+                );
+                setFollowUserLocation(true);
+              } else {
+                locateUserOnMap();
+              }
+              return;
+            }
+            if (liveMeter.status === "idle") {
+              launchSmartRideFromMapContext();
+            } else {
+              locateUserOnMap();
+            }
           }}
         >
           ⏱
@@ -2662,7 +2805,8 @@ export const MapScreen: React.FC = () => {
             </button>
           </div>
         )}
-        {pendingSessionCheckpoint && liveMeter.status === "idle" && (
+        <SmartRideLiveHud />
+        {pendingSessionCheckpoint && liveMeter.status === "idle" && !smartRideSession && (
           <div className="meter-hud-card row-between" style={{ marginBottom: 8, borderColor: "#d97706" }}>
             <div className="grow">
               <div className="label-xs" style={{ color: "#d97706" }}>
@@ -2942,6 +3086,7 @@ export const MapScreen: React.FC = () => {
           })()}
 
         {liveMeter.status === "idle" &&
+          !smartRideSession &&
           userLiveTelemetry.watching &&
           (() => {
             const accInfo = calculateLocationAccuracy(userLiveTelemetry.accuracyM);
@@ -3144,19 +3289,31 @@ export const MapScreen: React.FC = () => {
             );
           })()}
 
-        {liveMeter.status === "idle" && replayedTrip && (
+        {liveMeter.status === "idle" && !smartRideSession && replayedTrip && (
           <div className="meter-hud-card row-between" style={{ marginBottom: 8 }}>
             <div className="grow">
               <div className="label-xs" style={{ color: "#0d9488" }}>
-                RECORDED GPS TRAIL REPLAY
+                {"fareCalculation" in replayedTrip
+                  ? `SMART RIDE TRAIL REPLAY (${replayedTrip.tripCode})`
+                  : "fareStatus" in replayedTrip
+                    ? `RIDE LOG TRAIL REPLAY (${replayedTrip.tripCode || "LOG"})`
+                    : "RECORDED GPS TRAIL REPLAY"}
               </div>
               <div className="title-sm">
                 {"originLabel" in replayedTrip ? replayedTrip.originLabel : replayedTrip.originName} →{" "}
                 {"destinationLabel" in replayedTrip ? replayedTrip.destinationLabel : replayedTrip.destinationName}
               </div>
               <div className="body-sm">
-                {Number(replayedTrip.distanceKm || 0).toFixed(2)} km · {formatPeso(replayedTrip.farePhp || 0)} ·{" "}
-                {"points" in replayedTrip ? replayedTrip.points.length : replayedTrip.sampledPath.length} GPS pts
+                {Number(replayedTrip.distanceKm || 0).toFixed(2)} km ·{" "}
+                {"fareCalculation" in replayedTrip
+                  ? replayedTrip.fareCalculation.available &&
+                    replayedTrip.fareCalculation.finalFarePhp !== null
+                    ? formatPeso(replayedTrip.fareCalculation.finalFarePhp)
+                    : "Fare Unavailable"
+                  : replayedTrip.farePhp !== null && replayedTrip.farePhp !== undefined
+                    ? formatPeso(replayedTrip.farePhp)
+                    : "Fare Unavailable"}{" "}
+                · {"points" in replayedTrip ? replayedTrip.points.length : replayedTrip.sampledPath.length} GPS pts
               </div>
             </div>
             <button

@@ -136,6 +136,42 @@ import {
   updateTricycleFareRecord as updateMatrixRecord,
   updateTricycleFareZone as updateMatrixZone
 } from "../services/tricycleFareMatrixService";
+import type {
+  FareCalculationAuditEntry,
+  SmartFareRule,
+  SmartRideCheckpoint,
+  SmartRideConfigAuditEntry,
+  SmartRideDestination,
+  SmartRideHistoryRecord,
+  SmartRidePassengerType,
+  SmartRideSession,
+  SmartRideTerminalStatus,
+  SmartRideTricycleTripType,
+  SmartRideVehicleType
+} from "../types/smartRide";
+import {
+  formatManilaTimestamp,
+  validateSmartFareRuleInput
+} from "../services/smartFareEngine";
+import {
+  SMART_RIDE_THRESHOLDS,
+  applySmartRideGpsFix,
+  canStartNewSmartRideSession,
+  createSmartRideSession,
+  finalizeSmartRideSession,
+  isSessionActiveStatus,
+  validateAndBuildDestination
+} from "../services/smartRideEngine";
+import type { RideLogEntry, RideLogInput } from "../types/rideLog";
+import {
+  buildRideLogFromInput,
+  buildRideLogFromRecordedGpsTrip,
+  buildRideLogFromSmartRide,
+  buildRideLogFromTripPlan,
+  mergeAndSyncLegacyRideLogs,
+  readRideLogsFromStorage,
+  writeRideLogsToStorage
+} from "../services/rideLogService";
 
 function readContextPerfProfile() {
   const hasWindow = typeof window !== "undefined";
@@ -236,7 +272,15 @@ export type ActiveModal =
   | { type: "fare_publish"; kind: "route" | "barangay" }
   | { type: "admin_add_route" }
   | { type: "admin_add_terminal" }
-  | { type: "admin_add_place" };
+  | { type: "admin_add_place" }
+  | {
+      type: "smart_ride_wizard";
+      initialDestination?: SmartRideDestination | null;
+      initialRouteId?: string | null;
+      initialVehicleType?: SmartRideVehicleType;
+    }
+  | { type: "smart_ride_completion"; record: SmartRideHistoryRecord }
+  | { type: "fare_calculator"; initialRouteId?: string | null };
 
 export interface CameraState {
   lat: number;
@@ -432,8 +476,8 @@ interface MoryonContextValue {
   isMapFullscreen: boolean;
   setIsMapFullscreen: React.Dispatch<React.SetStateAction<boolean>>;
   isPickingOnMap: boolean;
-  pinPickTarget: null | "destination" | "Home" | "Work";
-  startMapPinPicker: (target: "destination" | "Home" | "Work") => void;
+  pinPickTarget: null | "destination" | "Home" | "Work" | "smart_ride_destination";
+  startMapPinPicker: (target: "destination" | "Home" | "Work" | "smart_ride_destination", draftSmartDest?: SmartRideDestination | null) => void;
   cancelMapPinPicker: () => void;
   confirmMapPinPick: () => void;
 
@@ -620,6 +664,52 @@ interface MoryonContextValue {
     patch: TricycleFareZonePatch
   ) => TricycleFareZoneMutationResult;
 
+  // Smart Ride GPS Tracking & Approved Fare Engine
+  smartRideSession: SmartRideSession | null;
+  pendingSmartRideCheckpoint: SmartRideCheckpoint | null;
+  smartRideHistory: SmartRideHistoryRecord[];
+  smartFareRules: SmartFareRule[];
+  smartRideConfigAuditLogs: SmartRideConfigAuditEntry[];
+  smartRideCalcAuditLogs: FareCalculationAuditEntry[];
+  openSmartRideWizard: (
+    initialDestination?: SmartRideDestination | null,
+    options?: { routeId?: string | null; vehicleType?: SmartRideVehicleType }
+  ) => void;
+  startSmartRideSession: (cfg: {
+    destination: SmartRideDestination;
+    vehicleType: SmartRideVehicleType;
+    passengerType: SmartRidePassengerType;
+    tricycleTripType?: SmartRideTricycleTripType;
+    passengerCount?: number;
+    selectedRouteId?: string | null;
+    selectedRouteName?: string | null;
+    selectedStageId?: string | null;
+    originLabel?: string;
+    originLat?: number | null;
+    originLng?: number | null;
+    estimatedRouteDistanceKm?: number | null;
+  }) => { ok: boolean; error?: string };
+  resumeInterruptedSmartRide: () => void;
+  discardInterruptedSmartRide: () => void;
+  confirmSmartRideArrivalManually: () => void;
+  dismissSmartRideArrivalPrompt: () => void;
+  endSmartRideManually: () => void;
+  cancelSmartRide: () => void;
+  deleteSmartRideHistory: (id: string) => void;
+  createSmartFareRule: (input: Omit<SmartFareRule, "id" | "version" | "createdAtMs" | "updatedAtMs">) => { ok: boolean; error?: string };
+  updateSmartFareRule: (ruleId: string, patch: Partial<SmartFareRule>) => { ok: boolean; error?: string };
+  approveSmartFareRule: (ruleId: string) => { ok: boolean; error?: string };
+  toggleSmartFareRuleActive: (ruleId: string, active: boolean) => { ok: boolean; error?: string };
+  deleteSmartFareRule: (ruleId: string) => { ok: boolean; error?: string };
+
+  // Ride Logs (Local Storage Trip, Route & Historical Fare Persistence)
+  rideLogs: RideLogEntry[];
+  addRideLog: (input: RideLogInput) => RideLogEntry;
+  logPlannedTrip: (plan: TripPlan, opts?: { notes?: string; farePaidPhp?: number | null }) => RideLogEntry;
+  updateRideLogNotes: (id: string, notes: string, fareOverridePhp?: number | null) => void;
+  deleteRideLog: (id: string) => void;
+  clearRideLogs: () => void;
+
   // Reports & SANI
   rideReports: RideReport[];
   addRideReport: (rep: Omit<RideReport, "id" | "createdAtMs">) => void;
@@ -671,7 +761,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [highlightedRouteId, setHighlightedRouteId] = useState<string | null>(null);
   const [isMapFullscreen, setIsMapFullscreen] = useState(false);
   const [isPickingOnMap, setIsPickingOnMap] = useState(false);
-  const [pinPickTarget, setPinPickTarget] = useState<null | "destination" | "Home" | "Work">(null);
+  const [pinPickTarget, setPinPickTarget] = useState<
+    null | "destination" | "Home" | "Work" | "smart_ride_destination"
+  >(null);
+  const smartRideDraftDestRef = useRef<SmartRideDestination | null>(null);
 
   // Map Layers
   const [mapLayers, setMapLayers] = useState<Record<string, boolean>>(() => {
@@ -894,8 +987,74 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const meterWatchTokenRef = useRef<number>(0);
   const meterFilterRef = useRef<GpsFilterState>(createInitialGpsFilterState());
   const walkFilterRef = useRef<GpsFilterState>(createInitialGpsFilterState());
-  const nativeWatchModeRef = useRef<"none" | "meter" | "walk">("none");
+  const smartRideFilterRef = useRef<GpsFilterState>(createInitialGpsFilterState());
+  const smartRideWatchActiveRef = useRef<boolean>(false);
+  const smartRideWatchTokenRef = useRef<number>(0);
+  const smartRideWatchIdRef = useRef<number | null>(null);
+  const smartRideTickTimerRef = useRef<number | null>(null);
+  const smartRidePollInFlightRef = useRef<boolean>(false);
+  const nativeWatchModeRef = useRef<"none" | "meter" | "walk" | "smart_ride">("none");
   const lastNativeFixAtRef = useRef<number>(0);
+
+  // Smart Ride State & Persistence
+  const [smartFareRules, setSmartFareRules] = useState<SmartFareRule[]>(() =>
+    readJson<SmartFareRule[]>(STORAGE_KEYS.smartRideFareRules, []) || []
+  );
+  const smartFareRulesRef = useRef<SmartFareRule[]>(smartFareRules);
+  useEffect(() => {
+    smartFareRulesRef.current = smartFareRules;
+  }, [smartFareRules]);
+
+  const [smartRideConfigAuditLogs, setSmartRideConfigAuditLogs] = useState<SmartRideConfigAuditEntry[]>(() =>
+    readJson<SmartRideConfigAuditEntry[]>(STORAGE_KEYS.smartRideFareConfigAudit, []) || []
+  );
+  const [smartRideCalcAuditLogs, setSmartRideCalcAuditLogs] = useState<FareCalculationAuditEntry[]>(() =>
+    readJson<FareCalculationAuditEntry[]>(STORAGE_KEYS.smartRideCalcAudit, []) || []
+  );
+  const [smartRideHistory, setSmartRideHistory] = useState<SmartRideHistoryRecord[]>(() =>
+    readJson<SmartRideHistoryRecord[]>(STORAGE_KEYS.smartRideHistory, []) || []
+  );
+  const [rideLogs, setRideLogs] = useState<RideLogEntry[]>(() => {
+    const stored = readRideLogsFromStorage(STORAGE_KEYS.rideLogs);
+    const initialSmart = readJson<SmartRideHistoryRecord[]>(STORAGE_KEYS.smartRideHistory, []) || [];
+    const initialGps = (readJson<RecordedGpsTrip[]>(STORAGE_KEYS.gpsTrips, []) || []).filter(
+      (t) => t && isAllowedMode(t.mode || "jeepney")
+    );
+    const synced = mergeAndSyncLegacyRideLogs(stored, initialSmart, initialGps);
+    if (synced.changed) {
+      return writeRideLogsToStorage(synced.logs, STORAGE_KEYS.rideLogs);
+    }
+    return stored;
+  });
+  const [smartRideSession, setSmartRideSession] = useState<SmartRideSession | null>(null);
+  const smartRideSessionRef = useRef<SmartRideSession | null>(null);
+  useEffect(() => {
+    smartRideSessionRef.current = smartRideSession;
+  }, [smartRideSession]);
+
+  const [pendingSmartRideCheckpoint, setPendingSmartRideCheckpoint] = useState<SmartRideCheckpoint | null>(() => {
+    const ckpt = readJson<SmartRideCheckpoint | null>(STORAGE_KEYS.smartRideCheckpoint, null);
+    if (
+      ckpt &&
+      ckpt.session &&
+      ckpt.session.sessionId &&
+      isSessionActiveStatus(ckpt.session.status) &&
+      Date.now() - (ckpt.savedAtMs || 0) < 6 * 3600 * 1000
+    ) {
+      return ckpt;
+    }
+    if (ckpt) writeJson(STORAGE_KEYS.smartRideCheckpoint, null);
+    return null;
+  });
+
+  const tricycleFareZonesRef = useRef<TricycleFareZone[]>(tricycleFareZones);
+  useEffect(() => {
+    tricycleFareZonesRef.current = tricycleFareZones;
+  }, [tricycleFareZones]);
+  const tricycleFareRecordsRef = useRef<TricycleFareRecord[]>(tricycleFareRecords);
+  useEffect(() => {
+    tricycleFareRecordsRef.current = tricycleFareRecords;
+  }, [tricycleFareRecords]);
   const batteryInfoRef = useRef<{ levelPct: number | null; lowBattery: boolean }>({
     levelPct: null,
     lowBattery: false
@@ -942,6 +1101,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }));
     return [...base, ...custom];
   }, [routes, adminRoutes]);
+  const mergedRoutesRef = useRef<RouteData[]>(mergedRoutes);
+  useEffect(() => {
+    mergedRoutesRef.current = mergedRoutes;
+  }, [mergedRoutes]);
 
   const terminalsAndPorts = useMemo<AdminTerminal[]>(() => {
     const base: AdminTerminal[] = (stops || [])
@@ -1257,6 +1420,64 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isOwnSession: true
       });
     }
+    if (smartRideSession && smartRideSession.finalizedAtMs === null) {
+      const sr = smartRideSession;
+      const lastPt = sr.points.length > 0 ? sr.points[sr.points.length - 1] : null;
+      const lat = sr.displayLocation?.lat ?? lastPt?.lat ?? sr.originLat ?? sr.destination.lat;
+      const lng = sr.displayLocation?.lng ?? lastPt?.lng ?? sr.originLng ?? sr.destination.lng;
+      const sid = sr.sessionId || "smart_ride_active_session";
+      if (!seenIds.has(sid) && typeof lat === "number" && typeof lng === "number") {
+        seenIds.add(sid);
+        list.push({
+          sessionId: sid,
+          userId: "current_browser_user",
+          displayName: `Smart Ride (${sr.vehicleType === "jeepney" ? "Jeepney" : "Tricycle"})`,
+          tripCode: sr.tripCode || "SR-LIVE",
+          mode: sr.vehicleType,
+          vehicleType: sr.vehicleType,
+          municipality: sr.destination.municipality || nearestMunicipalityName(lat, lng),
+          areaLabel: sr.destination.name || "Smart Ride GPS",
+          originName: sr.originLabel || "Current GPS",
+          destinationName: sr.destination.name || "In transit",
+          latitude: lat,
+          longitude: lng,
+          rawLatitude: lastPt?.rawLat ?? sr.rawLocation?.latitude ?? lat,
+          rawLongitude: lastPt?.rawLng ?? sr.rawLocation?.longitude ?? lng,
+          accuracy: typeof sr.accuracyM === "number" ? sr.accuracyM : null,
+          accuracyTier: sr.accuracyTier,
+          qualityStatus: sr.qualityStatus,
+          speed: typeof sr.speedKmh === "number" ? sr.speedKmh : null,
+          avgSpeed: sr.avgSpeedKmh,
+          speedSource: sr.speedSource,
+          heading: typeof sr.heading === "number" ? sr.heading : null,
+          altitude: sr.rawLocation?.altitude ?? null,
+          provider: sr.rawLocation?.provider ?? "unknown",
+          sequenceNumber: sr.sequenceNumber,
+          outsideOperatingArea: sr.outsideOperatingArea,
+          gapCount: sr.gapCount,
+          rejectedJumpCount: sr.rejectedJumpCount,
+          distanceKm: sr.distanceMeters / 1000,
+          farePhp: sr.estimatedFareResult.finalFarePhp ?? 0,
+          pointCount: sr.points.length,
+          status:
+            sr.status === "gps_interrupted"
+              ? "stale"
+              : sr.status === "gps_unavailable"
+                ? "disconnected"
+                : isOffline
+                  ? "disconnected"
+                  : "active",
+          sharingEnabled: false,
+          allowedAudience: "private_only",
+          startTimeMs: sr.startedAtMs || nowMs,
+          startedAtMs: sr.startedAtMs || nowMs,
+          lastUpdatedAtMs: sr.lastFixMs || nowMs,
+          deviceTimestampMs: sr.lastDeviceFixMs || sr.lastFixMs || nowMs,
+          elapsedSec: sr.elapsedSec,
+          isOwnSession: true
+        });
+      }
+    }
     // Include real-time cross-tab consenting sessions (strictly validated & role-filtered below)
     for (const remote of remoteSharedSessions) {
       if (!remote || !remote.sessionId || seenIds.has(remote.sessionId)) continue;
@@ -1311,7 +1532,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (s.allowedAudience === "authorized_monitors" && isMonitor) return true;
       return false;
     });
-  }, [liveMeter, remoteSharedSessions, driverProfile, activePlan, isOffline, trackingHistory, monitorRole]);
+  }, [liveMeter, smartRideSession, remoteSharedSessions, driverProfile, activePlan, isOffline, trackingHistory, monitorRole]);
 
   // Apply Theme, High Contrast, Text Size
   useEffect(() => {
@@ -1947,12 +2168,24 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Map Pin Picker
   const startMapPinPicker = useCallback(
-    (target: "destination" | "Home" | "Work") => {
+    (
+      target: "destination" | "Home" | "Work" | "smart_ride_destination",
+      draftSmartDest: SmartRideDestination | null = null
+    ) => {
+      smartRideDraftDestRef.current = target === "smart_ride_destination" ? draftSmartDest : null;
       setIsPickingOnMap(true);
       setPinPickTarget(target);
       setActiveModal(null);
       setTab("map");
       setSubScreen(null);
+      if (target === "smart_ride_destination" && draftSmartDest) {
+        window.dispatchEvent(
+          new CustomEvent("moryongo:flyto", {
+            detail: { lat: draftSmartDest.lat, lng: draftSmartDest.lng, zoom: Math.max(cameraRef.current.zoom, 15.2) }
+          })
+        );
+        setCamera((c) => ({ lat: draftSmartDest.lat, lng: draftSmartDest.lng, zoom: Math.max(c.zoom, 15.2) }));
+      }
       showToast(
         prefs.language === "fil"
           ? "Igalaw ang mapa para itapat ang pin at pindutin ang Confirm Pin"
@@ -1963,16 +2196,49 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const cancelMapPinPicker = useCallback(() => {
+    const wasSmart = pinPickTarget === "smart_ride_destination";
+    const draft = smartRideDraftDestRef.current;
+    smartRideDraftDestRef.current = null;
     setIsPickingOnMap(false);
     setPinPickTarget(null);
-  }, []);
+    if (wasSmart) {
+      setActiveModal({ type: "smart_ride_wizard", initialDestination: draft });
+    }
+  }, [pinPickTarget]);
 
   const confirmMapPinPick = useCallback(() => {
     const pickedLat = camera.lat;
     const pickedLng = camera.lng;
     const target = pinPickTarget;
+    const draft = smartRideDraftDestRef.current;
+    smartRideDraftDestRef.current = null;
     setIsPickingOnMap(false);
     setPinPickTarget(null);
+    if (target === "smart_ride_destination") {
+      const built = validateAndBuildDestination({
+        id: draft?.id,
+        name: draft?.name || `Pinned Destination (${pickedLat.toFixed(4)}, ${pickedLng.toFixed(4)})`,
+        municipality: nearestMunicipalityName(pickedLat, pickedLng),
+        barangay: draft?.barangay,
+        lat: pickedLat,
+        lng: pickedLng,
+        sourceKind: "map_pin",
+        sourceLabel: draft ? "Adjusted Map Pin" : "Map Pin",
+        placeId: draft?.placeId,
+        stopId: draft?.stopId,
+        fareRecordId: draft?.fareRecordId,
+        fareZoneId: draft?.fareZoneId,
+        adjustedByUser: true
+      });
+      if (!built.valid) {
+        showToast(built.error);
+        setActiveModal({ type: "smart_ride_wizard", initialDestination: draft });
+        return;
+      }
+      setActiveModal({ type: "smart_ride_wizard", initialDestination: built.destination });
+      showToast("Smart Ride destination coordinates confirmed");
+      return;
+    }
     const pt: GeoPoint = {
       name:
         target === "Home" || target === "Work"
@@ -2021,7 +2287,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   // Live GPS Meter Engine (WGS84 EPSG:4326 validated + drift/jump filtered + native Android bridge aware)
-  const stopNativeWatchIfMode = useCallback((mode: "meter" | "walk" | "all") => {
+  const stopNativeWatchIfMode = useCallback((mode: "meter" | "walk" | "smart_ride" | "all") => {
     if (mode === "all" || nativeWatchModeRef.current === mode) {
       nativeWatchModeRef.current = "none";
       try {
@@ -2076,13 +2342,29 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     stopNativeWatchIfMode("meter");
   }, [stopNativeWatchIfMode]);
 
+  const stopSmartRideTimers = useCallback(() => {
+    if (smartRideWatchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(smartRideWatchIdRef.current);
+      smartRideWatchIdRef.current = null;
+    }
+    if (smartRideTickTimerRef.current !== null) {
+      window.clearInterval(smartRideTickTimerRef.current);
+      smartRideTickTimerRef.current = null;
+    }
+    smartRidePollInFlightRef.current = false;
+    stopNativeWatchIfMode("smart_ride");
+  }, [stopNativeWatchIfMode]);
+
   useEffect(() => {
     return () => {
       walkWatchActiveRef.current = false;
       walkWatchTokenRef.current += 1;
       meterWatchActiveRef.current = false;
       meterWatchTokenRef.current += 1;
+      smartRideWatchActiveRef.current = false;
+      smartRideWatchTokenRef.current += 1;
       stopGpsTimers();
+      stopSmartRideTimers();
       if (locateWatchIdRef.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(locateWatchIdRef.current);
         locateWatchIdRef.current = null;
@@ -2093,7 +2375,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       stopNativeWatchIfMode("all");
     };
-  }, [stopGpsTimers, stopNativeWatchIfMode]);
+  }, [stopGpsTimers, stopSmartRideTimers, stopNativeWatchIfMode]);
 
   const saveCheckpointToStorage = useCallback((m: LiveMeterState) => {
     if (!m || m.status === "idle" || !m.sessionId) {
@@ -2579,12 +2861,209 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast]
   );
 
+  const saveSmartRideCheckpoint = useCallback((sess: SmartRideSession | null) => {
+    if (!sess || sess.finalizedAtMs !== null || !isSessionActiveStatus(sess.status)) {
+      writeJson(STORAGE_KEYS.smartRideCheckpoint, null);
+      return;
+    }
+    const ckpt: SmartRideCheckpoint = {
+      session: {
+        ...sess,
+        points: sess.points.slice(-180)
+      },
+      savedAtMs: Date.now()
+    };
+    writeJson(STORAGE_KEYS.smartRideCheckpoint, ckpt);
+  }, []);
+
+  const executeSmartRideFinalization = useCallback(
+    (
+      completionStatus: SmartRideTerminalStatus,
+      completionReason: string,
+      overrideSession?: SmartRideSession | null
+    ): SmartRideHistoryRecord | null => {
+      const target = overrideSession ?? smartRideSessionRef.current;
+      if (!target) return null;
+      const outcome = finalizeSmartRideSession({
+        session: target,
+        completionStatus,
+        completionReason,
+        rules: smartFareRulesRef.current,
+        tricycleFareZones: tricycleFareZonesRef.current,
+        tricycleFareRecords: tricycleFareRecordsRef.current
+      });
+      if (!outcome) return null;
+
+      smartRideWatchActiveRef.current = false;
+      smartRideWatchTokenRef.current += 1;
+      stopSmartRideTimers();
+      smartRideFilterRef.current = createInitialGpsFilterState();
+      setFollowUserLocation(false);
+
+      smartRideSessionRef.current = outcome.finalSession;
+      setSmartRideSession(null);
+      setPendingSmartRideCheckpoint(null);
+      writeJson(STORAGE_KEYS.smartRideCheckpoint, null);
+
+      setSmartRideHistory((prev) => {
+        const next = [outcome.historyRecord, ...prev].slice(0, 150);
+        writeJson(STORAGE_KEYS.smartRideHistory, next);
+        return next;
+      });
+
+      if (completionStatus !== "cancelled") {
+        const rideLogEntry = buildRideLogFromSmartRide(
+          outcome.historyRecord,
+          mergedRoutesRef.current
+        );
+        setRideLogs((prev) =>
+          writeRideLogsToStorage(
+            [rideLogEntry, ...prev.filter((l) => l.id !== rideLogEntry.id)],
+            STORAGE_KEYS.rideLogs
+          )
+        );
+      }
+
+      setSmartRideCalcAuditLogs((prev) => {
+        const next = [outcome.calcAuditEntry, ...prev].slice(0, 300);
+        writeJson(STORAGE_KEYS.smartRideCalcAudit, next);
+        return next;
+      });
+
+      const clearedTelemetry: UserLiveTelemetry = {
+        ...INITIAL_USER_TELEMETRY,
+        permissionState: gpsPermissionRef.current,
+        gpsProviderEnabled: gpsProviderEnabledRef.current
+      };
+      userLiveTelemetryRef.current = clearedTelemetry;
+      setUserLiveTelemetry(clearedTelemetry);
+
+      if (completionStatus === "completed" || completionStatus === "manually_ended") {
+        setActiveModal({ type: "smart_ride_completion", record: outcome.historyRecord });
+      } else {
+        showToast(
+          completionStatus === "cancelled"
+            ? "Smart Ride tracking cancelled"
+            : "Interrupted Smart Ride session saved"
+        );
+      }
+
+      return outcome.historyRecord;
+    },
+    [setFollowUserLocation, stopSmartRideTimers, showToast]
+  );
+
+  const processSmartRideGpsInput = useCallback(
+    (payload: NativeGpsFixPayload) => {
+      const cur = smartRideSessionRef.current;
+      if (!smartRideWatchActiveRef.current || !cur || cur.finalizedAtMs !== null) return;
+
+      if (gpsPermissionRef.current !== "granted") {
+        gpsPermissionRef.current = "granted";
+        setGpsPermissionState("granted");
+      }
+
+      const applied = applySmartRideGpsFix({
+        session: cur,
+        filterState: smartRideFilterRef.current,
+        rawReading: {
+          latitude: payload.latitude,
+          longitude: payload.longitude,
+          accuracy: payload.accuracy,
+          altitude: payload.altitude,
+          altitudeAccuracy: payload.altitudeAccuracy,
+          speed: payload.speed,
+          heading: payload.heading,
+          deviceTimestamp: payload.deviceTimestamp,
+          receivedTimestamp: Date.now(),
+          provider: payload.provider,
+          isMock: payload.isMock
+        },
+        rules: smartFareRulesRef.current,
+        tricycleFareZones: tricycleFareZonesRef.current,
+        tricycleFareRecords: tricycleFareRecordsRef.current,
+        municipalityBoundaries: muniBoundariesRef.current,
+        settlements: settlementsRef.current,
+        gpsProviderEnabled: gpsProviderEnabledRef.current
+      });
+
+      smartRideFilterRef.current = applied.nextFilterState;
+      smartRideSessionRef.current = applied.session;
+      setSmartRideSession(applied.session);
+      saveSmartRideCheckpoint(applied.session);
+
+      if (applied.movementJustConfirmed) {
+        showToast("Vehicle movement detected — Smart Ride Tracking Active");
+      }
+
+      if (applied.session.displayLocation) {
+        const dl = applied.session.displayLocation;
+        setUserLocation({ name: "Smart Ride GPS", lat: dl.lat, lng: dl.lng });
+        const mirrored: UserLiveTelemetry = {
+          ...userLiveTelemetryRef.current,
+          watching: true,
+          hasRealFix: applied.session.lastFixMs > 0,
+          accuracyM: applied.session.accuracyM,
+          accuracyTier: applied.session.accuracyTier,
+          speedKmh: applied.session.speedKmh,
+          speedSource: applied.session.speedSource,
+          heading: applied.session.heading,
+          altitudeM: applied.session.rawLocation?.altitude ?? null,
+          provider: applied.session.rawLocation?.provider ?? null,
+          distanceMeters: applied.session.distanceMeters,
+          lastFixMs: applied.session.lastFixMs,
+          lastDeviceFixMs: applied.session.lastDeviceFixMs,
+          rawLocation: applied.session.rawLocation,
+          displayLocation: dl,
+          qualityStatus: applied.session.qualityStatus,
+          qualityWarning: applied.session.qualityWarning,
+          outsideOperatingArea: applied.session.outsideOperatingArea,
+          areaContext: applied.session.areaContext,
+          permissionState: "granted",
+          gpsProviderEnabled: gpsProviderEnabledRef.current,
+          stale: false,
+          rejectedJumpCount: applied.session.rejectedJumpCount,
+          driftSuppressedCount: applied.session.driftSuppressedCount,
+          gapCount: applied.session.gapCount,
+          trail: applied.session.points,
+          error: null
+        };
+        userLiveTelemetryRef.current = mirrored;
+        setUserLiveTelemetry(mirrored);
+
+        if (followUserRef.current && !applied.session.outsideOperatingArea) {
+          window.dispatchEvent(
+            new CustomEvent("moryongo:follow-gps", {
+              detail: {
+                lat: dl.lat,
+                lng: dl.lng,
+                minZoom: applied.session.acceptedCount <= 1 ? 15.2 : undefined
+              }
+            })
+          );
+        }
+      }
+
+      if (applied.shouldAutoComplete) {
+        executeSmartRideFinalization(
+          "completed",
+          "Automatic geofence arrival confirmed",
+          applied.session
+        );
+      }
+    },
+    [executeSmartRideFinalization, saveSmartRideCheckpoint, showToast]
+  );
+
   // Listen to native Android foreground LocationManager bridge fixes when running inside the APK
   useEffect(() => {
     const onNativeFix = (evt: Event) => {
       const detail = (evt as CustomEvent<NativeGpsFixPayload>).detail;
       if (!detail || typeof detail.latitude !== "number" || typeof detail.longitude !== "number") return;
-      if (nativeWatchModeRef.current === "meter" && meterWatchActiveRef.current) {
+      if (nativeWatchModeRef.current === "smart_ride" && smartRideWatchActiveRef.current) {
+        lastNativeFixAtRef.current = Date.now();
+        processSmartRideGpsInput(detail);
+      } else if (nativeWatchModeRef.current === "meter" && meterWatchActiveRef.current) {
         lastNativeFixAtRef.current = Date.now();
         processMeterGpsInput(detail);
       } else if (nativeWatchModeRef.current === "walk" && walkWatchActiveRef.current) {
@@ -2595,7 +3074,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     window.addEventListener("moryongo:native-gps", onNativeFix);
     return () => window.removeEventListener("moryongo:native-gps", onNativeFix);
-  }, [processMeterGpsInput, processWalkGpsInput]);
+  }, [processMeterGpsInput, processSmartRideGpsInput, processWalkGpsInput]);
 
   const startLiveMeter = useCallback(
     (
@@ -2613,6 +3092,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       },
       restoredCheckpoint: LiveSessionCheckpoint | null = null
     ) => {
+      if (!canStartNewSmartRideSession(smartRideSessionRef.current)) {
+        showToast("Please finish or cancel the active Smart Ride Tracking session first.");
+        return;
+      }
       const nativeBridge = getNativeGpsBridge();
       if (!navigator.geolocation && !nativeBridge?.startForegroundWatch) {
         showToast("Device GPS is not supported on this device");
@@ -2924,6 +3407,14 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           writeJson(STORAGE_KEYS.gpsTrips, next);
           return next;
         });
+
+        const gpsRideLog = buildRideLogFromRecordedGpsTrip(trip);
+        setRideLogs((prev) =>
+          writeRideLogsToStorage(
+            [gpsRideLog, ...prev.filter((l) => l.id !== gpsRideLog.id)],
+            STORAGE_KEYS.rideLogs
+          )
+        );
 
         const historyRec: TrackingHistoryRecord = {
           sessionId: m.sessionId || `sess_${endMs}`,
@@ -3787,6 +4278,689 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [driverProfile, monitorRole, tricycleFareZones, appendAuditLog, showToast]
   );
 
+  // Smart Ride Watch Lifecycle, Controls & Admin Fare Management
+  const beginSmartRideGpsStream = useCallback(
+    (session: SmartRideSession, isResume: boolean) => {
+      const nativeBridge = getNativeGpsBridge();
+      if (!navigator.geolocation && !nativeBridge?.startForegroundWatch) {
+        const noGpsSession: SmartRideSession = {
+          ...session,
+          status: "gps_unavailable",
+          error: "Device GPS is not supported on this device."
+        };
+        smartRideSessionRef.current = noGpsSession;
+        setSmartRideSession(noGpsSession);
+        showToast("Device GPS is not supported on this device");
+        return;
+      }
+
+      stopGpsTimers();
+      stopSmartRideTimers();
+      walkWatchActiveRef.current = false;
+      walkWatchTokenRef.current += 1;
+      if (locateWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(locateWatchIdRef.current);
+        locateWatchIdRef.current = null;
+      }
+      if (locateTickTimerRef.current !== null) {
+        window.clearInterval(locateTickTimerRef.current);
+        locateTickTimerRef.current = null;
+      }
+
+      smartRideWatchActiveRef.current = true;
+      const myToken = ++smartRideWatchTokenRef.current;
+      const lastPt = session.points.length ? session.points[session.points.length - 1] : null;
+      smartRideFilterRef.current = createInitialGpsFilterState(lastPt);
+      smartRideFilterRef.current.sequenceNumber = session.sequenceNumber || 0;
+      if (isResume && session.points.length > 0) {
+        smartRideFilterRef.current.forceGapOnNext = true;
+      }
+
+      smartRideSessionRef.current = session;
+      setSmartRideSession(session);
+      saveSmartRideCheckpoint(session);
+      setFollowUserLocation(true);
+      setTab("map");
+      setSubScreen(null);
+
+      const prof = batteryProfileRef.current;
+      const minTimeMs = prof === "battery_saver" ? 1500 : 800;
+      const minDistM = 0;
+      if (nativeBridge?.startForegroundWatch) {
+        try {
+          nativeWatchModeRef.current = "smart_ride";
+          nativeBridge.startForegroundWatch(minTimeMs, minDistM);
+        } catch {
+          nativeWatchModeRef.current = "none";
+        }
+      }
+
+      if (navigator.geolocation) {
+        smartRideWatchIdRef.current = navigator.geolocation.watchPosition(
+          (pos) => {
+            if (!smartRideWatchActiveRef.current || smartRideWatchTokenRef.current !== myToken) return;
+            if (nativeWatchModeRef.current === "smart_ride" && Date.now() - lastNativeFixAtRef.current < 2500) {
+              return;
+            }
+            const c = pos.coords;
+            processSmartRideGpsInput({
+              latitude: c.latitude,
+              longitude: c.longitude,
+              accuracy: typeof c.accuracy === "number" ? c.accuracy : null,
+              altitude: typeof c.altitude === "number" ? c.altitude : null,
+              altitudeAccuracy: typeof c.altitudeAccuracy === "number" ? c.altitudeAccuracy : null,
+              speed: typeof c.speed === "number" ? c.speed : null,
+              heading: typeof c.heading === "number" ? c.heading : null,
+              deviceTimestamp: typeof pos.timestamp === "number" && pos.timestamp > 0 ? pos.timestamp : Date.now(),
+              provider: "browser_geolocation"
+            });
+          },
+          (err) => {
+            if (!smartRideWatchActiveRef.current || smartRideWatchTokenRef.current !== myToken) return;
+            if (err?.code === 1) {
+              gpsPermissionRef.current = "denied";
+              setGpsPermissionState("denied");
+            }
+            if (nativeWatchModeRef.current === "smart_ride" && Date.now() - lastNativeFixAtRef.current < 10_000 && err?.code !== 1) {
+              return;
+            }
+            const msg =
+              err?.code === 1
+                ? "GPS permission denied. Allow location access in browser/device settings to continue Smart Ride Tracking."
+                : err?.code === 2
+                  ? "GPS signal unavailable. Check that device Location/GPS is enabled."
+                  : "Waiting for GPS lock — step outdoors or check signal.";
+            setSmartRideSession((prev) => {
+              if (!prev || !smartRideWatchActiveRef.current) return prev;
+              const nextStatus =
+                err?.code === 1
+                  ? "gps_unavailable"
+                  : prev.points.length > 0
+                    ? "gps_interrupted"
+                    : prev.status;
+              const next: SmartRideSession = {
+                ...prev,
+                status: nextStatus,
+                permissionState: err?.code === 1 ? "denied" : prev.permissionState,
+                error: msg
+              };
+              smartRideSessionRef.current = next;
+              saveSmartRideCheckpoint(next);
+              return next;
+            });
+            if (err?.code === 1) showToast(msg);
+          },
+          {
+            enableHighAccuracy: true,
+            maximumAge: 0,
+            timeout: 20000
+          }
+        );
+      }
+
+      smartRideTickTimerRef.current = window.setInterval(() => {
+        if (!smartRideWatchActiveRef.current || smartRideWatchTokenRef.current !== myToken) return;
+        const curSnap = smartRideSessionRef.current;
+        const nowTickMs = Date.now();
+        if (
+          navigator.geolocation &&
+          curSnap &&
+          curSnap.finalizedAtMs === null &&
+          isSessionActiveStatus(curSnap.status) &&
+          curSnap.permissionState !== "denied" &&
+          nativeWatchModeRef.current !== "smart_ride" &&
+          !smartRidePollInFlightRef.current &&
+          (curSnap.lastFixMs === 0 || nowTickMs - curSnap.lastFixMs >= 2500)
+        ) {
+          smartRidePollInFlightRef.current = true;
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              smartRidePollInFlightRef.current = false;
+              if (!smartRideWatchActiveRef.current || smartRideWatchTokenRef.current !== myToken) return;
+              const c = pos.coords;
+              processSmartRideGpsInput({
+                latitude: c.latitude,
+                longitude: c.longitude,
+                accuracy: typeof c.accuracy === "number" ? c.accuracy : null,
+                altitude: typeof c.altitude === "number" ? c.altitude : null,
+                altitudeAccuracy: typeof c.altitudeAccuracy === "number" ? c.altitudeAccuracy : null,
+                speed: typeof c.speed === "number" ? c.speed : null,
+                heading: typeof c.heading === "number" ? c.heading : null,
+                deviceTimestamp:
+                  typeof pos.timestamp === "number" && pos.timestamp > 0 ? pos.timestamp : Date.now(),
+                provider: "browser_geolocation"
+              });
+            },
+            () => {
+              smartRidePollInFlightRef.current = false;
+            },
+            {
+              enableHighAccuracy: true,
+              maximumAge: 0,
+              timeout: 3500
+            }
+          );
+        }
+
+        setSmartRideSession((prev) => {
+          if (!prev || prev.finalizedAtMs !== null || !isSessionActiveStatus(prev.status)) return prev;
+          const nowT = Date.now();
+          let nextStatus = prev.status;
+          let nextError = prev.error;
+          if (
+            prev.lastFixMs > 0 &&
+            nowT - prev.lastFixMs > SMART_RIDE_THRESHOLDS.gpsStaleMs &&
+            prev.status !== "gps_unavailable"
+          ) {
+            nextStatus = "gps_interrupted";
+            nextError = "Your ride tracking was interrupted. Reconnecting to GPS...";
+          }
+          const nextElapsed = Math.max(prev.elapsedSec + 1, Math.round((nowT - prev.startedAtMs) / 1000));
+          const nextAvg =
+            nextElapsed >= 5 && prev.distanceMeters >= 10
+              ? Math.round((prev.distanceMeters / nextElapsed) * 3.6 * 10) / 10
+              : prev.avgSpeedKmh;
+          const next: SmartRideSession = {
+            ...prev,
+            elapsedSec: nextElapsed,
+            avgSpeedKmh: nextAvg,
+            status: nextStatus,
+            error: nextError
+          };
+          smartRideSessionRef.current = next;
+          return next;
+        });
+      }, 1000);
+    },
+    [processSmartRideGpsInput, saveSmartRideCheckpoint, setFollowUserLocation, stopGpsTimers, stopSmartRideTimers, showToast]
+  );
+
+  const openSmartRideWizard = useCallback(
+    (
+      initialDestination: SmartRideDestination | null = null,
+      options?: { routeId?: string | null; vehicleType?: SmartRideVehicleType }
+    ) => {
+      const currentSession = smartRideSessionRef.current;
+      if (!canStartNewSmartRideSession(currentSession)) {
+        showToast("Smart Ride Tracking is already active.");
+        setTab("map");
+        setSubScreen(null);
+        if (currentSession?.displayLocation) {
+          setFollowUserLocation(true);
+          window.dispatchEvent(
+            new CustomEvent("moryongo:flyto", {
+              detail: {
+                lat: currentSession.displayLocation.lat,
+                lng: currentSession.displayLocation.lng,
+                zoom: 15.6
+              }
+            })
+          );
+        }
+        return;
+      }
+      if (liveMeterRef.current.status !== "idle") {
+        showToast("End the current Live Fare Meter session before starting Smart Ride Tracking.");
+        return;
+      }
+      setActiveModal({
+        type: "smart_ride_wizard",
+        initialDestination,
+        initialRouteId: options?.routeId ?? null,
+        initialVehicleType: options?.vehicleType
+      });
+    },
+    [setFollowUserLocation, showToast]
+  );
+
+  const startSmartRideSession = useCallback(
+    (cfg: {
+      destination: SmartRideDestination;
+      vehicleType: SmartRideVehicleType;
+      passengerType: SmartRidePassengerType;
+      tricycleTripType?: SmartRideTricycleTripType;
+      passengerCount?: number;
+      selectedRouteId?: string | null;
+      selectedRouteName?: string | null;
+      selectedStageId?: string | null;
+      originLabel?: string;
+      originLat?: number | null;
+      originLng?: number | null;
+      estimatedRouteDistanceKm?: number | null;
+    }): { ok: boolean; error?: string } => {
+      if (!canStartNewSmartRideSession(smartRideSessionRef.current)) {
+        const msg = "Another Smart Ride Tracking session is already running.";
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+      if (liveMeterRef.current.status !== "idle") {
+        const msg = "Please end the active Live Fare Meter session first.";
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+
+      const origLat =
+        typeof cfg.originLat === "number"
+          ? cfg.originLat
+          : userLiveTelemetryRef.current.hasRealFix
+            ? userLiveTelemetryRef.current.displayLocation?.lat ?? null
+            : null;
+      const origLng =
+        typeof cfg.originLng === "number"
+          ? cfg.originLng
+          : userLiveTelemetryRef.current.hasRealFix
+            ? userLiveTelemetryRef.current.displayLocation?.lng ?? null
+            : null;
+
+      const session = createSmartRideSession({
+        vehicleType: cfg.vehicleType,
+        passengerType: cfg.passengerType,
+        tricycleTripType: cfg.tricycleTripType,
+        passengerCount: cfg.passengerCount,
+        selectedRouteId: cfg.selectedRouteId,
+        selectedRouteName: cfg.selectedRouteName,
+        selectedStageId: cfg.selectedStageId,
+        originLabel: cfg.originLabel || (origLat !== null ? "Current GPS" : originPoint.name || "Current GPS"),
+        originLat: origLat,
+        originLng: origLng,
+        destination: cfg.destination,
+        estimatedRouteDistanceKm: cfg.estimatedRouteDistanceKm,
+        rules: smartFareRulesRef.current,
+        tricycleFareZones: tricycleFareZonesRef.current,
+        tricycleFareRecords: tricycleFareRecordsRef.current
+      });
+
+      setPendingSmartRideCheckpoint(null);
+      setActiveModal(null);
+      beginSmartRideGpsStream(session, false);
+      showToast(`Waiting for ${cfg.vehicleType === "jeepney" ? "Jeepney" : "Tricycle"} movement…`);
+      return { ok: true };
+    },
+    [beginSmartRideGpsStream, originPoint.name, showToast]
+  );
+
+  const resumeInterruptedSmartRide = useCallback(() => {
+    if (!pendingSmartRideCheckpoint?.session) return;
+    if (!canStartNewSmartRideSession(smartRideSessionRef.current)) {
+      showToast("A Smart Ride session is already active.");
+      return;
+    }
+    const resumedSession: SmartRideSession = {
+      ...pendingSmartRideCheckpoint.session,
+      status: pendingSmartRideCheckpoint.session.movementConfirmed
+        ? "gps_interrupted"
+        : "waiting_for_movement",
+      error: "Reconnecting to GPS…"
+    };
+    setPendingSmartRideCheckpoint(null);
+    beginSmartRideGpsStream(resumedSession, true);
+    showToast(`Reconnecting Smart Ride ${resumedSession.tripCode}…`);
+  }, [pendingSmartRideCheckpoint, beginSmartRideGpsStream, showToast]);
+
+  const discardInterruptedSmartRide = useCallback(() => {
+    if (!pendingSmartRideCheckpoint?.session) {
+      setPendingSmartRideCheckpoint(null);
+      writeJson(STORAGE_KEYS.smartRideCheckpoint, null);
+      return;
+    }
+    executeSmartRideFinalization(
+      "interrupted",
+      "Interrupted session closed by passenger",
+      pendingSmartRideCheckpoint.session
+    );
+  }, [pendingSmartRideCheckpoint, executeSmartRideFinalization]);
+
+  const confirmSmartRideArrivalManually = useCallback(() => {
+    executeSmartRideFinalization(
+      "completed",
+      "Passenger confirmed arrival at destination"
+    );
+  }, [executeSmartRideFinalization]);
+
+  const dismissSmartRideArrivalPrompt = useCallback(() => {
+    setSmartRideSession((prev) => {
+      if (!prev || prev.finalizedAtMs !== null) return prev;
+      const nowMs = Date.now();
+      const next: SmartRideSession = {
+        ...prev,
+        status: prev.movementConfirmed ? "tracking_active" : "waiting_for_movement",
+        arrival: {
+          ...prev.arrival,
+          needsManualConfirmation: false,
+          manualPromptDismissedAtMs: nowMs
+        }
+      };
+      smartRideSessionRef.current = next;
+      saveSmartRideCheckpoint(next);
+      return next;
+    });
+    showToast("Continuing Smart Ride Tracking");
+  }, [saveSmartRideCheckpoint, showToast]);
+
+  const endSmartRideManually = useCallback(() => {
+    executeSmartRideFinalization(
+      "manually_ended",
+      "Passenger ended ride manually"
+    );
+  }, [executeSmartRideFinalization]);
+
+  const cancelSmartRide = useCallback(() => {
+    executeSmartRideFinalization(
+      "cancelled",
+      "Passenger cancelled Smart Ride Tracking"
+    );
+  }, [executeSmartRideFinalization]);
+
+  const deleteSmartRideHistory = useCallback(
+    (id: string) => {
+      setSmartRideHistory((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        writeJson(STORAGE_KEYS.smartRideHistory, next);
+        return next;
+      });
+      showToast("Smart Ride history record removed");
+    },
+    [showToast]
+  );
+
+  const addRideLog = useCallback(
+    (input: RideLogInput): RideLogEntry => {
+      const entry = buildRideLogFromInput(input);
+      setRideLogs((prev) => writeRideLogsToStorage([entry, ...prev], STORAGE_KEYS.rideLogs));
+      showToast("Saved to Ride Logs");
+      return entry;
+    },
+    [showToast]
+  );
+
+  const logPlannedTrip = useCallback(
+    (
+      plan: TripPlan,
+      opts: { notes?: string; farePaidPhp?: number | null } = {}
+    ): RideLogEntry => {
+      const entry = buildRideLogFromTripPlan(plan, mergedRoutesRef.current, opts);
+      setRideLogs((prev) => writeRideLogsToStorage([entry, ...prev], STORAGE_KEYS.rideLogs));
+      showToast("Trip logged to Ride Logs");
+      return entry;
+    },
+    [showToast]
+  );
+
+  const updateRideLogNotes = useCallback(
+    (id: string, notes: string, fareOverridePhp?: number | null) => {
+      setRideLogs((prev) => {
+        const updated = prev.map((item) => {
+          if (item.id !== id) return item;
+          const hasFare =
+            typeof fareOverridePhp === "number" &&
+            Number.isFinite(fareOverridePhp) &&
+            fareOverridePhp >= 0;
+          return {
+            ...item,
+            notes: notes.trim() || undefined,
+            ...(fareOverridePhp !== undefined
+              ? {
+                  farePhp: hasFare ? Math.round(fareOverridePhp * 100) / 100 : item.farePhp,
+                  fareStatus: hasFare ? ("user_paid" as const) : item.fareStatus
+                }
+              : {})
+          };
+        });
+        return writeRideLogsToStorage(updated, STORAGE_KEYS.rideLogs);
+      });
+      showToast("Ride log updated");
+    },
+    [showToast]
+  );
+
+  const deleteRideLog = useCallback(
+    (id: string) => {
+      setRideLogs((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        return writeRideLogsToStorage(next, STORAGE_KEYS.rideLogs);
+      });
+      setReplayedTripId((cur) => (cur === id ? null : cur));
+      showToast("Ride log deleted");
+    },
+    [showToast]
+  );
+
+  const clearRideLogs = useCallback(() => {
+    setRideLogs(writeRideLogsToStorage([], STORAGE_KEYS.rideLogs));
+    showToast("All ride logs cleared");
+  }, [showToast]);
+
+  const appendSmartRideConfigAudit = useCallback(
+    (entry: Omit<SmartRideConfigAuditEntry, "id" | "manilaTimestamp" | "createdAtMs">) => {
+      const nowMs = Date.now();
+      const full: SmartRideConfigAuditEntry = {
+        ...entry,
+        id: `srcfg_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+        manilaTimestamp: formatManilaTimestamp(nowMs),
+        createdAtMs: nowMs
+      };
+      setSmartRideConfigAuditLogs((prev) => {
+        const next = [full, ...prev].slice(0, 250);
+        writeJson(STORAGE_KEYS.smartRideFareConfigAudit, next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const createSmartFareRule = useCallback(
+    (
+      input: Omit<SmartFareRule, "id" | "version" | "createdAtMs" | "updatedAtMs">
+    ): { ok: boolean; error?: string } => {
+      if (monitorRole !== "authorized_monitor") {
+        const err = "Authorized Monitor role required to manage Smart Ride fare rules.";
+        showToast(err);
+        return { ok: false, error: err };
+      }
+      const val = validateSmartFareRuleInput(input, input.status);
+      if (!val.valid) {
+        showToast(val.error || "Invalid fare rule");
+        return { ok: false, error: val.error };
+      }
+      const nowMs = Date.now();
+      const actor = driverProfile ? driverProfile.driverName : "Authorized Monitor";
+      const safeStatus = input.status === "approved" ? "approved" : input.status;
+      const rule: SmartFareRule = {
+        ...input,
+        id: `sfrule_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+        version: 1,
+        status: safeStatus,
+        isActive: safeStatus === "approved" ? Boolean(input.isActive) : false,
+        approvedBy: safeStatus === "approved" ? actor : null,
+        approvedAtMs: safeStatus === "approved" ? nowMs : null,
+        createdBy: actor,
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs
+      };
+      setSmartFareRules((prev) => {
+        const next = [rule, ...prev];
+        writeJson(STORAGE_KEYS.smartRideFareRules, next);
+        return next;
+      });
+      appendSmartRideConfigAudit({
+        action: safeStatus === "approved" ? "APPROVE" : "CREATE",
+        ruleId: rule.id,
+        ruleTitle: rule.title,
+        vehicleType: rule.vehicleType,
+        version: rule.version,
+        summary: `${safeStatus === "approved" ? "Created & approved" : "Created draft"} ${rule.vehicleType} fare rule "${rule.title}" (${rule.municipality})`,
+        actor
+      });
+      appendAuditLog("CREATE_SMART_FARE_RULE", "smart_fare_rule", rule.id, rule.title);
+      showToast(`Saved fare rule "${rule.title}"`);
+      return { ok: true };
+    },
+    [monitorRole, driverProfile, appendSmartRideConfigAudit, appendAuditLog, showToast]
+  );
+
+  const updateSmartFareRule = useCallback(
+    (ruleId: string, patch: Partial<SmartFareRule>): { ok: boolean; error?: string } => {
+      if (monitorRole !== "authorized_monitor") {
+        const err = "Authorized Monitor role required to update Smart Ride fare rules.";
+        showToast(err);
+        return { ok: false, error: err };
+      }
+      const cur = smartFareRulesRef.current.find((r) => r.id === ruleId);
+      if (!cur) return { ok: false, error: "Fare rule not found." };
+      const merged: SmartFareRule = {
+        ...cur,
+        ...patch,
+        id: cur.id,
+        version: cur.version + 1,
+        updatedAtMs: Date.now()
+      };
+      const val = validateSmartFareRuleInput(merged, merged.status);
+      if (!val.valid) {
+        showToast(val.error || "Invalid fare rule");
+        return { ok: false, error: val.error };
+      }
+      if (merged.status !== "approved") {
+        merged.isActive = false;
+      }
+      const actor = driverProfile ? driverProfile.driverName : "Authorized Monitor";
+      setSmartFareRules((prev) => {
+        const next = prev.map((r) => (r.id === ruleId ? merged : r));
+        writeJson(STORAGE_KEYS.smartRideFareRules, next);
+        return next;
+      });
+      appendSmartRideConfigAudit({
+        action: "UPDATE",
+        ruleId: merged.id,
+        ruleTitle: merged.title,
+        vehicleType: merged.vehicleType,
+        version: merged.version,
+        summary: `Updated "${merged.title}" to v${merged.version} (${merged.status})`,
+        actor
+      });
+      appendAuditLog("UPDATE_SMART_FARE_RULE", "smart_fare_rule", merged.id, `${merged.title} v${merged.version}`);
+      showToast(`Updated "${merged.title}" (v${merged.version})`);
+      return { ok: true };
+    },
+    [monitorRole, driverProfile, appendSmartRideConfigAudit, appendAuditLog, showToast]
+  );
+
+  const approveSmartFareRule = useCallback(
+    (ruleId: string): { ok: boolean; error?: string } => {
+      if (monitorRole !== "authorized_monitor") {
+        const err = "Authorized Monitor role required to approve fare rules.";
+        showToast(err);
+        return { ok: false, error: err };
+      }
+      const cur = smartFareRulesRef.current.find((r) => r.id === ruleId);
+      if (!cur) return { ok: false, error: "Fare rule not found." };
+      const val = validateSmartFareRuleInput(cur, "approved");
+      if (!val.valid) {
+        showToast(val.error || "Cannot approve rule");
+        return { ok: false, error: val.error };
+      }
+      const nowMs = Date.now();
+      const actor = driverProfile ? driverProfile.driverName : "Authorized Monitor";
+      const approved: SmartFareRule = {
+        ...cur,
+        status: "approved",
+        isActive: true,
+        approvedBy: actor,
+        approvedAtMs: nowMs,
+        updatedAtMs: nowMs
+      };
+      setSmartFareRules((prev) => {
+        const next = prev.map((r) => (r.id === ruleId ? approved : r));
+        writeJson(STORAGE_KEYS.smartRideFareRules, next);
+        return next;
+      });
+      appendSmartRideConfigAudit({
+        action: "APPROVE",
+        ruleId: approved.id,
+        ruleTitle: approved.title,
+        vehicleType: approved.vehicleType,
+        version: approved.version,
+        summary: `Approved & activated "${approved.title}" v${approved.version} (Ref: ${approved.sourceReference})`,
+        actor
+      });
+      appendAuditLog("APPROVE_SMART_FARE_RULE", "smart_fare_rule", approved.id, approved.title);
+      showToast(`Approved & activated "${approved.title}"`);
+      return { ok: true };
+    },
+    [monitorRole, driverProfile, appendSmartRideConfigAudit, appendAuditLog, showToast]
+  );
+
+  const toggleSmartFareRuleActive = useCallback(
+    (ruleId: string, active: boolean): { ok: boolean; error?: string } => {
+      if (monitorRole !== "authorized_monitor") {
+        const err = "Authorized Monitor role required to change rule status.";
+        showToast(err);
+        return { ok: false, error: err };
+      }
+      const cur = smartFareRulesRef.current.find((r) => r.id === ruleId);
+      if (!cur) return { ok: false, error: "Fare rule not found." };
+      if (active && cur.status !== "approved") {
+        const err = "Only approved fare rules may be activated.";
+        showToast(err);
+        return { ok: false, error: err };
+      }
+      const nowMs = Date.now();
+      const actor = driverProfile ? driverProfile.driverName : "Authorized Monitor";
+      const updated: SmartFareRule = {
+        ...cur,
+        isActive: active,
+        status: active ? "approved" : cur.status,
+        updatedAtMs: nowMs
+      };
+      setSmartFareRules((prev) => {
+        const next = prev.map((r) => (r.id === ruleId ? updated : r));
+        writeJson(STORAGE_KEYS.smartRideFareRules, next);
+        return next;
+      });
+      appendSmartRideConfigAudit({
+        action: active ? "ACTIVATE" : "DEACTIVATE",
+        ruleId: updated.id,
+        ruleTitle: updated.title,
+        vehicleType: updated.vehicleType,
+        version: updated.version,
+        summary: `${active ? "Activated" : "Deactivated"} "${updated.title}" v${updated.version}`,
+        actor
+      });
+      showToast(`${active ? "Activated" : "Deactivated"} "${updated.title}"`);
+      return { ok: true };
+    },
+    [monitorRole, driverProfile, appendSmartRideConfigAudit, showToast]
+  );
+
+  const deleteSmartFareRule = useCallback(
+    (ruleId: string): { ok: boolean; error?: string } => {
+      if (monitorRole !== "authorized_monitor") {
+        const err = "Authorized Monitor role required to delete fare rules.";
+        showToast(err);
+        return { ok: false, error: err };
+      }
+      const cur = smartFareRulesRef.current.find((r) => r.id === ruleId);
+      if (!cur) return { ok: false, error: "Fare rule not found." };
+      const actor = driverProfile ? driverProfile.driverName : "Authorized Monitor";
+      setSmartFareRules((prev) => {
+        const next = prev.filter((r) => r.id !== ruleId);
+        writeJson(STORAGE_KEYS.smartRideFareRules, next);
+        return next;
+      });
+      appendSmartRideConfigAudit({
+        action: "DELETE",
+        ruleId: cur.id,
+        ruleTitle: cur.title,
+        vehicleType: cur.vehicleType,
+        version: cur.version,
+        summary: `Deleted fare rule "${cur.title}" v${cur.version}`,
+        actor
+      });
+      showToast(`Deleted "${cur.title}"`);
+      return { ok: true };
+    },
+    [monitorRole, driverProfile, appendSmartRideConfigAudit, showToast]
+  );
+
   // Reports & SANI
   const addRideReport = useCallback(
     (rep: Omit<RideReport, "id" | "createdAtMs">) => {
@@ -4053,6 +5227,32 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateTricycleFareRecord,
     deleteTricycleFareRecord,
     updateTricycleFareZone,
+    smartRideSession,
+    pendingSmartRideCheckpoint,
+    smartRideHistory,
+    smartFareRules,
+    smartRideConfigAuditLogs,
+    smartRideCalcAuditLogs,
+    openSmartRideWizard,
+    startSmartRideSession,
+    resumeInterruptedSmartRide,
+    discardInterruptedSmartRide,
+    confirmSmartRideArrivalManually,
+    dismissSmartRideArrivalPrompt,
+    endSmartRideManually,
+    cancelSmartRide,
+    deleteSmartRideHistory,
+    createSmartFareRule,
+    updateSmartFareRule,
+    approveSmartFareRule,
+    toggleSmartFareRuleActive,
+    deleteSmartFareRule,
+    rideLogs,
+    addRideLog,
+    logPlannedTrip,
+    updateRideLogNotes,
+    deleteRideLog,
+    clearRideLogs,
     rideReports,
     addRideReport,
     routeIssues,

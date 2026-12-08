@@ -28,10 +28,15 @@ export const MoreScreen: React.FC = () => {
     prefs,
     updatePrefs,
     liveMeter,
+    smartRideSession,
+    pendingSmartRideCheckpoint,
+    openSmartRideWizard,
+    rideLogs,
     offlineRegionState,
     isOffline,
     openSubScreen,
-    openTricycleZonePortal
+    openTricycleZonePortal,
+    setActiveModal
   } = useMoryon();
   const { activeBundle, selectedTarget, pagasa, unreadNotificationCount } = useWeather();
   const {
@@ -51,6 +56,10 @@ export const MoreScreen: React.FC = () => {
   ).length;
   const totalBytes = Object.values(offlineRegionState || {}).reduce(
     (acc, x) => acc + (x?.bytes || 0),
+    0
+  );
+  const totalLoggedFares = rideLogs.reduce(
+    (sum, r) => sum + (typeof r.farePhp === "number" && Number.isFinite(r.farePhp) ? r.farePhp : 0),
     0
   );
 
@@ -635,6 +644,88 @@ export const MoreScreen: React.FC = () => {
 
         <div
           className="moryon-card clickable pad-14"
+          data-testid="more_smart_ride_card"
+          style={{ border: "1.5px solid rgba(179,18,44,0.55)" }}
+          onClick={() => openSmartRideWizard()}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: "50%",
+                background: "var(--primary-soft)",
+                color: "var(--primary)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: "1.3rem",
+                flexShrink: 0
+              }}
+            >
+              🧭
+            </div>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-md">SMART RIDE TRACKING</span>
+                {smartRideSession ? (
+                  <span className="status-pill active">ACTIVE</span>
+                ) : pendingSmartRideCheckpoint ? (
+                  <span className="status-pill stale">INTERRUPTED</span>
+                ) : (
+                  <span className="status-pill verified">GPS + FARE</span>
+                )}
+              </div>
+              <div className="body-sm">
+                {smartRideSession
+                  ? `${smartRideSession.vehicleType === "jeepney" ? "Jeepney" : "Tricycle"} to ${smartRideSession.destination.name} · ${(smartRideSession.distanceMeters / 1000).toFixed(2)} km`
+                  : "Track your jeepney or tricycle journey, automatically calculate your traveled distance, and receive your fare when you reach your destination."}
+              </div>
+            </div>
+            <span style={{ color: "var(--primary)", fontSize: "1.2rem" }}>›</span>
+          </div>
+        </div>
+
+        <div
+          className="moryon-card clickable pad-14"
+          data-testid="more_ride_logs_card"
+          style={{ border: "1.5px solid rgba(47,111,78,0.48)" }}
+          onClick={() => openSubScreen("ride_logs")}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: "50%",
+                background: "var(--leaf-soft)",
+                color: "var(--leaf)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: "1.25rem",
+                flexShrink: 0
+              }}
+            >
+              📒
+            </div>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-md">Ride Logs</span>
+                <span className="status-pill verified">{rideLogs.length} LOGGED</span>
+              </div>
+              <div className="body-sm">
+                {rideLogs.length > 0
+                  ? `${rideLogs.length} saved trip(s) · Historical fares ₱${totalLoggedFares.toFixed(2)} · Routes & GPS trails`
+                  : "View previous trips, routes taken & historical fare costs saved on this device"}
+              </div>
+            </div>
+            <span style={{ color: "var(--leaf)", fontSize: "1.2rem" }}>›</span>
+          </div>
+        </div>
+
+        <div
+          className="moryon-card clickable pad-14"
           style={{ border: "1.5px solid rgba(13,148,136,0.5)" }}
           onClick={() => openSubScreen("live_dashboard")}
         >
@@ -658,8 +749,12 @@ export const MoreScreen: React.FC = () => {
             <div className="grow">
               <div className="row" style={{ gap: 6 }}>
                 <span className="title-md">Live Transport Dashboard</span>
-                <span className={`status-pill ${liveMeter.status === "tracking" ? "active" : "draft"}`}>
-                  {liveMeter.status === "tracking" ? "LIVE" : "READY"}
+                <span
+                  className={`status-pill ${
+                    liveMeter.status === "tracking" || Boolean(smartRideSession) ? "active" : "draft"
+                  }`}
+                >
+                  {liveMeter.status === "tracking" || Boolean(smartRideSession) ? "LIVE" : "READY"}
                 </span>
               </div>
               <div className="body-sm">
@@ -750,6 +845,22 @@ export const MoreScreen: React.FC = () => {
         </div>
 
         <div className="moryon-card" style={{ overflow: "hidden" }}>
+          <button
+            className="more-row"
+            type="button"
+            data-testid="more_fare_calculator_btn"
+            onClick={() => setActiveModal({ type: "fare_calculator" })}
+          >
+            <span className="more-row-icon">🧮</span>
+            <div className="grow">
+              <div className="title-sm">Fare Calculator</div>
+              <div className="body-sm">
+                Estimate ride cost from real-time GPS distance, active route &amp; approved rules
+              </div>
+            </div>
+            <span style={{ color: "var(--ink-soft)" }}>›</span>
+          </button>
+          <div className="h-divider" />
           <button className="more-row" type="button" onClick={() => openSubScreen("fare_guide")}>
             <span className="more-row-icon">💳</span>
             <div className="grow">

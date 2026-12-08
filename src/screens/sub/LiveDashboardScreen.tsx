@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { SubHeader } from "../../components/SubHeader";
 import { TricycleFareAdminPanel } from "../../components/fare/TricycleFareAdminPanel";
 import { NightMapAdminPanel } from "../../components/night/NightMapAdminPanel";
+import { SmartRideFareAdminPanel } from "../../components/smart-ride/SmartRideFareAdminPanel";
 import { WeatherAdminPanel } from "../../components/weather/WeatherAdminPanel";
 import {
   MANIWAYA_ISLAND,
@@ -31,6 +32,7 @@ type DashTab =
   | "trips"
   | "admin"
   | "fare_matrix"
+  | "smart_ride_fares"
   | "places_qa"
   | "weather_admin"
   | "night_map"
@@ -55,6 +57,7 @@ export const LiveDashboardScreen: React.FC = () => {
     placeCorrections,
     auditLogs,
     liveMeter,
+    smartRideSession,
     liveMonitorSessions,
     monitorRole,
     setMonitorRole,
@@ -65,6 +68,7 @@ export const LiveDashboardScreen: React.FC = () => {
     deleteRecordedGpsTrip,
     setReplayedTripId,
     setActiveModal,
+    openSmartRideWizard,
     focusGeoPointOnMap,
     updateRouteVerification,
     deleteAdminRoute,
@@ -295,9 +299,13 @@ export const LiveDashboardScreen: React.FC = () => {
       }
       ctx.restore();
 
-      // Gap-aware active GPS meter trail
-      if (liveMeter.points.length >= 2) {
-        const { segments, gaps } = segmentJourneyPath(liveMeter.points);
+      // Gap-aware active GPS trail (Smart Ride or legacy Live Meter)
+      const activeTrailPoints =
+        smartRideSession && smartRideSession.points.length >= 2
+          ? smartRideSession.points
+          : liveMeter.points;
+      if (activeTrailPoints.length >= 2) {
+        const { segments, gaps } = segmentJourneyPath(activeTrailPoints);
         ctx.save();
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
@@ -385,7 +393,9 @@ export const LiveDashboardScreen: React.FC = () => {
 
     const raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [routes, liveMeter.points, liveMonitorSessions, selectedSession, prefs.themeMode, isDesktopWide, nowMs]);
+  }, [routes, liveMeter.points, smartRideSession, liveMonitorSessions, selectedSession, prefs.themeMode, isDesktopWide, nowMs]);
+
+  const hasActiveLiveTracking = liveMeter.status !== "idle" || Boolean(smartRideSession);
 
   const vehiclesBlock = (
     <>
@@ -401,20 +411,21 @@ export const LiveDashboardScreen: React.FC = () => {
           <button
             className="crimson-btn"
             type="button"
+            data-testid="dashboard_start_live_tracking_btn"
             style={{ width: "auto", minHeight: 36, padding: "0 12px" }}
             onClick={() => {
-              if (liveMeter.status === "idle") {
-                setActiveModal({ type: "live_meter_setup" });
+              if (!hasActiveLiveTracking) {
+                openSmartRideWizard();
               } else {
                 focusGeoPointOnMap(
-                  selectedSession?.latitude ?? 13.4466,
-                  selectedSession?.longitude ?? 121.8417,
+                  smartRideSession?.displayLocation?.lat ?? selectedSession?.latitude ?? 13.4466,
+                  smartRideSession?.displayLocation?.lng ?? selectedSession?.longitude ?? 121.8417,
                   14.6
                 );
               }
             }}
           >
-            {liveMeter.status === "idle" ? "Start Live Tracking" : "Open Full Map"}
+            {!hasActiveLiveTracking ? "Start Live Tracking" : "Open Full Map"}
           </button>
         </div>
 
@@ -1287,6 +1298,7 @@ export const LiveDashboardScreen: React.FC = () => {
                 ["trips", `Journey History (${trackingHistory.length})`],
                 ["admin", "Routes & Terminals"],
                 ["fare_matrix", "🛺 Fare Matrix"],
+                ["smart_ride_fares", "🧭 Smart Ride Fares"],
                 ["places_qa", `Places & QA (${pendingCorrections.length})`],
                 ["weather_admin", "🌤️ Weather Ops"],
                 ["night_map", "🌙 Night Map"],
@@ -1308,6 +1320,8 @@ export const LiveDashboardScreen: React.FC = () => {
 
         {dashTab === "fare_matrix" ? (
           <TricycleFareAdminPanel />
+        ) : dashTab === "smart_ride_fares" ? (
+          <SmartRideFareAdminPanel />
         ) : dashTab === "weather_admin" ? (
           <WeatherAdminPanel />
         ) : dashTab === "night_map" ? (

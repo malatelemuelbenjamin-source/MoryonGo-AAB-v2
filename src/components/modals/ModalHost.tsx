@@ -7,7 +7,6 @@ import {
   AdminAddTerminalModal,
   ConfirmClearOfflineModal,
   FarePublishModal,
-  LiveMeterSetupModal,
   NewPostModal,
   RenameRouteModal,
   RenameTripModal
@@ -24,6 +23,9 @@ import {
   TripPlannerModal,
   WeatherModal
 } from "./TripModals";
+import { FareCalculator } from "../fare/FareCalculator";
+import { SmartRideCompletionModal } from "../smart-ride/SmartRideCompletionModal";
+import { SmartRideWizardModal } from "../smart-ride/SmartRideWizardModal";
 
 export const ModalHost: React.FC = () => {
   const { activeModal } = useMoryon();
@@ -51,7 +53,7 @@ export const ModalHost: React.FC = () => {
     case "place_correction":
       return <PlaceCorrectionModal place={activeModal.place} />;
     case "live_meter_setup":
-      return <LiveMeterSetupModal />;
+      return <SmartRideWizardModal />;
     case "trip_arrival":
       return <TripArrivalModal />;
     case "route_details":
@@ -81,6 +83,18 @@ export const ModalHost: React.FC = () => {
       return <AdminAddTerminalModal />;
     case "admin_add_place":
       return <AdminAddPlaceModal />;
+    case "smart_ride_wizard":
+      return (
+        <SmartRideWizardModal
+          initialDestination={activeModal.initialDestination}
+          initialRouteId={activeModal.initialRouteId}
+          initialVehicleType={activeModal.initialVehicleType}
+        />
+      );
+    case "smart_ride_completion":
+      return <SmartRideCompletionModal record={activeModal.record} />;
+    case "fare_calculator":
+      return <FareCalculator mode="modal" initialRouteId={activeModal.initialRouteId} />;
     default:
       return null;
   }

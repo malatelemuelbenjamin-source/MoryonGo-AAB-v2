@@ -13,6 +13,7 @@ import { DriverPortalScreen } from "./screens/sub/DriverPortalScreen";
 import { FareGuideScreen } from "./screens/sub/FareGuideScreen";
 import { LiveDashboardScreen } from "./screens/sub/LiveDashboardScreen";
 import { OfflineMapsScreen } from "./screens/sub/OfflineMapsScreen";
+import { RideLogsScreen } from "./screens/sub/RideLogsScreen";
 import { TricycleFareMatrixScreen } from "./screens/sub/TricycleFareMatrixScreen";
 import { WeatherDashboardScreen } from "./screens/sub/WeatherDashboardScreen";
 import {
@@ -56,6 +57,7 @@ const AppShellContent: React.FC = () => {
     if (subScreen === "live_dashboard") return <LiveDashboardScreen />;
     if (subScreen === "weather_dashboard") return <WeatherDashboardScreen />;
     if (subScreen === "offline_maps") return <OfflineMapsScreen />;
+    if (subScreen === "ride_logs") return <RideLogsScreen />;
     if (subScreen === "sani") return <SaniScreen />;
     if (subScreen === "report_ride") return <ReportRideScreen />;
     if (subScreen === "report_issue") return <ReportIssueScreen />;

@@ -3,13 +3,14 @@ import { modeLabel, statusLabel } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
 import { useWeather } from "../../context/WeatherContext";
 import { latestDriverFare, nearestStops } from "../../engines/tripPlanner";
+import { validateAndBuildDestination } from "../../services/smartRideEngine";
 import {
   MARINDUQUE_MUNICIPALITY_COORDS,
   formatRelativeAge,
   isRainCategory
 } from "../../services/weatherValidation";
 import type { GeoPoint, MarinduquePlace } from "../../types/moryon";
-import { applyFareType, formatPeso } from "../../utils/geoMath";
+import { applyFareType, formatPeso, nearestMunicipalityName } from "../../utils/geoMath";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
 import { AnimatedWeatherIcon } from "../weather/AnimatedWeatherIcon";
 
@@ -597,7 +598,10 @@ export const WeatherModal: React.FC = () => {
 };
 
 export const TripArrivalModal: React.FC = () => {
-  const { prefs, activePlan, clearTripPlan, openSubScreen, closeModal } = useMoryon();
+  const { prefs, activePlan, logPlannedTrip, clearTripPlan, openSubScreen, closeModal } = useMoryon();
+  const [farePaidInput, setFarePaidInput] = useState<string>(
+    activePlan?.totalFare ? String(activePlan.totalFare) : ""
+  );
   if (!activePlan) return null;
   const fil = prefs.language === "fil";
   const fareLabel = activePlan.totalFare ? formatPeso(activePlan.totalFare) : "Ask driver";
@@ -611,6 +615,33 @@ export const TripArrivalModal: React.FC = () => {
           {activePlan.fromName} → {activePlan.toName}
           <br />
           {Math.round(activePlan.totalMinutes)} min · {activePlan.totalDistanceKm.toFixed(1)} km · {fareLabel}
+        </div>
+        <div className="row" style={{ gap: 8, textAlign: "left" }}>
+          <input
+            type="number"
+            step="0.5"
+            min="0"
+            className="field-input grow"
+            placeholder={fil ? "Aktwal na binayad (₱)" : "Actual fare paid (₱, optional)"}
+            value={farePaidInput}
+            onChange={(e) => setFarePaidInput(e.target.value)}
+          />
+          <button
+            type="button"
+            className="outline-btn"
+            data-testid="trip_arrival_save_ride_log_btn"
+            style={{ width: "auto", minHeight: 40, padding: "0 12px" }}
+            onClick={() => {
+              const parsed = farePaidInput.trim() === "" ? null : Number(farePaidInput);
+              logPlannedTrip(activePlan, {
+                farePaidPhp: parsed !== null && Number.isFinite(parsed) ? parsed : null
+              });
+              closeModal();
+              clearTripPlan();
+            }}
+          >
+            📒 {fil ? "I-save sa Ride Logs" : "Save to Ride Logs"}
+          </button>
         </div>
         <button
           className="outline-btn danger"
@@ -646,6 +677,7 @@ export const RouteDetailsModal: React.FC<{ routeId: string }> = ({ routeId }) =>
     setHighlightedRouteId,
     clearTripPlan,
     setSelectedStop,
+    openSmartRideWizard,
     navigateTab,
     closeModal
   } = useMoryon();
@@ -695,19 +727,53 @@ export const RouteDetailsModal: React.FC<{ routeId: string }> = ({ routeId }) =>
           </div>
         </div>
       )}
-      <button
-        className="crimson-btn"
-        type="button"
-        onClick={() => {
-          closeModal();
-          clearTripPlan();
-          setSelectedStop(null);
-          setHighlightedRouteId(route.id);
-          navigateTab("map");
-        }}
-      >
-        Highlight Route on Map
-      </button>
+      <div className="row" style={{ gap: 8 }}>
+        <button
+          className="outline-btn"
+          type="button"
+          style={{ width: "auto", padding: "0 14px", borderColor: "var(--primary)", color: "var(--primary)" }}
+          onClick={() => {
+            const lastCoord =
+              route.coords && route.coords.length > 0
+                ? route.coords[route.coords.length - 1]
+                : null;
+            let destObj = null;
+            if (lastCoord) {
+              const [lng, lat] = lastCoord;
+              const built = validateAndBuildDestination({
+                id: `route_${route.id}`,
+                name: route.destination || route.name,
+                municipality: route.municipality || nearestMunicipalityName(lat, lng),
+                lat,
+                lng,
+                sourceKind: "place",
+                sourceLabel: `${route.code} · ${route.name}`
+              });
+              if (built.valid) destObj = built.destination;
+            }
+            closeModal();
+            openSmartRideWizard(destObj, {
+              routeId: route.id,
+              vehicleType: route.mode === "tricycle" ? "tricycle" : "jeepney"
+            });
+          }}
+        >
+          🧭 Live Tracking
+        </button>
+        <button
+          className="crimson-btn grow"
+          type="button"
+          onClick={() => {
+            closeModal();
+            clearTripPlan();
+            setSelectedStop(null);
+            setHighlightedRouteId(route.id);
+            navigateTab("map");
+          }}
+        >
+          Highlight Route on Map
+        </button>
+      </div>
     </ModalSheet>
   );
 };
@@ -721,6 +787,7 @@ export const PlaceDetailsModal: React.FC<{ place: MarinduquePlace }> = ({ place 
     setFollowUserLocation,
     setSelectedPlace,
     setActiveModal,
+    openSmartRideWizard,
     closeModal
   } = useMoryon();
   const { inspectWeatherAtPoint } = useWeather();
@@ -741,6 +808,28 @@ export const PlaceDetailsModal: React.FC<{ place: MarinduquePlace }> = ({ place 
           }}
         >
           Navigate Here
+        </button>
+        <button
+          className="outline-btn"
+          type="button"
+          style={{ width: "auto", padding: "0 12px", borderColor: "var(--primary)", color: "var(--primary)" }}
+          onClick={() => {
+            const built = validateAndBuildDestination({
+              id: place.id,
+              name: place.name,
+              municipality: place.municipality || "Boac",
+              barangay: place.barangay,
+              lat: place.lat,
+              lng: place.lng,
+              sourceKind: "place",
+              placeId: place.id,
+              sourceLabel: place.subCategory || "Verified Place"
+            });
+            closeModal();
+            openSmartRideWizard(built.valid ? built.destination : null);
+          }}
+        >
+          🧭 Smart Ride
         </button>
         <button
           className="outline-btn"

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
+import { RideLogsPanel } from "../components/ride-logs/RideLogsPanel";
 import { useMoryon } from "../context/MoryonContext";
-import { formatPeso } from "../utils/geoMath";
+import { formatDurationClock, formatPeso } from "../utils/geoMath";
 
 export const SavedScreen: React.FC = () => {
   const {
@@ -23,10 +24,17 @@ export const SavedScreen: React.FC = () => {
     clearTripPlan,
     setSelectedStop,
     navigateTab,
-    setActiveModal
+    setActiveModal,
+    smartRideHistory,
+    deleteSmartRideHistory,
+    openSmartRideWizard,
+    rideLogs,
+    setReplayedTripId,
+    setCamera,
+    setFollowUserLocation
   } = useMoryon();
 
-  const [subTab, setSubTab] = useState<0 | 1 | 2 | 3>(0);
+  const [subTab, setSubTab] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
 
   const savedRoutes = mergedRoutes.filter((r) => savedRouteIds.includes(r.id));
   const homePl = savedPlaces.find((p) => (p.label || "").toLowerCase() === "home");
@@ -79,6 +87,22 @@ export const SavedScreen: React.FC = () => {
             onClick={() => setSubTab(3)}
           >
             Recent ({recentDestinations.length})
+          </button>
+          <button
+            className={`subtab${subTab === 4 ? " active" : ""}`}
+            type="button"
+            data-testid="saved_smart_rides_subtab"
+            onClick={() => setSubTab(4)}
+          >
+            Smart Rides ({smartRideHistory.length})
+          </button>
+          <button
+            className={`subtab${subTab === 5 ? " active" : ""}`}
+            type="button"
+            data-testid="saved_ride_logs_subtab"
+            onClick={() => setSubTab(5)}
+          >
+            Ride Logs ({rideLogs.length})
           </button>
         </div>
       </header>
@@ -335,6 +359,130 @@ export const SavedScreen: React.FC = () => {
             )}
           </>
         )}
+
+        {subTab === 4 && (
+          <>
+            <div className="moryon-card pad-14 row-between" style={{ gap: 8 }}>
+              <div className="grow">
+                <div className="title-sm">Smart Ride History (Private to this device)</div>
+                <div className="body-sm">
+                  Saved passenger GPS rides with approved fare snapshot and arrival telemetry.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="crimson-btn"
+                style={{ width: "auto", minHeight: 36, padding: "0 12px" }}
+                onClick={() => openSmartRideWizard()}
+              >
+                + Smart Ride
+              </button>
+            </div>
+
+            {smartRideHistory.length === 0 ? (
+              <div
+                className="moryon-card pad-14 stack-8"
+                style={{ textAlign: "center", padding: "26px 18px" }}
+              >
+                <div className="title-md">No Smart Rides recorded yet</div>
+                <p className="body-sm">
+                  Start SMART RIDE TRACKING from the Map or More tab to record GPS distance,
+                  automatic arrival, and official fare.
+                </p>
+              </div>
+            ) : (
+              smartRideHistory.map((h) => (
+                <div
+                  key={h.id}
+                  className="moryon-card pad-14 stack-8"
+                  data-testid={`smart_ride_history_${h.id}`}
+                >
+                  <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                      <span className={`mode-badge ${h.vehicleType}`}>
+                        {h.vehicleType === "jeepney" ? "🚌 Jeepney" : "🛺 Tricycle"}
+                      </span>
+                      <span
+                        className={`status-pill ${
+                          h.completionStatus === "completed"
+                            ? "active"
+                            : h.completionStatus === "manually_ended"
+                              ? "draft"
+                              : "stale"
+                        }`}
+                      >
+                        {h.completionStatus.replace(/_/g, " ").toUpperCase()}
+                      </span>
+                    </div>
+                    <strong style={{ color: h.fareCalculation.available ? "var(--leaf)" : "#b45309" }}>
+                      {h.fareCalculation.available && h.fareCalculation.finalFarePhp !== null
+                        ? formatPeso(h.fareCalculation.finalFarePhp)
+                        : "Fare Unavailable"}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <div className="title-sm">
+                      {h.originName} → {h.destinationName}
+                    </div>
+                    <div className="body-sm">
+                      {h.destinationMunicipality} · {h.distanceKm.toFixed(2)} km ·{" "}
+                      {formatDurationClock(h.durationSec)} ·{" "}
+                      {h.passengerType === "discounted" ? "Student/Senior/PWD" : "Regular"}
+                    </div>
+                    <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                      {h.manilaTimestamp}
+                      {h.fareCalculation.ruleSnapshot
+                        ? ` · ${h.fareCalculation.ruleSnapshot.title} v${h.fareCalculation.ruleSnapshot.version}`
+                        : ""}
+                      {h.gapCount > 0 ? ` · ${h.gapCount} GPS gap(s)` : ""}
+                    </div>
+                  </div>
+
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="outline-btn"
+                      style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
+                      onClick={() => setActiveModal({ type: "smart_ride_completion", record: h })}
+                    >
+                      Details &amp; Receipt
+                    </button>
+                    {h.sampledPath.length >= 2 && (
+                      <button
+                        type="button"
+                        className="outline-btn"
+                        style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
+                        onClick={() => {
+                          setFollowUserLocation(false);
+                          setReplayedTripId(h.sessionId);
+                          navigateTab("map");
+                          setCamera((c) => ({
+                            lat: h.destinationLat,
+                            lng: h.destinationLng,
+                            zoom: Math.max(c.zoom, 14.8)
+                          }));
+                        }}
+                      >
+                        🗺️ Trail
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="outline-btn danger"
+                      style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
+                      onClick={() => deleteSmartRideHistory(h.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </>
+        )}
+
+        {subTab === 5 && <RideLogsPanel />}
       </div>
     </>
   );

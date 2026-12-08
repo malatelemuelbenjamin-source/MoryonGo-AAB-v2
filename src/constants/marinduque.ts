@@ -48,7 +48,13 @@ export const STORAGE_KEYS = {
   tricycleFareZones: "moryongo.tricycleFareZones.v1",
   tricycleFareRecords: "moryongo.tricycleFareRecords.v1",
   tricycleFareAudit: "moryongo.tricycleFareAudit.v1",
-  tricycleFareSeededZones: "moryongo.tricycleFareSeededZones.v1"
+  tricycleFareSeededZones: "moryongo.tricycleFareSeededZones.v1",
+  smartRideFareRules: "moryongo.smartRideFareRules.v1",
+  smartRideFareConfigAudit: "moryongo.smartRideFareConfigAudit.v1",
+  smartRideCalcAudit: "moryongo.smartRideCalcAudit.v1",
+  smartRideHistory: "moryongo.smartRideHistory.v1",
+  smartRideCheckpoint: "moryongo.smartRideCheckpoint.v1",
+  rideLogs: "moryongo.rideLogs.v1"
 } as const;
 
 export const DEFAULT_PREFS: UserPrefs = {

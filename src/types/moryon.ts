@@ -10,6 +10,7 @@ export type SubScreen =
   | "live_dashboard"
   | "weather_dashboard"
   | "offline_maps"
+  | "ride_logs"
   | "sani"
   | "report_ride"
   | "report_issue"
