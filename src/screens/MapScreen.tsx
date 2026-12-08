@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MarinduqueMapCanvas } from "../components/map/MarinduqueMapCanvas";
 import { MapErrorBoundary } from "../components/map/MapErrorBoundary";
-import { WeatherAnimationOverlay } from "../components/map/WeatherAnimationOverlay";
+import {
+  EnvAnimationEngine,
+  type LiveMapCameraSnapshot
+} from "../components/map/EnvAnimationEngine";
 import { RouteNightLightingBadge } from "../components/night/RouteNightLightingBadge";
 import { RouteWeatherCard } from "../components/weather/RouteWeatherCard";
 import {
@@ -17,6 +20,11 @@ import { useMoryon } from "../context/MoryonContext";
 import { useNightVision } from "../context/NightVisionContext";
 import { useWeather } from "../context/WeatherContext";
 import { buildBilingualNavStep, formatShareableTripSteps, latestDriverFare } from "../engines/tripPlanner";
+import {
+  evaluateCoordinatedEnvironment,
+  updateRainTransitionMemory,
+  type RainTransitionMemory
+} from "../services/environmentalAnimationEngine";
 import { searchMarinduqueOnline } from "../services/osmService";
 import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
 import {
@@ -110,6 +118,7 @@ export const MapScreen: React.FC = () => {
     stops,
     mergedRoutes,
     municipalities,
+    municipalityBoundaries,
     settlements,
     cellStreets,
     mergedPlaces,
@@ -201,6 +210,11 @@ export const MapScreen: React.FC = () => {
   } = useMoryon();
 
   const {
+    municipalityWeather,
+    marineWeather,
+    marineFetchedAtMs,
+    marineLoading,
+    loadMarineWeather,
     activeBundle: wxActiveBundle,
     activeFreshness: wxFreshness,
     selectedTarget: wxTarget,
@@ -218,9 +232,13 @@ export const MapScreen: React.FC = () => {
     nightPrefs,
     solarState,
     morningState,
+    displayNightFactor,
     isNightActive,
     isTransitioning: isNightTransitioning,
     effectiveReducedMotion,
+    ambientLightNodes,
+    lightingRecords,
+    osmLampsCache,
     cycleNightMode
   } = useNightVision();
 
@@ -228,6 +246,95 @@ export const MapScreen: React.FC = () => {
   const [focusedFareZoneId, setFocusedFareZoneId] = useState<string | null>(null);
   const [mapPose, setMapPose] = useState<{ bearing: number; tilt: number }>({ bearing: 0, tilt: 0 });
   const [smoothedLiveFix, setSmoothedLiveFix] = useState<KalmanSmoothedFix | null>(null);
+
+  // Shared mutable camera snapshot written directly by MarinduqueMapCanvas (0 React re-renders during drag/zoom)
+  const liveCameraRef = useRef<LiveMapCameraSnapshot | null>(null);
+
+  // Genuine post-rain transition memory per municipality (for optional post-rain decorative rainbow)
+  const rainMemoryRef = useRef<RainTransitionMemory>({});
+  useEffect(() => {
+    rainMemoryRef.current = updateRainTransitionMemory(
+      rainMemoryRef.current,
+      municipalityWeather,
+      solarState.nowMs
+    );
+  }, [municipalityWeather, solarState.nowMs]);
+
+  // Single deferred lazy load of Open-Meteo Marine wave estimates when animated effects are enabled
+  // (reuses WeatherContext's 30-minute cache TTL — zero duplicate polling)
+  const marineAutoAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (
+      marineAutoAttemptedRef.current ||
+      !weatherLayers.animatedEffects ||
+      isOffline ||
+      marineLoading ||
+      marineFetchedAtMs !== null
+    ) {
+      return;
+    }
+    marineAutoAttemptedRef.current = true;
+    const timer = window.setTimeout(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void loadMarineWeather(false);
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [weatherLayers.animatedEffects, isOffline, marineLoading, marineFetchedAtMs, loadMarineWeather]);
+
+  const verifiedLightCount = useMemo(
+    () =>
+      lightingRecords.filter((r) => r.verificationStatus === "verified").length +
+      (osmLampsCache?.lampNodes.length ?? 0),
+    [lightingRecords, osmLampsCache]
+  );
+
+  const coordinatedEnv = useMemo(
+    () =>
+      evaluateCoordinatedEnvironment({
+        nowMs: solarState.nowMs,
+        solarState,
+        morningState,
+        nightPrefs,
+        displayNightFactor,
+        weatherLayers,
+        municipalityWeather,
+        marineWeather,
+        activeMunicipality: wxTarget.municipality ?? "Boac",
+        rainMemory: rainMemoryRef.current,
+        verifiedLightCount,
+        estimatedLightNodeCount: ambientLightNodes.length,
+        mapStyle: prefs.mapStyle || "osm"
+      }),
+    [
+      solarState,
+      morningState,
+      nightPrefs,
+      displayNightFactor,
+      weatherLayers,
+      municipalityWeather,
+      marineWeather,
+      wxTarget.municipality,
+      verifiedLightCount,
+      ambientLightNodes.length,
+      prefs.mapStyle
+    ]
+  );
+
+  const wetMunicipalitiesSet = useMemo<ReadonlySet<string> | null>(() => {
+    if (coordinatedEnv.rainyMunicipalities.length === 0) return null;
+    return new Set(coordinatedEnv.rainyMunicipalities);
+  }, [coordinatedEnv.rainyMunicipalities]);
+
+  const fallbackOverlayCam = useMemo(
+    () => ({
+      lat: camera.lat,
+      lng: camera.lng,
+      zoom: camera.zoom,
+      bearing: mapPose.bearing,
+      tilt: mapPose.tilt
+    }),
+    [camera.lat, camera.lng, camera.zoom, mapPose.bearing, mapPose.tilt]
+  );
 
   // Presentation-only 2D ENU Kalman filter — smooths marker & HUD coordinates without ever
   // mutating raw WGS84 readings persisted in live session records / checkpoints / trip logs.
@@ -1643,10 +1750,14 @@ export const MapScreen: React.FC = () => {
           userDisplayOverride={kalmanUserOverride}
           showRawUserMarker={showRawCoords}
           focusedFareZoneId={focusedFareZoneId}
+          liveCameraRef={liveCameraRef}
+          sunsetState={coordinatedEnv.sunset}
+          wetMunicipalities={wetMunicipalitiesSet}
         />
       </MapErrorBoundary>
 
-      <WeatherAnimationOverlay
+      <EnvAnimationEngine
+        environment={coordinatedEnv}
         current={wxCur}
         enabled={weatherLayers.animatedEffects}
         showWindFlow={weatherLayers.windDirection || weatherLayers.windSpeed}
@@ -1654,6 +1765,11 @@ export const MapScreen: React.FC = () => {
         effectiveIsNight={isNightActive}
         morningAtmosphere={morningState}
         reducedMotionOverride={effectiveReducedMotion}
+        municipalityBoundaries={municipalityBoundaries}
+        lightNodes={ambientLightNodes}
+        nightLightsEnabled={nightPrefs.lightingEnabled}
+        liveCameraRef={liveCameraRef}
+        fallbackCamera={fallbackOverlayCam}
       />
 
       {isPickingOnMap && (
@@ -1708,7 +1824,7 @@ export const MapScreen: React.FC = () => {
               className={`circle-btn nv-toggle-btn${isNightActive ? " is-night" : ""}${
                 nightPrefs.mode === "auto" && morningState.isActive
                   ? " is-sunrise"
-                  : isNightTransitioning
+                  : isNightTransitioning || (nightPrefs.mode === "auto" && coordinatedEnv.sunset.isActive)
                     ? " is-twilight"
                     : ""
               }`}
@@ -1719,9 +1835,13 @@ export const MapScreen: React.FC = () => {
                   ? fil
                     ? `${describeMorningStage(morningState.stage, true)} · Pagsikat ${morningState.activeSunriseLabelPht} PHT (${morningState.activeMunicipality}) · Pindutin para palitan`
                     : `${describeMorningStage(morningState.stage, false)} · Sunrise ${morningState.activeSunriseLabelPht} PHT (${morningState.activeMunicipality}) · Tap to switch Auto / Night / Day`
-                  : fil
-                    ? `Night Vision: ${nightPrefs.mode.toUpperCase()} · Pagsikat ${solarState.sunriseLabelPht} · Paglubog ${solarState.sunsetLabelPht} PHT (Pindutin para palitan)`
-                    : `Night Vision: ${nightPrefs.mode.toUpperCase()} · Sunrise ${solarState.sunriseLabelPht} · Sunset ${solarState.sunsetLabelPht} PHT (Tap to switch Auto / Night / Day)`
+                  : nightPrefs.mode === "auto" && coordinatedEnv.sunset.isActive
+                    ? fil
+                      ? `${coordinatedEnv.combinationLabelFil} · Paglubog ${solarState.sunsetLabelPht} PHT · Pindutin para palitan`
+                      : `${coordinatedEnv.combinationLabelEn} · Sunset ${solarState.sunsetLabelPht} PHT · Tap to switch Auto / Night / Day`
+                    : fil
+                      ? `Night Vision: ${nightPrefs.mode.toUpperCase()} · Pagsikat ${solarState.sunriseLabelPht} · Paglubog ${solarState.sunsetLabelPht} PHT (Pindutin para palitan)`
+                      : `Night Vision: ${nightPrefs.mode.toUpperCase()} · Sunrise ${solarState.sunriseLabelPht} · Sunset ${solarState.sunsetLabelPht} PHT (Tap to switch Auto / Night / Day)`
               }
               aria-label={
                 fil
@@ -1737,7 +1857,7 @@ export const MapScreen: React.FC = () => {
                     ? "🌙"
                     : morningState.isActive
                       ? "🌅"
-                      : isNightTransitioning
+                      : isNightTransitioning || coordinatedEnv.sunset.isActive
                         ? "🌇"
                         : isNightActive
                           ? "🌙"

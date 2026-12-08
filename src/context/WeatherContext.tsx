@@ -252,7 +252,22 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [weatherLayers, setWeatherLayersState] = useState<WeatherLayerState>(() => {
     const stored = readJson<Partial<WeatherLayerState> | null>(STORAGE_KEYS.weatherLayers, null);
-    return { ...DEFAULT_WEATHER_LAYERS, ...(stored || {}) };
+    const merged: WeatherLayerState = { ...DEFAULT_WEATHER_LAYERS, ...(stored || {}) };
+    // One-time upgrade: ensure returning browsers auto-activate the new 12-type animation system
+    // while still honoring manual toggle-off afterwards.
+    try {
+      const migKey = "moryongo_env_anim_v2_auto";
+      if (typeof window !== "undefined" && !window.localStorage.getItem(migKey)) {
+        window.localStorage.setItem(migKey, "1");
+        if (!merged.animatedEffects) {
+          merged.animatedEffects = true;
+          writeJson(STORAGE_KEYS.weatherLayers, merged);
+        }
+      }
+    } catch {
+      /* ignore private-mode storage restrictions */
+    }
+    return merged;
   });
 
   const [radar, setRadar] = useState<RainViewerRadarState>({
@@ -1072,19 +1087,21 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const clearOptionalWeatherLayers = useCallback(() => {
-    const next: WeatherLayerState = {
-      animatedEffects: false,
-      rainfallRadar: false,
-      satelliteCloud: false,
-      precipitationIntensity: false,
-      cloudCoverage: false,
-      temperature: false,
-      windDirection: false,
-      windSpeed: false,
-      weatherAlerts: false
-    };
-    setWeatherLayersState(next);
-    writeJson(STORAGE_KEYS.weatherLayers, next);
+    setWeatherLayersState((prev) => {
+      const next: WeatherLayerState = {
+        animatedEffects: prev.animatedEffects,
+        rainfallRadar: false,
+        satelliteCloud: false,
+        precipitationIntensity: false,
+        cloudCoverage: false,
+        temperature: false,
+        windDirection: false,
+        windSpeed: false,
+        weatherAlerts: false
+      };
+      writeJson(STORAGE_KEYS.weatherLayers, next);
+      return next;
+    });
     setRadar((prev) => ({ ...prev, playing: false }));
   }, []);
 

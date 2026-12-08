@@ -3,6 +3,7 @@ import type {
   LightGlowColorKey,
   NightAnimationIntensity
 } from "../types/nightVision";
+import type { SunsetAtmosphereState } from "../services/environmentalAnimationEngine";
 import { selectVisibleLightsForZoom } from "../services/nightVisionEngine";
 
 const SPRITE_SIZE = 64;
@@ -89,11 +90,13 @@ export interface DrawNightLightingParams {
   nowMs: number;
   /** Subtle atmosphere modulation when cloudy/rainy/foggy night weather is active. */
   weatherCategory?: string | null;
+  /** Municipalities currently observing fresh supported rainfall (localizes wet-road light bloom). */
+  wetMunicipalities?: ReadonlySet<string> | null;
 }
 
 /**
- * Draws the subtle dusk/dawn twilight wash & nighttime brightness adjustment directly over
- * the map tiles without recreating or reloading the map canvas.
+ * Draws the subtle golden-hour / sunset / dusk twilight wash & nighttime brightness adjustment
+ * directly over the map tiles without recreating or reloading the map canvas.
  */
 export function drawTwilightAtmosphereWash(
   ctx: CanvasRenderingContext2D,
@@ -103,21 +106,65 @@ export function drawTwilightAtmosphereWash(
   nightBrightness: number,
   isSatelliteBase: boolean,
   weatherCategory?: string | null,
-  skipTwilightTint = false
+  skipTwilightTint = false,
+  sunsetState?: SunsetAtmosphereState | null,
+  bearingDeg = 0
 ): void {
-  if (nightFactor <= 0.005) return;
+  const hasActiveSunset = Boolean(!skipTwilightTint && sunsetState?.isActive);
+  if (nightFactor <= 0.005 && !hasActiveSunset) return;
 
   ctx.save();
 
-  // Golden-violet sunset transition wash (skipped during sunrise when Sunrise Atmosphere drives the palette)
-  const twilightStrength = skipTwilightTint ? 0 : Math.sin(nightFactor * Math.PI);
-  if (twilightStrength > 0.03) {
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, `rgba(30, 41, 82, ${(twilightStrength * 0.24).toFixed(3)})`);
-    grad.addColorStop(0.6, `rgba(124, 58, 86, ${(twilightStrength * 0.12).toFixed(3)})`);
-    grad.addColorStop(1, `rgba(217, 119, 44, ${(twilightStrength * 0.16).toFixed(3)})`);
+  // Golden-hour / sunset / dusk directional wash from the western horizon (left on north-up map)
+  if (hasActiveSunset && sunsetState) {
+    const satScale = isSatelliteBase ? 0.78 : 1.0;
+    const warm = sunsetState.warmGlowStrength;
+    const dusk = sunsetState.duskDepth;
+    // Rotate west vector (-1, 0) by -bearing so western horizon stays geographically accurate
+    const rad = ((-bearingDeg) * Math.PI) / 180;
+    const wx = -Math.cos(rad);
+    const wy = -Math.sin(rad);
+    const x0 = w * 0.5 + wx * w * 0.55;
+    const y0 = h * 0.5 + wy * h * 0.55;
+    const x1 = w * 0.5 - wx * w * 0.55;
+    const y1 = h * 0.5 - wy * h * 0.55;
+    const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+
+    if (sunsetState.stage === "golden_hour") {
+      const a0 = Math.min(0.16, warm * 0.19 * satScale);
+      const a1 = Math.min(0.07, warm * 0.08 * satScale);
+      grad.addColorStop(0, `rgba(245, 168, 72, ${a0.toFixed(3)})`);
+      grad.addColorStop(0.52, `rgba(253, 211, 138, ${a1.toFixed(3)})`);
+      grad.addColorStop(1, "rgba(254, 243, 199, 0)");
+    } else if (sunsetState.stage === "sunset") {
+      const a0 = Math.min(0.21, warm * 0.22 * satScale);
+      const a1 = Math.min(0.11, (warm * 0.10 + dusk * 0.05) * satScale);
+      const a2 = Math.min(0.18, dusk * 0.20 * satScale);
+      grad.addColorStop(0, `rgba(234, 122, 54, ${a0.toFixed(3)})`);
+      grad.addColorStop(0.48, `rgba(154, 68, 98, ${a1.toFixed(3)})`);
+      grad.addColorStop(1, `rgba(30, 41, 82, ${a2.toFixed(3)})`);
+    } else {
+      // Civil dusk smoothly settling into Night Vision
+      const a0 = Math.min(0.14, warm * 0.18 * satScale);
+      const a1 = Math.min(0.12, dusk * 0.13 * satScale);
+      const a2 = Math.min(0.20, dusk * 0.22 * satScale);
+      grad.addColorStop(0, `rgba(196, 102, 74, ${a0.toFixed(3)})`);
+      grad.addColorStop(0.42, `rgba(88, 56, 98, ${a1.toFixed(3)})`);
+      grad.addColorStop(1, `rgba(15, 23, 52, ${a2.toFixed(3)})`);
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
+  } else {
+    // Fallback golden-violet twilight wash during transitions when sunsetState is absent
+    const twilightStrength = skipTwilightTint ? 0 : Math.sin(nightFactor * Math.PI);
+    if (twilightStrength > 0.03) {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, `rgba(30, 41, 82, ${(twilightStrength * 0.20).toFixed(3)})`);
+      grad.addColorStop(0.6, `rgba(124, 58, 86, ${(twilightStrength * 0.10).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(217, 119, 44, ${(twilightStrength * 0.13).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
   }
 
   // Deep navy nocturnal tint for satellite imagery or lower user brightness settings
@@ -173,7 +220,8 @@ export function drawNightLightingLayer(
     animationIntensity,
     reducedMotion,
     nowMs,
-    weatherCategory
+    weatherCategory,
+    wetMunicipalities = null
   } = params;
 
   if (nightFactor <= 0.04 || !allNodes.length) return 0;
@@ -193,12 +241,7 @@ export function drawNightLightingLayer(
           ? 1.23 + (zoom - 12.5) * 0.12
           : Math.min(1.85, 1.47 + (zoom - 14.5) * 0.1);
 
-  const weatherHaloBoost =
-    weatherCategory === "fog"
-      ? 1.18
-      : weatherCategory === "rain" || weatherCategory === "heavy_rain"
-        ? 1.1
-        : 1.0;
+  const globalFogBoost = weatherCategory === "fog" ? 1.14 : 1.0;
 
   const canPulse =
     animationsEnabled &&
@@ -219,7 +262,9 @@ export function drawNightLightingLayer(
   let drawn = 0;
   for (const node of visible) {
     const [sx, sy] = toScreen(node.lng, node.lat);
-    const r = node.baseRadiusPx * zoomScale * weatherHaloBoost;
+    const isWetMuni = Boolean(wetMunicipalities && wetMunicipalities.has(node.municipality));
+    const localBloom = isWetMuni ? 1.14 : globalFogBoost;
+    const r = node.baseRadiusPx * zoomScale * localBloom;
     if (sx + r < -8 || sx - r > w + 8 || sy + r < -8 || sy - r > h + 8) continue;
 
     const sprite = getGlowSprite(node.colorKey);
@@ -231,9 +276,10 @@ export function drawNightLightingLayer(
 
     // Keep estimated ambient glows softer than explicitly verified streetlights/facilities
     const baseCap = node.classification === "verified" ? 0.72 : 0.42;
+    const wetGain = isWetMuni ? 1.08 : 1.0;
     const alpha = Math.max(
       0.04,
-      Math.min(baseCap, node.intensity * ramp * brightGain * pulse)
+      Math.min(baseCap, node.intensity * ramp * brightGain * pulse * wetGain)
     );
 
     ctx.globalAlpha = alpha;

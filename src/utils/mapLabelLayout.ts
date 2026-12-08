@@ -154,30 +154,29 @@ function estimateLabelSize(
   stacked?: boolean
 ): { w: number; h: number } {
   if (stacked && discountedFareText) {
-    const regLine = `REGULAR: ${fareText}`;
-    const discLine = `DISCOUNTED: ${discountedFareText}`;
-    const maxChars = Math.max(displayName.length, regLine.length, discLine.length);
-    const w = Math.max(106, Math.min(188, Math.round(maxChars * 5.8 + 18)));
-    const h = 42;
+    const regLine = `REG ${fareText}`;
+    const discLine = `SC/PWD ${discountedFareText}`;
+    const maxChars = Math.max(displayName.length, regLine.length + 3, discLine.length + 2);
+    const w = Math.max(82, Math.min(148, Math.round(maxChars * 4.9 + 14)));
+    const h = 32;
     return { w, h };
   }
   if (discountedFareText) {
     const priceLine = `${fareText} · ${discountedFareText}`;
     const maxChars = Math.max(displayName.length, priceLine.length);
-    const w = Math.max(82, Math.min(164, Math.round(maxChars * 5.9 + 16)));
-    const h = 30;
+    const w = Math.max(66, Math.min(136, Math.round(maxChars * 4.9 + 12)));
+    const h = 24;
     return { w, h };
   }
-  // Approximate width for 11px Plus Jakarta Sans + fare text + padding
   const chars = displayName.length + fareText.length + 2;
-  const w = Math.max(66, Math.min(182, Math.round(chars * 6.3 + 20)));
-  const h = 23;
+  const w = Math.max(54, Math.min(148, Math.round(chars * 5.2 + 14)));
+  const h = 18;
   return { w, h };
 }
 
 function estimateMiniFareSize(fareText: string): { w: number; h: number } {
-  const w = Math.max(40, Math.round(fareText.length * 6.0 + 12));
-  return { w, h: 18 };
+  const w = Math.max(31, Math.round(fareText.length * 4.8 + 9));
+  return { w, h: 14 };
 }
 
 function rectForPlacement(
@@ -187,7 +186,7 @@ function rectForPlacement(
   h: number,
   placement: MarkerLabelPlacement
 ): LabelRect {
-  const pinGap = 10;
+  const pinGap = 7;
   if (placement === "top") {
     return { left: x - w / 2, top: y - pinGap - h, right: x + w / 2, bottom: y - pinGap };
   }

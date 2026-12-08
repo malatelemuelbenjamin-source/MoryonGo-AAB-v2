@@ -1046,11 +1046,11 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      ctx.setLineDash([5, 5]);
+      ctx.setLineDash([4, 5]);
       ctx.strokeStyle = isDarkSurface
-        ? "rgba(94, 234, 212, 0.38)"
-        : "rgba(15, 118, 110, 0.34)";
-      ctx.lineWidth = 2.6;
+        ? "rgba(94, 234, 212, 0.24)"
+        : "rgba(29, 120, 112, 0.22)";
+      ctx.lineWidth = 1.65;
       for (const seg of corridorSegments) {
         if (seg.length < 2) continue;
         ctx.beginPath();
@@ -1067,10 +1067,10 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
     // Draw highlighted route polyline from origin or directional start to selected destination
     if (activeRoutePath && activeRoutePath.length >= 2) {
       const routeColor = previewDraft
-        ? "#d97706"
+        ? "#b47326"
         : directionalRouteInfo?.isReturn
-          ? "#0f766e"
-          : "#b3122c";
+          ? "#1d7870"
+          : "#a31c34";
       const screenPts = activeRoutePath.map(([lat, lng]) => toScreen(lng, lat));
       ctx.save();
       ctx.lineCap = "round";
@@ -1082,27 +1082,27 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
           else ctx.lineTo(sx, sy);
         });
       };
-      // Outer high-contrast halo casing
+      // Outer crisp halo casing
       tracePath();
       ctx.strokeStyle = isDarkSurface
-        ? "rgba(15, 23, 42, 0.88)"
-        : "rgba(255, 255, 255, 0.94)";
-      ctx.lineWidth = 7.5;
+        ? "rgba(15, 23, 42, 0.84)"
+        : "rgba(255, 255, 255, 0.90)";
+      ctx.lineWidth = 5.0;
       ctx.stroke();
       // Inner primary route stroke
       tracePath();
       ctx.strokeStyle = routeColor;
-      ctx.lineWidth = 4.0;
+      ctx.lineWidth = 2.6;
       ctx.stroke();
       // Subtle directional dash glint for route legibility
-      ctx.setLineDash([8, 12]);
+      ctx.setLineDash([6, 11]);
       tracePath();
       ctx.strokeStyle = previewDraft
-        ? "rgba(254, 243, 199, 0.78)"
+        ? "rgba(254, 243, 199, 0.68)"
         : directionalRouteInfo?.isReturn
-          ? "rgba(204, 251, 241, 0.78)"
-          : "rgba(255, 228, 230, 0.72)";
-      ctx.lineWidth = 1.6;
+          ? "rgba(204, 251, 241, 0.68)"
+          : "rgba(255, 228, 230, 0.62)";
+      ctx.lineWidth = 1.05;
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -1115,8 +1115,8 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
             screenPts[i][1] - screenPts[i - 1][1]
           );
         }
-        const spacing = 68;
-        let nextArrowDist = Math.min(38, totalLen * 0.35);
+        const spacing = 74;
+        let nextArrowDist = Math.min(40, totalLen * 0.35);
         let walked = 0;
         for (let i = 1; i < screenPts.length && totalLen >= 42; i++) {
           const [x0, y0] = screenPts[i - 1];
@@ -1132,16 +1132,16 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
             ctx.translate(ax, ay);
             ctx.rotate(angle);
             ctx.beginPath();
-            ctx.moveTo(-5.5, -5.2);
-            ctx.lineTo(4.2, 0);
-            ctx.lineTo(-5.5, 5.2);
+            ctx.moveTo(-4.0, -3.6);
+            ctx.lineTo(3.2, 0);
+            ctx.lineTo(-4.0, 3.6);
             ctx.strokeStyle = isDarkSurface
-              ? "rgba(15, 23, 42, 0.92)"
-              : "rgba(255, 255, 255, 0.96)";
-            ctx.lineWidth = 4.6;
+              ? "rgba(15, 23, 42, 0.88)"
+              : "rgba(255, 255, 255, 0.92)";
+            ctx.lineWidth = 3.2;
             ctx.stroke();
             ctx.strokeStyle = routeColor;
-            ctx.lineWidth = 2.4;
+            ctx.lineWidth = 1.65;
             ctx.stroke();
             ctx.restore();
             nextArrowDist += spacing;
@@ -1152,14 +1152,14 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
         const [fromLat, fromLng] = directionalRouteInfo.fromCoord;
         const [fx, fy] = toScreen(fromLng, fromLat);
         ctx.beginPath();
-        ctx.arc(fx, fy, 7.2, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 5.2, 0, Math.PI * 2);
         ctx.fillStyle = isDarkSurface ? "#0f172a" : "#ffffff";
         ctx.fill();
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 2.2;
         ctx.strokeStyle = routeColor;
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(fx, fy, 2.6, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 1.9, 0, Math.PI * 2);
         ctx.fillStyle = routeColor;
         ctx.fill();
       }

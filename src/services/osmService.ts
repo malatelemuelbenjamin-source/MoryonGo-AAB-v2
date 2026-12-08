@@ -1035,6 +1035,70 @@ export async function fetchOsmEnvLayer(envType: string): Promise<EnvFeature[]> {
   return fallbackList;
 }
 
+function stitchOsmOuterWays(segments: [number, number][][]): [number, number][][] {
+  const closed: [number, number][][] = [];
+  const open: [number, number][][] = [];
+  const samePt = (a: [number, number], b: [number, number]) =>
+    Math.abs(a[0] - b[0]) < 1e-5 && Math.abs(a[1] - b[1]) < 1e-5;
+
+  for (const seg of segments) {
+    if (seg.length < 2) continue;
+    if (seg.length >= 4 && samePt(seg[0], seg[seg.length - 1])) {
+      closed.push(seg);
+    } else {
+      open.push(seg.slice());
+    }
+  }
+
+  let safety = 0;
+  while (open.length > 0 && safety < 256) {
+    safety++;
+    let chain = open.shift()!;
+    let merged = true;
+    while (merged && open.length > 0) {
+      merged = false;
+      const head = chain[0];
+      const tail = chain[chain.length - 1];
+      if (chain.length >= 4 && samePt(head, tail)) break;
+      for (let i = 0; i < open.length; i++) {
+        const cand = open[i];
+        const cHead = cand[0];
+        const cTail = cand[cand.length - 1];
+        if (samePt(tail, cHead)) {
+          chain = chain.concat(cand.slice(1));
+          open.splice(i, 1);
+          merged = true;
+          break;
+        }
+        if (samePt(tail, cTail)) {
+          chain = chain.concat(cand.slice(0, -1).reverse());
+          open.splice(i, 1);
+          merged = true;
+          break;
+        }
+        if (samePt(head, cTail)) {
+          chain = cand.slice(0, -1).concat(chain);
+          open.splice(i, 1);
+          merged = true;
+          break;
+        }
+        if (samePt(head, cHead)) {
+          chain = cand.slice(1).reverse().concat(chain);
+          open.splice(i, 1);
+          merged = true;
+          break;
+        }
+      }
+    }
+    if (chain.length >= 4 && samePt(chain[0], chain[chain.length - 1])) {
+      closed.push(chain);
+    } else if (chain.length >= 3) {
+      closed.push(chain);
+    }
+  }
+  return closed;
+}
+
 export async function fetchMunicipalityBoundaries(): Promise<MunicipalityBoundary[]> {
   const query = `[out:json][timeout:14];area["name"="Marinduque"]["admin_level"="4"]->.p;(relation["boundary"="administrative"]["admin_level"="6"](area.p););out geom;`;
   for (const ep of OVERPASS_ENDPOINTS) {
@@ -1054,12 +1118,13 @@ export async function fetchMunicipalityBoundaries(): Promise<MunicipalityBoundar
       for (const el of json.elements || []) {
         const name = el?.tags?.name;
         if (!name) continue;
-        const rings: [number, number][][] = [];
+        const rawSegments: [number, number][][] = [];
         for (const m of el.members || []) {
-          if (m.role === "outer" && Array.isArray(m.geometry) && m.geometry.length >= 3) {
-            rings.push(m.geometry.map((pt) => [pt.lon, pt.lat]));
+          if (m.role === "outer" && Array.isArray(m.geometry) && m.geometry.length >= 2) {
+            rawSegments.push(m.geometry.map((pt) => [pt.lon, pt.lat]));
           }
         }
+        const rings = stitchOsmOuterWays(rawSegments);
         if (rings.length) parsed.push({ name, rings });
       }
       if (parsed.length) return parsed;

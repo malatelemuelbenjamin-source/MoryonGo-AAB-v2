@@ -13,6 +13,10 @@ import { findBaselineBarangayCoord } from "../../data/marinduqueSettlements";
 import { describeSolarPhase } from "../../services/nightVisionEngine";
 import { getOfflineAvailabilityInfo } from "../../services/offlineService";
 import {
+  evaluateCoordinatedEnvironment,
+  formatDataBasisBadge
+} from "../../services/environmentalAnimationEngine";
+import {
   describeMorningStage,
   describeMorningWeatherProfile
 } from "../../services/sunriseAtmosphereEngine";
@@ -85,7 +89,11 @@ export const MapLayersModal: React.FC = () => {
     toggleRadarPlayback,
     refreshRadarNow,
     pagasa,
-    municipalityWeather
+    municipalityWeather,
+    marineWeather,
+    marineLoading,
+    loadMarineWeather,
+    selectedTarget
   } = useWeather();
   const {
     nightPrefs,
@@ -95,6 +103,7 @@ export const MapLayersModal: React.FC = () => {
     morningState,
     isNightActive,
     displayNightFactor,
+    ambientLightNodes,
     lightingRecords,
     osmLampsCache,
     osmSyncLoading,
@@ -122,11 +131,11 @@ export const MapLayersModal: React.FC = () => {
     {
       key: "animatedEffects",
       icon: "✨",
-      titleEn: "Animated Weather Effects",
-      titleFil: "Animated na Panahon",
-      subEn: "Live real-data sun, cloud, fog, wind & rain overlay (throttled for mobile battery)",
-      subFil: "Araw, ulap, hamog, hangin at ulan batay sa totoong datos",
-      badge: "GPU-light"
+      titleEn: "Smart Environmental Animations (12)",
+      titleFil: "Smart Environmental Animations (12)",
+      subEn: "Localized rain, storm, fog, clouds, sun, sunset, stars, waves, wind, rainbow & lights",
+      subFil: "Lokal na ulan, bagyo, hamog, ulap, araw, takipsilim, bituin, alon, hangin at ilaw",
+      badge: "Auto · 6 towns"
     },
     {
       key: "rainfallRadar",
@@ -210,6 +219,43 @@ export const MapLayersModal: React.FC = () => {
   const offlineInfo = getOfflineAvailabilityInfo(offlineRegionState, offlineDirectoryMeta, fil);
   const [brgySearch, setBrgySearch] = useState("");
   const [showLegend, setShowLegend] = useState(true);
+  const [showEnvBreakdown, setShowEnvBreakdown] = useState(true);
+
+  const envSnapshot = useMemo(
+    () =>
+      evaluateCoordinatedEnvironment({
+        nowMs: solarState.nowMs,
+        solarState,
+        morningState,
+        nightPrefs,
+        displayNightFactor,
+        weatherLayers,
+        municipalityWeather,
+        marineWeather,
+        activeMunicipality: selectedTarget.municipality ?? "Boac",
+        verifiedLightCount: verifiedAdminLightsCount + osmLampCount,
+        estimatedLightNodeCount: ambientLightNodes.length,
+        mapStyle: prefs.mapStyle || "osm"
+      }),
+    [
+      solarState,
+      morningState,
+      nightPrefs,
+      displayNightFactor,
+      weatherLayers,
+      municipalityWeather,
+      marineWeather,
+      selectedTarget.municipality,
+      verifiedAdminLightsCount,
+      osmLampCount,
+      ambientLightNodes.length,
+      prefs.mapStyle
+    ]
+  );
+  const activeEnvCount = useMemo(
+    () => envSnapshot.effects.filter((e) => e.active).length,
+    [envSnapshot.effects]
+  );
 
   const brgyMatches = useMemo(() => {
     const q = brgySearch.trim().toLowerCase();
@@ -896,6 +942,78 @@ export const MapLayersModal: React.FC = () => {
               </label>
             );
           })}
+
+          {weatherLayers.animatedEffects && (
+            <div className="env-status-card" data-testid="map_layers_env_status_card">
+              <div className="row-between" style={{ gap: 8 }}>
+                <div>
+                  <div className="label-xs">
+                    {fil ? "KATAYUAN NG 12 ANIMATION" : "COORDINATED ENVIRONMENT (12 TYPES)"}
+                  </div>
+                  <div className="body-sm" style={{ fontSize: "0.71rem" }}>
+                    {fil ? envSnapshot.combinationLabelFil : envSnapshot.combinationLabelEn}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="outline-btn"
+                  style={{ width: "auto", minHeight: 26, padding: "0 8px", fontSize: "0.68rem" }}
+                  onClick={() => setShowEnvBreakdown((v) => !v)}
+                >
+                  {activeEnvCount}/12 {showEnvBreakdown ? "▴" : "▾"}
+                </button>
+              </div>
+
+              {showEnvBreakdown && (
+                <>
+                  <div className="env-status-grid">
+                    {envSnapshot.effects.map((eff) => (
+                      <div
+                        key={eff.id}
+                        className={`env-status-item${eff.active ? " is-active" : ""}`}
+                      >
+                        <div className="row-between" style={{ gap: 4 }}>
+                          <span className="env-status-name">
+                            {eff.code}. {fil ? eff.labelFil : eff.labelEn}
+                          </span>
+                          <span className={`env-basis-tag basis-${eff.dataBasis}`}>
+                            {formatDataBasisBadge(eff.dataBasis, fil)}
+                          </span>
+                        </div>
+                        <div className="env-status-detail">
+                          {fil ? eff.detailFil : eff.detailEn}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <span className="env-honesty-note">
+                      {fil
+                        ? "Walang pekeng panahon: ang ulan ay kumpirmadong kasalukuyang datos lamang (hindi forecast %); luma o kulang na datos ay naka-standby."
+                        : "Data honesty: rainfall reflects modeled current precipitation only (never forecast %); stale data (≥30m) is paused; rainbows are decorative."}
+                    </span>
+                    {!envSnapshot.hasAnyLiveMarineData && (
+                      <button
+                        type="button"
+                        className="outline-btn"
+                        disabled={marineLoading}
+                        style={{ width: "auto", minHeight: 26, padding: "0 9px", fontSize: "0.68rem" }}
+                        onClick={() => void loadMarineWeather(true)}
+                      >
+                        {marineLoading
+                          ? fil
+                            ? "Kinukuha…"
+                            : "Syncing…"
+                          : fil
+                            ? "🌊 I-sync ang Marine Waves"
+                            : "🌊 Sync Marine Waves"}
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           {weatherLayers.rainfallRadar && (
             <div className="moryon-card pad-12 stack-8" style={{ background: "var(--surface-2)" }}>

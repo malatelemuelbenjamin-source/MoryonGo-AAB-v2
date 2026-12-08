@@ -53,103 +53,103 @@ export interface CartoSurfaceTheme {
 }
 
 export const MAP_ACCENTS = {
-  selected: "#B3122C",
-  selectedSoft: "rgba(179, 18, 44, 0.16)",
-  selectedRing: "rgba(179, 18, 44, 0.48)",
-  transitPrimary: "#0F766E",
-  transitActive: "#0D9488",
-  transitTerminal: "#B45309",
-  seaport: "#0369A1",
-  home: "#0F766E",
-  work: "#1D4ED8",
-  favorite: "#B45309",
-  caution: "#B45309",
-  danger: "#BE123C",
-  routeFallback: "#0F766E"
+  selected: "#A31C34",
+  selectedSoft: "rgba(163, 28, 52, 0.12)",
+  selectedRing: "rgba(163, 28, 52, 0.36)",
+  transitPrimary: "#1D7870",
+  transitActive: "#258980",
+  transitTerminal: "#A66A28",
+  seaport: "#256E96",
+  home: "#1D7870",
+  work: "#3A5F9E",
+  favorite: "#A66A28",
+  caution: "#A66A28",
+  danger: "#A82441",
+  routeFallback: "#1D7870"
 } as const;
 
 /** Desaturated, harmonious 6-municipality boundary palette */
 export const MUNI_BOUNDARY_PALETTE = [
-  "#0F766E", // Boac - Deep Maritime Teal
-  "#1D4ED8", // Mogpog - Slate Cobalt
-  "#B45309", // Santa Cruz - Warm Ochre
-  "#4F46E5", // Torrijos - Muted Indigo
-  "#15803D", // Buenavista - Botanical Sage
-  "#9F1239"  // Gasan - Heritage Rose
+  "#2F7C75", // Boac - Soft Maritime Teal
+  "#4A6BA3", // Mogpog - Muted Slate Cobalt
+  "#A97B42", // Santa Cruz - Soft Warm Ochre
+  "#66659E", // Torrijos - Muted Indigo
+  "#3F7D59", // Buenavista - Soft Botanical Sage
+  "#964D60"  // Gasan - Soft Heritage Rose
 ] as const;
 
 export const LIGHT_SURFACE_THEME: CartoSurfaceTheme = {
-  ocean: "#D3E4EB",
-  land: "#F4EFE4",
-  shoreline: "#9CB3BE",
+  ocean: "#D7E6EC",
+  land: "#F4F0E7",
+  shoreline: "#AABEC8",
   muniTitle: {
-    font: `700 11.5px ${MAP_FONT_FAMILY}`,
-    fill: "#1E293B",
-    halo: "rgba(248, 250, 252, 0.94)",
-    haloWidth: 3.0
-  },
-  tier1: {
-    font: `700 11.5px ${MAP_FONT_FAMILY}`,
-    fill: "#0F172A",
-    halo: "rgba(255, 255, 255, 0.95)",
-    haloWidth: 2.8
-  },
-  tier1Muted: {
-    font: `600 10.5px ${MAP_FONT_FAMILY}`,
-    fill: "#1E293B",
-    halo: "rgba(255, 255, 255, 0.94)",
-    haloWidth: 2.6
-  },
-  tier2: {
-    font: `600 10px ${MAP_FONT_FAMILY}`,
+    font: `600 9.6px ${MAP_FONT_FAMILY}`,
     fill: "#334155",
-    halo: "rgba(255, 255, 255, 0.92)",
-    haloWidth: 2.4
-  },
-  tier3Primary: {
-    font: `600 9.5px ${MAP_FONT_FAMILY}`,
-    fill: "#475569",
-    halo: "rgba(255, 255, 255, 0.92)",
-    haloWidth: 2.4
-  },
-  tier3Secondary: {
-    font: `500 9px ${MAP_FONT_FAMILY}`,
-    fill: "#64748B",
-    halo: "rgba(255, 255, 255, 0.9)",
+    halo: "rgba(248, 250, 252, 0.90)",
     haloWidth: 2.2
   },
-  cardBg: "rgba(255, 255, 255, 0.95)",
-  cardBorder: "rgba(15, 23, 42, 0.16)",
-  cardTitle: "#0F172A",
-  cardSub: "#475569",
-  cardAccent: "#0F766E",
-  roadMajor: "rgba(180, 114, 42, 0.54)",
-  roadSecondary: "rgba(100, 116, 139, 0.46)",
-  roadLocal: "rgba(71, 85, 105, 0.40)",
-  roadMinor: "rgba(100, 116, 139, 0.32)",
-  buildingResFill: "rgba(148, 163, 184, 0.16)",
-  buildingResStroke: "rgba(100, 116, 139, 0.30)",
-  buildingCivicFill: "rgba(15, 118, 110, 0.16)",
-  buildingCivicStroke: "rgba(15, 118, 110, 0.42)",
-  buildingBizFill: "rgba(180, 83, 9, 0.13)",
-  buildingBizStroke: "rgba(180, 83, 9, 0.34)",
-  building3DRoofCivic: "#1E6B5E",
-  building3DRoofBiz: "#B4533C",
-  building3DRoofRes: "#94A3B8",
-  building3DRoofOther: "#788596",
+  tier1: {
+    font: `600 9.6px ${MAP_FONT_FAMILY}`,
+    fill: "#1E293B",
+    halo: "rgba(255, 255, 255, 0.92)",
+    haloWidth: 2.1
+  },
+  tier1Muted: {
+    font: `500 8.8px ${MAP_FONT_FAMILY}`,
+    fill: "#334155",
+    halo: "rgba(255, 255, 255, 0.90)",
+    haloWidth: 1.9
+  },
+  tier2: {
+    font: `500 8.4px ${MAP_FONT_FAMILY}`,
+    fill: "#475569",
+    halo: "rgba(255, 255, 255, 0.88)",
+    haloWidth: 1.8
+  },
+  tier3Primary: {
+    font: `500 8px ${MAP_FONT_FAMILY}`,
+    fill: "#5B6B7F",
+    halo: "rgba(255, 255, 255, 0.88)",
+    haloWidth: 1.7
+  },
+  tier3Secondary: {
+    font: `500 7.6px ${MAP_FONT_FAMILY}`,
+    fill: "#6F7F93",
+    halo: "rgba(255, 255, 255, 0.85)",
+    haloWidth: 1.6
+  },
+  cardBg: "rgba(255, 255, 255, 0.92)",
+  cardBorder: "rgba(15, 23, 42, 0.12)",
+  cardTitle: "#1E293B",
+  cardSub: "#5B6B7F",
+  cardAccent: "#1D7870",
+  roadMajor: "rgba(168, 118, 62, 0.36)",
+  roadSecondary: "rgba(100, 116, 139, 0.30)",
+  roadLocal: "rgba(71, 85, 105, 0.26)",
+  roadMinor: "rgba(100, 116, 139, 0.20)",
+  buildingResFill: "rgba(148, 163, 184, 0.11)",
+  buildingResStroke: "rgba(100, 116, 139, 0.20)",
+  buildingCivicFill: "rgba(29, 120, 112, 0.10)",
+  buildingCivicStroke: "rgba(29, 120, 112, 0.26)",
+  buildingBizFill: "rgba(166, 106, 40, 0.09)",
+  buildingBizStroke: "rgba(166, 106, 40, 0.22)",
+  building3DRoofCivic: "#2F7267",
+  building3DRoofBiz: "#A66250",
+  building3DRoofRes: "#9EABB9",
+  building3DRoofOther: "#8693A2",
   building3DWallLight: "#F1F5F9",
-  building3DWallDark: "#CBD5E1",
-  brgyBoundaryStroke: "rgba(71, 85, 105, 0.50)",
-  brgyBoundaryFill: "rgba(71, 85, 105, 0.04)",
-  sitioBoundaryStroke: "rgba(15, 118, 110, 0.30)",
-  sitioBoundaryFill: "rgba(15, 118, 110, 0.035)",
-  parksStroke: "rgba(21, 128, 61, 0.56)",
-  parksFill: "rgba(16, 185, 129, 0.12)",
-  coastStroke: "rgba(14, 116, 144, 0.72)",
-  beachStroke: "rgba(180, 83, 9, 0.62)",
-  beachFill: "rgba(245, 158, 11, 0.18)",
-  riverStroke: "rgba(14, 116, 144, 0.65)",
-  riverFill: "rgba(14, 116, 144, 0.12)"
+  building3DWallDark: "#D2DBE5",
+  brgyBoundaryStroke: "rgba(71, 85, 105, 0.30)",
+  brgyBoundaryFill: "rgba(71, 85, 105, 0.02)",
+  sitioBoundaryStroke: "rgba(29, 120, 112, 0.18)",
+  sitioBoundaryFill: "rgba(29, 120, 112, 0.018)",
+  parksStroke: "rgba(47, 125, 83, 0.34)",
+  parksFill: "rgba(47, 155, 105, 0.07)",
+  coastStroke: "rgba(37, 110, 150, 0.42)",
+  beachStroke: "rgba(166, 106, 40, 0.36)",
+  beachFill: "rgba(217, 160, 74, 0.10)",
+  riverStroke: "rgba(37, 110, 150, 0.40)",
+  riverFill: "rgba(37, 110, 150, 0.07)"
 };
 
 export const DARK_SURFACE_THEME: CartoSurfaceTheme = {
@@ -157,73 +157,73 @@ export const DARK_SURFACE_THEME: CartoSurfaceTheme = {
   land: "#172333",
   shoreline: "#2E435D",
   muniTitle: {
-    font: `700 11.5px ${MAP_FONT_FAMILY}`,
-    fill: "#F1F5F9",
-    halo: "rgba(11, 21, 35, 0.92)",
-    haloWidth: 3.0
-  },
-  tier1: {
-    font: `700 11.5px ${MAP_FONT_FAMILY}`,
-    fill: "#F8FAFC",
-    halo: "rgba(10, 15, 25, 0.92)",
-    haloWidth: 2.8
-  },
-  tier1Muted: {
-    font: `600 10.5px ${MAP_FONT_FAMILY}`,
+    font: `600 9.6px ${MAP_FONT_FAMILY}`,
     fill: "#E2E8F0",
-    halo: "rgba(10, 15, 25, 0.90)",
-    haloWidth: 2.6
-  },
-  tier2: {
-    font: `600 10px ${MAP_FONT_FAMILY}`,
-    fill: "#E2E8F0",
-    halo: "rgba(10, 15, 25, 0.88)",
-    haloWidth: 2.4
-  },
-  tier3Primary: {
-    font: `600 9.5px ${MAP_FONT_FAMILY}`,
-    fill: "#94A3B8",
-    halo: "rgba(10, 15, 25, 0.88)",
-    haloWidth: 2.4
-  },
-  tier3Secondary: {
-    font: `500 9px ${MAP_FONT_FAMILY}`,
-    fill: "#94A3B8",
-    halo: "rgba(10, 15, 25, 0.86)",
+    halo: "rgba(11, 21, 35, 0.88)",
     haloWidth: 2.2
   },
-  cardBg: "rgba(15, 23, 42, 0.93)",
-  cardBorder: "rgba(148, 163, 184, 0.32)",
-  cardTitle: "#F8FAFC",
+  tier1: {
+    font: `600 9.6px ${MAP_FONT_FAMILY}`,
+    fill: "#F1F5F9",
+    halo: "rgba(10, 15, 25, 0.88)",
+    haloWidth: 2.1
+  },
+  tier1Muted: {
+    font: `500 8.8px ${MAP_FONT_FAMILY}`,
+    fill: "#CBD5E1",
+    halo: "rgba(10, 15, 25, 0.86)",
+    haloWidth: 1.9
+  },
+  tier2: {
+    font: `500 8.4px ${MAP_FONT_FAMILY}`,
+    fill: "#CBD5E1",
+    halo: "rgba(10, 15, 25, 0.84)",
+    haloWidth: 1.8
+  },
+  tier3Primary: {
+    font: `500 8px ${MAP_FONT_FAMILY}`,
+    fill: "#94A3B8",
+    halo: "rgba(10, 15, 25, 0.84)",
+    haloWidth: 1.7
+  },
+  tier3Secondary: {
+    font: `500 7.6px ${MAP_FONT_FAMILY}`,
+    fill: "#8596AB",
+    halo: "rgba(10, 15, 25, 0.82)",
+    haloWidth: 1.6
+  },
+  cardBg: "rgba(15, 23, 42, 0.88)",
+  cardBorder: "rgba(148, 163, 184, 0.24)",
+  cardTitle: "#F1F5F9",
   cardSub: "#CBD5E1",
-  cardAccent: "#5EEAD4",
-  roadMajor: "rgba(251, 191, 36, 0.56)",
-  roadSecondary: "rgba(203, 213, 225, 0.44)",
-  roadLocal: "rgba(148, 163, 184, 0.40)",
-  roadMinor: "rgba(148, 163, 184, 0.30)",
-  buildingResFill: "rgba(148, 163, 184, 0.16)",
-  buildingResStroke: "rgba(148, 163, 184, 0.32)",
-  buildingCivicFill: "rgba(45, 212, 191, 0.20)",
-  buildingCivicStroke: "rgba(45, 212, 191, 0.46)",
-  buildingBizFill: "rgba(251, 191, 36, 0.16)",
-  buildingBizStroke: "rgba(251, 191, 36, 0.40)",
-  building3DRoofCivic: "#1E5F54",
-  building3DRoofBiz: "#8C423B",
+  cardAccent: "#6EE7DC",
+  roadMajor: "rgba(240, 188, 76, 0.36)",
+  roadSecondary: "rgba(186, 198, 214, 0.28)",
+  roadLocal: "rgba(148, 163, 184, 0.24)",
+  roadMinor: "rgba(148, 163, 184, 0.18)",
+  buildingResFill: "rgba(148, 163, 184, 0.10)",
+  buildingResStroke: "rgba(148, 163, 184, 0.20)",
+  buildingCivicFill: "rgba(45, 212, 191, 0.12)",
+  buildingCivicStroke: "rgba(45, 212, 191, 0.28)",
+  buildingBizFill: "rgba(251, 191, 36, 0.10)",
+  buildingBizStroke: "rgba(251, 191, 36, 0.24)",
+  building3DRoofCivic: "#276157",
+  building3DRoofBiz: "#844A43",
   building3DRoofRes: "#475569",
   building3DRoofOther: "#3B4A5E",
   building3DWallLight: "#334155",
   building3DWallDark: "#1E293B",
-  brgyBoundaryStroke: "rgba(148, 163, 184, 0.50)",
-  brgyBoundaryFill: "rgba(148, 163, 184, 0.045)",
-  sitioBoundaryStroke: "rgba(94, 234, 212, 0.32)",
-  sitioBoundaryFill: "rgba(45, 212, 191, 0.04)",
-  parksStroke: "rgba(74, 222, 128, 0.52)",
-  parksFill: "rgba(16, 185, 129, 0.14)",
-  coastStroke: "rgba(56, 189, 248, 0.65)",
-  beachStroke: "rgba(251, 191, 36, 0.60)",
-  beachFill: "rgba(251, 191, 36, 0.16)",
-  riverStroke: "rgba(56, 189, 248, 0.60)",
-  riverFill: "rgba(56, 189, 248, 0.14)"
+  brgyBoundaryStroke: "rgba(148, 163, 184, 0.28)",
+  brgyBoundaryFill: "rgba(148, 163, 184, 0.02)",
+  sitioBoundaryStroke: "rgba(94, 234, 212, 0.18)",
+  sitioBoundaryFill: "rgba(45, 212, 191, 0.02)",
+  parksStroke: "rgba(74, 222, 128, 0.30)",
+  parksFill: "rgba(16, 185, 129, 0.07)",
+  coastStroke: "rgba(56, 189, 248, 0.38)",
+  beachStroke: "rgba(251, 191, 36, 0.34)",
+  beachFill: "rgba(251, 191, 36, 0.08)",
+  riverStroke: "rgba(56, 189, 248, 0.36)",
+  riverFill: "rgba(56, 189, 248, 0.07)"
 };
 
 export function getMapSurfaceTheme(isDarkSurface: boolean): CartoSurfaceTheme {
