@@ -162,6 +162,104 @@ type SpriteTone =
   | "mist"
   | "lamp_glint";
 
+type AnimDiagKey =
+  | "A_sunrise"
+  | "B_sunny"
+  | "C_rainfall"
+  | "D_thunderstorm"
+  | "E_clouds"
+  | "F_fog"
+  | "G_sunset"
+  | "H_night_sky"
+  | "I_ocean_waves"
+  | "J_wind"
+  | "K_rainbow"
+  | "L_night_lights";
+
+interface AnimTypeDiag {
+  code: "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L";
+  coordinatorActive: boolean;
+  rendered: boolean;
+  drawCount: number;
+  municipalities: MunicipalityName[];
+  blocker: string | null;
+  subBlockers?: string[];
+  metrics?: Record<string, number | string | boolean | null>;
+}
+
+interface FrameRenderReport {
+  timestampIso: string;
+  frameMode: "raf" | "static_reduced_motion";
+  canvasSize: string;
+  dpr: number;
+  diurnalStage: string;
+  manilaTimeLabel: string;
+  isNight: boolean;
+  cameraSource: "liveCameraRef" | "fallbackCamera";
+  camera: {
+    lat: number;
+    lng: number;
+    zoom: number;
+    bearing: number;
+    tilt: number;
+    interacting: boolean;
+  };
+  qualityScale: number;
+  batterySaver: boolean;
+  reducedMotion: boolean;
+  isLowEnd: boolean;
+  isMobile: boolean;
+  showWindFlow: boolean;
+  nightLightsEnabled: boolean;
+  lightNodeCount: number;
+  renderedTypes: AnimDiagKey[];
+  coordinatorActiveTypes: AnimDiagKey[];
+  coordinatorActiveButNotRendered: AnimDiagKey[];
+  blockers: string[];
+  boundarySource: Partial<Record<MunicipalityName, "osm_closed" | "voronoi_fallback">>;
+  offscreenOrTinyTowns: MunicipalityName[];
+  staleMunicipalities: MunicipalityName[];
+  missingMunicipalities: MunicipalityName[];
+  forecastOnlyRainTowns: MunicipalityName[];
+  types: Record<AnimDiagKey, AnimTypeDiag>;
+}
+
+interface EnvAnimDebugWindow extends Window {
+  __ENV_ANIM_VERBOSE__?: boolean;
+  __ENV_ANIM_LAST_REPORT__?: FrameRenderReport;
+}
+
+const LOG_PREFIX = "[EnvAnimationEngine]";
+const LOG_HEARTBEAT_MS = 3000;
+
+function round3(v: number): number {
+  return Math.round(v * 1000) / 1000;
+}
+
+function isVerboseLoggingEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean((window as EnvAnimDebugWindow).__ENV_ANIM_VERBOSE__);
+}
+
+function pushUnique<T>(arr: T[], item: T): void {
+  if (!arr.includes(item)) arr.push(item);
+}
+
+const ALL_ANIM_KEYS: AnimDiagKey[] = [
+  "A_sunrise",
+  "B_sunny",
+  "C_rainfall",
+  "D_thunderstorm",
+  "E_clouds",
+  "F_fog",
+  "G_sunset",
+  "H_night_sky",
+  "I_ocean_waves",
+  "J_wind",
+  "K_rainbow",
+  "L_night_lights"
+];
+
 const SPRITE_DIM = 96;
 
 function seededUnit(seed: number): number {
@@ -419,10 +517,18 @@ function renderOceanWaves(
   rc: FrameRenderContext,
   env: CoordinatedEnvironmentState | null,
   morning: MorningAtmosphereState | null,
-  sunsetActive: boolean
+  sunsetActive: boolean,
+  diag: AnimTypeDiag
 ): void {
   const { ctx, width, height, tSec, cam, isInteracting, isNight, reducedMotion, batterySaver, isLowEnd, qualityScale, toScreen } = rc;
-  if (cam.zoom > 15.2 || (isInteracting && isLowEnd)) return;
+  if (cam.zoom > 15.2) {
+    diag.blocker = `zoom_above_15.2 (${round3(cam.zoom)})`;
+    return;
+  }
+  if (isInteracting && isLowEnd) {
+    diag.blocker = "interacting_low_end";
+    return;
+  }
 
   ctx.save();
   ctx.beginPath();
@@ -494,6 +600,7 @@ function renderOceanWaves(
   ctx.lineCap = "round";
   ctx.lineWidth = hasMarine ? 1.55 : 1.25;
 
+  let swellsDrawn = 0;
   for (let i = 0; i < swellCount; i++) {
     const sw = SEEDS.swells[i];
     const [bx, by] = toScreen(sw.lng, sw.lat);
@@ -519,9 +626,12 @@ function renderOceanWaves(
       sy + perpY * halfLen
     );
     ctx.stroke();
+    swellsDrawn++;
   }
 
   // Smooth pulsing shoreline surf echo along MARINDUQUE_COASTLINE
+  let surfRingsDrawn = 0;
+  const subBlockers: string[] = [];
   if (cam.zoom >= 9.8 && cam.zoom <= 14.2 && !batterySaver) {
     for (let ringIdx = 0; ringIdx < 2; ringIdx++) {
       const surfPhase = reducedMotion
@@ -540,21 +650,59 @@ function renderOceanWaves(
       }
       ctx.closePath();
       ctx.stroke();
+      surfRingsDrawn++;
     }
     ctx.setLineDash([]);
+  } else if (batterySaver) {
+    subBlockers.push("surf_echo_skipped_battery_saver");
+  } else {
+    subBlockers.push(`surf_echo_zoom_out_of_range (${round3(cam.zoom)})`);
   }
 
   ctx.restore();
+
+  diag.drawCount = swellsDrawn + surfRingsDrawn;
+  diag.rendered = diag.drawCount > 0;
+  diag.blocker = diag.rendered ? null : "all_swell_seeds_offscreen";
+  if (subBlockers.length > 0) diag.subBlockers = subBlockers;
+  diag.metrics = {
+    source: hasMarine ? "modeled_marine" : "decorative_atmosphere",
+    swellsDrawn,
+    swellBudget: swellCount,
+    surfRingsDrawn,
+    waveIntensity: round3(waveIntensity),
+    baseAlpha: round3(baseAlpha),
+    waveDirDeg: Math.round(waveDirDeg)
+  };
 }
 
 /** Type H: Night Sky, Moonlight & Twinkling Stars (cleanly below top map bar). */
 function renderNightSky(
   rc: FrameRenderContext,
   smMoon: number,
-  smStars: number
+  smStars: number,
+  env: CoordinatedEnvironmentState | null,
+  diag: AnimTypeDiag
 ): void {
-  if (smMoon <= 0.015 && smStars <= 0.015) return;
+  diag.metrics = {
+    smMoon: round3(smMoon),
+    smStars: round3(smStars),
+    skyKind: env?.nightSky.skyKind ?? "none",
+    effectiveIsNight: rc.isNight
+  };
+  if (smMoon <= 0.015 && smStars <= 0.015) {
+    diag.blocker = !env
+      ? "missing_environment_prop"
+      : !env.effectiveIsNight
+        ? `daytime_or_twilight (${env.diurnalStage})`
+        : !env.nightSky.isActive
+          ? `night_sky_inactive (${env.nightSky.skyKind})`
+          : `alpha_below_threshold (moon=${round3(smMoon)}, stars=${round3(smStars)})`;
+    return;
+  }
   const { ctx, width, height, tSec, reducedMotion, qualityScale } = rc;
+  let moonDraws = 0;
+  let starDraws = 0;
 
   if (smMoon > 0.02) {
     const mx = width * 0.87;
@@ -567,6 +715,7 @@ function renderNightSky(
     mg.addColorStop(1, "rgba(148, 197, 252, 0)");
     ctx.fillStyle = mg;
     ctx.fillRect(0, 0, width, height * 0.54);
+    moonDraws++;
 
     if (smMoon > 0.16) {
       const discA = Math.min(0.42, smMoon * 0.46) * breathe;
@@ -578,6 +727,7 @@ function renderNightSky(
       ctx.beginPath();
       ctx.arc(mx, my, 12, 0, Math.PI * 2);
       ctx.fill();
+      moonDraws++;
     }
   }
 
@@ -596,6 +746,7 @@ function renderNightSky(
       ctx.beginPath();
       ctx.arc(sx, sy, st.r, 0, Math.PI * 2);
       ctx.fill();
+      starDraws++;
       if (i % 6 === 0 && a > 0.42) {
         ctx.strokeStyle = `rgba(224, 242, 254, ${(a * 0.48).toFixed(3)})`;
         ctx.lineWidth = 0.65;
@@ -606,18 +757,37 @@ function renderNightSky(
         ctx.moveTo(sx, sy - gl);
         ctx.lineTo(sx, sy + gl);
         ctx.stroke();
+        starDraws++;
       }
     }
   }
+
+  diag.drawCount = moonDraws + starDraws;
+  diag.rendered = diag.drawCount > 0;
+  diag.blocker = diag.rendered ? null : "twinkle_and_moon_below_draw_cutoff";
+  diag.metrics = { ...diag.metrics, moonDraws, starDraws };
 }
 
 /** Type A: Sunrise & Morning Atmosphere (eastern horizon, bearing-compensated). */
 function renderSunriseAtmosphere(
   rc: FrameRenderContext,
   morning: MorningAtmosphereState | null,
-  smSunrise: number
+  smSunrise: number,
+  diag: AnimTypeDiag
 ): void {
-  if (!morning?.isActive || smSunrise <= 0.015) return;
+  diag.metrics = {
+    stage: morning?.stage ?? "none",
+    morningActive: Boolean(morning?.isActive),
+    smSunrise: round3(smSunrise)
+  };
+  if (!morning?.isActive) {
+    diag.blocker = morning ? `morning_inactive (stage=${morning.stage})` : "missing_morning_state";
+    return;
+  }
+  if (smSunrise <= 0.015) {
+    diag.blocker = `alpha_below_threshold (${round3(smSunrise)})`;
+    return;
+  }
   const { ctx, width, height, tSec, cam, reducedMotion, isLowEnd, isInteracting } = rc;
   const eastRad = (-cam.bearing * Math.PI) / 180;
   const elev = morning.sunElevationProgress;
@@ -633,6 +803,8 @@ function renderSunriseAtmosphere(
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, width, height * 0.78);
 
+  let raysDrawn = 0;
+  const subBlockers: string[] = [];
   if (morning.stage !== "pre_sunrise" && !isLowEnd && !isInteracting) {
     ctx.save();
     ctx.translate(sx, sy);
@@ -645,9 +817,22 @@ function renderSunriseAtmosphere(
       ctx.closePath();
       ctx.fill();
       ctx.rotate(Math.PI / 6.0);
+      raysDrawn++;
     }
     ctx.restore();
+  } else if (morning.stage === "pre_sunrise") {
+    subBlockers.push("rays_disabled_in_pre_sunrise");
+  } else if (isLowEnd) {
+    subBlockers.push("rays_skipped_low_end");
+  } else if (isInteracting) {
+    subBlockers.push("rays_skipped_interacting");
   }
+
+  diag.rendered = true;
+  diag.drawCount = 1 + raysDrawn;
+  diag.blocker = null;
+  if (subBlockers.length > 0) diag.subBlockers = subBlockers;
+  diag.metrics = { ...diag.metrics, peak: round3(peak), raysDrawn };
 }
 
 /** Type G: Sunset & Golden Hour (western horizon, bearing-compensated). */
@@ -655,10 +840,27 @@ function renderSunsetAtmosphere(
   rc: FrameRenderContext,
   env: CoordinatedEnvironmentState | null,
   morningActive: boolean,
-  smSunset: number
+  smSunset: number,
+  diag: AnimTypeDiag
 ): void {
   const sunset = env?.sunset;
-  if (!sunset?.isActive || morningActive || smSunset <= 0.015) return;
+  diag.metrics = {
+    stage: sunset?.stage ?? "none",
+    sunsetActive: Boolean(sunset?.isActive),
+    smSunset: round3(smSunset)
+  };
+  if (!sunset?.isActive) {
+    diag.blocker = env ? `sunset_inactive (diurnal=${env.diurnalStage})` : "missing_environment_prop";
+    return;
+  }
+  if (morningActive) {
+    diag.blocker = "suppressed_by_active_sunrise";
+    return;
+  }
+  if (smSunset <= 0.015) {
+    diag.blocker = `alpha_below_threshold (${round3(smSunset)})`;
+    return;
+  }
   const { ctx, width, height, tSec, cam, reducedMotion, isLowEnd, isInteracting } = rc;
   const westRad = ((180 - cam.bearing) * Math.PI) / 180;
   const desc = sunset.stage === "golden_hour" ? 0.25 : sunset.stage === "sunset" ? 0.48 : 0.62;
@@ -675,6 +877,8 @@ function renderSunsetAtmosphere(
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, width, height * 0.82);
 
+  let raysDrawn = 0;
+  const subBlockers: string[] = [];
   if (sunset.stage !== "dusk" && !isLowEnd && !isInteracting) {
     ctx.save();
     ctx.translate(sx, sy);
@@ -687,24 +891,49 @@ function renderSunsetAtmosphere(
       ctx.closePath();
       ctx.fill();
       ctx.rotate(Math.PI / 6.2);
+      raysDrawn++;
     }
     ctx.restore();
+  } else if (sunset.stage === "dusk") {
+    subBlockers.push("rays_disabled_in_dusk");
+  } else if (isLowEnd) {
+    subBlockers.push("rays_skipped_low_end");
+  } else if (isInteracting) {
+    subBlockers.push("rays_skipped_interacting");
   }
+
+  diag.rendered = true;
+  diag.drawCount = 1 + raysDrawn;
+  diag.blocker = null;
+  if (subBlockers.length > 0) diag.subBlockers = subBlockers;
+  diag.metrics = { ...diag.metrics, peak: round3(peak), raysDrawn };
 }
 
 /** Type B (Global beams): Sunny Daytime Solar Rays (suppressed during rain/dawn/dusk/night). */
 function renderSunnyBeams(
   rc: FrameRenderContext,
   env: CoordinatedEnvironmentState | null,
-  morningActive: boolean
+  morningActive: boolean,
+  diag: AnimTypeDiag
 ): void {
-  if (
-    !env ||
-    env.sunnyMunicipalities.length === 0 ||
-    env.effectiveIsNight ||
-    morningActive ||
-    env.sunset.isActive
-  ) {
+  if (!env) {
+    diag.blocker = "missing_environment_prop";
+    return;
+  }
+  if (env.effectiveIsNight) {
+    diag.blocker = `night_time (${env.diurnalStage})`;
+    return;
+  }
+  if (morningActive) {
+    diag.blocker = "suppressed_by_active_sunrise";
+    return;
+  }
+  if (env.sunset.isActive) {
+    diag.blocker = "suppressed_by_active_sunset";
+    return;
+  }
+  if (env.sunnyMunicipalities.length === 0) {
+    diag.blocker = "no_sunny_municipalities";
     return;
   }
   const { ctx, width, height, tSec, reducedMotion, isLowEnd, isInteracting } = rc;
@@ -715,7 +944,10 @@ function renderSunnyBeams(
     ) / Math.max(1, env.sunnyMunicipalities.length);
   const sunFrac = env.sunnyMunicipalities.length / 6;
   const beamAlpha = Math.min(0.24, avgSun * (0.13 + sunFrac * 0.11));
-  if (beamAlpha <= 0.015) return;
+  if (beamAlpha <= 0.015) {
+    diag.blocker = `beam_alpha_below_threshold (${round3(beamAlpha)})`;
+    return;
+  }
 
   const sx = width * 0.87;
   const sy = Math.max(98, Math.min(132, height * 0.17));
@@ -727,6 +959,7 @@ function renderSunnyBeams(
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, width, height * 0.62);
 
+  let raysDrawn = 0;
   if (!isLowEnd && !isInteracting) {
     ctx.save();
     ctx.translate(sx, sy);
@@ -739,9 +972,23 @@ function renderSunnyBeams(
       ctx.closePath();
       ctx.fill();
       ctx.rotate((Math.PI * 2) / 5);
+      raysDrawn++;
     }
     ctx.restore();
+  } else {
+    diag.subBlockers = diag.subBlockers ?? [];
+    pushUnique(diag.subBlockers, isLowEnd ? "solar_rays_skipped_low_end" : "solar_rays_skipped_interacting");
   }
+
+  diag.rendered = true;
+  diag.drawCount += 1 + raysDrawn;
+  diag.blocker = null;
+  diag.metrics = {
+    ...(diag.metrics ?? {}),
+    beamAlpha: round3(beamAlpha),
+    beamRaysDrawn: raysDrawn,
+    sunnyTownCount: env.sunnyMunicipalities.length
+  };
 }
 
 /** Type L: Smart Night Lights delicate twinkle accent on real nodes (paired with base map glow). */
@@ -749,36 +996,71 @@ function renderSmartNightLightGlints(
   rc: FrameRenderContext,
   env: CoordinatedEnvironmentState | null,
   nodes: AmbientLightNode[],
-  nightLightsEnabled: boolean
+  nightLightsEnabled: boolean,
+  diag: AnimTypeDiag
 ): void {
-  if (
-    !nightLightsEnabled ||
-    !env ||
-    env.effectiveNightFactor < 0.25 ||
-    rc.isInteracting ||
-    rc.isLowEnd ||
-    nodes.length === 0
-  ) {
+  diag.metrics = {
+    nightLightsEnabled,
+    nightFactor: env ? round3(env.effectiveNightFactor) : 0,
+    totalNodes: nodes.length,
+    zoom: round3(rc.cam.zoom)
+  };
+  if (!nightLightsEnabled) {
+    diag.blocker = "night_lights_disabled_by_pref";
+    return;
+  }
+  if (!env) {
+    diag.blocker = "missing_environment_prop";
+    return;
+  }
+  if (env.effectiveNightFactor < 0.25) {
+    diag.blocker = `night_factor_below_0.25 (${round3(env.effectiveNightFactor)})`;
+    return;
+  }
+  if (rc.isInteracting) {
+    diag.blocker = "skipped_while_interacting";
+    return;
+  }
+  if (rc.isLowEnd) {
+    diag.blocker = "skipped_on_low_end_device";
+    return;
+  }
+  if (nodes.length === 0) {
+    diag.blocker = "no_light_nodes_loaded";
     return;
   }
   const glint = rc.sprites.lamp_glint;
-  if (!glint) return;
+  if (!glint) {
+    diag.blocker = "missing_lamp_glint_sprite";
+    return;
+  }
 
   const { ctx, width, height, tSec, reducedMotion, cam, toScreen } = rc;
   const maxNodes = cam.zoom >= 13 ? 28 : cam.zoom >= 11.5 ? 18 : 12;
   const nf = Math.min(1, (env.effectiveNightFactor - 0.2) / 0.8);
   let drawn = 0;
+  let skippedZoom = 0;
+  let skippedCategory = 0;
+  let skippedOffscreen = 0;
+  let skippedAlpha = 0;
 
   for (let i = 0; i < nodes.length && drawn < maxNodes; i++) {
     const n = nodes[i];
-    if (cam.zoom < n.minZoom) continue;
+    if (cam.zoom < n.minZoom) {
+      skippedZoom++;
+      continue;
+    }
     // Keep accent focused on verified lamps & major hubs so the map stays clean and uncluttered
     const isVerified = n.classification === "verified";
     if (!isVerified && n.category !== "urban_center" && n.category !== "coastal_port") {
+      skippedCategory++;
       continue;
     }
     const [sx, sy] = toScreen(n.lng, n.lat);
-    if (sx < -24 || sx > width + 24 || sy < -24 || sy > height + 24) continue;
+    if (sx < -24 || sx > width + 24 || sy < -24 || sy > height + 24) {
+      skippedOffscreen++;
+      continue;
+    }
     const isWet = env.rainyMunicipalities.includes(n.municipality);
     const pulse = reducedMotion
       ? 0.72
@@ -786,13 +1068,33 @@ function renderSmartNightLightGlints(
     const baseR = isVerified ? 11 : 17;
     const r = baseR * (isWet ? 1.24 : 1.0);
     const alpha = Math.min(0.22, (isWet ? 0.18 : 0.11) * nf * pulse);
-    if (alpha <= 0.015) continue;
+    if (alpha <= 0.015) {
+      skippedAlpha++;
+      continue;
+    }
 
     ctx.globalAlpha = alpha;
     ctx.drawImage(glint, sx - r, sy - r, r * 2, r * 2);
+    pushUnique(diag.municipalities, n.municipality);
     drawn++;
   }
   ctx.globalAlpha = 1;
+
+  diag.drawCount = drawn;
+  diag.rendered = drawn > 0;
+  diag.blocker =
+    drawn > 0
+      ? null
+      : `no_eligible_nodes_drawn (zoom=${skippedZoom}, cat=${skippedCategory}, offscreen=${skippedOffscreen}, alpha=${skippedAlpha})`;
+  diag.metrics = {
+    ...diag.metrics,
+    drawn,
+    maxNodes,
+    skippedZoom,
+    skippedCategory,
+    skippedOffscreen,
+    skippedAlpha
+  };
 }
 
 /**
@@ -807,7 +1109,8 @@ function renderLocalizedTownEffects(
   env: CoordinatedEnvironmentState | null,
   morning: MorningAtmosphereState | null,
   shadowDirX: number,
-  shadowDirY: number
+  shadowDirY: number,
+  typeDiags: Record<AnimDiagKey, AnimTypeDiag>
 ): void {
   const {
     ctx,
@@ -855,22 +1158,44 @@ function renderLocalizedTownEffects(
   if (sm.sun > 0.04 && !isNight && !morning?.isActive && !env?.sunset.isActive) {
     ctx.fillStyle = `rgba(254, 238, 168, ${(sm.sun * 0.065).toFixed(3)})`;
     ctx.fillRect(boxX, boxY, boxW, boxH);
+    typeDiags.B_sunny.rendered = true;
+    typeDiags.B_sunny.drawCount += 1;
+    typeDiags.B_sunny.blocker = null;
+    pushUnique(typeDiags.B_sunny.municipalities, m.municipality);
   }
-  if (sm.heat > 0.04 && !reducedMotion && !isLowEnd && !isInteracting && !batterySaver) {
-    const hazeCount = Math.min(6, Math.max(2, Math.round((boxH / 48) * qualityScale)));
-    ctx.strokeStyle = `rgba(255, 240, 188, ${Math.min(0.24, sm.heat * 0.22).toFixed(3)})`;
-    ctx.lineWidth = 1.35;
-    for (let i = 0; i < hazeCount; i++) {
-      const hy = boxY + ((i + 0.5) / hazeCount) * boxH + Math.sin(tSec * 1.6 + i * 1.9) * 3;
-      ctx.beginPath();
-      const segs = 7;
-      for (let s = 0; s <= segs; s++) {
-        const hx = boxX + (s / segs) * boxW;
-        const dy = Math.sin(tSec * 3.2 + s * 1.3 + i * 2.1) * 2.0;
-        if (s === 0) ctx.moveTo(hx, hy + dy);
-        else ctx.lineTo(hx, hy + dy);
+  if (sm.heat > 0.04) {
+    if (!reducedMotion && !isLowEnd && !isInteracting && !batterySaver) {
+      const hazeCount = Math.min(6, Math.max(2, Math.round((boxH / 48) * qualityScale)));
+      ctx.strokeStyle = `rgba(255, 240, 188, ${Math.min(0.24, sm.heat * 0.22).toFixed(3)})`;
+      ctx.lineWidth = 1.35;
+      for (let i = 0; i < hazeCount; i++) {
+        const hy = boxY + ((i + 0.5) / hazeCount) * boxH + Math.sin(tSec * 1.6 + i * 1.9) * 3;
+        ctx.beginPath();
+        const segs = 7;
+        for (let s = 0; s <= segs; s++) {
+          const hx = boxX + (s / segs) * boxW;
+          const dy = Math.sin(tSec * 3.2 + s * 1.3 + i * 2.1) * 2.0;
+          if (s === 0) ctx.moveTo(hx, hy + dy);
+          else ctx.lineTo(hx, hy + dy);
+        }
+        ctx.stroke();
+        typeDiags.B_sunny.drawCount += 1;
       }
-      ctx.stroke();
+      typeDiags.B_sunny.rendered = true;
+      typeDiags.B_sunny.blocker = null;
+      pushUnique(typeDiags.B_sunny.municipalities, m.municipality);
+    } else {
+      typeDiags.B_sunny.subBlockers = typeDiags.B_sunny.subBlockers ?? [];
+      pushUnique(
+        typeDiags.B_sunny.subBlockers,
+        reducedMotion
+          ? "heat_haze_skipped_reduced_motion"
+          : isLowEnd
+            ? "heat_haze_skipped_low_end"
+            : isInteracting
+              ? "heat_haze_skipped_interacting"
+              : "heat_haze_skipped_battery_saver"
+      );
     }
   }
 
@@ -878,10 +1203,18 @@ function renderLocalizedTownEffects(
   if (sm.storm > 0.02) {
     ctx.fillStyle = `rgba(15, 23, 42, ${(sm.storm * 0.19).toFixed(3)})`;
     ctx.fillRect(boxX, boxY, boxW, boxH);
+    typeDiags.D_thunderstorm.rendered = true;
+    typeDiags.D_thunderstorm.drawCount += 1;
+    typeDiags.D_thunderstorm.blocker = null;
+    pushUnique(typeDiags.D_thunderstorm.municipalities, m.municipality);
   } else if (sm.rain > 0.02) {
     const dampA = Math.min(0.11, sm.rain * (isNight ? 0.10 : 0.11));
     ctx.fillStyle = `rgba(28, 48, 76, ${dampA.toFixed(3)})`;
     ctx.fillRect(boxX, boxY, boxW, boxH);
+    typeDiags.C_rainfall.rendered = true;
+    typeDiags.C_rainfall.drawCount += 1;
+    typeDiags.C_rainfall.blocker = null;
+    pushUnique(typeDiags.C_rainfall.municipalities, m.municipality);
   }
 
   // E. Moving Clouds + Subtle Offset Daytime Ground Shadows
@@ -903,6 +1236,7 @@ function renderLocalizedTownEffects(
       Math.min(SEEDS.clouds.length, Math.round((2.5 + sm.cloud * 3.2) * (isLowEnd ? 0.65 : 1)))
     );
     const driftSpeed = 0.022 + Math.min(windSpd, 48) * 0.0012;
+    let townCloudDraws = 0;
 
     for (let i = 0; i < cCount; i++) {
       const cs = SEEDS.clouds[i];
@@ -922,6 +1256,7 @@ function renderLocalizedTownEffects(
           rx * 1.8,
           ry * 1.68
         );
+        townCloudDraws++;
       }
       if (cloudSprite) {
         const toneScale =
@@ -931,15 +1266,31 @@ function renderLocalizedTownEffects(
         ctx.drawImage(cloudSprite, cxp - rx, cyp - ry, rx * 2, ry * 2);
         ctx.globalAlpha = cAlpha * 0.65;
         ctx.drawImage(cloudSprite, cxp - rx * 0.42, cyp - ry * 0.88, rx * 1.24, ry * 1.3);
+        townCloudDraws += 2;
       }
     }
     ctx.globalAlpha = 1;
+    if (townCloudDraws > 0) {
+      typeDiags.E_clouds.rendered = true;
+      typeDiags.E_clouds.drawCount += townCloudDraws;
+      typeDiags.E_clouds.blocker = null;
+      pushUnique(typeDiags.E_clouds.municipalities, m.municipality);
+      typeDiags.E_clouds.metrics = {
+        ...(typeDiags.E_clouds.metrics ?? {}),
+        lastTone: cloudTone,
+        harmony: cloudHarmony
+      };
+    } else if (!cloudSprite) {
+      typeDiags.E_clouds.subBlockers = typeDiags.E_clouds.subBlockers ?? [];
+      pushUnique(typeDiags.E_clouds.subBlockers, `missing_sprite_${cloudTone}`);
+    }
   }
 
   // F. Localized Fog & Mist (strictly WMO fog or visibility <= 5,000 m)
   if (sm.fog > 0.025) {
     ctx.fillStyle = `rgba(226, 232, 240, ${(sm.fog * 0.19).toFixed(3)})`;
     ctx.fillRect(boxX, boxY, boxW, boxH);
+    let townFogDraws = 1;
     const mistSprite = sprites.mist;
     if (mistSprite) {
       const mCount = isLowEnd ? 2 : 4;
@@ -951,9 +1302,17 @@ function renderLocalizedTownEffects(
         const ry = Math.max(18, rx * 0.28);
         ctx.globalAlpha = Math.min(0.34, sm.fog * 0.36);
         ctx.drawImage(mistSprite, mxp - rx, myp - ry, rx * 2, ry * 2);
+        townFogDraws++;
       }
       ctx.globalAlpha = 1;
+    } else {
+      typeDiags.F_fog.subBlockers = typeDiags.F_fog.subBlockers ?? [];
+      pushUnique(typeDiags.F_fog.subBlockers, "missing_sprite_mist");
     }
+    typeDiags.F_fog.rendered = true;
+    typeDiags.F_fog.drawCount += townFogDraws;
+    typeDiags.F_fog.blocker = null;
+    pushUnique(typeDiags.F_fog.municipalities, m.municipality);
   }
 
   // J. Localized Wind Flow Streamlines (synced with cloud direction)
@@ -965,6 +1324,7 @@ function renderLocalizedTownEffects(
     const windRgb = isNight ? "186, 230, 253" : "12, 118, 168";
     ctx.lineCap = "round";
     ctx.lineWidth = showWindFlow ? 1.35 : 1.05;
+    let townWindDraws = 0;
 
     for (let i = 0; i < finalWCount; i++) {
       const ws = SEEDS.winds[i % SEEDS.winds.length];
@@ -990,6 +1350,7 @@ function renderLocalizedTownEffects(
       ctx.moveTo(sx, sy);
       ctx.lineTo(ex, ey);
       ctx.stroke();
+      townWindDraws++;
 
       if ((showWindFlow || windSpd >= 11) && !isInteracting && i % 2 === 0) {
         const head = 3.6;
@@ -999,7 +1360,23 @@ function renderLocalizedTownEffects(
         ctx.moveTo(ex, ey);
         ctx.lineTo(ex - head * Math.cos(blowRad + 0.55), ey - head * Math.sin(blowRad + 0.55));
         ctx.stroke();
+        townWindDraws++;
       }
+    }
+    if (townWindDraws > 0) {
+      typeDiags.J_wind.rendered = true;
+      typeDiags.J_wind.drawCount += townWindDraws;
+      typeDiags.J_wind.blocker = null;
+      pushUnique(typeDiags.J_wind.municipalities, m.municipality);
+      typeDiags.J_wind.metrics = {
+        ...(typeDiags.J_wind.metrics ?? {}),
+        showWindFlow,
+        harmony: windHarmony,
+        maxWindKmh: Math.max(
+          Number(typeDiags.J_wind.metrics?.maxWindKmh ?? 0),
+          Math.round(windSpd)
+        )
+      };
     }
   }
 
@@ -1025,6 +1402,7 @@ function renderLocalizedTownEffects(
 
     ctx.lineCap = "round";
     const stride = isInteracting && isMobile ? 2 : 1;
+    let townRainDrops = 0;
     for (let i = 0; i < dropCount; i += stride) {
       const rs = SEEDS.rain[i];
       const fallT = tSec * speedPx * rs.speedBase;
@@ -1040,8 +1418,10 @@ function renderLocalizedTownEffects(
       ctx.moveTo(px, py);
       ctx.lineTo(px + l * slantX, py + l);
       ctx.stroke();
+      townRainDrops++;
     }
 
+    let townRipples = 0;
     if (cam.zoom >= 10.4 && !reducedMotion && !isLowEnd && !isInteracting && !batterySaver) {
       const ripCount = Math.min(
         SEEDS.ripples.length,
@@ -1064,8 +1444,22 @@ function renderLocalizedTownEffects(
         ctx.beginPath();
         ctx.ellipse(boxX + rp.u * boxW, boxY + rp.v * boxH, r, r * 0.62, 0, 0, Math.PI * 2);
         ctx.stroke();
+        townRipples++;
       }
+    } else if (cam.zoom < 10.4) {
+      typeDiags.C_rainfall.subBlockers = typeDiags.C_rainfall.subBlockers ?? [];
+      pushUnique(typeDiags.C_rainfall.subBlockers, `ripples_zoom_below_10.4 (${round3(cam.zoom)})`);
     }
+
+    typeDiags.C_rainfall.rendered = true;
+    typeDiags.C_rainfall.drawCount += townRainDrops + townRipples;
+    typeDiags.C_rainfall.blocker = null;
+    pushUnique(typeDiags.C_rainfall.municipalities, m.municipality);
+    typeDiags.C_rainfall.metrics = {
+      ...(typeDiags.C_rainfall.metrics ?? {}),
+      drops: Number(typeDiags.C_rainfall.metrics?.drops ?? 0) + townRainDrops,
+      ripples: Number(typeDiags.C_rainfall.metrics?.ripples ?? 0) + townRipples
+    };
   }
 
   // D. Controlled, Non-Strobing Localized Lightning (strictly >= 5.0s cooldown, peak <= 0.22)
@@ -1086,6 +1480,7 @@ function renderLocalizedTownEffects(
       lg.addColorStop(1, "rgba(224, 242, 254, 0)");
       ctx.fillStyle = lg;
       ctx.fillRect(boxX, boxY, boxW, boxH);
+      typeDiags.D_thunderstorm.drawCount += 1;
 
       if (sm.boltAlpha > 0.09) {
         ctx.strokeStyle = `rgba(254, 249, 195, ${Math.min(0.82, sm.boltAlpha * 3.1).toFixed(3)})`;
@@ -1096,10 +1491,29 @@ function renderLocalizedTownEffects(
         ctx.lineTo(bx + 4, by - 2);
         ctx.lineTo(bx - 5, by + 18);
         ctx.stroke();
+        typeDiags.D_thunderstorm.drawCount += 1;
       }
+      typeDiags.D_thunderstorm.rendered = true;
+      typeDiags.D_thunderstorm.blocker = null;
+      pushUnique(typeDiags.D_thunderstorm.municipalities, m.municipality);
+      typeDiags.D_thunderstorm.metrics = {
+        ...(typeDiags.D_thunderstorm.metrics ?? {}),
+        boltFlashing: true,
+        boltAlpha: round3(sm.boltAlpha)
+      };
       sm.boltAlpha *= Math.pow(0.06, dtSec);
+    } else {
+      typeDiags.D_thunderstorm.subBlockers = typeDiags.D_thunderstorm.subBlockers ?? [];
+      pushUnique(
+        typeDiags.D_thunderstorm.subBlockers,
+        `lightning_cooldown_waiting (${Math.max(0, Math.round(sm.nextBoltMs - nowMs))}ms)`
+      );
     }
   } else {
+    if (m.thunderstormActive && reducedMotion) {
+      typeDiags.D_thunderstorm.subBlockers = typeDiags.D_thunderstorm.subBlockers ?? [];
+      pushUnique(typeDiags.D_thunderstorm.subBlockers, "lightning_disabled_reduced_motion");
+    }
     sm.boltAlpha = 0;
   }
 
@@ -1122,6 +1536,7 @@ function renderLocalizedTownEffects(
 
     ctx.lineCap = "round";
     ctx.lineWidth = 2.5;
+    let bandsDrawn = 0;
     for (const [rgb, inset] of bands) {
       const r = arcR - inset;
       if (r <= 10) continue;
@@ -1129,7 +1544,15 @@ function renderLocalizedTownEffects(
       ctx.beginPath();
       ctx.arc(mcx, mcy + arcR * 0.18, r, Math.PI * 1.12, Math.PI * 1.88);
       ctx.stroke();
+      bandsDrawn++;
     }
+    typeDiags.K_rainbow.rendered = true;
+    typeDiags.K_rainbow.drawCount += 1 + bandsDrawn;
+    typeDiags.K_rainbow.blocker = null;
+    pushUnique(typeDiags.K_rainbow.municipalities, m.municipality);
+  } else if (sm.rainbow > 0.03 && isNight) {
+    typeDiags.K_rainbow.subBlockers = typeDiags.K_rainbow.subBlockers ?? [];
+    pushUnique(typeDiags.K_rainbow.subBlockers, "rainbow_suppressed_at_night");
   }
 
   ctx.restore();
@@ -1202,6 +1625,7 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
     const boundaryMapRef = useRef<Partial<Record<MunicipalityName, [number, number][][]>>>({});
     useEffect(() => {
       const next: Partial<Record<MunicipalityName, [number, number][][]>> = {};
+      const rejectedTowns: { name: string; totalRings: number }[] = [];
       for (const mb of municipalityBoundaries) {
         if (!mb || !Array.isArray(mb.rings) || !mb.rings.length) continue;
         const norm = normalizeMuniKey(mb.name || "");
@@ -1210,10 +1634,32 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
         );
         if (matched) {
           const closedRings = mb.rings.filter(isUsableClosedRing);
-          if (closedRings.length) next[matched.name] = closedRings;
+          if (closedRings.length) {
+            next[matched.name] = closedRings;
+          } else {
+            rejectedTowns.push({ name: matched.name, totalRings: mb.rings.length });
+          }
         }
       }
       boundaryMapRef.current = next;
+      const accepted = Object.keys(next) as MunicipalityName[];
+      const voronoiFallback = MARINDUQUE_MUNICIPALITY_COORDS.map((c) => c.name).filter(
+        (nm) => !next[nm]
+      );
+      if (rejectedTowns.length > 0) {
+        console.warn(`${LOG_PREFIX} OSM boundary rings rejected (open/tiny), falling back to Voronoi:`, {
+          inputCount: municipalityBoundaries.length,
+          acceptedOsmClosed: accepted,
+          rejectedTowns,
+          voronoiFallback
+        });
+      } else {
+        console.info(`${LOG_PREFIX} Boundary index updated:`, {
+          inputCount: municipalityBoundaries.length,
+          acceptedOsmClosed: accepted,
+          voronoiFallback
+        });
+      }
     }, [municipalityBoundaries]);
 
     const shouldRender =
@@ -1223,14 +1669,61 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
         ? environment.hasAnyOverlayEffect
         : Boolean(current && current.category !== "unavailable"));
 
-    useEffect(() => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+    const hasEnvironment = Boolean(environment);
+    const hasAnyOverlayEffect = environment?.hasAnyOverlayEffect ?? null;
+    const envDiurnalStage = environment?.diurnalStage ?? null;
+    const legacyCategory = current?.category ?? null;
 
+    // Log render-gate blockers even when canvas returns `null` (shouldRender === false)
+    useEffect(() => {
+      if (shouldRender) {
+        console.info(`${LOG_PREFIX} Render gate OPEN`, {
+          enabled,
+          visible,
+          hasEnvironment,
+          hasAnyOverlayEffect,
+          diurnalStage: envDiurnalStage,
+          legacyCategory
+        });
+        return;
+      }
+      const gateBlockers: string[] = [];
+      if (!enabled) gateBlockers.push("enabled=false (animatedEffects disabled)");
+      if (!visible) gateBlockers.push("visible=false (map tab inactive or subscreen open)");
+      if (hasEnvironment && hasAnyOverlayEffect === false) {
+        gateBlockers.push("environment.hasAnyOverlayEffect=false");
+      }
+      if (!hasEnvironment && (!legacyCategory || legacyCategory === "unavailable")) {
+        gateBlockers.push("missing_environment_and_legacy_weather_unavailable");
+      }
+      console.warn(`${LOG_PREFIX} Render gate BLOCKED (RAF loop will NOT run)`, {
+        gateBlockers,
+        enabled,
+        visible,
+        hasEnvironment,
+        hasAnyOverlayEffect,
+        legacyCategory
+      });
+    }, [shouldRender, enabled, visible, hasEnvironment, hasAnyOverlayEffect, envDiurnalStage, legacyCategory]);
+
+    useEffect(() => {
       if (!shouldRender) {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const existingCanvas = canvasRef.current;
+        const existingCtx = existingCanvas?.getContext("2d");
+        if (existingCanvas && existingCtx) {
+          existingCtx.clearRect(0, 0, existingCanvas.width, existingCanvas.height);
+        }
+        return;
+      }
+
+      const canvas = canvasRef.current;
+      if (!canvas) {
+        console.warn(`${LOG_PREFIX} Blocker: canvasRef.current is null even though shouldRender=true`);
+        return;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        console.error(`${LOG_PREFIX} Blocker: failed to acquire 2D canvas context`);
         return;
       }
 
@@ -1240,13 +1733,39 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           ? reducedMotionOverride
           : prefersReducedMotion();
       const sprites = buildSpriteBank();
+      const loadedSprites = Object.keys(sprites);
+      if (loadedSprites.length < 8) {
+        console.warn(`${LOG_PREFIX} Partial sprite bank built:`, {
+          loadedCount: loadedSprites.length,
+          expectedCount: 8,
+          loadedSprites
+        });
+      }
+
+      console.info(`${LOG_PREFIX} Engine initialized`, {
+        perf,
+        reducedMotion,
+        reducedMotionOverride: reducedMotionOverride ?? "os_default",
+        loadedSpriteCount: loadedSprites.length,
+        hasLiveCameraRef: Boolean(liveCameraRef),
+        documentHidden: typeof document !== "undefined" ? document.hidden : false,
+        tip: "Set window.__ENV_ANIM_VERBOSE__ = true for per-frame logs; inspect window.__ENV_ANIM_LAST_REPORT__ anytime."
+      });
 
       // Passive battery-saver adaptation (unplugged & <= 20% caps FPS to 16)
       let batterySaver = false;
       let batteryObj: NavigatorBatteryLike | null = null;
       const onBatteryChange = () => {
         if (!batteryObj) return;
-        batterySaver = !batteryObj.charging && batteryObj.level <= 0.2;
+        const nextSaver = !batteryObj.charging && batteryObj.level <= 0.2;
+        if (nextSaver !== batterySaver) {
+          batterySaver = nextSaver;
+          console.info(`${LOG_PREFIX} Battery saver state changed:`, {
+            batterySaver,
+            charging: batteryObj.charging,
+            levelPct: Math.round(batteryObj.level * 100)
+          });
+        }
       };
       const navBat = navigator as Navigator & {
         getBattery?: () => Promise<NavigatorBatteryLike>;
@@ -1309,13 +1828,30 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (width <= 0 || height <= 0) {
+          console.warn(`${LOG_PREFIX} Blocker: canvas resized to zero dimensions`, {
+            width,
+            height,
+            dpr,
+            hasParent: Boolean(parent)
+          });
+        } else {
+          console.debug(`${LOG_PREFIX} Canvas resized`, {
+            cssSize: `${width}x${height}`,
+            backingSize: `${canvas.width}x${canvas.height}`,
+            dpr: round3(dpr)
+          });
+        }
       };
 
       resize();
       const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
       if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
 
-      const getCamera = (): LiveMapCameraSnapshot => {
+      const getCamera = (): {
+        cam: LiveMapCameraSnapshot;
+        source: "liveCameraRef" | "fallbackCamera";
+      } => {
         const live = liveCameraRef?.current;
         if (
           live &&
@@ -1323,16 +1859,19 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           Number.isFinite(live.lng) &&
           Number.isFinite(live.zoom)
         ) {
-          return live;
+          return { cam: live, source: "liveCameraRef" };
         }
         const fb = fallbackCamRef.current;
         return {
-          lat: fb?.lat ?? MAP_CAMERA_LIMITS.fallbackLat,
-          lng: fb?.lng ?? MAP_CAMERA_LIMITS.fallbackLng,
-          zoom: fb?.zoom ?? MAP_CAMERA_LIMITS.fallbackZoom,
-          bearing: fb?.bearing ?? 0,
-          tilt: fb?.tilt ?? 0,
-          interacting: false
+          cam: {
+            lat: fb?.lat ?? MAP_CAMERA_LIMITS.fallbackLat,
+            lng: fb?.lng ?? MAP_CAMERA_LIMITS.fallbackLng,
+            zoom: fb?.zoom ?? MAP_CAMERA_LIMITS.fallbackZoom,
+            bearing: fb?.bearing ?? 0,
+            tilt: fb?.tilt ?? 0,
+            interacting: false
+          },
+          source: "fallbackCamera"
         };
       };
 
@@ -1340,10 +1879,10 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
         muni: MunicipalityName,
         toScreen: (lo: number, la: number) => [number, number],
         decimateStepSq: number
-      ): ProjectedTownBounds | null => {
+      ): { geom: ProjectedTownBounds | null; source: "osm_closed" | "voronoi_fallback" } => {
         const osmRings = boundaryMapRef.current[muni];
-        const sourceRings =
-          osmRings && osmRings.length > 0 ? osmRings : [FALLBACK_MUNI_POLYGONS[muni]];
+        const usesOsm = Boolean(osmRings && osmRings.length > 0);
+        const sourceRings = usesOsm ? osmRings! : [FALLBACK_MUNI_POLYGONS[muni]];
 
         let minX = Infinity;
         let maxX = -Infinity;
@@ -1379,6 +1918,7 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           if (pts.length >= 3) projected.push(pts);
         }
 
+        const source = usesOsm ? "osm_closed" : "voronoi_fallback";
         if (
           projected.length === 0 ||
           maxX < -24 ||
@@ -1386,27 +1926,31 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           maxY < -24 ||
           minY > height + 24
         ) {
-          return null;
+          return { geom: null, source };
         }
         const boxX = Math.max(-24, minX);
         const boxY = Math.max(-24, minY);
         const boxW = Math.min(width + 24, maxX) - boxX;
         const boxH = Math.min(height + 24, maxY) - boxY;
-        if (boxW < 8 || boxH < 8) return null;
-        return { rings: projected, boxX, boxY, boxW, boxH };
+        if (boxW < 8 || boxH < 8) return { geom: null, source };
+        return { geom: { rings: projected, boxX, boxY, boxW, boxH }, source };
       };
 
-      const drawFrame = (nowMs: number, dtSec: number) => {
+      const drawFrame = (
+        nowMs: number,
+        dtSec: number,
+        frameMode: "raf" | "static_reduced_motion"
+      ): FrameRenderReport | null => {
         if (width <= 0 || height <= 0) {
           resize();
-          if (width <= 0 || height <= 0) return;
+          if (width <= 0 || height <= 0) return null;
         }
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, width, height);
 
         const env = envRef.current;
         const tSec = reducedMotion ? 12.0 : nowMs * 0.001;
-        const cam = getCamera();
+        const { cam, source: cameraSource } = getCamera();
         const isInteracting = cam.interacting;
         const qualityScale =
           perf.particleScale *
@@ -1435,6 +1979,24 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
         const morning = env?.morning ?? morningRef.current;
         const sunsetActive = Boolean(env?.sunset.isActive && !morning?.isActive);
 
+        const isCoordActive = (id: string): boolean =>
+          Boolean(env?.effects.find((e) => e.id === id)?.active);
+
+        const typeDiags: Record<AnimDiagKey, AnimTypeDiag> = {
+          A_sunrise: { code: "A", coordinatorActive: isCoordActive("sunrise"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          B_sunny: { code: "B", coordinatorActive: isCoordActive("sunny"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          C_rainfall: { code: "C", coordinatorActive: isCoordActive("rainfall"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          D_thunderstorm: { code: "D", coordinatorActive: isCoordActive("thunderstorm"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          E_clouds: { code: "E", coordinatorActive: isCoordActive("clouds"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          F_fog: { code: "F", coordinatorActive: isCoordActive("fog"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          G_sunset: { code: "G", coordinatorActive: isCoordActive("sunset"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          H_night_sky: { code: "H", coordinatorActive: isCoordActive("night_sky"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          I_ocean_waves: { code: "I", coordinatorActive: isCoordActive("ocean_waves"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          J_wind: { code: "J", coordinatorActive: isCoordActive("wind"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          K_rainbow: { code: "K", coordinatorActive: isCoordActive("rainbow"), rendered: false, drawCount: 0, municipalities: [], blocker: null },
+          L_night_lights: { code: "L", coordinatorActive: isCoordActive("night_lights"), rendered: false, drawCount: 0, municipalities: [], blocker: null }
+        };
+
         // Smooth global atmospheric alphas
         smSunrise = expLerp(smSunrise, morning?.isActive ? morning.sunGlowAlpha : 0, dtSec, 2.0);
         smSunset = expLerp(smSunset, sunsetActive ? env?.sunset.sunGlowAlpha ?? 0 : 0, dtSec, 2.0);
@@ -1462,27 +2024,33 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
         };
 
         // 1. Coastal ocean waves (outside island coastline)
-        renderOceanWaves(rc, env, morning, sunsetActive);
+        renderOceanWaves(rc, env, morning, sunsetActive, typeDiags.I_ocean_waves);
 
         // 2. Night sky, moonlight & twinkling stars
-        renderNightSky(rc, smMoon, smStars);
+        renderNightSky(rc, smMoon, smStars, env, typeDiags.H_night_sky);
 
         // 3. Sunrise & morning horizon rays
-        renderSunriseAtmosphere(rc, morning, smSunrise);
+        renderSunriseAtmosphere(rc, morning, smSunrise, typeDiags.A_sunrise);
 
         // 4. Sunset & golden hour horizon rays
-        renderSunsetAtmosphere(rc, env, Boolean(morning?.isActive), smSunset);
+        renderSunsetAtmosphere(rc, env, Boolean(morning?.isActive), smSunset, typeDiags.G_sunset);
 
         // 5. Sunny daytime solar beams
-        renderSunnyBeams(rc, env, Boolean(morning?.isActive));
+        renderSunnyBeams(rc, env, Boolean(morning?.isActive), typeDiags.B_sunny);
 
         // 6. Per-municipality geographically clipped effects (B, C, D, E, F, J, K)
         const shadowDirX =
           env?.diurnalStage === "early_morning" || env?.diurnalStage === "sunrise" ? -13 : 11;
         const shadowDirY = 9;
         const towns = env ? env.municipalityList : [];
+        const boundarySource: Partial<Record<MunicipalityName, "osm_closed" | "voronoi_fallback">> = {};
+        const offscreenOrTinyTowns: MunicipalityName[] = [];
+        const forecastOnlyRainTowns: MunicipalityName[] = [];
 
         for (const m of towns) {
+          if (m.hasForecastRainChanceOnly) {
+            forecastOnlyRainTowns.push(m.municipality);
+          }
           const sm = smoothed[m.municipality];
           sm.rain = expLerp(sm.rain, m.rainActive ? m.rainStrength : 0, dtSec, 2.2);
           sm.storm = expLerp(sm.storm, m.thunderstormActive ? m.stormStrength : 0, dtSec, 2.0);
@@ -1500,6 +2068,9 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           );
           sm.rainbow = expLerp(sm.rainbow, m.rainbowActive ? m.rainbowStrength : 0, dtSec, 1.5);
 
+          const hasOsm = Boolean(boundaryMapRef.current[m.municipality]?.length);
+          boundarySource[m.municipality] = hasOsm ? "osm_closed" : "voronoi_fallback";
+
           if (
             sm.rain <= 0.01 &&
             sm.storm <= 0.01 &&
@@ -1513,18 +2084,238 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
             continue;
           }
 
-          const geom = projectTown(m.municipality, toScreen, decimateStepSq);
-          if (!geom) continue;
-          renderLocalizedTownEffects(rc, m, sm, geom, env, morning, shadowDirX, shadowDirY);
+          const { geom, source } = projectTown(m.municipality, toScreen, decimateStepSq);
+          boundarySource[m.municipality] = source;
+          if (!geom) {
+            offscreenOrTinyTowns.push(m.municipality);
+            continue;
+          }
+          renderLocalizedTownEffects(
+            rc,
+            m,
+            sm,
+            geom,
+            env,
+            morning,
+            shadowDirX,
+            shadowDirY,
+            typeDiags
+          );
+        }
+
+        // Populate explicit blocker reasons for localized types that did not draw this frame
+        const setLocalizedBlocker = (
+          key: AnimDiagKey,
+          activeList: MunicipalityName[],
+          idleReason: string
+        ) => {
+          const d = typeDiags[key];
+          if (d.rendered) return;
+          if (!env) {
+            d.blocker = "missing_environment_prop";
+          } else if (activeList.length === 0) {
+            d.blocker = idleReason;
+          } else if (activeList.every((nm) => offscreenOrTinyTowns.includes(nm))) {
+            d.blocker = `active_towns_offscreen_or_tiny (${activeList.join(",")})`;
+          } else {
+            d.blocker = d.subBlockers?.length
+              ? d.subBlockers.join("; ")
+              : `smoothed_alpha_below_threshold (${activeList.join(",")})`;
+          }
+        };
+
+        setLocalizedBlocker(
+          "C_rainfall",
+          env?.rainyMunicipalities ?? [],
+          forecastOnlyRainTowns.length > 0
+            ? `no_active_current_rain (forecast_only: ${forecastOnlyRainTowns.join(",")})`
+            : "no_rainy_municipalities"
+        );
+        setLocalizedBlocker(
+          "D_thunderstorm",
+          env?.thunderstormMunicipalities ?? [],
+          "no_thunderstorm_wmo_codes"
+        );
+        setLocalizedBlocker(
+          "E_clouds",
+          env?.cloudyMunicipalities ?? [],
+          "no_cloudy_municipalities"
+        );
+        setLocalizedBlocker(
+          "F_fog",
+          env?.foggyMunicipalities ?? [],
+          "no_fog_or_low_visibility"
+        );
+        setLocalizedBlocker(
+          "J_wind",
+          showWindRef.current
+            ? towns.filter((t) => t.hasLiveSupportedWeather).map((t) => t.municipality)
+            : env?.windyMunicipalities ?? [],
+          "wind_below_threshold_all_towns"
+        );
+        setLocalizedBlocker(
+          "K_rainbow",
+          env?.rainbowMunicipalities ?? [],
+          isNight ? "suppressed_at_night" : "no_post_rain_clearing_window"
+        );
+        if (!typeDiags.B_sunny.rendered && !typeDiags.B_sunny.blocker) {
+          setLocalizedBlocker(
+            "B_sunny",
+            env?.sunnyMunicipalities ?? [],
+            "no_sunny_municipalities"
+          );
         }
 
         // 7. Smart Night Lights delicate twinkle accent (verified/hub nodes only)
-        renderSmartNightLightGlints(rc, env, lightNodesRef.current, nightLightsEnabledRef.current);
+        renderSmartNightLightGlints(
+          rc,
+          env,
+          lightNodesRef.current,
+          nightLightsEnabledRef.current,
+          typeDiags.L_night_lights
+        );
+
+        const renderedTypes = ALL_ANIM_KEYS.filter((k) => typeDiags[k].rendered);
+        const coordinatorActiveTypes = ALL_ANIM_KEYS.filter((k) => typeDiags[k].coordinatorActive);
+        const coordinatorActiveButNotRendered = coordinatorActiveTypes.filter(
+          (k) => !typeDiags[k].rendered
+        );
+
+        const blockers: string[] = [];
+        if (!env) blockers.push("missing_environment_prop");
+        if (cameraSource === "fallbackCamera") blockers.push("using_fallback_camera");
+        if (reducedMotion) blockers.push("reduced_motion_static_mode");
+        if (batterySaver) blockers.push("battery_saver_active");
+        if (perf.isLowEnd) blockers.push("low_end_device_throttling");
+        if (isInteracting) blockers.push("camera_interacting_culling");
+        if (env && env.staleMunicipalities.length > 0) {
+          blockers.push(`stale_weather:${env.staleMunicipalities.join(",")}`);
+        }
+        if (env && env.missingMunicipalities.length > 0) {
+          blockers.push(`missing_weather:${env.missingMunicipalities.join(",")}`);
+        }
+        if (offscreenOrTinyTowns.length > 0) {
+          blockers.push(`offscreen_towns:${offscreenOrTinyTowns.join(",")}`);
+        }
+        if (renderedTypes.length === 0) {
+          blockers.push("zero_animation_types_rendered");
+        }
+        if (coordinatorActiveButNotRendered.length > 0) {
+          blockers.push(`coord_active_not_drawn:${coordinatorActiveButNotRendered.join(",")}`);
+        }
+
+        const report: FrameRenderReport = {
+          timestampIso: new Date().toISOString(),
+          frameMode,
+          canvasSize: `${width}x${height}`,
+          dpr: round3(dpr),
+          diurnalStage: env?.diurnalStage ?? "unknown",
+          manilaTimeLabel: env?.manilaTimeLabel ?? "unknown",
+          isNight,
+          cameraSource,
+          camera: {
+            lat: round3(cam.lat),
+            lng: round3(cam.lng),
+            zoom: round3(cam.zoom),
+            bearing: round3(cam.bearing),
+            tilt: round3(cam.tilt),
+            interacting: cam.interacting
+          },
+          qualityScale: round3(qualityScale),
+          batterySaver,
+          reducedMotion,
+          isLowEnd: perf.isLowEnd,
+          isMobile: perf.isMobile,
+          showWindFlow: showWindRef.current,
+          nightLightsEnabled: nightLightsEnabledRef.current,
+          lightNodeCount: lightNodesRef.current.length,
+          renderedTypes,
+          coordinatorActiveTypes,
+          coordinatorActiveButNotRendered,
+          blockers,
+          boundarySource,
+          offscreenOrTinyTowns,
+          staleMunicipalities: env?.staleMunicipalities ?? [],
+          missingMunicipalities: env?.missingMunicipalities ?? [],
+          forecastOnlyRainTowns,
+          types: typeDiags
+        };
+
+        if (typeof window !== "undefined") {
+          (window as EnvAnimDebugWindow).__ENV_ANIM_LAST_REPORT__ = report;
+        }
+        return report;
+      };
+
+      const logReport = (
+        reason: "first_frame" | "state_change" | "heartbeat" | "verbose_frame" | "static_frame",
+        report: FrameRenderReport,
+        loopStats?: {
+          rafTickCount: number;
+          renderedFrameCount: number;
+          throttledTickCount: number;
+          zeroSizeBlockedCount: number;
+          errorCount: number;
+          measuredFps: number;
+          targetFps: number;
+        }
+      ) => {
+        const typeSummary: Record<string, string> = {};
+        for (const key of ALL_ANIM_KEYS) {
+          const d = report.types[key];
+          if (d.rendered) {
+            const townsPart = d.municipalities.length ? ` [${d.municipalities.join(", ")}]` : "";
+            const subPart = d.subBlockers?.length ? ` (note: ${d.subBlockers.join("; ")})` : "";
+            typeSummary[key] = `RENDERED draws=${d.drawCount}${townsPart}${subPart}`;
+          } else {
+            const tag = d.coordinatorActive ? "BLOCKED(coord=ACTIVE)" : "IDLE";
+            typeSummary[key] = `${tag} reason=${d.blocker ?? "inactive"}`;
+          }
+        }
+
+        const header = `${LOG_PREFIX} [${reason}] rendered=${report.renderedTypes.length}/12 (${report.renderedTypes.join(", ") || "NONE"}) | stage=${report.diurnalStage} | cam=${report.cameraSource} z=${report.camera.zoom}${
+          report.coordinatorActiveButNotRendered.length > 0
+            ? ` | MISMATCH=${report.coordinatorActiveButNotRendered.join(",")}`
+            : ""
+        }`;
+
+        const payload = {
+          canvas: `${report.canvasSize}@${report.dpr}x`,
+          manilaTime: report.manilaTimeLabel,
+          isNight: report.isNight,
+          camera: report.camera,
+          loop: loopStats ?? { mode: "static_reduced_motion" },
+          blockers: report.blockers,
+          coordinatorActiveButNotRendered: report.coordinatorActiveButNotRendered,
+          boundarySource: report.boundarySource,
+          typeSummary,
+          typeDetails: report.types
+        };
+
+        if (report.coordinatorActiveButNotRendered.length > 0 || report.renderedTypes.length === 0) {
+          console.warn(header, payload);
+        } else {
+          console.info(header, payload);
+        }
       };
 
       // Calm single static frame when reduced motion is preferred
       if (reducedMotion) {
-        const redrawStatic = () => drawFrame(performance.now(), 0);
+        let staticCount = 0;
+        const redrawStatic = () => {
+          try {
+            const report = drawFrame(performance.now(), 0, "static_reduced_motion");
+            staticCount++;
+            if (!report) {
+              console.warn(`${LOG_PREFIX} Static frame #${staticCount} blocked: zero_canvas_size (${width}x${height})`);
+              return;
+            }
+            logReport("static_frame", report);
+          } catch (err) {
+            console.error(`${LOG_PREFIX} Static drawFrame threw:`, err);
+          }
+        };
+        console.info(`${LOG_PREFIX} Running in reduced-motion static mode (RAF loop intentionally disabled)`);
         drawStaticRef.current = redrawStatic;
         redrawStatic();
         window.addEventListener("moryongo:pose", redrawStatic);
@@ -1534,52 +2325,151 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           ro?.disconnect();
           batteryObj?.removeEventListener?.("chargingchange", onBatteryChange);
           batteryObj?.removeEventListener?.("levelchange", onBatteryChange);
+          console.debug(`${LOG_PREFIX} Cleaned up reduced-motion static listener`);
         };
       }
 
-      // Single centralized requestAnimationFrame loop
+      // Single centralized requestAnimationFrame loop + throttled diagnostic tracking
       let rafId: number | null = null;
       let lastDrawMs = performance.now();
+      let rafTickCount = 0;
+      let renderedFrameCount = 0;
+      let throttledTickCount = 0;
+      let zeroSizeBlockedCount = 0;
+      let errorCount = 0;
+      let lastLogMs = 0;
+      let lastLogFrames = 0;
+      let lastZeroWarnMs = 0;
+      let lastSignature = "";
+
+      const computeSignature = (r: FrameRenderReport): string =>
+        [
+          r.renderedTypes.join(","),
+          r.coordinatorActiveButNotRendered.join(","),
+          r.blockers.join("|"),
+          r.diurnalStage,
+          r.cameraSource,
+          r.canvasSize
+        ].join("::");
+
+      const runLoggedDraw = (nowMs: number, dtSec: number, effectiveFps: number) => {
+        try {
+          const report = drawFrame(nowMs, dtSec, "raf");
+          if (!report) {
+            zeroSizeBlockedCount++;
+            if (nowMs - lastZeroWarnMs >= LOG_HEARTBEAT_MS || zeroSizeBlockedCount === 1) {
+              lastZeroWarnMs = nowMs;
+              console.warn(`${LOG_PREFIX} RAF drawFrame blocked: zero_canvas_size`, {
+                width,
+                height,
+                zeroSizeBlockedCount,
+                rafTickCount
+              });
+            }
+            return;
+          }
+
+          renderedFrameCount++;
+          const sig = computeSignature(report);
+          const verbose = isVerboseLoggingEnabled();
+          const isFirst = renderedFrameCount === 1;
+          const changed = sig !== lastSignature;
+          const heartbeatDue = nowMs - lastLogMs >= LOG_HEARTBEAT_MS;
+
+          if (verbose || isFirst || changed || heartbeatDue) {
+            const elapsedSec = lastLogMs > 0 ? Math.max(0.001, (nowMs - lastLogMs) / 1000) : 0;
+            const measuredFps =
+              elapsedSec > 0 ? Math.round(((renderedFrameCount - lastLogFrames) / elapsedSec) * 10) / 10 : 0;
+            const reason = isFirst
+              ? "first_frame"
+              : changed
+                ? "state_change"
+                : verbose
+                  ? "verbose_frame"
+                  : "heartbeat";
+            logReport(reason, report, {
+              rafTickCount,
+              renderedFrameCount,
+              throttledTickCount,
+              zeroSizeBlockedCount,
+              errorCount,
+              measuredFps,
+              targetFps: effectiveFps
+            });
+            lastSignature = sig;
+            lastLogMs = nowMs;
+            lastLogFrames = renderedFrameCount;
+          }
+        } catch (err) {
+          errorCount++;
+          console.error(`${LOG_PREFIX} RAF drawFrame threw (error #${errorCount}):`, err);
+        }
+      };
 
       const tick = (nowMs: number) => {
         rafId = null;
-        if (typeof document !== "undefined" && document.hidden) return;
+        rafTickCount++;
+        if (typeof document !== "undefined" && document.hidden) {
+          console.info(`${LOG_PREFIX} RAF tick paused: document.hidden=true`, {
+            rafTickCount,
+            renderedFrameCount
+          });
+          return;
+        }
         const effectiveFps = batterySaver ? Math.min(16, perf.targetFps) : perf.targetFps;
         const intervalMs = 1000 / effectiveFps;
         const elapsed = nowMs - lastDrawMs;
         if (elapsed >= intervalMs) {
           const dtSec = Math.min(0.1, elapsed * 0.001);
           lastDrawMs = nowMs;
-          drawFrame(nowMs, dtSec);
+          runLoggedDraw(nowMs, dtSec, effectiveFps);
+        } else {
+          throttledTickCount++;
         }
         rafId = window.requestAnimationFrame(tick);
       };
 
-      const startLoop = () => {
+      const startLoop = (trigger: string) => {
         if (rafId !== null) return;
-        if (typeof document !== "undefined" && document.hidden) return;
+        if (typeof document !== "undefined" && document.hidden) {
+          console.info(`${LOG_PREFIX} startLoop deferred (${trigger}): document.hidden=true`);
+          return;
+        }
         resize();
         lastDrawMs = performance.now();
-        drawFrame(lastDrawMs, 0);
+        const effectiveFps = batterySaver ? Math.min(16, perf.targetFps) : perf.targetFps;
+        console.info(`${LOG_PREFIX} RAF loop STARTED (${trigger})`, {
+          canvasSize: `${width}x${height}`,
+          effectiveFps,
+          batterySaver
+        });
+        runLoggedDraw(lastDrawMs, 0, effectiveFps);
         rafId = window.requestAnimationFrame(tick);
       };
 
-      const stopLoop = () => {
+      const stopLoop = (trigger: string) => {
         if (rafId !== null) {
           window.cancelAnimationFrame(rafId);
           rafId = null;
+          console.info(`${LOG_PREFIX} RAF loop STOPPED (${trigger})`, {
+            rafTickCount,
+            renderedFrameCount,
+            throttledTickCount,
+            zeroSizeBlockedCount,
+            errorCount
+          });
         }
       };
 
       const onVisibility = () => {
-        if (document.hidden) stopLoop();
-        else startLoop();
+        if (document.hidden) stopLoop("visibility_hidden");
+        else startLoop("visibility_visible");
       };
       document.addEventListener("visibilitychange", onVisibility);
-      startLoop();
+      startLoop("effect_mount");
 
       return () => {
-        stopLoop();
+        stopLoop("effect_cleanup");
         document.removeEventListener("visibilitychange", onVisibility);
         ro?.disconnect();
         batteryObj?.removeEventListener?.("chargingchange", onBatteryChange);
