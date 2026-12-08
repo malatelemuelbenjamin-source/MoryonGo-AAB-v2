@@ -854,13 +854,22 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
             </div>
           )}
 
-          <div className="row" style={{ gap: 8 }}>
+          <div className="row" style={{ gap: 6 }}>
             <button
               type="button"
               className="outline-btn"
+              style={{ width: "auto", padding: "0 10px" }}
               onClick={() => setStep("destination")}
             >
               ← Back
+            </button>
+            <button
+              type="button"
+              className="outline-btn"
+              style={{ width: "auto", padding: "0 10px" }}
+              onClick={closeModal}
+            >
+              Cancel
             </button>
             <button
               type="button"
@@ -868,7 +877,7 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
               data-testid="smart_ride_next_fare_btn"
               onClick={() => setStep("confirm_fare")}
             >
-              Review Fare &amp; Board →
+              Review Fare →
             </button>
           </div>
         </div>
@@ -927,9 +936,10 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
                   <div>
                     <div
                       style={{
-                        fontSize: "1.6rem",
+                        fontSize: "1.35rem",
                         fontWeight: 800,
-                        color: "#0d9488"
+                        color: "#0d9488",
+                        lineHeight: 1.15
                       }}
                     >
                       {formatPeso(farePreview.finalFarePhp)}
@@ -1041,10 +1051,11 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
               >
                 Yes, I&apos;m riding a Tricycle.
               </button>
-              <div className="row" style={{ gap: 8 }}>
+              <div className="row" style={{ gap: 6 }}>
                 <button
                   type="button"
                   className="outline-btn"
+                  style={{ width: "auto", padding: "0 12px" }}
                   onClick={() => setStep("vehicle")}
                 >
                   ← Back
@@ -1055,7 +1066,7 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
                   data-testid="smart_ride_not_yet_btn"
                   onClick={closeModal}
                 >
-                  Not yet.
+                  Not yet · Cancel
                 </button>
               </div>
             </div>

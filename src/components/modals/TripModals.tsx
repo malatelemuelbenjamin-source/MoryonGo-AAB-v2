@@ -607,16 +607,18 @@ export const TripArrivalModal: React.FC = () => {
   const fareLabel = activePlan.totalFare ? formatPeso(activePlan.totalFare) : "Ask driver";
 
   return (
-    <ModalSheet onClose={closeModal}>
-      <div className="stack-10" style={{ textAlign: "center" }}>
-        <div style={{ fontSize: "2.4rem" }}>✅</div>
-        <div className="title-md">{fil ? "Nakarating ka na!" : "You've arrived!"}</div>
+    <ModalSheet onClose={closeModal} maxWidth={440}>
+      <ModalHeader
+        title={fil ? "Nakarating ka na!" : "You've arrived!"}
+        subtitle={`${activePlan.fromName} → ${activePlan.toName}`}
+        onClose={closeModal}
+      />
+      <div className="stack-8" style={{ textAlign: "center" }}>
+        <div style={{ fontSize: "1.65rem", lineHeight: 1 }}>✅</div>
         <div className="body-sm">
-          {activePlan.fromName} → {activePlan.toName}
-          <br />
           {Math.round(activePlan.totalMinutes)} min · {activePlan.totalDistanceKm.toFixed(1)} km · {fareLabel}
         </div>
-        <div className="row" style={{ gap: 8, textAlign: "left" }}>
+        <div className="row" style={{ gap: 6, textAlign: "left" }}>
           <input
             type="number"
             step="0.5"
@@ -630,7 +632,7 @@ export const TripArrivalModal: React.FC = () => {
             type="button"
             className="outline-btn"
             data-testid="trip_arrival_save_ride_log_btn"
-            style={{ width: "auto", minHeight: 40, padding: "0 12px" }}
+            style={{ width: "auto", minHeight: 38, padding: "0 10px" }}
             onClick={() => {
               const parsed = farePaidInput.trim() === "" ? null : Number(farePaidInput);
               logPlannedTrip(activePlan, {
@@ -640,7 +642,7 @@ export const TripArrivalModal: React.FC = () => {
               clearTripPlan();
             }}
           >
-            📒 {fil ? "I-save sa Ride Logs" : "Save to Ride Logs"}
+            📒 {fil ? "I-save" : "Save Log"}
           </button>
         </div>
         <button
@@ -653,16 +655,26 @@ export const TripArrivalModal: React.FC = () => {
         >
           ⚠️ {fil ? "Mag-report ng overcharging o problema" : "Report overcharging or ride issue"}
         </button>
-        <button
-          className="crimson-btn"
-          type="button"
-          onClick={() => {
-            closeModal();
-            clearTripPlan();
-          }}
-        >
-          {fil ? "Tapos na" : "Done"}
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button
+            className="outline-btn"
+            type="button"
+            style={{ width: "auto", padding: "0 14px" }}
+            onClick={closeModal}
+          >
+            {fil ? "Isara" : "Cancel"}
+          </button>
+          <button
+            className="crimson-btn grow"
+            type="button"
+            onClick={() => {
+              closeModal();
+              clearTripPlan();
+            }}
+          >
+            {fil ? "Tapos na" : "Done"}
+          </button>
+        </div>
       </div>
     </ModalSheet>
   );

@@ -29,24 +29,24 @@ export const SmartRideCompletionModal: React.FC<SmartRideCompletionModalProps> =
       : null;
 
   return (
-    <ModalSheet onClose={closeModal} maxWidth={500}>
+    <ModalSheet onClose={closeModal} maxWidth={460}>
       <ModalHeader
         title={
           isArrived
-            ? "YOU HAVE ARRIVED AT YOUR DESTINATION!"
-            : "SMART RIDE ENDED"
+            ? "You Have Arrived!"
+            : "Smart Ride Ended"
         }
         subtitle={`${record.tripCode} · ${record.manilaTimestamp}`}
         onClose={closeModal}
       />
 
-      <div className="stack-10">
+      <div className="stack-8">
         {fare.available && amountStr !== null ? (
           <div
-            className="moryon-card pad-14 stack-8"
+            className="moryon-card pad-12 stack-6"
             data-testid="smart_ride_pay_rider_card"
             style={{
-              borderWidth: 2,
+              borderWidth: 1.5,
               borderColor: "#059669",
               background: "var(--leaf-soft)",
               textAlign: "center"
@@ -57,20 +57,19 @@ export const SmartRideCompletionModal: React.FC<SmartRideCompletionModalProps> =
             </div>
             <div
               style={{
-                fontSize: "2rem",
+                fontSize: "1.38rem",
                 fontWeight: 900,
                 color: "var(--leaf)",
-                lineHeight: 1.1
+                lineHeight: 1.15
               }}
             >
               PAY THE RIDER: ₱{amountStr}
             </div>
-            <p className="body-sm" style={{ color: "var(--ink)", fontWeight: 600 }}>
-              You have arrived at {record.destinationName}. Your calculated fare is
-              ₱{amountStr}. Please pay the rider this amount.
+            <p className="body-sm" style={{ color: "var(--ink)", fontWeight: 600, margin: 0 }}>
+              Arrived at {record.destinationName}. Please pay ₱{amountStr} to the rider.
             </p>
             <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-              In-person cash/fare notice only · MoryonGo does not process digital payments
+              In-person cash notice only · No digital payment processed
             </div>
           </div>
         ) : (

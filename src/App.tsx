@@ -101,15 +101,70 @@ const AppShellContent: React.FC = () => {
   );
 };
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+}
+
+class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error("[MoryonGo] Unhandled UI error:", error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            minHeight: "100dvh",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+            background: "var(--bg)",
+            color: "var(--ink)"
+          }}
+        >
+          <div className="moryon-card pad-14 stack-10" style={{ maxWidth: 360, textAlign: "center" }}>
+            <div style={{ fontSize: "1.8rem" }}>⚠️</div>
+            <h2 className="title-md">Something went wrong</h2>
+            <p className="body-sm">
+              MoryonGo recovered from an unexpected display error. Tap below to reload cleanly.
+            </p>
+            <button
+              type="button"
+              className="crimson-btn"
+              onClick={() => {
+                this.setState({ hasError: false });
+                window.location.reload();
+              }}
+            >
+              Reload App
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const App: React.FC = () => {
   return (
-    <MoryonProvider>
-      <WeatherProvider>
-        <NightVisionProvider>
-          <AppShellContent />
-        </NightVisionProvider>
-      </WeatherProvider>
-    </MoryonProvider>
+    <AppErrorBoundary>
+      <MoryonProvider>
+        <WeatherProvider>
+          <NightVisionProvider>
+            <AppShellContent />
+          </NightVisionProvider>
+        </WeatherProvider>
+      </MoryonProvider>
+    </AppErrorBoundary>
   );
 };
 

@@ -766,10 +766,10 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
                 <div
                   data-testid="fare_calc_amount"
                   style={{
-                    fontSize: "1.85rem",
+                    fontSize: "1.45rem",
                     fontWeight: 900,
                     color: "#0d9488",
-                    lineHeight: 1.1
+                    lineHeight: 1.15
                   }}
                 >
                   {formatPeso(fareEstimate.finalFarePhp)}
@@ -834,12 +834,12 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
           </div>
         )}
 
-        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           <button
             type="button"
             className="outline-btn"
             data-testid="fare_calc_save_ride_log_btn"
-            style={{ width: "auto", minHeight: 38, padding: "0 12px" }}
+            style={{ width: "auto", minHeight: 36, padding: "0 10px" }}
             onClick={handleSaveEstimateToRideLogs}
           >
             📒 Log Ride
@@ -848,16 +848,16 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
             <button
               type="button"
               className="crimson-btn grow"
-              style={{ minHeight: 38 }}
+              style={{ minHeight: 36 }}
               onClick={handleLaunchSmartRide}
             >
-              🧭 Start Smart Ride with This Route
+              🧭 Start Smart Ride
             </button>
           )}
           <button
             type="button"
             className="outline-btn"
-            style={{ width: "auto", minHeight: 38, padding: "0 12px" }}
+            style={{ width: "auto", minHeight: 36, padding: "0 10px" }}
             onClick={() => {
               if (mode === "modal") closeModal();
               openSubScreen("live_dashboard");
@@ -865,6 +865,16 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
           >
             Admin Fares
           </button>
+          {mode === "modal" && (
+            <button
+              type="button"
+              className="outline-btn"
+              style={{ width: "auto", minHeight: 36, padding: "0 10px" }}
+              onClick={closeModal}
+            >
+              Close
+            </button>
+          )}
         </div>
       </div>
     </div>

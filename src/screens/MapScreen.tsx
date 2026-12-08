@@ -237,6 +237,8 @@ export const MapScreen: React.FC = () => {
   const [focusedFareZoneId, setFocusedFareZoneId] = useState<string | null>(null);
   const [mapPose, setMapPose] = useState<{ bearing: number; tilt: number }>({ bearing: 0, tilt: 0 });
   const [smoothedLiveFix, setSmoothedLiveFix] = useState<KalmanSmoothedFix | null>(null);
+  const [meterHudMinimized, setMeterHudMinimized] = useState(false);
+  const [gpsHudMinimized, setGpsHudMinimized] = useState(false);
 
   // Presentation-only 2D ENU Kalman filter — smooths marker & HUD coordinates without ever
   // mutating raw WGS84 readings persisted in live session records / checkpoints / trip logs.
@@ -960,25 +962,113 @@ export const MapScreen: React.FC = () => {
       null
     : null;
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      if (showSearchDropdown) {
+        setIsSearchFocused(false);
+        setMapSearch("");
+        setOnlineHits([]);
+        searchInputRef.current?.blur();
+        return;
+      }
+      if (isPickingOnMap) {
+        cancelMapPinPicker();
+        return;
+      }
+      if (isNavigatingTrip) {
+        setIsNavigatingTrip(false);
+        return;
+      }
+      if (selectedFareRecordId) {
+        setSelectedFareRecordId(null);
+        return;
+      }
+      if (selectedPlace) {
+        setSelectedPlace(null);
+        return;
+      }
+      if (selectedStop) {
+        setSelectedStop(null);
+        return;
+      }
+      if (selectedBuilding) {
+        setSelectedBuilding(null);
+        return;
+      }
+      if (highlightedRouteId) {
+        setHighlightedRouteId(null);
+        return;
+      }
+      if (activePlan) {
+        clearTripPlan();
+        return;
+      }
+      if (replayedTripId) {
+        setReplayedTripId(null);
+        return;
+      }
+      if (is3DMode) {
+        toggle3DMode();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [
+    showSearchDropdown,
+    setMapSearch,
+    isPickingOnMap,
+    cancelMapPinPicker,
+    isNavigatingTrip,
+    setIsNavigatingTrip,
+    selectedFareRecordId,
+    setSelectedFareRecordId,
+    selectedPlace,
+    setSelectedPlace,
+    selectedStop,
+    setSelectedStop,
+    selectedBuilding,
+    setSelectedBuilding,
+    highlightedRouteId,
+    setHighlightedRouteId,
+    activePlan,
+    clearTripPlan,
+    replayedTripId,
+    setReplayedTripId,
+    is3DMode,
+    toggle3DMode
+  ]);
+
   const renderBottomCard = () => {
     if (isPickingOnMap) {
       return (
-        <div className="moryon-card pad-14 stack-10">
-          <div className="title-sm">
-            {pinPickTarget === "smart_ride_destination"
-              ? "Move map pin to Smart Ride destination"
-              : fil
-                ? "Itapat ang pin sa lokasyon"
-                : "Move map to pick destination"}
+        <div className="moryon-card pad-12 stack-8" data-map-dismissible="true">
+          <div className="row-between" style={{ gap: 6 }}>
+            <div className="title-sm grow">
+              {pinPickTarget === "smart_ride_destination"
+                ? "Move map pin to Smart Ride destination"
+                : fil
+                  ? "Itapat ang pin sa lokasyon"
+                  : "Move map to pick destination"}
+            </div>
+            <button
+              type="button"
+              className="card-close-btn"
+              aria-label="Close pin picker"
+              onClick={cancelMapPinPicker}
+            >
+              ✕
+            </button>
           </div>
           <div className="body-sm">
             {camera.lat.toFixed(5)}°, {camera.lng.toFixed(5)}°
           </div>
-          <div className="row">
-            <button className="outline-btn" type="button" onClick={cancelMapPinPicker}>
+          <div className="row" style={{ gap: 6 }}>
+            <button className="outline-btn" type="button" style={{ minHeight: 36 }} onClick={cancelMapPinPicker}>
               Cancel
             </button>
-            <button className="crimson-btn" type="button" onClick={confirmMapPinPick}>
+            <button className="crimson-btn" type="button" style={{ minHeight: 36 }} onClick={confirmMapPinPick}>
               Confirm Pin
             </button>
           </div>
@@ -996,8 +1086,8 @@ export const MapScreen: React.FC = () => {
       const nav = buildBilingualNavStep(leg, hasNextRide);
 
       return (
-        <div className="moryon-card pad-14 stack-10">
-          <div className="row-between">
+        <div className="moryon-card pad-12 stack-8" data-map-dismissible="true">
+          <div className="card-sticky-head row-between">
             <span className="mode-badge tricycle">
               {fil ? `HAKBANG ${idx + 1} SA ${activePlan.legs.length}` : `STEP ${idx + 1} OF ${activePlan.legs.length}`}
             </span>
@@ -1006,7 +1096,9 @@ export const MapScreen: React.FC = () => {
             </span>
             <button
               type="button"
-              style={{ border: "none", background: "transparent", color: "var(--ink-soft)", fontSize: "1.05rem", cursor: "pointer" }}
+              className="card-close-btn"
+              aria-label="Close trip guidance"
+              title="Close"
               onClick={() => setIsNavigatingTrip(false)}
             >
               ✕
@@ -1094,10 +1186,10 @@ export const MapScreen: React.FC = () => {
     if (activePlan) {
       const fareLabel = activePlan.totalFare ? formatPeso(activePlan.totalFare) : "Ask driver";
       return (
-        <div className="moryon-card pad-14 stack-10">
-          <div className="row-between">
-            <div className="grow">
-              <div className="title-sm">
+        <div className="moryon-card pad-12 stack-8" data-map-dismissible="true">
+          <div className="card-sticky-head row-between" style={{ gap: 6, alignItems: "flex-start" }}>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="title-sm" style={{ lineHeight: 1.2 }}>
                 {activePlan.fromName} → {activePlan.toName}
               </div>
               <div className="body-sm">
@@ -1105,12 +1197,21 @@ export const MapScreen: React.FC = () => {
                 {activePlan.transfers} transfer{activePlan.transfers === 1 ? "" : "s"}
               </div>
             </div>
-            <div style={{ textAlign: "right" }}>
-              <div style={{ fontWeight: 800, color: "var(--primary)" }}>{fareLabel}</div>
+            <div style={{ textAlign: "right", flexShrink: 0 }}>
+              <div style={{ fontWeight: 800, color: "var(--primary)", fontSize: "0.9rem" }}>{fareLabel}</div>
               <div className="label-xs">
                 {activePlan.fareType === "discounted" ? "20% off" : modeLabel(activePlan.primaryMode)}
               </div>
             </div>
+            <button
+              type="button"
+              className="card-close-btn"
+              aria-label="Close trip preview"
+              title="Cancel route preview"
+              onClick={clearTripPlan}
+            >
+              ✕
+            </button>
           </div>
 
           {tripOptions.length > 0 && (
@@ -1160,14 +1261,14 @@ export const MapScreen: React.FC = () => {
             )}
           </div>
 
-          <RouteWeatherCard />
-          <RouteNightLightingBadge />
+          <RouteWeatherCard compact />
+          <RouteNightLightingBadge compact />
 
-          <div className="row">
+          <div className="row" style={{ gap: 5 }}>
             <button
               className="outline-btn"
               type="button"
-              style={{ minHeight: 40 }}
+              style={{ minHeight: 34, padding: "0 8px", fontSize: "0.76rem" }}
               onClick={() =>
                 shareTextOrCopy(
                   formatShareableTripSteps(activePlan, prefs.language),
@@ -1180,33 +1281,44 @@ export const MapScreen: React.FC = () => {
             <button
               className="outline-btn"
               type="button"
-              style={{ minHeight: 40 }}
+              style={{ minHeight: 34, padding: "0 8px", fontSize: "0.76rem" }}
               onClick={() => {
                 if (destinationPoint) planAndFocusTrip(destinationPoint, originPoint);
               }}
             >
               ⇅ Swap
             </button>
-            <button className="outline-btn" type="button" style={{ minHeight: 40 }} onClick={saveActiveTrip}>
+            <button
+              className="outline-btn"
+              type="button"
+              style={{ minHeight: 34, padding: "0 8px", fontSize: "0.76rem" }}
+              onClick={saveActiveTrip}
+            >
               ★ Save
             </button>
-            <button className="outline-btn" type="button" style={{ minHeight: 40 }} onClick={clearTripPlan}>
-              ✕
+            <button
+              className="outline-btn danger"
+              type="button"
+              aria-label="Cancel trip plan"
+              style={{ minHeight: 34, padding: "0 9px", fontSize: "0.76rem" }}
+              onClick={clearTripPlan}
+            >
+              ✕ {fil ? "Kansela" : "Cancel"}
             </button>
           </div>
-          <div className="row" style={{ gap: 8 }}>
+          <div className="row" style={{ gap: 6 }}>
             <button
               className="crimson-btn grow"
               type="button"
-              style={{ minHeight: 44 }}
+              style={{ minHeight: 38 }}
               onClick={startTurnByTurnNavigation}
             >
-              {fil ? "Simulan ang Biyahe" : "Start Trip"}
+              {fil ? "Simulan" : "Start Trip"}
             </button>
             <button
               className="outline-btn"
               type="button"
-              style={{ width: "auto", minHeight: 44, padding: "0 12px" }}
+              style={{ width: "auto", minHeight: 38, padding: "0 10px" }}
               data-testid="map_route_fare_calc_btn"
               onClick={() => setActiveModal({ type: "fare_calculator" })}
             >
@@ -1216,10 +1328,10 @@ export const MapScreen: React.FC = () => {
               className="outline-btn"
               type="button"
               data-testid="map_route_live_tracking_btn"
-              style={{ width: "auto", minHeight: 44, padding: "0 14px", borderColor: "var(--primary)", color: "var(--primary)" }}
+              style={{ width: "auto", minHeight: 38, padding: "0 10px", borderColor: "var(--primary)", color: "var(--primary)" }}
               onClick={launchSmartRideFromMapContext}
             >
-              🧭 Live Tracking
+              🧭 Live
             </button>
           </div>
         </div>
@@ -1230,9 +1342,9 @@ export const MapScreen: React.FC = () => {
       const f = latestDriverFare(fareReports, highlighted.id, highlighted.mode);
       const amt = f ? applyFareType(f.fareRegular, prefs.fareType) : null;
       return (
-        <div className="moryon-card pad-14 stack-8">
-          <div className="row-between">
-            <div className="row">
+        <div className="moryon-card pad-12 stack-6" data-map-dismissible="true">
+          <div className="card-sticky-head row-between">
+            <div className="row" style={{ gap: 6 }}>
               <span className="route-pill" style={{ background: highlighted.color }}>
                 {highlighted.code}
               </span>
@@ -1240,7 +1352,8 @@ export const MapScreen: React.FC = () => {
             </div>
             <button
               type="button"
-              style={{ border: "none", background: "transparent", color: "var(--ink-soft)", fontSize: "1.1rem", cursor: "pointer" }}
+              className="card-close-btn"
+              aria-label="Close route preview"
               onClick={() => setHighlightedRouteId(null)}
             >
               ✕
@@ -1299,9 +1412,9 @@ export const MapScreen: React.FC = () => {
                 ? "GUSALI"
                 : "BUILDING";
       return (
-        <div className="moryon-card pad-14 stack-10">
-          <div className="row-between">
-            <div className="grow">
+        <div className="moryon-card pad-12 stack-8" data-map-dismissible="true">
+          <div className="card-sticky-head row-between" style={{ gap: 6, alignItems: "flex-start" }}>
+            <div className="grow" style={{ minWidth: 0 }}>
               <div className="label-xs" style={{ color: "var(--primary)" }}>
                 {catLabel} · 3D MODEL
               </div>
@@ -1312,7 +1425,8 @@ export const MapScreen: React.FC = () => {
             </div>
             <button
               type="button"
-              style={{ border: "none", background: "transparent", color: "var(--ink-soft)", fontSize: "1.1rem", cursor: "pointer" }}
+              className="card-close-btn"
+              aria-label="Close building preview"
               onClick={() => setSelectedBuilding(null)}
             >
               ✕
@@ -1376,10 +1490,10 @@ export const MapScreen: React.FC = () => {
             )
           : null;
         return (
-          <div className="moryon-card pad-14 stack-10" data-testid="map_selected_fare_card">
-            <div className="row-between" style={{ gap: 8 }}>
-              <div className="grow">
-                <div className="row" style={{ gap: 6, flexWrap: "wrap", marginBottom: 4 }}>
+          <div className="moryon-card pad-12 stack-8" data-testid="map_selected_fare_card" data-map-dismissible="true">
+            <div className="card-sticky-head row-between" style={{ gap: 6, alignItems: "flex-start" }}>
+              <div className="grow" style={{ minWidth: 0 }}>
+                <div className="row" style={{ gap: 5, flexWrap: "wrap", marginBottom: 3 }}>
                   <span className="mode-badge tricycle">🛺 {fZone.name}</span>
                   <span className="status-pill verified">
                     {hasPinCoords ? "OFFICIAL FARE · MAP PIN" : "OFFICIAL MTRB FARE"}
@@ -1402,7 +1516,7 @@ export const MapScreen: React.FC = () => {
                     </span>
                   ) : null}
                 </div>
-                <div className="title-md">DESTINATION: {fRec.destination}</div>
+                <div className="title-md" style={{ fontSize: "0.92rem" }}>DESTINATION: {fRec.destination}</div>
                 <div className="body-sm">
                   {formatPublicRecordCoordLabel(fRec)}
                   {hasPinCoords && fRec.coordinateSource ? ` · ${fRec.coordinateSource}` : ""}
@@ -1410,8 +1524,8 @@ export const MapScreen: React.FC = () => {
               </div>
               <button
                 type="button"
+                className="card-close-btn"
                 aria-label="Close fare card"
-                style={{ border: "none", background: "transparent", color: "var(--ink-soft)", fontSize: "1.1rem", cursor: "pointer" }}
                 onClick={() => setSelectedFareRecordId(null)}
               >
                 ✕
@@ -1534,10 +1648,10 @@ export const MapScreen: React.FC = () => {
         0.45
       );
       return (
-        <div className="moryon-card pad-14 stack-10">
-          <div className="row-between">
-            <div className="grow">
-              <div className="row" style={{ gap: 6, flexWrap: "wrap", marginBottom: 4 }}>
+        <div className="moryon-card pad-12 stack-8" data-map-dismissible="true">
+          <div className="card-sticky-head row-between" style={{ gap: 6, alignItems: "flex-start" }}>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 5, flexWrap: "wrap", marginBottom: 3 }}>
                 <span className="label-xs" style={{ color: cat.color }}>
                   {cat.icon} {fil ? cat.titleFil : cat.titleEn}
                 </span>
@@ -1545,12 +1659,13 @@ export const MapScreen: React.FC = () => {
                   {placeStatusLabel(pl.verificationStatus)}
                 </span>
               </div>
-              <div className="title-md">{pl.name}</div>
+              <div className="title-md" style={{ fontSize: "0.94rem" }}>{pl.name}</div>
               <div className="body-sm">{pl.address || `${pl.municipality || "Marinduque"}, Marinduque`}</div>
             </div>
             <button
               type="button"
-              style={{ border: "none", background: "transparent", color: "var(--ink-soft)", fontSize: "1.1rem", cursor: "pointer" }}
+              className="card-close-btn"
+              aria-label="Close place preview"
               onClick={() => setSelectedPlace(null)}
             >
               ✕
@@ -1706,9 +1821,9 @@ export const MapScreen: React.FC = () => {
     if (selectedStop) {
       const serving = mergedRoutes.filter((r) => (r.stopIds || []).includes(selectedStop.id));
       return (
-        <div className="moryon-card pad-14 stack-10">
-          <div className="row-between">
-            <div className="grow">
+        <div className="moryon-card pad-12 stack-8" data-map-dismissible="true">
+          <div className="card-sticky-head row-between" style={{ gap: 6, alignItems: "flex-start" }}>
+            <div className="grow" style={{ minWidth: 0 }}>
               <div className="title-md">{selectedStop.name}</div>
               <div className="body-sm">
                 {selectedStop.barangay || "Marinduque"} · {serving.length} Jeepney route
@@ -1720,7 +1835,8 @@ export const MapScreen: React.FC = () => {
             </div>
             <button
               type="button"
-              style={{ border: "none", background: "transparent", color: "var(--ink-soft)", fontSize: "1.1rem", cursor: "pointer" }}
+              className="card-close-btn"
+              aria-label="Close stop preview"
               onClick={() => setSelectedStop(null)}
             >
               ✕
@@ -2061,7 +2177,32 @@ export const MapScreen: React.FC = () => {
             </div>
 
             {showSearchDropdown && (
-              <div className="search-dropdown" role="listbox">
+              <div className="search-dropdown" role="listbox" data-map-dismissible="true">
+                <div className="search-dropdown-head">
+                  <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                    {mapSearch.trim() === ""
+                      ? fil
+                        ? "MAGHANAP SA MARINDUQUE"
+                        : "SEARCH MARINDUQUE"
+                      : fil
+                        ? "RESULTA NG PAGHAHANAP"
+                        : "SEARCH RESULTS"}
+                  </span>
+                  <button
+                    type="button"
+                    className="search-close-pill"
+                    aria-label="Close search"
+                    onClick={() => {
+                      setIsSearchFocused(false);
+                      setMapSearch("");
+                      setOnlineHits([]);
+                      setSearchFilter("all");
+                      searchInputRef.current?.blur();
+                    }}
+                  >
+                    ✕ {fil ? "Isara" : "Cancel"}
+                  </button>
+                </div>
                 {mapSearch.trim() === "" ? (
                   <div className="search-empty-section">
                     {recentSearches.length > 0 && (
@@ -2589,9 +2730,19 @@ export const MapScreen: React.FC = () => {
                   </>
                 ) : (
                   <span className="grow">
-                    🏢 {filteredBuildings.length} OpenStreetMap 3D buildings · Tap any building to inspect
+                    🏢 {filteredBuildings.length} OSM 3D buildings · Tap to inspect
                   </span>
                 )}
+                <button
+                  type="button"
+                  className="card-close-btn"
+                  style={{ width: 24, height: 24, fontSize: "0.72rem" }}
+                  aria-label="Close 3D buildings mode"
+                  title="Exit 3D"
+                  onClick={toggle3DMode}
+                >
+                  ✕
+                </button>
               </div>
 
               <div className="bar-3d-filters">
@@ -2807,32 +2958,33 @@ export const MapScreen: React.FC = () => {
         )}
         <SmartRideLiveHud />
         {pendingSessionCheckpoint && liveMeter.status === "idle" && !smartRideSession && (
-          <div className="meter-hud-card row-between" style={{ marginBottom: 8, borderColor: "#d97706" }}>
-            <div className="grow">
+          <div className="meter-hud-card row-between" data-map-dismissible="true" style={{ marginBottom: 6, borderColor: "#d97706", gap: 6 }}>
+            <div className="grow" style={{ minWidth: 0 }}>
               <div className="label-xs" style={{ color: "#d97706" }}>
-                INTERRUPTED LIVE GPS SESSION ({pendingSessionCheckpoint.tripCode || "MRQ"})
+                INTERRUPTED GPS SESSION ({pendingSessionCheckpoint.tripCode || "MRQ"})
               </div>
               <div className="body-sm">
                 {((pendingSessionCheckpoint.distanceMeters || 0) / 1000).toFixed(2)} km ·{" "}
-                {formatDurationClock(pendingSessionCheckpoint.elapsedSec || 0)} · Resume without duplicating?
+                {formatDurationClock(pendingSessionCheckpoint.elapsedSec || 0)}
               </div>
             </div>
-            <div className="row" style={{ gap: 6 }}>
-              <button
-                className="outline-btn"
-                type="button"
-                style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
-                onClick={discardInterruptedSession}
-              >
-                End
-              </button>
+            <div className="row" style={{ gap: 5, flexShrink: 0 }}>
               <button
                 className="crimson-btn"
                 type="button"
-                style={{ width: "auto", minHeight: 34, padding: "0 12px", background: "#0d9488" }}
+                style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.75rem", background: "#0d9488" }}
                 onClick={restoreInterruptedSession}
               >
                 Resume
+              </button>
+              <button
+                className="card-close-btn"
+                type="button"
+                aria-label="Close interrupted GPS session"
+                title="Dismiss"
+                onClick={discardInterruptedSession}
+              >
+                ✕
               </button>
             </div>
           </div>
@@ -2887,10 +3039,43 @@ export const MapScreen: React.FC = () => {
               filterNotes.push(`${liveMeter.gapCount} gap${liveMeter.gapCount === 1 ? "" : "s"}`);
             }
 
+            if (meterHudMinimized) {
+              return (
+                <div className="meter-hud-card row-between" style={{ marginBottom: 6, padding: "7px 10px", gap: 6 }}>
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <span className="title-sm" style={{ fontSize: "0.78rem" }}>
+                      📡 {(liveMeter.distanceMeters / 1000).toFixed(2)} km · {formatPeso(liveMeter.farePhp)} ·{" "}
+                      {formatDurationClock(liveMeter.elapsedSec)}
+                    </span>
+                  </div>
+                  <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="card-close-btn"
+                      aria-label="Expand live meter"
+                      title="Expand"
+                      onClick={() => setMeterHudMinimized(false)}
+                    >
+                      ▴
+                    </button>
+                    <button
+                      type="button"
+                      className="card-close-btn"
+                      aria-label="Close live meter"
+                      title="End journey"
+                      onClick={() => stopLiveMeter(true)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
             return (
-              <div className="meter-hud-card stack-8" style={{ marginBottom: 8 }}>
-                <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
-                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <div className="meter-hud-card stack-6" style={{ marginBottom: 6 }}>
+                <div className="card-sticky-head row-between" style={{ gap: 4 }}>
+                  <div className="row" style={{ gap: 4, flexWrap: "wrap", minWidth: 0 }}>
                     <span
                       className={`status-pill ${
                         liveMeter.status === "tracking" && hasMeterFix && !liveMeter.outsideOperatingArea
@@ -2907,15 +3092,33 @@ export const MapScreen: React.FC = () => {
                       {headline}
                     </span>
                     <span className={`gps-quality-badge ${accInfo.tier}`}>
-                      {accInfo.meters !== null
-                        ? `${accInfo.formattedMeters} · ${accInfo.label}`
-                        : "Accuracy unavailable"}
+                      {accInfo.meters !== null ? `${accInfo.formattedMeters}` : "No GPS"}
                     </span>
                     <span className={`mode-badge ${liveMeter.mode}`}>{modeLabel(liveMeter.mode)}</span>
                   </div>
-                  <span className="body-sm" style={{ fontWeight: 700 }}>
-                    {formatDurationClock(liveMeter.elapsedSec)}
-                  </span>
+                  <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                    <span className="body-sm" style={{ fontWeight: 700, fontSize: "0.74rem" }}>
+                      {formatDurationClock(liveMeter.elapsedSec)}
+                    </span>
+                    <button
+                      type="button"
+                      className="card-close-btn"
+                      aria-label="Minimize live meter"
+                      title="Minimize"
+                      onClick={() => setMeterHudMinimized(true)}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="card-close-btn"
+                      aria-label="Close live meter"
+                      title="End journey"
+                      onClick={() => stopLiveMeter(true)}
+                    >
+                      ✕
+                    </button>
+                  </div>
                 </div>
 
                 <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -3117,10 +3320,46 @@ export const MapScreen: React.FC = () => {
             const walkProviderOff = (userLiveTelemetry.gpsProviderEnabled ?? gpsProviderEnabled) === false;
             const walkFilterCount = userLiveTelemetry.rejectedJumpCount + userLiveTelemetry.driftSuppressedCount;
 
+            if (gpsHudMinimized) {
+              return (
+                <div className="meter-hud-card row-between" style={{ marginBottom: 6, padding: "7px 10px", gap: 6 }}>
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <span className="title-sm" style={{ fontSize: "0.78rem" }}>
+                      📍 GPS Active ·{" "}
+                      {userLiveTelemetry.distanceMeters >= 1000
+                        ? `${(userLiveTelemetry.distanceMeters / 1000).toFixed(2)} km`
+                        : `${Math.round(userLiveTelemetry.distanceMeters)} m`}
+                      {accInfo.meters !== null ? ` · ${accInfo.formattedMeters}` : ""}
+                    </span>
+                  </div>
+                  <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="card-close-btn"
+                      aria-label="Expand GPS status"
+                      title="Expand"
+                      onClick={() => setGpsHudMinimized(false)}
+                    >
+                      ▴
+                    </button>
+                    <button
+                      type="button"
+                      className="card-close-btn"
+                      aria-label="Close GPS tracker"
+                      title="Stop GPS"
+                      onClick={stopLocateWatch}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
             return (
-              <div className="meter-hud-card stack-8" style={{ marginBottom: 8 }}>
-                <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
-                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <div className="meter-hud-card stack-6" style={{ marginBottom: 6 }}>
+                <div className="card-sticky-head row-between" style={{ gap: 4 }}>
+                  <div className="row" style={{ gap: 4, flexWrap: "wrap", minWidth: 0 }}>
                     <span
                       className={`status-pill ${
                         userLiveTelemetry.hasRealFix &&
@@ -3139,16 +3378,34 @@ export const MapScreen: React.FC = () => {
                       {walkHeadline}
                     </span>
                     <span className={`gps-quality-badge ${accInfo.tier}`}>
-                      {accInfo.meters !== null
-                        ? `${accInfo.formattedMeters} · ${accInfo.label}`
-                        : "Accuracy unavailable"}
+                      {accInfo.meters !== null ? `${accInfo.formattedMeters}` : "No GPS"}
                     </span>
                   </div>
-                  <span className="title-sm" style={{ color: "#0d9488" }}>
-                    {userLiveTelemetry.distanceMeters >= 1000
-                      ? `${(userLiveTelemetry.distanceMeters / 1000).toFixed(2)} km`
-                      : `${Math.round(userLiveTelemetry.distanceMeters)} m`}
-                  </span>
+                  <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                    <span className="title-sm" style={{ color: "#0d9488", fontSize: "0.8rem" }}>
+                      {userLiveTelemetry.distanceMeters >= 1000
+                        ? `${(userLiveTelemetry.distanceMeters / 1000).toFixed(2)} km`
+                        : `${Math.round(userLiveTelemetry.distanceMeters)} m`}
+                    </span>
+                    <button
+                      type="button"
+                      className="card-close-btn"
+                      aria-label="Minimize GPS status"
+                      title="Minimize"
+                      onClick={() => setGpsHudMinimized(true)}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="card-close-btn"
+                      aria-label="Close GPS tracker"
+                      title="Stop GPS"
+                      onClick={stopLocateWatch}
+                    >
+                      ✕
+                    </button>
+                  </div>
                 </div>
 
                 <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -3290,8 +3547,8 @@ export const MapScreen: React.FC = () => {
           })()}
 
         {liveMeter.status === "idle" && !smartRideSession && replayedTrip && (
-          <div className="meter-hud-card row-between" style={{ marginBottom: 8 }}>
-            <div className="grow">
+          <div className="meter-hud-card row-between" data-map-dismissible="true" style={{ marginBottom: 6, gap: 6 }}>
+            <div className="grow" style={{ minWidth: 0 }}>
               <div className="label-xs" style={{ color: "#0d9488" }}>
                 {"fareCalculation" in replayedTrip
                   ? `SMART RIDE TRAIL REPLAY (${replayedTrip.tripCode})`
@@ -3317,9 +3574,10 @@ export const MapScreen: React.FC = () => {
               </div>
             </div>
             <button
-              className="outline-btn"
+              className="card-close-btn"
               type="button"
-              style={{ width: "auto", minHeight: 36, padding: "0 10px" }}
+              aria-label="Close trail replay"
+              title="Close replay"
               onClick={() => setReplayedTripId(null)}
             >
               ✕

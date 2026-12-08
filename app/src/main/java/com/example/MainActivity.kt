@@ -1195,12 +1195,14 @@ private val JS_HANDLE_BACK_SCRIPT = """
     (function() {
       var closeBtn = document.querySelector('[role="dialog"] button[aria-label*="Close" i], [aria-modal="true"] button[aria-label*="Close" i]');
       if (closeBtn) { closeBtn.click(); return true; }
+      var mapCloseBtn = document.querySelector('[data-map-dismissible="true"] button[aria-label*="Close" i]');
+      if (mapCloseBtn) { mapCloseBtn.click(); return true; }
       var backBtn = document.querySelector('header button[aria-label*="Back" i], button[aria-label="Go back" i]');
       if (backBtn) { backBtn.click(); return true; }
       var esc = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
-      var before = document.querySelectorAll('[role="dialog"], [aria-modal="true"]').length;
+      var before = document.querySelectorAll('[role="dialog"], [aria-modal="true"], [data-map-dismissible="true"]').length;
       document.dispatchEvent(esc);
-      var after = document.querySelectorAll('[role="dialog"], [aria-modal="true"]').length;
+      var after = document.querySelectorAll('[role="dialog"], [aria-modal="true"], [data-map-dismissible="true"]').length;
       return before > 0 && after < before;
     })();
 """.trimIndent()

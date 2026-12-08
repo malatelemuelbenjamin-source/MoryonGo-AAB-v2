@@ -74,6 +74,7 @@ export const SmartRideLiveHud: React.FC = () => {
   } = useMoryon();
 
   const [showDetails, setShowDetails] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   const [confirmAction, setConfirmAction] = useState<"end" | "cancel" | null>(
     null
   );
@@ -82,33 +83,44 @@ export const SmartRideLiveHud: React.FC = () => {
     const ck = pendingSmartRideCheckpoint.session;
     return (
       <div
-        className="meter-hud-card stack-8"
+        className="meter-hud-card stack-6"
         data-testid="smart_ride_checkpoint_banner"
-        style={{ marginBottom: 8, borderColor: "#d97706" }}
+        data-map-dismissible="true"
+        style={{ marginBottom: 6, borderColor: "#d97706" }}
       >
-        <div className="label-xs" style={{ color: "#b45309" }}>
-          SMART RIDE INTERRUPTED ({ck.tripCode})
+        <div className="row-between" style={{ gap: 6 }}>
+          <div className="label-xs" style={{ color: "#b45309" }}>
+            SMART RIDE INTERRUPTED ({ck.tripCode})
+          </div>
+          <button
+            type="button"
+            className="card-close-btn"
+            aria-label="Close interrupted ride"
+            title="Dismiss"
+            onClick={discardInterruptedSmartRide}
+          >
+            ✕
+          </button>
         </div>
         <div className="body-sm">
-          <strong>Your ride tracking was interrupted. Reconnecting to GPS...</strong>
-          <br />
+          <strong>Your ride tracking was interrupted.</strong>{" "}
           {ck.vehicleType === "jeepney" ? "🚌 Jeepney" : "🛺 Tricycle"} to{" "}
           {ck.destination.name} · {(ck.distanceMeters / 1000).toFixed(2)} km ·{" "}
           {formatDurationClock(ck.elapsedSec)}
         </div>
-        <div className="row" style={{ gap: 8 }}>
+        <div className="row" style={{ gap: 6 }}>
           <button
             type="button"
             className="outline-btn"
-            style={{ width: "auto", minHeight: 34, padding: "0 12px" }}
+            style={{ width: "auto", minHeight: 32, padding: "0 10px" }}
             onClick={discardInterruptedSmartRide}
           >
-            Close Interrupted Ride
+            Cancel Ride
           </button>
           <button
             type="button"
             className="crimson-btn grow"
-            style={{ minHeight: 34, background: "#0d9488" }}
+            style={{ minHeight: 32, background: "#0d9488" }}
             onClick={resumeInterruptedSmartRide}
           >
             Reconnect &amp; Resume
@@ -147,30 +159,108 @@ export const SmartRideLiveHud: React.FC = () => {
     if (s.displayLocation) setFollowUserLocation(true);
   };
 
+  if (minimized && !s.arrival.needsManualConfirmation && !confirmAction) {
+    return (
+      <div
+        className="meter-hud-card row-between"
+        data-testid="smart_ride_live_hud"
+        style={{
+          marginBottom: 6,
+          padding: "7px 10px",
+          gap: 6,
+          borderColor: s.arrival.insideGeofence ? "#059669" : "var(--primary)"
+        }}
+      >
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="row" style={{ gap: 5, flexWrap: "nowrap" }}>
+            <span className={`status-pill ${meta.pillClass}`} style={{ flexShrink: 0 }}>
+              {s.vehicleType === "jeepney" ? "🚌" : "🛺"} LIVE
+            </span>
+            <span
+              className="title-sm"
+              style={{
+                fontSize: "0.78rem",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis"
+              }}
+            >
+              {(s.distanceMeters / 1000).toFixed(2)} km ·{" "}
+              {est.available && est.finalFarePhp !== null
+                ? formatPeso(est.finalFarePhp)
+                : "Fare N/A"}{" "}
+              · {formatDurationClock(s.elapsedSec)}
+            </span>
+          </div>
+        </div>
+        <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+          <button
+            type="button"
+            className="card-close-btn"
+            aria-label="Expand Smart Ride panel"
+            title="Expand"
+            onClick={() => setMinimized(false)}
+          >
+            ▴
+          </button>
+          <button
+            type="button"
+            className="card-close-btn"
+            aria-label="Cancel Smart Ride"
+            title="Cancel ride"
+            onClick={() => {
+              setMinimized(false);
+              setConfirmAction("cancel");
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="meter-hud-card stack-8"
+      className="meter-hud-card stack-6"
       data-testid="smart_ride_live_hud"
       style={{
-        marginBottom: 8,
+        marginBottom: 6,
         borderColor: s.arrival.insideGeofence ? "#059669" : "var(--primary)"
       }}
     >
-      <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
-        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+      <div className="row-between" style={{ gap: 4 }}>
+        <div className="row" style={{ gap: 4, flexWrap: "wrap", minWidth: 0 }}>
           <span className={`status-pill ${meta.pillClass}`}>{meta.label}</span>
           <span className={`mode-badge ${s.vehicleType}`}>
             {s.vehicleType === "jeepney" ? "🚌 Jeepney" : "🛺 Tricycle"}
           </span>
           <span className={`gps-quality-badge ${accInfo.tier}`}>
             {accInfo.meters !== null
-              ? `${accInfo.formattedMeters} · ${accInfo.label}`
-              : "Acquiring GPS"}
+              ? `${accInfo.formattedMeters}`
+              : "Acquiring"}
           </span>
         </div>
-        <span className="body-sm" style={{ fontWeight: 800 }}>
-          {formatDurationClock(s.elapsedSec)}
-        </span>
+        <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+          <button
+            type="button"
+            className="card-close-btn"
+            aria-label="Minimize Smart Ride panel"
+            title="Minimize"
+            onClick={() => setMinimized(true)}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="card-close-btn"
+            aria-label="Cancel Smart Ride"
+            title="Cancel ride"
+            onClick={() => setConfirmAction("cancel")}
+          >
+            ✕
+          </button>
+        </div>
       </div>
 
       <div className="row-between" style={{ gap: 6 }}>
@@ -185,17 +275,17 @@ export const SmartRideLiveHud: React.FC = () => {
           >
             {s.originLabel} → {s.destination.name}
           </div>
-          <div className="body-sm" style={{ fontSize: "0.74rem" }}>
+          <div className="body-sm" style={{ fontSize: "0.7rem" }}>
             {s.destination.municipality} ·{" "}
             {s.arrival.distanceToDestinationM !== null
-              ? `${Math.round(s.arrival.distanceToDestinationM)} m to destination geofence (${s.arrival.geofenceRadiusM} m)`
-              : `Geofence radius ${s.arrival.geofenceRadiusM} m`}
+              ? `${Math.round(s.arrival.distanceToDestinationM)} m to destination (${s.arrival.geofenceRadiusM} m)`
+              : `Geofence ${s.arrival.geofenceRadiusM} m`}
           </div>
         </div>
         <button
           type="button"
           className="outline-btn"
-          style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+          style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.7rem" }}
           onClick={centerOnRide}
         >
           ◎ Map
@@ -204,16 +294,16 @@ export const SmartRideLiveHud: React.FC = () => {
 
       <div className="meter-hud-metrics">
         <div className="meter-metric-box">
-          <div className="label-xs">GPS DISTANCE</div>
+          <div className="label-xs">DISTANCE</div>
           <div className="meter-metric-val">
             {(s.distanceMeters / 1000).toFixed(2)} km
           </div>
         </div>
         <div className="meter-metric-box">
-          <div className="label-xs">ESTIMATED FARE</div>
+          <div className="label-xs">EST. FARE</div>
           <div
             className="meter-metric-val teal"
-            style={!est.available ? { fontSize: "0.76rem", color: "#b45309" } : undefined}
+            style={!est.available ? { fontSize: "0.72rem", color: "#b45309" } : undefined}
           >
             {est.available && est.finalFarePhp !== null
               ? formatPeso(est.finalFarePhp)
@@ -221,37 +311,23 @@ export const SmartRideLiveHud: React.FC = () => {
           </div>
         </div>
         <div className="meter-metric-box">
-          <div className="label-xs">TRIP DURATION</div>
+          <div className="label-xs">DURATION</div>
           <div className="meter-metric-val" data-testid="smart_ride_hud_duration">
             {formatDurationClock(s.elapsedSec)}
           </div>
         </div>
-        <div className="meter-metric-box">
-          <div className="label-xs">SPEED</div>
-          <div className="meter-metric-val" data-testid="smart_ride_hud_speed">
-            {typeof s.speedKmh === "number" ? `${s.speedKmh.toFixed(1)} km/h` : "0.0 km/h"}
-          </div>
-        </div>
-        <div className="meter-metric-box">
-          <div className="label-xs">DIRECTION</div>
-          <div
-            className="meter-metric-val"
-            data-testid="smart_ride_hud_direction"
-            style={{ fontSize: "0.86rem" }}
-          >
-            {headingDisplay}
-          </div>
-        </div>
-        <div className="meter-metric-box">
-          <div className="label-xs">PATH COORDS</div>
-          <div
-            className="meter-metric-val"
-            data-testid="smart_ride_hud_path_coords"
-            style={{ fontSize: "0.86rem" }}
-          >
-            {s.points.length} {s.points.length === 1 ? "pt" : "pts"}
-          </div>
-        </div>
+      </div>
+
+      <div className="gps-meta-grid">
+        <span className="gps-meta-pill" data-testid="smart_ride_hud_speed">
+          {typeof s.speedKmh === "number" ? `${s.speedKmh.toFixed(1)} km/h` : "0.0 km/h"}
+        </span>
+        <span className="gps-meta-pill" data-testid="smart_ride_hud_direction">
+          {headingDisplay}
+        </span>
+        <span className="gps-meta-pill" data-testid="smart_ride_hud_path_coords">
+          {s.points.length} {s.points.length === 1 ? "pt" : "pts"}
+        </span>
       </div>
 
       {s.arrival.needsManualConfirmation && (
@@ -432,30 +508,30 @@ export const SmartRideLiveHud: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
           <button
             type="button"
             className="outline-btn grow"
-            style={{ minHeight: 36 }}
+            style={{ minHeight: 32, padding: "0 8px", fontSize: "0.76rem" }}
             onClick={() => setShowDetails((v) => !v)}
           >
-            {showDetails ? "Hide Details" : "View Trip Details"}
+            {showDetails ? "Hide Details" : "Details"}
           </button>
           <button
             type="button"
             className="outline-btn danger"
-            style={{ width: "auto", minHeight: 36, padding: "0 10px" }}
+            style={{ width: "auto", minHeight: 32, padding: "0 9px", fontSize: "0.76rem" }}
             onClick={() => setConfirmAction("cancel")}
           >
-            Cancel Ride
+            Cancel
           </button>
           <button
             type="button"
             className="crimson-btn"
-            style={{ width: "auto", minHeight: 36, padding: "0 12px" }}
+            style={{ width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.76rem" }}
             onClick={() => setConfirmAction("end")}
           >
-            End Ride Manually
+            End Ride
           </button>
         </div>
       )}

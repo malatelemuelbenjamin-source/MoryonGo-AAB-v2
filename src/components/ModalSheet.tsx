@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 
 interface ModalSheetProps {
   onClose: () => void;
@@ -7,6 +7,17 @@ interface ModalSheetProps {
 }
 
 export const ModalSheet: React.FC<ModalSheetProps> = ({ onClose, children, maxWidth }) => {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
   return (
     <div
       className="modal-backdrop"
@@ -17,6 +28,9 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({ onClose, children, maxWi
       }}
     >
       <div className="modal-sheet" style={maxWidth ? { maxWidth } : undefined}>
+        <div className="modal-handle-wrap" aria-hidden="true">
+          <span className="modal-handle" />
+        </div>
         {children}
       </div>
     </div>
@@ -31,14 +45,20 @@ interface ModalHeaderProps {
 }
 
 export const ModalHeader: React.FC<ModalHeaderProps> = ({ title, subtitle, onClose, extra }) => (
-  <div className="row-between">
-    <div className="grow">
-      <h2 className="title-md">{title}</h2>
-      {subtitle ? <p className="body-sm">{subtitle}</p> : null}
+  <div className="modal-header-sticky row-between">
+    <div className="grow" style={{ minWidth: 0 }}>
+      <h2 className="title-md" style={{ lineHeight: 1.2 }}>{title}</h2>
+      {subtitle ? <p className="body-sm" style={{ marginTop: 1 }}>{subtitle}</p> : null}
     </div>
-    <div className="row">
+    <div className="row" style={{ gap: 6, flexShrink: 0 }}>
       {extra}
-      <button type="button" className="circle-btn" onClick={onClose} aria-label="Close">
+      <button
+        type="button"
+        className="circle-btn modal-close-btn"
+        onClick={onClose}
+        aria-label="Close"
+        title="Close (Esc)"
+      >
         ✕
       </button>
     </div>

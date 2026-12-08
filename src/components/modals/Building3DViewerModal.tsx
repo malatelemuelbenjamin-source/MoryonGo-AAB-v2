@@ -346,13 +346,13 @@ export const Building3DViewerModal: React.FC<{ building: OsmBuilding }> = ({ bui
   extraChips.push(`OSM ${b.id}`);
 
   return (
-    <ModalSheet onClose={closeModal}>
-      <div className="row" style={{ alignItems: "flex-start" }}>
+    <ModalSheet onClose={closeModal} maxWidth={480}>
+      <div className="modal-header-sticky row" style={{ alignItems: "flex-start", gap: 8 }}>
         <div
           style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
+            width: 36,
+            height: 36,
+            borderRadius: 10,
             background: catBg,
             color: catColor,
             display: "flex",
@@ -361,12 +361,12 @@ export const Building3DViewerModal: React.FC<{ building: OsmBuilding }> = ({ bui
             flexShrink: 0
           }}
         >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
             <path d="M12 2L3 7v10l9 5 9-5V7l-9-5zm0 2.18L18.6 7.8 12 11.42 5.4 7.8 12 4.18zM5 9.65l6 3.3v6.87l-6-3.33V9.65zm8 10.17v-6.87l6-3.3v6.84l-6 3.33z" />
           </svg>
         </div>
-        <div className="grow">
-          <div className="row" style={{ gap: 6, marginBottom: 4 }}>
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="row" style={{ gap: 5, marginBottom: 2 }}>
             <span className="cat-badge-3d" style={{ background: catBg, color: catColor }}>
               {catText}
             </span>
@@ -374,12 +374,12 @@ export const Building3DViewerModal: React.FC<{ building: OsmBuilding }> = ({ bui
               3D OSM
             </span>
           </div>
-          <div className="title-md">{b.name}</div>
+          <div className="title-md" style={{ lineHeight: 1.2 }}>{b.name}</div>
           <div className="body-sm">
             {b.subType} · {b.address}
           </div>
         </div>
-        <button className="circle-btn" onClick={closeModal} type="button" aria-label="Close">
+        <button className="circle-btn modal-close-btn" onClick={closeModal} type="button" aria-label="Close" title="Close (Esc)">
           ✕
         </button>
       </div>
@@ -485,9 +485,9 @@ export const Building3DViewerModal: React.FC<{ building: OsmBuilding }> = ({ bui
         ))}
       </div>
 
-      <div className="row">
+      <div className="row" style={{ gap: 6 }}>
         <button
-          className="crimson-btn"
+          className="crimson-btn grow"
           type="button"
           onClick={() => {
             closeModal();
@@ -499,12 +499,20 @@ export const Building3DViewerModal: React.FC<{ building: OsmBuilding }> = ({ bui
         <button
           className="outline-btn"
           type="button"
-          style={{ width: "auto", padding: "0 16px" }}
+          style={{ width: "auto", padding: "0 12px" }}
           onClick={() => {
             addSavedPlace({ label: b.name, name: b.address || b.subType, lat: b.centerLat, lng: b.centerLng });
           }}
         >
           {fil ? "I-save" : "Save"}
+        </button>
+        <button
+          className="outline-btn"
+          type="button"
+          style={{ width: "auto", padding: "0 12px" }}
+          onClick={closeModal}
+        >
+          {fil ? "Isara" : "Close"}
         </button>
       </div>
     </ModalSheet>
