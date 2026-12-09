@@ -1,5 +1,6 @@
 import React from "react";
 import { MUNI_CENTERS, OFFLINE_REGIONS_DEF, modeLabel } from "../constants/marinduque";
+import { useAuth } from "../context/AuthContext";
 import { useMoryon } from "../context/MoryonContext";
 import { useNightVision } from "../context/NightVisionContext";
 import { useWeather } from "../context/WeatherContext";
@@ -38,6 +39,7 @@ export const MoreScreen: React.FC = () => {
     openTricycleZonePortal,
     setActiveModal
   } = useMoryon();
+  const { user: authUser, profile: authProfile, isSyncing, syncCloudData } = useAuth();
   const { activeBundle, selectedTarget, pagasa, unreadNotificationCount } = useWeather();
   const {
     nightPrefs,
@@ -103,37 +105,110 @@ export const MoreScreen: React.FC = () => {
             padding: 14
           }}
         >
-          <div className="row">
-            <div
-              style={{
-                width: 48,
-                height: 48,
-                borderRadius: "50%",
-                background: "var(--primary)",
-                color: "var(--on-primary)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontWeight: 800,
-                fontSize: "1.15rem",
-                flexShrink: 0
-              }}
-            >
-              {driverProfile ? driverProfile.driverName.slice(0, 1).toUpperCase() : "M"}
+          <div className="row" style={{ gap: 12, alignItems: "center" }}>
+            {authProfile?.photoURL ? (
+              <img
+                src={authProfile.photoURL}
+                alt={authProfile.displayName}
+                referrerPolicy="no-referrer"
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: "50%",
+                  objectFit: "cover",
+                  border: "2px solid #10b981",
+                  flexShrink: 0
+                }}
+              />
+            ) : (
+              <div
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: "50%",
+                  background: "var(--primary)",
+                  color: "var(--on-primary)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontWeight: 800,
+                  fontSize: "1.15rem",
+                  flexShrink: 0
+                }}
+              >
+                {authUser
+                  ? (authProfile?.displayName || authUser.email || "M").slice(0, 1).toUpperCase()
+                  : driverProfile
+                    ? driverProfile.driverName.slice(0, 1).toUpperCase()
+                    : "M"}
+              </div>
+            )}
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div
+                className="title-md"
+                style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+              >
+                {authUser
+                  ? authProfile?.displayName || authUser.displayName || "Marinduque Commuter"
+                  : driverProfile
+                    ? driverProfile.driverName
+                    : "Marinduque Commuter"}
+              </div>
+              <div
+                className="body-sm"
+                style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+              >
+                {authUser
+                  ? authUser.email
+                  : driverProfile
+                    ? `Registered ${modeLabel(driverProfile.vehicleType)} Operator · #${driverProfile.bodyNumber}`
+                    : fil
+                      ? "Guest mode · Mag-sign in para sa cloud backup"
+                      : "Guest mode · Sign in to back up places & rides"}
+              </div>
+              <div className="row" style={{ marginTop: 4, gap: 6, flexWrap: "wrap" }}>
+                <span className="mode-badge tricycle">
+                  {authUser
+                    ? `● ${authProfile?.homeMunicipality || "Boac"} · ${(authProfile?.discountType || "regular").toUpperCase()}`
+                    : "● MoryonGo Marinduque"}
+                </span>
+              </div>
             </div>
-            <div className="grow">
-              <div className="title-md">
-                {driverProfile ? driverProfile.driverName : "Marinduque Commuter"}
-              </div>
-              <div className="body-sm">
-                {driverProfile
-                  ? `Registered ${modeLabel(driverProfile.vehicleType)} Operator · #${driverProfile.bodyNumber}`
-                  : "Commuter read-only fare mode"}
-              </div>
-              <div style={{ marginTop: 4 }}>
-                <span className="mode-badge tricycle">● MoryonGo Marinduque</span>
-              </div>
-            </div>
+          </div>
+          <div className="row" style={{ gap: 8, marginTop: 10 }}>
+            {authUser ? (
+              <>
+                <button
+                  type="button"
+                  className="outline-btn grow"
+                  data-testid="more_account_manage_btn"
+                  style={{ minHeight: 34, fontSize: "0.78rem" }}
+                  onClick={() => setActiveModal({ type: "auth" })}
+                >
+                  {fil ? "Account & Profile" : "Manage Account"}
+                </button>
+                <button
+                  type="button"
+                  className="crimson-btn"
+                  data-testid="more_account_sync_btn"
+                  disabled={isSyncing}
+                  style={{ width: "auto", minHeight: 34, padding: "0 12px", fontSize: "0.78rem" }}
+                  onClick={() => void syncCloudData(false)}
+                >
+                  {isSyncing ? (fil ? "Syncing…" : "Syncing…") : (fil ? "↻ Sync" : "↻ Sync Cloud")}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="crimson-btn"
+                data-testid="more_google_signin_btn"
+                style={{ minHeight: 36, fontSize: "0.82rem" }}
+                onClick={() => setActiveModal({ type: "auth" })}
+              >
+                {fil ? "🔐 Mag-sign in gamit ang Google" : "🔐 Sign in with Google"}
+              </button>
+            )}
           </div>
         </div>
       </header>

@@ -1,0 +1,671 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from "react";
+import {
+  type User,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut as firebaseSignOut
+} from "firebase/auth";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch
+} from "firebase/firestore";
+import { OperationType, auth, db, googleProvider, handleFirestoreError } from "../firebase";
+import { useMoryon } from "./MoryonContext";
+import type { SavedPlace, TransportMode } from "../types/moryon";
+import type { RideLogFareStatus, RideLogSource } from "../types/rideLog";
+import type { MunicipalityName } from "../types/weather";
+
+export type CommuterDiscountType = "regular" | "student" | "senior" | "pwd";
+export type UserRole = "commuter" | "driver" | "admin";
+
+export interface MoryonUserProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL: string | null;
+  role: UserRole;
+  discountType: CommuterDiscountType;
+  homeMunicipality: MunicipalityName;
+  language: "en" | "fil";
+}
+
+export interface CloudSyncSummary {
+  syncedAtMs: number;
+  placesUploaded: number;
+  placesDownloaded: number;
+  logsUploaded: number;
+  logsDownloaded: number;
+}
+
+interface AuthContextValue {
+  user: User | null;
+  profile: MoryonUserProfile | null;
+  authReady: boolean;
+  isSigningIn: boolean;
+  isSyncing: boolean;
+  authError: string | null;
+  lastSync: CloudSyncSummary | null;
+  signInWithGoogle: () => Promise<boolean>;
+  signOutUser: () => Promise<void>;
+  updateProfileSettings: (patch: {
+    displayName?: string;
+    discountType?: CommuterDiscountType;
+    homeMunicipality?: MunicipalityName;
+    language?: "en" | "fil";
+  }) => Promise<boolean>;
+  syncCloudData: (silent?: boolean) => Promise<CloudSyncSummary | null>;
+  clearAuthError: () => void;
+}
+
+const VALID_MUNICIPALITIES: readonly MunicipalityName[] = [
+  "Boac",
+  "Mogpog",
+  "Gasan",
+  "Buenavista",
+  "Torrijos",
+  "Santa Cruz"
+];
+
+const VALID_SOURCES: readonly RideLogSource[] = [
+  "smart_ride",
+  "gps_meter",
+  "trip_planner",
+  "fare_calculator",
+  "manual"
+];
+
+const VALID_MODES: readonly TransportMode[] = ["jeepney", "tricycle", "ferry"];
+
+const VALID_FARE_STATUSES: readonly RideLogFareStatus[] = [
+  "approved_final",
+  "approved_estimate",
+  "meter_rate",
+  "planned_estimate",
+  "user_paid",
+  "unavailable"
+];
+
+function sanitizeDocId(raw: string, fallbackPrefix: string): string {
+  const cleaned = (raw || "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 110);
+  return cleaned.length >= 1 ? cleaned : `${fallbackPrefix}_${Date.now()}`;
+}
+
+function sanitizeText(raw: string, maxLen: number, fallback: string): string {
+  const trimmed = (raw || "").trim().slice(0, maxLen);
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function sanitizeHttpsUrl(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("https://") || trimmed.length > 500) return null;
+  return trimmed;
+}
+
+function normalizeMunicipality(raw: unknown): MunicipalityName {
+  return VALID_MUNICIPALITIES.includes(raw as MunicipalityName)
+    ? (raw as MunicipalityName)
+    : "Boac";
+}
+
+function normalizeDiscount(raw: unknown): CommuterDiscountType {
+  return raw === "student" || raw === "senior" || raw === "pwd" ? raw : "regular";
+}
+
+function normalizeRole(raw: unknown): UserRole {
+  return raw === "driver" || raw === "admin" ? raw : "commuter";
+}
+
+function friendlyAuthError(err: unknown, fil: boolean): string {
+  const code =
+    typeof err === "object" && err !== null && "code" in err
+      ? String((err as { code?: unknown }).code ?? "")
+      : "";
+  if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+    return fil ? "Kinansela ang Google Sign-In." : "Google Sign-In was canceled.";
+  }
+  if (code === "auth/popup-blocked") {
+    return fil
+      ? "Na-block ang sign-in popup. I-allow ang popups sa browser at subukan muli."
+      : "Sign-in popup was blocked. Please allow popups for this site and try again.";
+  }
+  if (code === "auth/network-request-failed") {
+    return fil
+      ? "Walang internet connection. Subukan muli kapag online na."
+      : "Network unavailable. Connect to the internet and try again.";
+  }
+  if (code === "auth/unauthorized-domain") {
+    return fil
+      ? "Hindi pa awtorisado ang domain na ito sa Firebase Auth."
+      : "This domain is not yet authorized in Firebase Authentication settings.";
+  }
+  if (code === "resource-exhausted") {
+    return fil
+      ? "Pansamantalang puno ang cloud quota. Subukan muli mamaya."
+      : "Cloud quota reached temporarily. Please try again later.";
+  }
+  return fil
+    ? "Hindi makapag-sign in sa ngayon. Subukan muli."
+    : "Unable to complete sign-in right now. Please try again.";
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    prefs,
+    updatePrefs,
+    savedPlaces,
+    addSavedPlace,
+    rideLogs,
+    addRideLog,
+    showToast
+  } = useMoryon();
+
+  const fil = prefs.language === "fil";
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<MoryonUserProfile | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [lastSync, setLastSync] = useState<CloudSyncSummary | null>(null);
+
+  // Refs avoid re-triggering auth listener when local arrays change
+  const savedPlacesRef = useRef<SavedPlace[]>(savedPlaces);
+  savedPlacesRef.current = savedPlaces;
+  const rideLogsRef = useRef(rideLogs);
+  rideLogsRef.current = rideLogs;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const didInitialSyncUidRef = useRef<string | null>(null);
+
+  const ensureUserProfile = useCallback(
+    async (fbUser: User): Promise<MoryonUserProfile | null> => {
+      if (!fbUser.uid || !fbUser.email) return null;
+      const path = `users/${fbUser.uid}`;
+      const userRef = doc(db, "users", fbUser.uid);
+
+      try {
+        const snap = await getDoc(userRef);
+        if (snap.exists()) {
+          const data = snap.data();
+          const loaded: MoryonUserProfile = {
+            uid: fbUser.uid,
+            displayName: sanitizeText(
+              String(data.displayName ?? fbUser.displayName ?? "Marinduque Commuter"),
+              100,
+              "Marinduque Commuter"
+            ),
+            email: fbUser.email,
+            photoURL: sanitizeHttpsUrl(
+              typeof data.photoURL === "string" ? data.photoURL : fbUser.photoURL
+            ),
+            role: normalizeRole(data.role),
+            discountType: normalizeDiscount(data.discountType),
+            homeMunicipality: normalizeMunicipality(data.homeMunicipality),
+            language: data.language === "fil" ? "fil" : "en"
+          };
+          setProfile(loaded);
+          // Sync fareType preference gently with profile discountType
+          const targetFareType = loaded.discountType === "regular" ? "regular" : "discounted";
+          if (prefsRef.current.fareType !== targetFareType) {
+            updatePrefs({ fareType: targetFareType });
+          }
+          return loaded;
+        }
+
+        // First-time sign-in: create strict commuter profile locked to role = "commuter"
+        const defaultDiscount: CommuterDiscountType =
+          prefsRef.current.fareType === "discounted" ? "student" : "regular";
+        const defaultName = sanitizeText(
+          fbUser.displayName || fbUser.email.split("@")[0] || "Marinduque Commuter",
+          100,
+          "Marinduque Commuter"
+        );
+        const safePhoto = sanitizeHttpsUrl(fbUser.photoURL);
+        const lang: "en" | "fil" = prefsRef.current.language === "fil" ? "fil" : "en";
+
+        try {
+          await setDoc(userRef, {
+            uid: fbUser.uid,
+            displayName: defaultName,
+            email: fbUser.email,
+            photoURL: safePhoto,
+            role: "commuter",
+            discountType: defaultDiscount,
+            homeMunicipality: "Boac",
+            language: lang,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+        } catch (writeErr) {
+          handleFirestoreError(writeErr, OperationType.CREATE, path);
+        }
+
+        const created: MoryonUserProfile = {
+          uid: fbUser.uid,
+          displayName: defaultName,
+          email: fbUser.email,
+          photoURL: safePhoto,
+          role: "commuter",
+          discountType: defaultDiscount,
+          homeMunicipality: "Boac",
+          language: lang
+        };
+        setProfile(created);
+        return created;
+      } catch (readErr) {
+        if (readErr instanceof Error && readErr.message.startsWith("{")) {
+          throw readErr;
+        }
+        handleFirestoreError(readErr, OperationType.GET, path);
+      }
+    },
+    [updatePrefs]
+  );
+
+  const syncCloudData = useCallback(
+    async (silent = false): Promise<CloudSyncSummary | null> => {
+      const currentUser = auth.currentUser;
+      if (!currentUser || !currentUser.emailVerified) return null;
+
+      setIsSyncing(true);
+      setAuthError(null);
+      try {
+        await ensureUserProfile(currentUser);
+
+        const uid = currentUser.uid;
+        const placesColPath = `users/${uid}/savedPlaces`;
+        const logsColPath = `users/${uid}/rideLogs`;
+
+        // 1. Bounded one-time read of saved places (max 50)
+        const remotePlaceIds = new Set<string>();
+        let placesDownloaded = 0;
+        try {
+          const placesSnap = await getDocs(
+            query(collection(db, "users", uid, "savedPlaces"), limit(50))
+          );
+          const localPlaces = savedPlacesRef.current;
+          placesSnap.forEach((docSnap) => {
+            remotePlaceIds.add(docSnap.id);
+            const d = docSnap.data();
+            const lat = Number(d.lat);
+            const lng = Number(d.lng);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+            const name = sanitizeText(String(d.name ?? ""), 160, "");
+            const label = sanitizeText(String(d.label ?? ""), 60, name || "Saved");
+            if (!name) return;
+            const existsLocally = localPlaces.some(
+              (lp) =>
+                sanitizeDocId(lp.id, "place") === docSnap.id ||
+                (Math.abs(lp.lat - lat) < 0.0001 &&
+                  Math.abs(lp.lng - lng) < 0.0001 &&
+                  lp.label.toLowerCase() === label.toLowerCase())
+            );
+            if (!existsLocally) {
+              addSavedPlace({ label, name, lat, lng });
+              placesDownloaded++;
+            }
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.LIST, placesColPath);
+        }
+
+        // 2. Upload up to 25 local saved places missing in cloud
+        let placesUploaded = 0;
+        const placeBatch = writeBatch(db);
+        for (const lp of savedPlacesRef.current.slice(0, 25)) {
+          const docId = sanitizeDocId(lp.id, "place");
+          if (remotePlaceIds.has(docId)) continue;
+          if (!Number.isFinite(lp.lat) || !Number.isFinite(lp.lng)) continue;
+          if (lp.lat < -90 || lp.lat > 90 || lp.lng < -180 || lp.lng > 180) continue;
+          const ref = doc(db, "users", uid, "savedPlaces", docId);
+          placeBatch.set(ref, {
+            id: docId,
+            uid,
+            label: sanitizeText(lp.label, 60, "Saved"),
+            name: sanitizeText(lp.name, 160, "Marinduque Place"),
+            lat: lp.lat,
+            lng: lp.lng,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+          placesUploaded++;
+        }
+        if (placesUploaded > 0) {
+          try {
+            await placeBatch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, placesColPath);
+          }
+        }
+
+        // 3. Bounded one-time read of ride logs (max 50)
+        const remoteLogIds = new Set<string>();
+        let logsDownloaded = 0;
+        try {
+          const logsSnap = await getDocs(
+            query(collection(db, "users", uid, "rideLogs"), limit(50))
+          );
+          const localLogs = rideLogsRef.current;
+          logsSnap.forEach((docSnap) => {
+            remoteLogIds.add(docSnap.id);
+            const d = docSnap.data();
+            const startedAtMs = Number(d.startedAtMs);
+            const endedAtMs = Number(d.endedAtMs);
+            if (!Number.isFinite(startedAtMs) || startedAtMs <= 0) return;
+            const existsLocally = localLogs.some(
+              (ll) =>
+                sanitizeDocId(ll.id, "log") === docSnap.id ||
+                (Math.abs(ll.startedAtMs - startedAtMs) < 1000 &&
+                  ll.destinationName === String(d.destinationName ?? ""))
+            );
+            if (!existsLocally) {
+              const source = VALID_SOURCES.includes(d.source as RideLogSource)
+                ? (d.source as RideLogSource)
+                : "manual";
+              const vehicleType = VALID_MODES.includes(d.vehicleType as TransportMode)
+                ? (d.vehicleType as TransportMode)
+                : "tricycle";
+              const fareStatus = VALID_FARE_STATUSES.includes(d.fareStatus as RideLogFareStatus)
+                ? (d.fareStatus as RideLogFareStatus)
+                : "unavailable";
+              addRideLog({
+                source,
+                tripCode: typeof d.tripCode === "string" ? d.tripCode.slice(0, 40) : null,
+                startedAtMs,
+                endedAtMs: Number.isFinite(endedAtMs) && endedAtMs >= startedAtMs ? endedAtMs : startedAtMs,
+                vehicleType,
+                passengerType: d.passengerType === "discounted" ? "discounted" : "regular",
+                originName: sanitizeText(String(d.originName ?? ""), 160, "Origin"),
+                destinationName: sanitizeText(String(d.destinationName ?? ""), 160, "Destination"),
+                destinationMunicipality: sanitizeText(
+                  String(d.destinationMunicipality ?? "Boac"),
+                  60,
+                  "Boac"
+                ),
+                distanceKm: Math.max(0, Math.min(2000, Number(d.distanceKm) || 0)),
+                durationSec: Math.max(0, Math.min(604800, Number(d.durationSec) || 0)),
+                farePhp:
+                  typeof d.farePhp === "number" && Number.isFinite(d.farePhp) && d.farePhp >= 0
+                    ? d.farePhp
+                    : null,
+                fareStatus,
+                notes: typeof d.notes === "string" ? d.notes.slice(0, 400) : undefined
+              });
+              logsDownloaded++;
+            }
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.LIST, logsColPath);
+        }
+
+        // 4. Upload up to 25 recent local ride logs missing in cloud
+        let logsUploaded = 0;
+        const logBatch = writeBatch(db);
+        for (const ll of rideLogsRef.current.slice(0, 25)) {
+          const docId = sanitizeDocId(ll.id, "log");
+          if (remoteLogIds.has(docId)) continue;
+          const startedAtMs = Math.max(1, Math.min(4102444800000, Math.round(ll.startedAtMs || Date.now())));
+          const endedAtMs = Math.max(
+            startedAtMs,
+            Math.min(4102444800000, Math.round(ll.endedAtMs || startedAtMs))
+          );
+          const source = VALID_SOURCES.includes(ll.source) ? ll.source : "manual";
+          const vehicleType = VALID_MODES.includes(ll.vehicleType) ? ll.vehicleType : "tricycle";
+          const fareStatus = VALID_FARE_STATUSES.includes(ll.fareStatus)
+            ? ll.fareStatus
+            : "unavailable";
+          const farePhp =
+            typeof ll.farePhp === "number" &&
+            Number.isFinite(ll.farePhp) &&
+            ll.farePhp >= 0 &&
+            ll.farePhp <= 100000
+              ? ll.farePhp
+              : null;
+
+          const ref = doc(db, "users", uid, "rideLogs", docId);
+          logBatch.set(ref, {
+            id: docId,
+            uid,
+            source,
+            tripCode: ll.tripCode ? String(ll.tripCode).slice(0, 40) : null,
+            startedAtMs,
+            endedAtMs,
+            manilaTimestamp: sanitizeText(ll.manilaTimestamp, 80, new Date(startedAtMs).toISOString()),
+            vehicleType,
+            passengerType: ll.passengerType === "discounted" ? "discounted" : "regular",
+            originName: sanitizeText(ll.originName, 160, "Origin"),
+            destinationName: sanitizeText(ll.destinationName, 160, "Destination"),
+            destinationMunicipality: sanitizeText(ll.destinationMunicipality, 60, "Boac"),
+            distanceKm: Math.max(0, Math.min(2000, Number(ll.distanceKm) || 0)),
+            durationSec: Math.max(0, Math.min(604800, Number(ll.durationSec) || 0)),
+            farePhp,
+            fareStatus,
+            notes: ll.notes ? String(ll.notes).slice(0, 400) : null,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+          logsUploaded++;
+        }
+        if (logsUploaded > 0) {
+          try {
+            await logBatch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, logsColPath);
+          }
+        }
+
+        const summary: CloudSyncSummary = {
+          syncedAtMs: Date.now(),
+          placesUploaded,
+          placesDownloaded,
+          logsUploaded,
+          logsDownloaded
+        };
+        setLastSync(summary);
+        if (!silent) {
+          showToast(
+            fil
+              ? `Na-sync na! (${placesUploaded + logsUploaded} na-upload, ${placesDownloaded + logsDownloaded} nakuha)`
+              : `Cloud synced (${placesUploaded + logsUploaded} uploaded, ${placesDownloaded + logsDownloaded} restored)`
+          );
+        }
+        return summary;
+      } catch {
+        const msg = fil
+          ? "May error habang nag-si-sync sa cloud. Subukan muli."
+          : "Cloud sync encountered an error. Please try again.";
+        setAuthError(msg);
+        if (!silent) showToast(msg);
+        return null;
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [ensureUserProfile, addSavedPlace, addRideLog, showToast, fil]
+  );
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      setUser(fbUser);
+      setAuthReady(true);
+      if (!fbUser) {
+        setProfile(null);
+        setLastSync(null);
+        didInitialSyncUidRef.current = null;
+        return;
+      }
+      if (didInitialSyncUidRef.current !== fbUser.uid) {
+        didInitialSyncUidRef.current = fbUser.uid;
+        void ensureUserProfile(fbUser).catch(() => {
+          // Non-fatal offline boot; user can trigger manual retry inside Account modal
+        });
+      }
+    });
+    return () => unsub();
+  }, [ensureUserProfile]);
+
+  const signInWithGoogle = useCallback(async (): Promise<boolean> => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred.user) {
+        await ensureUserProfile(cred.user);
+        showToast(
+          fil
+            ? `Maligayang pagdating, ${cred.user.displayName || "Commuter"}!`
+            : `Signed in as ${cred.user.displayName || cred.user.email}`
+        );
+        // Trigger one quiet initial bounded sync after sign-in
+        void syncCloudData(true);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      setAuthError(friendlyAuthError(err, fil));
+      return false;
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [ensureUserProfile, syncCloudData, showToast, fil]);
+
+  const signOutUser = useCallback(async (): Promise<void> => {
+    setAuthError(null);
+    try {
+      await firebaseSignOut(auth);
+      setProfile(null);
+      setLastSync(null);
+      didInitialSyncUidRef.current = null;
+      showToast(fil ? "Naka-sign out ka na." : "Signed out of MoryonGo.");
+    } catch (err) {
+      setAuthError(friendlyAuthError(err, fil));
+    }
+  }, [showToast, fil]);
+
+  const updateProfileSettings = useCallback(
+    async (patch: {
+      displayName?: string;
+      discountType?: CommuterDiscountType;
+      homeMunicipality?: MunicipalityName;
+      language?: "en" | "fil";
+    }): Promise<boolean> => {
+      const currentUser = auth.currentUser;
+      if (!currentUser || !profile) return false;
+
+      const nextDisplayName = sanitizeText(
+        patch.displayName ?? profile.displayName,
+        100,
+        profile.displayName
+      );
+      const nextDiscount = normalizeDiscount(patch.discountType ?? profile.discountType);
+      const nextMuni = normalizeMunicipality(patch.homeMunicipality ?? profile.homeMunicipality);
+      const nextLang: "en" | "fil" =
+        (patch.language ?? profile.language) === "fil" ? "fil" : "en";
+
+      const path = `users/${currentUser.uid}`;
+      const userRef = doc(db, "users", currentUser.uid);
+      setIsSyncing(true);
+      setAuthError(null);
+      try {
+        try {
+          await updateDoc(userRef, {
+            displayName: nextDisplayName,
+            photoURL: sanitizeHttpsUrl(currentUser.photoURL ?? profile.photoURL),
+            discountType: nextDiscount,
+            homeMunicipality: nextMuni,
+            language: nextLang,
+            updatedAt: serverTimestamp()
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+
+        const updated: MoryonUserProfile = {
+          ...profile,
+          displayName: nextDisplayName,
+          discountType: nextDiscount,
+          homeMunicipality: nextMuni,
+          language: nextLang
+        };
+        setProfile(updated);
+        updatePrefs({
+          fareType: nextDiscount === "regular" ? "regular" : "discounted",
+          language: nextLang
+        });
+        showToast(fil ? "Nai-save ang profile sa cloud." : "Profile saved to cloud.");
+        return true;
+      } catch {
+        setAuthError(
+          fil
+            ? "Hindi mai-save ang profile ngayon. Subukan muli."
+            : "Could not save profile changes right now."
+        );
+        return false;
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [profile, updatePrefs, showToast, fil]
+  );
+
+  const clearAuthError = useCallback(() => setAuthError(null), []);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      profile,
+      authReady,
+      isSigningIn,
+      isSyncing,
+      authError,
+      lastSync,
+      signInWithGoogle,
+      signOutUser,
+      updateProfileSettings,
+      syncCloudData,
+      clearAuthError
+    }),
+    [
+      user,
+      profile,
+      authReady,
+      isSigningIn,
+      isSyncing,
+      authError,
+      lastSync,
+      signInWithGoogle,
+      signOutUser,
+      updateProfileSettings,
+      syncCloudData,
+      clearAuthError
+    ]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+};
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
+  return ctx;
+}

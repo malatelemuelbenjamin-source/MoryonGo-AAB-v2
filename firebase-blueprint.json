@@ -1,0 +1,291 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated MoryonGo commuter profile with private email, commuter discount preference, home municipality, and server-verified role.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Commuter display name shown inside the app.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address (private PII).",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional HTTPS avatar URL from Google Sign-In.",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "description": "Authorization role; self-registration is strictly locked to commuter.",
+          "enum": ["commuter", "driver", "admin"]
+        },
+        "discountType": {
+          "type": "string",
+          "description": "Commuter fare discount category used by Fare Calculator and Smart Ride.",
+          "enum": ["regular", "student", "senior", "pwd"]
+        },
+        "homeMunicipality": {
+          "type": "string",
+          "description": "Primary Marinduque municipality for quick weather and route context.",
+          "enum": ["Boac", "Mogpog", "Gasan", "Buenavista", "Torrijos", "Santa Cruz"]
+        },
+        "language": {
+          "type": "string",
+          "description": "Preferred UI language code.",
+          "enum": ["en", "fil"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "role",
+        "discountType",
+        "homeMunicipality",
+        "language",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedPlaceDoc": {
+      "title": "SavedPlaceDoc",
+      "description": "Private user-saved Marinduque place pin synchronized across signed-in devices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique saved place identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "description": "Short shortcut label such as Home, Work, School, or Market.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "name": {
+          "type": "string",
+          "description": "Full place or barangay name.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "lat": {
+          "type": "number",
+          "description": "WGS84 latitude in degrees (-90 to 90)."
+        },
+        "lng": {
+          "type": "number",
+          "description": "WGS84 longitude in degrees (-180 to 180)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last synced."
+        }
+      },
+      "required": ["id", "uid", "label", "name", "lat", "lng", "createdAt", "updatedAt"]
+    },
+    "RideLogDoc": {
+      "title": "RideLogDoc",
+      "description": "Compact private commuter ride log summary synced to the owner's Firestore subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique ride log identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "source": {
+          "type": "string",
+          "description": "Origin module that logged the trip.",
+          "enum": ["smart_ride", "gps_meter", "trip_planner", "fare_calculator", "manual"]
+        },
+        "tripCode": {
+          "type": "string",
+          "description": "Optional short human-readable trip code.",
+          "maxLength": 40
+        },
+        "startedAtMs": {
+          "type": "number",
+          "description": "Trip start epoch timestamp in milliseconds."
+        },
+        "endedAtMs": {
+          "type": "number",
+          "description": "Trip end epoch timestamp in milliseconds."
+        },
+        "manilaTimestamp": {
+          "type": "string",
+          "description": "Formatted Asia/Manila timestamp label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "vehicleType": {
+          "type": "string",
+          "description": "Transport mode used for the ride.",
+          "enum": ["jeepney", "tricycle", "ferry"]
+        },
+        "passengerType": {
+          "type": "string",
+          "description": "Fare category applied during the ride.",
+          "enum": ["regular", "discounted"]
+        },
+        "originName": {
+          "type": "string",
+          "description": "Origin label or barangay.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "destinationName": {
+          "type": "string",
+          "description": "Destination label or barangay.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "destinationMunicipality": {
+          "type": "string",
+          "description": "Destination municipality name.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "distanceKm": {
+          "type": "number",
+          "description": "Total ride distance in kilometers."
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Total ride duration in seconds."
+        },
+        "farePhp": {
+          "type": "number",
+          "description": "Fare amount in Philippine pesos (or omitted/null if unavailable)."
+        },
+        "fareStatus": {
+          "type": "string",
+          "description": "Source reliability status of the recorded fare.",
+          "enum": [
+            "approved_final",
+            "approved_estimate",
+            "meter_rate",
+            "planned_estimate",
+            "user_paid",
+            "unavailable"
+          ]
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional short commuter note.",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when synced."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "source",
+        "startedAtMs",
+        "endedAtMs",
+        "manilaTimestamp",
+        "vehicleType",
+        "passengerType",
+        "originName",
+        "destinationName",
+        "destinationMunicipality",
+        "distanceKm",
+        "durationSec",
+        "fareStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminDoc": {
+      "title": "AdminDoc",
+      "description": "Privileged admin membership marker managed strictly by existing admins.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Admin Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated commuter profiles isolated strictly by owner UID or verified admin."
+    },
+    "/users/{userId}/savedPlaces/{placeId}": {
+      "schema": { "$ref": "#/entities/SavedPlaceDoc" },
+      "description": "Private saved Marinduque shortcut places owned by userId."
+    },
+    "/users/{userId}/rideLogs/{logId}": {
+      "schema": { "$ref": "#/entities/RideLogDoc" },
+      "description": "Private synced commuter ride log summaries owned by userId."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminDoc" },
+      "description": "Admin allowlist documents readable and writable strictly by verified admins."
+    }
+  }
+}

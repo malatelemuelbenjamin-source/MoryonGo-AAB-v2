@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { EnvAnimationEngine, type LiveMapCameraSnapshot } from "../components/map/EnvAnimationEngine";
 import { MarinduqueMapCanvas } from "../components/map/MarinduqueMapCanvas";
 import { MapErrorBoundary } from "../components/map/MapErrorBoundary";
-import { WeatherAnimationOverlay } from "../components/map/WeatherAnimationOverlay";
 import { RouteNightLightingBadge } from "../components/night/RouteNightLightingBadge";
 import { SmartRideLiveHud } from "../components/smart-ride/SmartRideLiveHud";
 import { RouteWeatherCard } from "../components/weather/RouteWeatherCard";
@@ -14,10 +14,19 @@ import {
   modeLabel,
   placeStatusLabel
 } from "../constants/marinduque";
+import { useAuth } from "../context/AuthContext";
 import { useMoryon } from "../context/MoryonContext";
 import { useNightVision } from "../context/NightVisionContext";
 import { useWeather } from "../context/WeatherContext";
 import { buildBilingualNavStep, formatShareableTripSteps, latestDriverFare } from "../engines/tripPlanner";
+import {
+  ENV_ANIMATION_CATALOG,
+  type RainTransitionMemory,
+  buildEnvironmentalPreviewState,
+  evaluateCoordinatedEnvironment,
+  getEnvAnimationCatalogItem,
+  updateRainTransitionMemory
+} from "../services/environmentalAnimationEngine";
 import { searchMarinduqueOnline } from "../services/osmService";
 import { validateAndBuildDestination } from "../services/smartRideEngine";
 import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
@@ -49,7 +58,8 @@ import {
 import {
   calculateLocationAccuracy,
   formatCompassDirection,
-  formatGpsStatusHeadline
+  formatGpsStatusHeadline,
+  resolveMarinduqueAreaContext
 } from "../utils/gpsEngine";
 import { KalmanLocationFilter, type KalmanSmoothedFix } from "../utils/kalmanLocationFilter";
 
@@ -113,6 +123,7 @@ export const MapScreen: React.FC = () => {
     stops,
     mergedRoutes,
     municipalities,
+    municipalityBoundaries,
     settlements,
     cellStreets,
     mergedPlaces,
@@ -201,7 +212,6 @@ export const MapScreen: React.FC = () => {
     tab,
     subScreen,
     setActiveModal,
-    navigateTab,
     openSubScreen,
     openTricycleZonePortal,
     addSavedPlace,
@@ -209,12 +219,21 @@ export const MapScreen: React.FC = () => {
     showToast
   } = useMoryon();
 
+  const { user: authUser, profile: authProfile } = useAuth();
+
   const {
     activeBundle: wxActiveBundle,
     activeFreshness: wxFreshness,
     selectedTarget: wxTarget,
+    municipalityWeather,
+    marineWeather,
     weatherLayers,
     setWeatherLayer,
+    envPreviewId,
+    setEnvPreviewId,
+    envPreviewTour,
+    setEnvPreviewTour,
+    stopEnvPreview,
     radar,
     activeRadarFrame,
     setRadarFrameIndex,
@@ -227,11 +246,124 @@ export const MapScreen: React.FC = () => {
     nightPrefs,
     solarState,
     morningState,
+    displayNightFactor,
+    ambientLightNodes,
+    lightingRecords,
+    osmLampsCache,
     isNightActive,
     isTransitioning: isNightTransitioning,
     effectiveReducedMotion,
     cycleNightMode
   } = useNightVision();
+
+  const liveCameraRef = useRef<LiveMapCameraSnapshot | null>(null);
+  const rainMemoryRef = useRef<RainTransitionMemory>({});
+  const [envClockMs, setEnvClockMs] = useState<number>(() => Date.now());
+
+  // Advance solar/weather evaluation clock every 60s so sunrise, sunset & night sky trigger automatically
+  useEffect(() => {
+    const id = window.setInterval(() => setEnvClockMs(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Track real rainfall transitions so post-rain rainbow activates strictly after live rain stops
+  useEffect(() => {
+    rainMemoryRef.current = updateRainTransitionMemory(
+      rainMemoryRef.current,
+      municipalityWeather,
+      Date.now()
+    );
+  }, [municipalityWeather]);
+
+  // Auto Tour cycling across all 12 environmental animation previews (every 4.5s)
+  useEffect(() => {
+    if (!envPreviewTour || !envPreviewId) return;
+    const id = window.setInterval(() => {
+      const idx = ENV_ANIMATION_CATALOG.findIndex((item) => item.id === envPreviewId);
+      const next = ENV_ANIMATION_CATALOG[(idx + 1) % ENV_ANIMATION_CATALOG.length];
+      setEnvPreviewId(next.id);
+    }, 4500);
+    return () => window.clearInterval(id);
+  }, [envPreviewTour, envPreviewId, setEnvPreviewId]);
+
+  // Allow Escape key to exit any active environmental animation preview cleanly
+  useEffect(() => {
+    if (!envPreviewId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        stopEnvPreview();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [envPreviewId, stopEnvPreview]);
+
+  const verifiedLightNodeCount = useMemo(
+    () =>
+      lightingRecords.filter((r) => r.verificationStatus === "verified").length +
+      (osmLampsCache?.lampNodes.length ?? 0),
+    [lightingRecords, osmLampsCache]
+  );
+
+  const liveCoordinatedEnv = useMemo(
+    () =>
+      evaluateCoordinatedEnvironment({
+        nowMs: envClockMs,
+        solarState,
+        morningState,
+        nightPrefs,
+        displayNightFactor,
+        weatherLayers,
+        municipalityWeather,
+        marineWeather,
+        activeMunicipality: wxTarget.municipality ?? "Boac",
+        rainMemory: rainMemoryRef.current,
+        verifiedLightCount: verifiedLightNodeCount,
+        estimatedLightNodeCount: ambientLightNodes.length,
+        mapStyle: prefs.mapStyle
+      }),
+    [
+      envClockMs,
+      solarState,
+      morningState,
+      nightPrefs,
+      displayNightFactor,
+      weatherLayers,
+      municipalityWeather,
+      marineWeather,
+      wxTarget.municipality,
+      verifiedLightNodeCount,
+      ambientLightNodes.length,
+      prefs.mapStyle
+    ]
+  );
+
+  const activeEnvPreviewItem = useMemo(
+    () => (envPreviewId ? getEnvAnimationCatalogItem(envPreviewId) : null),
+    [envPreviewId]
+  );
+
+  const effectiveCoordinatedEnv = useMemo(
+    () =>
+      envPreviewId
+        ? buildEnvironmentalPreviewState(envPreviewId, liveCoordinatedEnv)
+        : liveCoordinatedEnv,
+    [envPreviewId, liveCoordinatedEnv]
+  );
+
+  const previewNightFactorOverride = activeEnvPreviewItem?.useNightMapBackdrop ? 0.96 : null;
+
+  const stepEnvPreview = useCallback(
+    (delta: 1 | -1) => {
+      const currentIdx = envPreviewId
+        ? ENV_ANIMATION_CATALOG.findIndex((item) => item.id === envPreviewId)
+        : 0;
+      const safeIdx = currentIdx < 0 ? 0 : currentIdx;
+      const nextIdx = (safeIdx + delta + ENV_ANIMATION_CATALOG.length) % ENV_ANIMATION_CATALOG.length;
+      setEnvPreviewId(ENV_ANIMATION_CATALOG[nextIdx].id);
+    },
+    [envPreviewId, setEnvPreviewId]
+  );
 
   const [showRawCoords, setShowRawCoords] = useState(false);
   const [focusedFareZoneId, setFocusedFareZoneId] = useState<string | null>(null);
@@ -1042,12 +1174,42 @@ export const MapScreen: React.FC = () => {
 
   const renderBottomCard = () => {
     if (isPickingOnMap) {
+      const pinLat = liveCameraRef.current?.lat ?? camera.lat;
+      const pinLng = liveCameraRef.current?.lng ?? camera.lng;
+      const insideProvince = isWithinMarinduqueBounds(pinLat, pinLng);
+      const pinArea = resolveMarinduqueAreaContext({
+        lat: pinLat,
+        lng: pinLng,
+        accuracyMeters: 5,
+        municipalityBoundaries,
+        settlements
+      });
+      const pinDistKm =
+        userLiveTelemetry.hasRealFix && userLiveTelemetry.displayLocation
+          ? haversineKm(
+              userLiveTelemetry.displayLocation.lat,
+              userLiveTelemetry.displayLocation.lng,
+              pinLat,
+              pinLng
+            )
+          : null;
+      const pinFareMatch =
+        pinPickTarget === "smart_ride_destination" && insideProvince
+          ? findMatchingFareRecordForPoint(
+              tricycleFareRecords,
+              activeTricycleFareZones,
+              pinLat,
+              pinLng,
+              0.25
+            )
+          : null;
+
       return (
-        <div className="moryon-card pad-12 stack-8" data-map-dismissible="true">
+        <div className="moryon-card pad-12 stack-6" data-map-dismissible="true">
           <div className="row-between" style={{ gap: 6 }}>
             <div className="title-sm grow">
               {pinPickTarget === "smart_ride_destination"
-                ? "Move map pin to Smart Ride destination"
+                ? "Align crosshair on exact destination"
                 : fil
                   ? "Itapat ang pin sa lokasyon"
                   : "Move map to pick destination"}
@@ -1061,15 +1223,40 @@ export const MapScreen: React.FC = () => {
               ✕
             </button>
           </div>
-          <div className="body-sm">
-            {camera.lat.toFixed(5)}°, {camera.lng.toFixed(5)}°
+          <div className="body-sm" style={{ fontVariantNumeric: "tabular-nums" }}>
+            <strong>{pinLat.toFixed(6)}° N, {pinLng.toFixed(6)}° E</strong>
+            {pinDistKm !== null ? ` · ${pinDistKm.toFixed(2)} km from your GPS` : ""}
           </div>
+          <div className="label-xs" style={{ color: insideProvince ? "var(--ink-soft)" : "#b91c1c" }}>
+            {insideProvince
+              ? `${pinArea.barangay ? `Brgy. ${pinArea.barangay}, ` : ""}${pinArea.municipality || nearestMunicipalityName(pinLat, pinLng)}, Marinduque${pinArea.confidence === "polygon_verified" ? " · ✓ Boundary verified" : ""}`
+              : "⚠ Outside Marinduque operating bounds — pan inside the island"}
+          </div>
+          {pinFareMatch && (
+            <div className="label-xs" style={{ color: "#0d9488", fontWeight: 700 }}>
+              🛺 Official MTRB match: {pinFareMatch.record.destination} ({pinFareMatch.zone.name} ·{" "}
+              {formatMatrixPeso(pinFareMatch.record.regularFare)})
+            </div>
+          )}
           <div className="row" style={{ gap: 6 }}>
             <button className="outline-btn" type="button" style={{ minHeight: 36 }} onClick={cancelMapPinPicker}>
               Cancel
             </button>
-            <button className="crimson-btn" type="button" style={{ minHeight: 36 }} onClick={confirmMapPinPick}>
-              Confirm Pin
+            <button
+              className="crimson-btn grow"
+              type="button"
+              style={{ minHeight: 36 }}
+              disabled={pinPickTarget === "smart_ride_destination" && !insideProvince}
+              onClick={() => {
+                const exact = liveCameraRef.current;
+                confirmMapPinPick(
+                  exact && Number.isFinite(exact.lat) && Number.isFinite(exact.lng)
+                    ? { lat: exact.lat, lng: exact.lng }
+                    : undefined
+                );
+              }}
+            >
+              Confirm Exact Pin
             </button>
           </div>
         </div>
@@ -1975,18 +2162,145 @@ export const MapScreen: React.FC = () => {
           userDisplayOverride={kalmanUserOverride}
           showRawUserMarker={showRawCoords}
           focusedFareZoneId={focusedFareZoneId}
+          liveCameraRef={liveCameraRef}
+          nightFactorOverride={previewNightFactorOverride}
         />
       </MapErrorBoundary>
 
-      <WeatherAnimationOverlay
+      <EnvAnimationEngine
+        environment={effectiveCoordinatedEnv}
         current={wxCur}
-        enabled={weatherLayers.animatedEffects}
-        showWindFlow={weatherLayers.windDirection || weatherLayers.windSpeed}
+        enabled={Boolean(envPreviewId) || weatherLayers.animatedEffects}
+        showWindFlow={
+          envPreviewId === "wind" ||
+          envPreviewId === "thunderstorm" ||
+          weatherLayers.windDirection ||
+          weatherLayers.windSpeed
+        }
         visible={!subScreen && tab === "map"}
-        effectiveIsNight={isNightActive}
-        morningAtmosphere={morningState}
-        reducedMotionOverride={effectiveReducedMotion}
+        effectiveIsNight={activeEnvPreviewItem?.useNightMapBackdrop ? true : isNightActive}
+        morningAtmosphere={effectiveCoordinatedEnv.morning}
+        reducedMotionOverride={envPreviewId ? false : effectiveReducedMotion}
+        municipalityBoundaries={municipalityBoundaries}
+        lightNodes={ambientLightNodes}
+        nightLightsEnabled={
+          envPreviewId === "night_lights" ? true : nightPrefs.lightingEnabled
+        }
+        liveCameraRef={liveCameraRef}
+        fallbackCamera={{
+          lat: camera.lat,
+          lng: camera.lng,
+          zoom: camera.zoom,
+          bearing: mapPose.bearing,
+          tilt: mapPose.tilt
+        }}
       />
+
+      {activeEnvPreviewItem && (
+        <div
+          data-testid="env_preview_floating_bar"
+          data-map-dismissible="true"
+          style={{
+            position: "absolute",
+            left: "50%",
+            bottom: isMapFullscreen ? 14 : 74,
+            transform: "translateX(-50%)",
+            zIndex: 42,
+            width: "min(94vw, 410px)",
+            borderRadius: 14,
+            padding: "8px 10px",
+            background: "var(--surface)",
+            border: "1.5px solid var(--primary)",
+            boxShadow: "0 10px 26px rgba(15, 23, 42, 0.24)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6
+          }}
+        >
+          <div className="row-between" style={{ gap: 6 }}>
+            <div className="row" style={{ gap: 6, minWidth: 0 }}>
+              <span
+                style={{
+                  fontSize: "0.62rem",
+                  fontWeight: 800,
+                  padding: "2px 6px",
+                  borderRadius: 999,
+                  background: "var(--primary)",
+                  color: "#ffffff",
+                  flexShrink: 0
+                }}
+              >
+                PREVIEW {activeEnvPreviewItem.code}/L
+              </span>
+              <span
+                className="title-sm"
+                style={{
+                  fontSize: "0.78rem",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis"
+                }}
+              >
+                {activeEnvPreviewItem.icon}{" "}
+                {fil ? activeEnvPreviewItem.labelFil : activeEnvPreviewItem.labelEn}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="card-close-btn"
+              data-testid="env_preview_exit_btn"
+              aria-label="Exit animation preview"
+              title={fil ? "Isara ang preview (Balik sa Auto)" : "Exit preview (Return to Auto)"}
+              onClick={stopEnvPreview}
+            >
+              ✕
+            </button>
+          </div>
+          <div className="body-sm" style={{ fontSize: "0.68rem", lineHeight: 1.28 }}>
+            {fil ? activeEnvPreviewItem.autoRuleFil : activeEnvPreviewItem.autoRuleEn}
+          </div>
+          <div className="row" style={{ gap: 5 }}>
+            <button
+              type="button"
+              className="outline-btn"
+              style={{ width: "auto", minHeight: 28, padding: "0 9px", fontSize: "0.72rem" }}
+              onClick={() => stepEnvPreview(-1)}
+            >
+              ‹ {fil ? "Bago" : "Prev"}
+            </button>
+            <button
+              type="button"
+              className="outline-btn"
+              style={{ width: "auto", minHeight: 28, padding: "0 9px", fontSize: "0.72rem" }}
+              onClick={() => stepEnvPreview(1)}
+            >
+              {fil ? "Sunod" : "Next"} ›
+            </button>
+            <button
+              type="button"
+              className={envPreviewTour ? "crimson-btn grow" : "outline-btn grow"}
+              style={{ minHeight: 28, padding: "0 8px", fontSize: "0.71rem" }}
+              onClick={() => setEnvPreviewTour(!envPreviewTour)}
+            >
+              {envPreviewTour
+                ? fil
+                  ? "⏸ Pause Tour"
+                  : "⏸ Pause Tour"
+                : fil
+                  ? "▶ Auto Tour"
+                  : "▶ Auto Tour"}
+            </button>
+            <button
+              type="button"
+              className="outline-btn danger"
+              style={{ width: "auto", minHeight: 28, padding: "0 9px", fontSize: "0.71rem" }}
+              onClick={stopEnvPreview}
+            >
+              {fil ? "Auto Mode" : "Exit"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {isPickingOnMap && (
         <div className="pin-crosshair-wrap">
@@ -2093,11 +2407,58 @@ export const MapScreen: React.FC = () => {
             <button
               className="circle-btn avatar"
               type="button"
-              title="Profile & More"
-              aria-label="Profile"
-              onClick={() => navigateTab("more")}
+              data-testid="map_account_avatar_btn"
+              title={
+                authUser
+                  ? `${authProfile?.displayName || authUser.email} · Account`
+                  : fil
+                    ? "Mag-sign in (Google)"
+                    : "Sign in (Google)"
+              }
+              aria-label={authUser ? "Account settings" : "Sign in"}
+              style={{
+                position: "relative",
+                padding: authProfile?.photoURL ? 0 : undefined,
+                overflow: "visible",
+                border: authUser ? "2px solid #10b981" : undefined
+              }}
+              onClick={() => setActiveModal({ type: "auth" })}
             >
-              {driverProfile ? driverProfile.driverName.slice(0, 1).toUpperCase() : "M"}
+              {authProfile?.photoURL ? (
+                <img
+                  src={authProfile.photoURL}
+                  alt={authProfile.displayName}
+                  referrerPolicy="no-referrer"
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    borderRadius: "50%",
+                    objectFit: "cover",
+                    display: "block"
+                  }}
+                />
+              ) : authUser ? (
+                (authProfile?.displayName || authUser.email || "M").slice(0, 1).toUpperCase()
+              ) : driverProfile ? (
+                driverProfile.driverName.slice(0, 1).toUpperCase()
+              ) : (
+                "M"
+              )}
+              {authUser && (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    right: -1,
+                    bottom: -1,
+                    width: 9,
+                    height: 9,
+                    borderRadius: "50%",
+                    background: "#10b981",
+                    border: "1.5px solid #ffffff"
+                  }}
+                />
+              )}
             </button>
           </div>
 
@@ -2548,6 +2909,34 @@ export const MapScreen: React.FC = () => {
             >
               <span>🧮</span>
               <span>Fare Calc</span>
+            </button>
+            <button
+              className={`quick-pill${envPreviewId ? " selected" : ""}`}
+              type="button"
+              data-testid="map_env_effects_quick_pill"
+              style={{
+                borderColor: envPreviewId ? "var(--primary)" : "rgba(124,58,237,0.4)",
+                background: envPreviewId ? "var(--primary)" : "rgba(124,58,237,0.09)",
+                color: envPreviewId ? "#ffffff" : "#6d28d9",
+                fontWeight: 700
+              }}
+              onClick={() => {
+                if (envPreviewId) {
+                  stopEnvPreview();
+                  showToast(fil ? "Bumalik sa Auto animations" : "Returned to Auto animations");
+                } else {
+                  setActiveModal({ type: "map_layers" });
+                }
+              }}
+            >
+              <span>{activeEnvPreviewItem ? activeEnvPreviewItem.icon : "✨"}</span>
+              <span>
+                {activeEnvPreviewItem
+                  ? `${activeEnvPreviewItem.code} ✕`
+                  : fil
+                    ? "12 Effects"
+                    : "Effects"}
+              </span>
             </button>
             {savedShortcuts.map((pl) => (
               <button

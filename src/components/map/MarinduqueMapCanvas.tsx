@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import type { LiveMapCameraSnapshot } from "./EnvAnimationEngine";
 import {
   MANIWAYA_ISLAND,
   MAP_LAYER_DEFS,
@@ -208,12 +209,18 @@ export interface MarinduqueMapCanvasProps {
   showRawUserMarker?: boolean;
   /** Optional Boac tricycle fare zone ID to isolate on the main map without mixing zones. */
   focusedFareZoneId?: string | null;
+  /** Shared mutable live camera snapshot written every draw frame for EnvAnimationEngine pixel-lock. */
+  liveCameraRef?: React.MutableRefObject<LiveMapCameraSnapshot | null>;
+  /** Optional temporary night-factor override used exclusively during night/night-lights animation preview. */
+  nightFactorOverride?: number | null;
 }
 
 const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   userDisplayOverride = null,
   showRawUserMarker = false,
-  focusedFareZoneId = null
+  focusedFareZoneId = null,
+  liveCameraRef,
+  nightFactorOverride = null
 }) => {
   const {
     camera,
@@ -785,22 +792,38 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       };
       return;
     }
+    if (liveCameraRef) {
+      liveCameraRef.current = {
+        lat,
+        lng,
+        zoom,
+        bearing,
+        tilt,
+        interacting: isGestureActive
+      };
+    }
     const style = prefs.mapStyle || "osm";
-    const effectiveNightFactor =
+    const baseNightFactor =
       style === "night"
         ? nightPrefs.mode === "day"
           ? 0
           : 1
         : displayNightFactor;
-    const isSunriseOn = morningState.isActive && style !== "night";
+    const effectiveNightFactor =
+      typeof nightFactorOverride === "number" && Number.isFinite(nightFactorOverride)
+        ? Math.max(0, Math.min(1, nightFactorOverride))
+        : baseNightFactor;
+    const isSunriseOn = morningState.isActive && style !== "night" && nightFactorOverride === null;
     const effectiveStreetlightFactor =
-      style === "night"
-        ? nightPrefs.mode === "day"
-          ? 0
-          : 1
-        : isSunriseOn
-          ? Math.min(effectiveNightFactor, morningState.streetlightFadeFactor)
-          : effectiveNightFactor;
+      typeof nightFactorOverride === "number" && Number.isFinite(nightFactorOverride)
+        ? Math.max(0, Math.min(1, nightFactorOverride))
+        : style === "night"
+          ? nightPrefs.mode === "day"
+            ? 0
+            : 1
+          : isSunriseOn
+            ? Math.min(effectiveNightFactor, morningState.streetlightFadeFactor)
+            : effectiveNightFactor;
     const isNight = effectiveNightFactor >= 0.45;
     const isIsland = style === "parchment";
     const isDarkSurface = isNight || style === "satellite";
@@ -2904,20 +2927,60 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Line from latest GPS position to destination when active
-        if (smartRideSession.displayLocation) {
-          const [ux, uy] = toScreen(
-            smartRideSession.displayLocation.lng,
-            smartRideSession.displayLocation.lat
-          );
+        // Line + directional chevron cues from latest GPS position to destination when active
+        const srOriginLat =
+          userDisplayOverride && validateCoordinate(userDisplayOverride.lat, userDisplayOverride.lng).valid
+            ? userDisplayOverride.lat
+            : smartRideSession.displayLocation?.lat ?? null;
+        const srOriginLng =
+          userDisplayOverride && validateCoordinate(userDisplayOverride.lat, userDisplayOverride.lng).valid
+            ? userDisplayOverride.lng
+            : smartRideSession.displayLocation?.lng ?? null;
+        if (srOriginLat !== null && srOriginLng !== null) {
+          const [ux, uy] = toScreen(srOriginLng, srOriginLat);
           ctx.beginPath();
-          ctx.setLineDash([4, 5]);
+          ctx.setLineDash([5, 5]);
           ctx.moveTo(ux, uy);
           ctx.lineTo(dx, dy);
-          ctx.strokeStyle = isDarkSurface ? "rgba(255,255,255,0.45)" : "rgba(179,18,44,0.42)";
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = inside
+            ? "rgba(16,185,129,0.72)"
+            : isDarkSurface
+              ? "rgba(255,255,255,0.58)"
+              : "rgba(179,18,44,0.52)";
+          ctx.lineWidth = 2;
           ctx.stroke();
           ctx.setLineDash([]);
+
+          // Draw subtle directional chevrons pointing toward destination pin B
+          const segDx = dx - ux;
+          const segDy = dy - uy;
+          const segLen = Math.hypot(segDx, segDy);
+          if (segLen >= 52) {
+            const ang = Math.atan2(segDy, segDx);
+            const steps = Math.min(5, Math.max(1, Math.floor(segLen / 72)));
+            ctx.strokeStyle = inside
+              ? "rgba(5,150,105,0.9)"
+              : isDarkSurface
+                ? "rgba(255,255,255,0.82)"
+                : "rgba(179,18,44,0.78)";
+            ctx.lineWidth = 1.8;
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            for (let i = 1; i <= steps; i++) {
+              const t = i / (steps + 1);
+              const cx = ux + segDx * t;
+              const cy = uy + segDy * t;
+              ctx.save();
+              ctx.translate(cx, cy);
+              ctx.rotate(ang);
+              ctx.beginPath();
+              ctx.moveTo(-4.2, -3.6);
+              ctx.lineTo(2.4, 0);
+              ctx.lineTo(-4.2, 3.6);
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
         }
 
         // Destination pin badge
@@ -3466,7 +3529,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
     // Real-Fix-Only Smooth Live User GPS Marker (never renders default Boac fallback as a live GPS fix)
     const isMeterLive = meterStatus !== "idle";
+    const isSmartRideLive = !!smartRideSession;
+    const smartRideHasFix =
+      isSmartRideLive &&
+      smartRideSession.lastFixMs > 0 &&
+      smartRideSession.displayLocation !== null;
     const hasRealUserFix =
+      smartRideHasFix ||
       (isMeterLive && meterLastFixMs > 0) ||
       (userLiveTelemetry.watching && userLiveTelemetry.hasRealFix);
     const hasValidOverride =
@@ -3479,11 +3548,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       ? showRawUserMarker
         ? { lat: userDisplayOverride.rawLat, lng: userDisplayOverride.rawLng }
         : { lat: userDisplayOverride.lat, lng: userDisplayOverride.lng }
-      : isMeterLive && meterDisplayLocation
-        ? { lat: meterDisplayLocation.lat, lng: meterDisplayLocation.lng }
-        : !isMeterLive && userLiveTelemetry.displayLocation
-          ? { lat: userLiveTelemetry.displayLocation.lat, lng: userLiveTelemetry.displayLocation.lng }
-          : userLocation;
+      : smartRideHasFix && smartRideSession.displayLocation
+        ? { lat: smartRideSession.displayLocation.lat, lng: smartRideSession.displayLocation.lng }
+        : isMeterLive && meterDisplayLocation
+          ? { lat: meterDisplayLocation.lat, lng: meterDisplayLocation.lng }
+          : !isMeterLive && userLiveTelemetry.displayLocation
+            ? { lat: userLiveTelemetry.displayLocation.lat, lng: userLiveTelemetry.displayLocation.lng }
+            : userLocation;
 
     if (!hasRealUserFix) {
       smoothUserRef.current.lat = null;
@@ -3515,17 +3586,37 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       }
       const [ux, uy] = toScreen(su.lng, su.lat);
       const isWalkWatch = userLiveTelemetry.watching;
-      const isPaused = isMeterLive && meterStatus === "paused";
-      const isStale = isMeterLive
-        ? meterStatus === "stale" || meterStatus === "disconnected"
-        : userLiveTelemetry.stale;
-      const isOutside = isMeterLive
-        ? meterOutsideOperatingArea
-        : userLiveTelemetry.outsideOperatingArea;
-      const effectiveAcc = isMeterLive ? meterAccuracyM : userLiveTelemetry.accuracyM;
-      const effectiveHeading = isMeterLive ? meterHeading : userLiveTelemetry.heading;
-      const effectiveSpeedKmh = isMeterLive ? meterSpeedKmh : userLiveTelemetry.speedKmh;
-      const effectiveLastFixMs = isMeterLive ? meterLastFixMs : userLiveTelemetry.lastFixMs;
+      const isPaused = !smartRideHasFix && isMeterLive && meterStatus === "paused";
+      const isStale = smartRideHasFix
+        ? smartRideSession.status === "gps_interrupted" || smartRideSession.status === "gps_unavailable"
+        : isMeterLive
+          ? meterStatus === "stale" || meterStatus === "disconnected"
+          : userLiveTelemetry.stale;
+      const isOutside = smartRideHasFix
+        ? smartRideSession.outsideOperatingArea
+        : isMeterLive
+          ? meterOutsideOperatingArea
+          : userLiveTelemetry.outsideOperatingArea;
+      const effectiveAcc = smartRideHasFix
+        ? smartRideSession.accuracyM
+        : isMeterLive
+          ? meterAccuracyM
+          : userLiveTelemetry.accuracyM;
+      const effectiveHeading = smartRideHasFix
+        ? smartRideSession.heading
+        : isMeterLive
+          ? meterHeading
+          : userLiveTelemetry.heading;
+      const effectiveSpeedKmh = smartRideHasFix
+        ? smartRideSession.speedKmh
+        : isMeterLive
+          ? meterSpeedKmh
+          : userLiveTelemetry.speedKmh;
+      const effectiveLastFixMs = smartRideHasFix
+        ? smartRideSession.lastFixMs
+        : isMeterLive
+          ? meterLastFixMs
+          : userLiveTelemetry.lastFixMs;
       const accInfo = calculateLocationAccuracy(effectiveAcc);
       const userColor = isPaused
         ? "#D97706"
@@ -3533,7 +3624,9 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ? "#6B7280"
           : isOutside
             ? "#DC2626"
-            : accInfo.color;
+            : smartRideHasFix && smartRideSession.arrival.insideGeofence
+              ? "#059669"
+              : accInfo.color;
       const metersPerPx = Math.max(
         0.05,
         (156543.03392 * Math.cos((su.lat * Math.PI) / 180)) / Math.pow(2, zoom)
@@ -3585,9 +3678,11 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         }
       }
 
-      // Heading cone: only render when active, valid bearing, and actually moving (prevents stationary jitter)
+      // Heading cone: render when Smart Ride, Live Meter, or Live Walk watch is active with a valid moving bearing
       const showHeadingCone =
-        ((isMeterLive && meterStatus === "tracking") || (!isMeterLive && isWalkWatch)) &&
+        (smartRideHasFix ||
+          (isMeterLive && meterStatus === "tracking") ||
+          (!isMeterLive && isWalkWatch)) &&
         !isStale &&
         !isPaused &&
         typeof effectiveHeading === "number" &&
@@ -3597,12 +3692,15 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       if (showHeadingCone && typeof effectiveHeading === "number") {
         // Rotate heading cone by -bearing so compass direction remains geographically accurate when map rotates
         const rad = ((effectiveHeading - bearing - 90) * Math.PI) / 180;
+        const grad = ctx.createRadialGradient(ux, uy, 6, ux, uy, 34);
+        grad.addColorStop(0, userColor);
+        grad.addColorStop(1, "rgba(255,255,255,0)");
         ctx.beginPath();
         ctx.moveTo(ux, uy);
-        ctx.arc(ux, uy, 30, rad - 0.42, rad + 0.42);
+        ctx.arc(ux, uy, 34, rad - 0.44, rad + 0.44);
         ctx.closePath();
-        ctx.globalAlpha = 0.34;
-        ctx.fillStyle = userColor;
+        ctx.globalAlpha = 0.44;
+        ctx.fillStyle = grad;
         ctx.fill();
         ctx.globalAlpha = 1;
       }
@@ -3624,12 +3722,29 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
       // Crisp inner GPS dot (high contrast across Street, Satellite, Night, Island styles)
       ctx.beginPath();
-      ctx.arc(ux, uy, 7.8, 0, Math.PI * 2);
+      ctx.arc(ux, uy, showHeadingCone ? 9.2 : 7.8, 0, Math.PI * 2);
       ctx.fillStyle = userColor;
       ctx.fill();
       ctx.strokeStyle = "#FFFFFF";
       ctx.lineWidth = 2.5;
       ctx.stroke();
+
+      // Rotated directional chevron inside the dot pointing toward real user heading
+      if (showHeadingCone && typeof effectiveHeading === "number") {
+        const headingRad = ((effectiveHeading - bearing) * Math.PI) / 180;
+        ctx.save();
+        ctx.translate(ux, uy);
+        ctx.rotate(headingRad);
+        ctx.beginPath();
+        ctx.moveTo(0, -5.2);
+        ctx.lineTo(3.8, 3.6);
+        ctx.lineTo(0, 1.6);
+        ctx.lineTo(-3.8, 3.6);
+        ctx.closePath();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill();
+        ctx.restore();
+      }
 
       // Contextual status label
       const ageSec = effectiveLastFixMs > 0 ? Math.max(0, Math.round((Date.now() - effectiveLastFixMs) / 1000)) : 0;
@@ -3641,6 +3756,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         markerLabel = `Location Stale (${ageSec}s)`;
       } else if (isOutside) {
         markerLabel = "Outside Marinduque";
+      } else if (smartRideHasFix) {
+        const spdTxt =
+          typeof effectiveSpeedKmh === "number" && effectiveSpeedKmh >= 0.4
+            ? `${effectiveSpeedKmh.toFixed(1)} km/h`
+            : smartRideSession.status === "waiting_for_movement"
+              ? "Waiting"
+              : accInfo.statusLabel;
+        markerLabel = compass ? `Smart Ride · ${spdTxt} ${compass}` : `Smart Ride · ${spdTxt}`;
       } else if (isMeterLive && meterShareBeacon && showLiveShared) {
         const spdTxt = typeof effectiveSpeedKmh === "number" ? ` · ${effectiveSpeedKmh.toFixed(1)} km/h` : "";
         markerLabel = `Sharing · ${audienceLabel(meterAllowedAudience)}${spdTxt}`;
@@ -3649,7 +3772,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           markerLabel = `Low Acc ${accInfo.formattedMeters}`;
         } else {
           const spdTxt = typeof effectiveSpeedKmh === "number" ? ` · ${effectiveSpeedKmh.toFixed(1)} km/h` : "";
-          markerLabel = `${accInfo.statusLabel}${spdTxt}`;
+          markerLabel = compass ? `${accInfo.statusLabel}${spdTxt} ${compass}` : `${accInfo.statusLabel}${spdTxt}`;
         }
       } else if (isWalkWatch) {
         const spdTxt =
@@ -3760,6 +3883,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     nightPrefs.animationIntensity,
     nightPrefs.sunriseAnimationEnabled,
     displayNightFactor,
+    liveCameraRef,
+    nightFactorOverride,
     effectiveReducedMotion,
     ambientLightNodes,
     morningState

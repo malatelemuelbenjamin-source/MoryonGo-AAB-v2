@@ -33,7 +33,7 @@ export const SmartRideCompletionModal: React.FC<SmartRideCompletionModalProps> =
       <ModalHeader
         title={
           isArrived
-            ? "You Have Arrived!"
+            ? "You Are Now Arrived!"
             : "Smart Ride Ended"
         }
         subtitle={`${record.tripCode} · ${record.manilaTimestamp}`}
@@ -55,31 +55,73 @@ export const SmartRideCompletionModal: React.FC<SmartRideCompletionModalProps> =
             <div className="label-xs" style={{ color: "var(--leaf)" }}>
               FINAL CALCULATED FARE · APPROVED RULE
             </div>
+            <p
+              className="title-sm"
+              data-testid="smart_ride_arrival_message"
+              style={{ color: "var(--ink)", margin: 0, lineHeight: 1.3 }}
+            >
+              {isArrived
+                ? `You are now arrived at your destination (${record.destinationName}). Your fare is:`
+                : `Ride ended near ${record.destinationName}. Your fare is:`}
+            </p>
             <div
               style={{
-                fontSize: "1.38rem",
+                fontSize: "1.55rem",
                 fontWeight: 900,
                 color: "var(--leaf)",
-                lineHeight: 1.15
+                lineHeight: 1.1
               }}
             >
-              PAY THE RIDER: ₱{amountStr}
+              ₱{amountStr}
             </div>
-            <p className="body-sm" style={{ color: "var(--ink)", fontWeight: 600, margin: 0 }}>
-              Arrived at {record.destinationName}. Please pay ₱{amountStr} to the rider.
-            </p>
+            <div
+              data-testid="smart_ride_sukli_reminder"
+              style={{
+                borderRadius: 10,
+                padding: "7px 10px",
+                background: "var(--surface)",
+                border: "1px solid rgba(5,150,105,0.38)",
+                color: "var(--ink)",
+                fontSize: "0.78rem",
+                fontWeight: 700,
+                lineHeight: 1.3
+              }}
+            >
+              💛 Bilangin mo ang iyong sukli bago ka umalis. Ingat sa biyahe!
+            </div>
             <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-              In-person cash notice only · No digital payment processed
+              Exact fare from validated smartphone GPS ({record.distanceKm.toFixed(2)} km) · Cash payment notice only
             </div>
           </div>
         ) : (
-          <div
-            className="gps-warning-box"
-            data-testid="smart_ride_completion_fare_unavailable"
-          >
-            <div>
-              <strong>Final Fare Unavailable:</strong>{" "}
-              {fare.unavailableReason || FARE_UNAVAILABLE_MESSAGE}
+          <div className="stack-6">
+            <div
+              className="gps-warning-box"
+              data-testid="smart_ride_completion_fare_unavailable"
+            >
+              <div>
+                <strong>
+                  {isArrived
+                    ? "You are now arrived at your destination. Fare unavailable:"
+                    : "Final Fare Unavailable:"}
+                </strong>{" "}
+                {fare.unavailableReason || FARE_UNAVAILABLE_MESSAGE}
+              </div>
+            </div>
+            <div
+              data-testid="smart_ride_sukli_reminder"
+              style={{
+                borderRadius: 10,
+                padding: "7px 10px",
+                background: "var(--surface-2)",
+                border: "1px solid var(--line)",
+                color: "var(--ink)",
+                fontSize: "0.76rem",
+                fontWeight: 700,
+                textAlign: "center"
+              }}
+            >
+              💛 Bilangin mo ang iyong sukli bago ka umalis. Ingat sa biyahe!
             </div>
           </div>
         )}

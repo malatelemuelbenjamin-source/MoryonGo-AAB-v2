@@ -1,4 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "../firebase";
 import {
   DEFAULT_PREFS,
   OSM_CELL_SIZE,
@@ -91,6 +93,7 @@ import {
 import {
   CANONICAL_SESSION_THRESHOLDS,
   buildLogicalLocationRecord,
+  calculateDistance,
   computeAdaptiveSyncIntervalMs,
   computeJourneyStats,
   createInitialGpsFilterState,
@@ -130,6 +133,7 @@ import {
   SPECIAL_ZONE_II_ID,
   createTricycleFareRecord as createMatrixRecord,
   deleteTricycleFareRecord as deleteMatrixRecord,
+  findMatchingFareRecordForPoint,
   getActiveFareZones,
   migrateFareRecordsWithZoneSeeds,
   normalizeZonesNonDestructive,
@@ -280,7 +284,8 @@ export type ActiveModal =
       initialVehicleType?: SmartRideVehicleType;
     }
   | { type: "smart_ride_completion"; record: SmartRideHistoryRecord }
-  | { type: "fare_calculator"; initialRouteId?: string | null };
+  | { type: "fare_calculator"; initialRouteId?: string | null }
+  | { type: "auth" };
 
 export interface CameraState {
   lat: number;
@@ -479,7 +484,7 @@ interface MoryonContextValue {
   pinPickTarget: null | "destination" | "Home" | "Work" | "smart_ride_destination";
   startMapPinPicker: (target: "destination" | "Home" | "Work" | "smart_ride_destination", draftSmartDest?: SmartRideDestination | null) => void;
   cancelMapPinPicker: () => void;
-  confirmMapPinPick: () => void;
+  confirmMapPinPick: (overrideCoords?: { lat: number; lng: number }) => void;
 
   // Map Layers & Geography
   mapLayers: Record<string, boolean>;
@@ -1041,7 +1046,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isSessionActiveStatus(ckpt.session.status) &&
       Date.now() - (ckpt.savedAtMs || 0) < 6 * 3600 * 1000
     ) {
-      return ckpt;
+      const currentUid = auth.currentUser?.uid ?? null;
+      if (currentUid && ckpt.ownerUid === currentUid) {
+        return ckpt;
+      }
+      // Keep valid owned checkpoint in storage until its owner signs back in; discard legacy unowned checkpoints.
+      if (!ckpt.ownerUid) {
+        writeJson(STORAGE_KEYS.smartRideCheckpoint, null);
+      }
+      return null;
     }
     if (ckpt) writeJson(STORAGE_KEYS.smartRideCheckpoint, null);
     return null;
@@ -2178,7 +2191,14 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveModal(null);
       setTab("map");
       setSubScreen(null);
-      if (target === "smart_ride_destination" && draftSmartDest) {
+      if (
+        target === "smart_ride_destination" &&
+        draftSmartDest &&
+        Number.isFinite(draftSmartDest.lat) &&
+        Number.isFinite(draftSmartDest.lng) &&
+        Math.abs(draftSmartDest.lat) > 0.1 &&
+        Math.abs(draftSmartDest.lng) > 0.1
+      ) {
         window.dispatchEvent(
           new CustomEvent("moryongo:flyto", {
             detail: { lat: draftSmartDest.lat, lng: draftSmartDest.lng, zoom: Math.max(cameraRef.current.zoom, 15.2) }
@@ -2202,43 +2222,124 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setIsPickingOnMap(false);
     setPinPickTarget(null);
     if (wasSmart) {
-      setActiveModal({ type: "smart_ride_wizard", initialDestination: draft });
+      const hasValidDraft =
+        draft &&
+        Number.isFinite(draft.lat) &&
+        Number.isFinite(draft.lng) &&
+        Math.abs(draft.lat) > 0.1 &&
+        Math.abs(draft.lng) > 0.1;
+      setActiveModal({ type: "smart_ride_wizard", initialDestination: hasValidDraft ? draft : null });
     }
   }, [pinPickTarget]);
 
-  const confirmMapPinPick = useCallback(() => {
-    const pickedLat = camera.lat;
-    const pickedLng = camera.lng;
-    const target = pinPickTarget;
-    const draft = smartRideDraftDestRef.current;
-    smartRideDraftDestRef.current = null;
-    setIsPickingOnMap(false);
-    setPinPickTarget(null);
-    if (target === "smart_ride_destination") {
-      const built = validateAndBuildDestination({
-        id: draft?.id,
-        name: draft?.name || `Pinned Destination (${pickedLat.toFixed(4)}, ${pickedLng.toFixed(4)})`,
-        municipality: nearestMunicipalityName(pickedLat, pickedLng),
-        barangay: draft?.barangay,
-        lat: pickedLat,
-        lng: pickedLng,
-        sourceKind: "map_pin",
-        sourceLabel: draft ? "Adjusted Map Pin" : "Map Pin",
-        placeId: draft?.placeId,
-        stopId: draft?.stopId,
-        fareRecordId: draft?.fareRecordId,
-        fareZoneId: draft?.fareZoneId,
-        adjustedByUser: true
-      });
-      if (!built.valid) {
-        showToast(built.error);
-        setActiveModal({ type: "smart_ride_wizard", initialDestination: draft });
+  const confirmMapPinPick = useCallback(
+    (overrideCoords?: { lat: number; lng: number }) => {
+      const pickedLat =
+        overrideCoords && Number.isFinite(overrideCoords.lat)
+          ? overrideCoords.lat
+          : cameraRef.current.lat;
+      const pickedLng =
+        overrideCoords && Number.isFinite(overrideCoords.lng)
+          ? overrideCoords.lng
+          : cameraRef.current.lng;
+      const target = pinPickTarget;
+      const draft = smartRideDraftDestRef.current;
+      smartRideDraftDestRef.current = null;
+      setIsPickingOnMap(false);
+      setPinPickTarget(null);
+      if (target === "smart_ride_destination") {
+        // Resolve exact municipality & barangay via polygon boundaries first (never blindly guess nearest town center)
+        const area = resolveMarinduqueAreaContext({
+          lat: pickedLat,
+          lng: pickedLng,
+          accuracyMeters: 5,
+          municipalityBoundaries: muniBoundariesRef.current,
+          settlements: settlementsRef.current
+        });
+        const resolvedMuni = area.municipality || nearestMunicipalityName(pickedLat, pickedLng);
+
+        // Determine whether the user refined a draft pin nearby (<= 250 m) or dragged to a totally different spot.
+        const draftHadVerifiedCoord = Boolean(
+          draft &&
+            draft.coordinateVerified !== false &&
+            Math.abs(draft.lat) > 0.1 &&
+            Math.abs(draft.lng) > 0.1
+        );
+        const movedMeters =
+          draftHadVerifiedCoord && draft
+            ? calculateDistance(draft.lat, draft.lng, pickedLat, pickedLng)
+            : null;
+        const relocatedFar = movedMeters !== null && movedMeters > 250;
+
+        // If moved > 250 m away from original draft, strip stale fareRecordId/placeId/stopId so wrong tariff NEVER applies.
+        const activeZones = getActiveFareZones(tricycleFareZonesRef.current);
+        const freshMatrixMatch = relocatedFar || !draft?.fareRecordId
+          ? findMatchingFareRecordForPoint(
+              tricycleFareRecordsRef.current,
+              activeZones,
+              pickedLat,
+              pickedLng,
+              0.25
+            )
+          : null;
+
+        const keptFareRecordId = relocatedFar
+          ? freshMatrixMatch?.record.id
+          : draft?.fareRecordId || freshMatrixMatch?.record.id;
+        const keptFareZoneId = relocatedFar
+          ? freshMatrixMatch?.zone.id
+          : draft?.fareZoneId || freshMatrixMatch?.zone.id;
+
+        const pinLabel =
+          !relocatedFar && draft?.name
+            ? draft.name
+            : freshMatrixMatch
+              ? `${freshMatrixMatch.record.destination} (Pinned)`
+              : area.barangay
+                ? `Brgy. ${area.barangay}, ${resolvedMuni} (Pinned)`
+                : `Pinned Destination (${pickedLat.toFixed(5)}, ${pickedLng.toFixed(5)})`;
+
+        const built = validateAndBuildDestination({
+          id: relocatedFar ? undefined : draft?.id,
+          name: pinLabel,
+          municipality: resolvedMuni,
+          barangay: relocatedFar ? area.barangay || undefined : draft?.barangay || area.barangay || undefined,
+          lat: pickedLat,
+          lng: pickedLng,
+          sourceKind: "map_pin",
+          sourceLabel:
+            !relocatedFar && draft
+              ? "Refined Map Pin (WGS84)"
+              : area.confidence === "polygon_verified"
+                ? "Map Pin · Boundary Verified"
+                : "Map Pin (WGS84)",
+          placeId: relocatedFar ? undefined : draft?.placeId,
+          stopId: relocatedFar ? undefined : draft?.stopId,
+          fareRecordId: keptFareRecordId,
+          fareZoneId: keptFareZoneId,
+          adjustedByUser: true,
+          coordinateVerified: true,
+          coordinatePrecisionLabel:
+            area.confidence === "polygon_verified"
+              ? "Exact Map Pin · Boundary Verified"
+              : "Exact Map Pin (WGS84)"
+        });
+        if (!built.valid) {
+          showToast(built.error);
+          setActiveModal({
+            type: "smart_ride_wizard",
+            initialDestination: draftHadVerifiedCoord ? draft : null
+          });
+          return;
+        }
+        setActiveModal({ type: "smart_ride_wizard", initialDestination: built.destination });
+        showToast(
+          relocatedFar
+            ? `Pin relocated to ${resolvedMuni} — coordinates & fare lookup updated`
+            : `Exact destination pin confirmed (${pickedLat.toFixed(5)}, ${pickedLng.toFixed(5)})`
+        );
         return;
       }
-      setActiveModal({ type: "smart_ride_wizard", initialDestination: built.destination });
-      showToast("Smart Ride destination coordinates confirmed");
-      return;
-    }
     const pt: GeoPoint = {
       name:
         target === "Home" || target === "Work"
@@ -2263,7 +2364,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!plan) showToast("No direct route found near that pin");
       else showToast("Route planned to pinned location");
     }
-  }, [camera.lat, camera.lng, pinPickTarget, originPoint, planAndFocusTrip, showToast]);
+  }, [pinPickTarget, originPoint, planAndFocusTrip, showToast]);
 
   // Audit Log helper
   const appendAuditLog = useCallback(
@@ -2354,6 +2455,91 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     smartRidePollInFlightRef.current = false;
     stopNativeWatchIfMode("smart_ride");
   }, [stopNativeWatchIfMode]);
+
+  const requireSignedInForTracking = useCallback(
+    (featureLabel: string): boolean => {
+      if (auth.currentUser) return true;
+      const msg =
+        prefs.language === "fil"
+          ? `Mag-sign in muna gamit ang Google para magamit ang ${featureLabel}.`
+          : `Please sign in with Google first to use ${featureLabel}.`;
+      showToast(msg);
+      setActiveModal({ type: "auth" });
+      return false;
+    },
+    [prefs.language, showToast]
+  );
+
+  // Enforce strict per-user isolation: stop active GPS/Live Meter/Smart Ride and reset telemetry on sign-out or account switch
+  const prevAuthUidRef = useRef<string | null>(auth.currentUser?.uid ?? null);
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      const nextUid = fbUser?.uid ?? null;
+      const prevUid = prevAuthUidRef.current;
+      prevAuthUidRef.current = nextUid;
+
+      if (!nextUid || (prevUid && prevUid !== nextUid)) {
+        walkWatchActiveRef.current = false;
+        walkWatchTokenRef.current += 1;
+        meterWatchActiveRef.current = false;
+        meterWatchTokenRef.current += 1;
+        smartRideWatchActiveRef.current = false;
+        smartRideWatchTokenRef.current += 1;
+        stopGpsTimers();
+        stopSmartRideTimers();
+        if (locateWatchIdRef.current !== null && navigator.geolocation) {
+          navigator.geolocation.clearWatch(locateWatchIdRef.current);
+          locateWatchIdRef.current = null;
+        }
+        if (locateTickTimerRef.current !== null) {
+          window.clearInterval(locateTickTimerRef.current);
+          locateTickTimerRef.current = null;
+        }
+        stopNativeWatchIfMode("walk");
+        walkFilterRef.current = createInitialGpsFilterState();
+        smartRideFilterRef.current = createInitialGpsFilterState();
+        locateNotifiedRef.current = false;
+        setFollowUserLocation(false);
+
+        smartRideSessionRef.current = null;
+        setSmartRideSession(null);
+
+        liveMeterRef.current = INITIAL_METER;
+        setLiveMeter(INITIAL_METER);
+
+        const clearedTel: UserLiveTelemetry = {
+          ...INITIAL_USER_TELEMETRY,
+          permissionState: gpsPermissionRef.current,
+          gpsProviderEnabled: gpsProviderEnabledRef.current
+        };
+        userLiveTelemetryRef.current = clearedTel;
+        setUserLiveTelemetry(clearedTel);
+
+        if (!nextUid) {
+          setPendingSmartRideCheckpoint(null);
+          setActiveModal((cur) => (cur?.type === "smart_ride_wizard" ? null : cur));
+        }
+      }
+
+      // Restore interrupted Smart Ride checkpoint ONLY if it belongs to this exact signed-in user
+      if (nextUid) {
+        const stored = readJson<SmartRideCheckpoint | null>(STORAGE_KEYS.smartRideCheckpoint, null);
+        if (
+          stored &&
+          stored.ownerUid === nextUid &&
+          stored.session &&
+          stored.session.sessionId &&
+          isSessionActiveStatus(stored.session.status) &&
+          Date.now() - (stored.savedAtMs || 0) < 6 * 3600 * 1000
+        ) {
+          setPendingSmartRideCheckpoint(stored);
+        } else {
+          setPendingSmartRideCheckpoint(null);
+        }
+      }
+    });
+    return () => unsub();
+  }, [setFollowUserLocation, stopGpsTimers, stopNativeWatchIfMode, stopSmartRideTimers]);
 
   useEffect(() => {
     return () => {
@@ -2862,11 +3048,13 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const saveSmartRideCheckpoint = useCallback((sess: SmartRideSession | null) => {
-    if (!sess || sess.finalizedAtMs !== null || !isSessionActiveStatus(sess.status)) {
+    const ownerUid = auth.currentUser?.uid ?? null;
+    if (!ownerUid || !sess || sess.finalizedAtMs !== null || !isSessionActiveStatus(sess.status)) {
       writeJson(STORAGE_KEYS.smartRideCheckpoint, null);
       return;
     }
     const ckpt: SmartRideCheckpoint = {
+      ownerUid,
       session: {
         ...sess,
         points: sess.points.slice(-180)
@@ -2940,6 +3128,16 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (completionStatus === "completed" || completionStatus === "manually_ended") {
         setActiveModal({ type: "smart_ride_completion", record: outcome.historyRecord });
+        const finalFare = outcome.historyRecord.fareCalculation;
+        if (finalFare.available && finalFare.finalFarePhp !== null) {
+          showToast(
+            `You are now arrived at ${outcome.historyRecord.destinationName}. Your fare is ₱${finalFare.finalFarePhp.toFixed(2)}. Bilangin mo ang iyong sukli bago ka umalis, ingat!`
+          );
+        } else {
+          showToast(
+            `You are now arrived at ${outcome.historyRecord.destinationName}. Approved fare unavailable — bilangin mo ang iyong sukli bago ka umalis, ingat!`
+          );
+        }
       } else {
         showToast(
           completionStatus === "cancelled"
@@ -3092,6 +3290,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       },
       restoredCheckpoint: LiveSessionCheckpoint | null = null
     ) => {
+      if (!requireSignedInForTracking("Live Tracking")) return;
       if (!canStartNewSmartRideSession(smartRideSessionRef.current)) {
         showToast("Please finish or cancel the active Smart Ride Tracking session first.");
         return;
@@ -3282,7 +3481,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       showToast(restoredCheckpoint ? `Resumed Live GPS session ${tripCode}` : "Acquiring live GPS fix…");
     },
-    [activePlan, processMeterGpsInput, setFollowUserLocation, stopGpsTimers, saveCheckpointToStorage, showToast]
+    [activePlan, processMeterGpsInput, requireSignedInForTracking, setFollowUserLocation, stopGpsTimers, saveCheckpointToStorage, showToast]
   );
 
   const restoreInterruptedSession = useCallback(() => {
@@ -3522,6 +3721,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const locateUserOnMap = useCallback(() => {
+    if (!requireSignedInForTracking("Live GPS Tracking")) return;
     setFollowUserLocation(true);
     const nativeBridge = getNativeGpsBridge();
     if (!navigator.geolocation && !nativeBridge?.startForegroundWatch) {
@@ -3529,38 +3729,37 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
 
-    // If live meter is already running, re-center smoothly on last real live GPS fix
+    // If live meter is already running, re-center strictly on its last REAL GPS fix (never fallback to Boac default)
     if (
       meterWatchActiveRef.current &&
       (gpsWatchIdRef.current !== null || nativeWatchModeRef.current === "meter")
     ) {
-      if (liveMeterRef.current.lastFixMs > 0) {
-        const targetLat = liveMeterRef.current.displayLocation?.lat ?? userLocation.lat;
-        const targetLng = liveMeterRef.current.displayLocation?.lng ?? userLocation.lng;
+      const meterLoc = liveMeterRef.current.displayLocation;
+      if (liveMeterRef.current.lastFixMs > 0 && meterLoc) {
         const targetZoom = Math.max(cameraRef.current.zoom, 15.6);
         window.dispatchEvent(
-          new CustomEvent("moryongo:flyto", { detail: { lat: targetLat, lng: targetLng, zoom: targetZoom } })
+          new CustomEvent("moryongo:flyto", { detail: { lat: meterLoc.lat, lng: meterLoc.lng, zoom: targetZoom } })
         );
-        setCamera({ lat: targetLat, lng: targetLng, zoom: targetZoom });
+        setCamera({ lat: meterLoc.lat, lng: meterLoc.lng, zoom: targetZoom });
       } else {
-        showToast("Still acquiring GPS satellite fix…");
+        showToast("Still acquiring real GPS satellite fix…");
       }
       return;
     }
 
-    // If passive walking GPS watch is already running with a real fix, re-center without restarting watcher
+    // If passive walking GPS watch is already running with a real fix, re-center strictly on that REAL fix
     if (
       walkWatchActiveRef.current &&
       (locateWatchIdRef.current !== null || nativeWatchModeRef.current === "walk") &&
-      userLiveTelemetryRef.current.hasRealFix
+      userLiveTelemetryRef.current.hasRealFix &&
+      userLiveTelemetryRef.current.displayLocation
     ) {
-      const targetLat = userLiveTelemetryRef.current.displayLocation?.lat ?? userLocation.lat;
-      const targetLng = userLiveTelemetryRef.current.displayLocation?.lng ?? userLocation.lng;
+      const liveLoc = userLiveTelemetryRef.current.displayLocation;
       const targetZoom = Math.max(cameraRef.current.zoom, 15.8);
       window.dispatchEvent(
-        new CustomEvent("moryongo:flyto", { detail: { lat: targetLat, lng: targetLng, zoom: targetZoom } })
+        new CustomEvent("moryongo:flyto", { detail: { lat: liveLoc.lat, lng: liveLoc.lng, zoom: targetZoom } })
       );
-      setCamera({ lat: targetLat, lng: targetLng, zoom: targetZoom });
+      setCamera({ lat: liveLoc.lat, lng: liveLoc.lng, zoom: targetZoom });
       return;
     }
 
@@ -3704,7 +3903,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return next;
       });
     }, 3000);
-  }, [userLocation.lat, userLocation.lng, processWalkGpsInput, setFollowUserLocation, stopNativeWatchIfMode, showToast]);
+  }, [processWalkGpsInput, requireSignedInForTracking, setFollowUserLocation, stopNativeWatchIfMode, showToast]);
 
   // Driver Portal & Fares
   const saveDriverProfile = useCallback(
@@ -4480,6 +4679,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       initialDestination: SmartRideDestination | null = null,
       options?: { routeId?: string | null; vehicleType?: SmartRideVehicleType }
     ) => {
+      if (!requireSignedInForTracking("Smart Ride")) return;
       const currentSession = smartRideSessionRef.current;
       if (!canStartNewSmartRideSession(currentSession)) {
         showToast("Smart Ride Tracking is already active.");
@@ -4510,7 +4710,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         initialVehicleType: options?.vehicleType
       });
     },
-    [setFollowUserLocation, showToast]
+    [requireSignedInForTracking, setFollowUserLocation, showToast]
   );
 
   const startSmartRideSession = useCallback(
@@ -4528,6 +4728,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       originLng?: number | null;
       estimatedRouteDistanceKm?: number | null;
     }): { ok: boolean; error?: string } => {
+      if (!requireSignedInForTracking("Smart Ride")) {
+        return { ok: false, error: "Please sign in with Google to use Smart Ride." };
+      }
       if (!canStartNewSmartRideSession(smartRideSessionRef.current)) {
         const msg = "Another Smart Ride Tracking session is already running.";
         showToast(msg);
@@ -4560,7 +4763,12 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         selectedRouteId: cfg.selectedRouteId,
         selectedRouteName: cfg.selectedRouteName,
         selectedStageId: cfg.selectedStageId,
-        originLabel: cfg.originLabel || (origLat !== null ? "Current GPS" : originPoint.name || "Current GPS"),
+        originLabel:
+          origLat !== null && origLng !== null
+            ? cfg.originLabel ||
+              userLiveTelemetryRef.current.areaContext?.label ||
+              `${origLat.toFixed(4)}, ${origLng.toFixed(4)}`
+            : "Awaiting Real Phone GPS",
         originLat: origLat,
         originLng: origLng,
         destination: cfg.destination,
@@ -4576,11 +4784,18 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Waiting for ${cfg.vehicleType === "jeepney" ? "Jeepney" : "Tricycle"} movement…`);
       return { ok: true };
     },
-    [beginSmartRideGpsStream, originPoint.name, showToast]
+    [beginSmartRideGpsStream, requireSignedInForTracking, showToast]
   );
 
   const resumeInterruptedSmartRide = useCallback(() => {
+    if (!requireSignedInForTracking("Smart Ride")) return;
     if (!pendingSmartRideCheckpoint?.session) return;
+    const currentUid = auth.currentUser?.uid ?? null;
+    if (!currentUid || pendingSmartRideCheckpoint.ownerUid !== currentUid) {
+      setPendingSmartRideCheckpoint(null);
+      showToast("Interrupted ride belongs to a different account.");
+      return;
+    }
     if (!canStartNewSmartRideSession(smartRideSessionRef.current)) {
       showToast("A Smart Ride session is already active.");
       return;
@@ -4595,7 +4810,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPendingSmartRideCheckpoint(null);
     beginSmartRideGpsStream(resumedSession, true);
     showToast(`Reconnecting Smart Ride ${resumedSession.tripCode}…`);
-  }, [pendingSmartRideCheckpoint, beginSmartRideGpsStream, showToast]);
+  }, [pendingSmartRideCheckpoint, beginSmartRideGpsStream, requireSignedInForTracking, showToast]);
 
   const discardInterruptedSmartRide = useCallback(() => {
     if (!pendingSmartRideCheckpoint?.session) {

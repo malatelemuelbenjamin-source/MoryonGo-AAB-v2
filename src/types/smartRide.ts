@@ -58,6 +58,8 @@ export interface SmartRideDestination {
   isBroadArea: boolean;
   adjustedByUser: boolean;
   geofenceRadiusM: number;
+  coordinateVerified?: boolean;
+  coordinatePrecisionLabel?: string;
 }
 
 export type SmartFareRuleStatus = "draft" | "pending_approval" | "approved" | "inactive";
@@ -307,4 +309,5 @@ export interface SmartRideHistoryRecord {
 export interface SmartRideCheckpoint {
   session: SmartRideSession;
   savedAtMs: number;
+  ownerUid?: string | null;
 }

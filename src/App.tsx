@@ -1,6 +1,7 @@
 import React from "react";
 import { BottomNav } from "./components/BottomNav";
 import { ModalHost } from "./components/modals/ModalHost";
+import { AuthProvider } from "./context/AuthContext";
 import { MoryonProvider, useMoryon } from "./context/MoryonContext";
 import { NightVisionProvider } from "./context/NightVisionContext";
 import { WeatherProvider } from "./context/WeatherContext";
@@ -158,11 +159,13 @@ export const App: React.FC = () => {
   return (
     <AppErrorBoundary>
       <MoryonProvider>
-        <WeatherProvider>
-          <NightVisionProvider>
-            <AppShellContent />
-          </NightVisionProvider>
-        </WeatherProvider>
+        <AuthProvider>
+          <WeatherProvider>
+            <NightVisionProvider>
+              <AppShellContent />
+            </NightVisionProvider>
+          </WeatherProvider>
+        </AuthProvider>
       </MoryonProvider>
     </AppErrorBoundary>
   );

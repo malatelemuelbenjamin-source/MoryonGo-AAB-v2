@@ -10,6 +10,10 @@ import { useMoryon } from "../../context/MoryonContext";
 import { useNightVision } from "../../context/NightVisionContext";
 import { useWeather } from "../../context/WeatherContext";
 import { findBaselineBarangayCoord } from "../../data/marinduqueSettlements";
+import {
+  ENV_ANIMATION_CATALOG,
+  evaluateCoordinatedEnvironment
+} from "../../services/environmentalAnimationEngine";
 import { describeSolarPhase } from "../../services/nightVisionEngine";
 import { getOfflineAvailabilityInfo } from "../../services/offlineService";
 import {
@@ -85,7 +89,14 @@ export const MapLayersModal: React.FC = () => {
     toggleRadarPlayback,
     refreshRadarNow,
     pagasa,
-    municipalityWeather
+    municipalityWeather,
+    marineWeather,
+    selectedTarget,
+    envPreviewId,
+    setEnvPreviewId,
+    envPreviewTour,
+    setEnvPreviewTour,
+    stopEnvPreview
   } = useWeather();
   const {
     nightPrefs,
@@ -109,6 +120,37 @@ export const MapLayersModal: React.FC = () => {
   const osmLampCount = osmLampsCache?.lampNodes.length ?? 0;
   const loadedMuniCount = Object.keys(municipalityWeather).length;
   const marinduqueAlertCount = pagasa.alerts.filter((a) => a.affectsMarinduque).length;
+  const [showAllEnvRules, setShowAllEnvRules] = useState(true);
+
+  const liveEnvSummary = useMemo(
+    () =>
+      evaluateCoordinatedEnvironment({
+        nowMs: Date.now(),
+        solarState,
+        morningState,
+        nightPrefs,
+        displayNightFactor,
+        weatherLayers,
+        municipalityWeather,
+        marineWeather,
+        activeMunicipality: selectedTarget.municipality ?? "Boac",
+        verifiedLightCount: verifiedAdminLightsCount + osmLampCount,
+        mapStyle: prefs.mapStyle
+      }),
+    [
+      solarState,
+      morningState,
+      nightPrefs,
+      displayNightFactor,
+      weatherLayers,
+      municipalityWeather,
+      marineWeather,
+      selectedTarget.municipality,
+      verifiedAdminLightsCount,
+      osmLampCount,
+      prefs.mapStyle
+    ]
+  );
 
   const weatherLayerDefs: {
     key: keyof WeatherLayerState;
@@ -896,6 +938,191 @@ export const MapLayersModal: React.FC = () => {
               </label>
             );
           })}
+
+          <div
+            className="moryon-card pad-12 stack-8"
+            data-testid="env_animations_preview_studio"
+            style={{ background: "var(--surface-2)", borderColor: envPreviewId ? "var(--primary)" : "var(--line)" }}
+          >
+            <div className="row-between" style={{ gap: 6 }}>
+              <div style={{ minWidth: 0 }}>
+                <div className="label-xs" style={{ color: "var(--primary)" }}>
+                  {fil
+                    ? "✨ 12 SMART ENVIRONMENTAL ANIMATIONS (AUTO + PREVIEW)"
+                    : "✨ 12 SMART ENVIRONMENTAL ANIMATIONS (AUTO + PREVIEW)"}
+                </div>
+                <div className="body-sm" style={{ fontSize: "0.72rem" }}>
+                  {envPreviewId
+                    ? fil
+                      ? "Naka-sample preview ngayon — hindi binabago ang totoong weather data."
+                      : "Sample preview active — real weather data is untouched."
+                    : fil
+                      ? `Live Auto: ${liveEnvSummary.combinationLabelFil}`
+                      : `Live Auto: ${liveEnvSummary.combinationLabelEn}`}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="outline-btn"
+                style={{ width: "auto", minHeight: 26, padding: "0 8px", fontSize: "0.68rem", flexShrink: 0 }}
+                onClick={() => setShowAllEnvRules((v) => !v)}
+              >
+                {showAllEnvRules ? (fil ? "Itago" : "Hide") : (fil ? "Buksan" : "Show 12")}
+              </button>
+            </div>
+
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="crimson-btn"
+                data-testid="env_preview_tour_btn"
+                style={{ minHeight: 30, padding: "0 10px", fontSize: "0.72rem", flex: 1 }}
+                onClick={() => {
+                  if (!weatherLayers.animatedEffects) setWeatherLayer("animatedEffects", true);
+                  setEnvPreviewId(ENV_ANIMATION_CATALOG[0].id);
+                  setEnvPreviewTour(true);
+                  closeModal();
+                  showToast(
+                    fil
+                      ? "Sinimulan ang Auto Tour ng 12 environmental animations"
+                      : "Started Auto Tour of all 12 environmental animations"
+                  );
+                }}
+              >
+                {envPreviewTour
+                  ? fil
+                    ? "▶ Touring 12 Effects…"
+                    : "▶ Touring 12 Effects…"
+                  : fil
+                    ? "▶ Auto Tour (Lahat ng 12)"
+                    : "▶ Auto Tour All 12"}
+              </button>
+              {envPreviewId && (
+                <button
+                  type="button"
+                  className="outline-btn danger"
+                  data-testid="env_preview_reset_btn"
+                  style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                  onClick={() => {
+                    stopEnvPreview();
+                    showToast(fil ? "Bumalik sa totoong Automatic mode" : "Returned to real Automatic mode");
+                  }}
+                >
+                  ✕ {fil ? "Balik Auto" : "Exit Preview"}
+                </button>
+              )}
+            </div>
+
+            {showAllEnvRules && (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr",
+                  gap: 6,
+                  maxHeight: 290,
+                  overflowY: "auto",
+                  paddingRight: 2
+                }}
+              >
+                {ENV_ANIMATION_CATALOG.map((item) => {
+                  const desc = liveEnvSummary.effects.find((e) => e.id === item.id);
+                  const isPreviewing = envPreviewId === item.id;
+                  const isAutoOn = !isPreviewing && Boolean(desc?.active);
+                  const isDisabled = !isPreviewing && desc?.status === "disabled";
+                  const badgeBg = isPreviewing
+                    ? "var(--primary)"
+                    : isAutoOn
+                      ? "#059669"
+                      : isDisabled
+                        ? "#9ca3af"
+                        : "var(--surface)";
+                  const badgeFg = isPreviewing || isAutoOn || isDisabled ? "#ffffff" : "var(--ink-soft)";
+                  const badgeText = isPreviewing
+                    ? "PREVIEW"
+                    : isAutoOn
+                      ? "AUTO ON"
+                      : isDisabled
+                        ? "OFF"
+                        : "STANDBY";
+
+                  return (
+                    <div
+                      key={item.id}
+                      data-testid={`env_anim_card_${item.id}`}
+                      style={{
+                        borderRadius: 10,
+                        padding: "7px 9px",
+                        background: "var(--surface)",
+                        border: `1px solid ${isPreviewing ? "var(--primary)" : isAutoOn ? "rgba(5,150,105,0.45)" : "var(--line)"}`,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="row" style={{ gap: 5, flexWrap: "wrap", alignItems: "center" }}>
+                          <span style={{ fontSize: "0.92rem" }}>{item.icon}</span>
+                          <span className="title-sm" style={{ fontSize: "0.76rem" }}>
+                            {item.code}. {fil ? item.labelFil : item.labelEn}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: "0.6rem",
+                              fontWeight: 800,
+                              padding: "1px 6px",
+                              borderRadius: 999,
+                              background: badgeBg,
+                              color: badgeFg,
+                              border: badgeBg === "var(--surface)" ? "1px solid var(--line)" : "none"
+                            }}
+                          >
+                            {badgeText}
+                          </span>
+                        </div>
+                        <div className="body-sm" style={{ fontSize: "0.68rem", marginTop: 2, lineHeight: 1.3 }}>
+                          {fil ? item.autoRuleFil : item.autoRuleEn}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={isPreviewing ? "outline-btn danger" : "outline-btn"}
+                        data-testid={`env_preview_btn_${item.id}`}
+                        style={{
+                          width: "auto",
+                          minHeight: 28,
+                          padding: "0 9px",
+                          fontSize: "0.69rem",
+                          fontWeight: 700,
+                          flexShrink: 0
+                        }}
+                        onClick={() => {
+                          if (isPreviewing) {
+                            stopEnvPreview();
+                            showToast(fil ? "Bumalik sa Auto mode" : "Exited preview (Auto mode)");
+                            return;
+                          }
+                          if (!weatherLayers.animatedEffects) {
+                            setWeatherLayer("animatedEffects", true);
+                          }
+                          setEnvPreviewTour(false);
+                          setEnvPreviewId(item.id);
+                          closeModal();
+                          showToast(
+                            fil
+                              ? `Preview: ${item.code}. ${item.labelFil}`
+                              : `Previewing ${item.code}. ${item.labelEn}`
+                          );
+                        }}
+                      >
+                        {isPreviewing ? "✕ Stop" : "▶ Preview"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           {weatherLayers.rainfallRadar && (
             <div className="moryon-card pad-12 stack-8" style={{ background: "var(--surface-2)" }}>

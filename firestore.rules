@@ -1,0 +1,353 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Auth & Ownership Helpers
+    // ===============================================================
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid is string && request.auth.uid.size() > 0;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'lemuelbenjamin.malate@gmail.com'
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // ===============================================================
+    // Primitive Type & Boundary Validators
+    // ===============================================================
+    function isValidId(val) {
+      return val is string && val.size() >= 1 && val.size() <= 120 && val.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidUid(val) {
+      return val is string && val.size() >= 1 && val.size() <= 128;
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen &&
+        !val.matches('^\\s+$');
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 3 && val.size() <= 200 && val.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isOptionalHttpsUrl(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen && data[field].matches('^https://.+'));
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isFiniteNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isValidLat(val) {
+      return isFiniteNumber(val) && val >= -90 && val <= 90;
+    }
+
+    function isValidLng(val) {
+      return isFiniteNumber(val) && val >= -180 && val <= 180;
+    }
+
+    function isValidMunicipality(val) {
+      return val in ['Boac', 'Mogpog', 'Gasan', 'Buenavista', 'Torrijos', 'Santa Cruz'];
+    }
+
+    function isValidDiscountType(val) {
+      return val in ['regular', 'student', 'senior', 'pwd'];
+    }
+
+    function isValidLanguage(val) {
+      return val in ['en', 'fil'];
+    }
+
+    function isValidRole(val) {
+      return val in ['commuter', 'driver', 'admin'];
+    }
+
+    function hasValidParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.uid == userId;
+    }
+
+    // ===============================================================
+    // Entity Validators
+    // ===============================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'role',
+          'discountType',
+          'homeMunicipality',
+          'language',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'role',
+          'discountType',
+          'homeMunicipality',
+          'language',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidUid(data.uid) &&
+        data.uid == userId &&
+        isNonEmptyString(data.displayName, 1, 100) &&
+        isValidEmail(data.email) &&
+        isOptionalHttpsUrl(data, 'photoURL', 500) &&
+        isValidRole(data.role) &&
+        isValidDiscountType(data.discountType) &&
+        isValidMunicipality(data.homeMunicipality) &&
+        isValidLanguage(data.language) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavedPlace(data, userId, placeId) {
+      return data.keys().hasAll(['id', 'uid', 'label', 'name', 'lat', 'lng', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'uid', 'label', 'name', 'lat', 'lng', 'createdAt', 'updatedAt']) &&
+        isValidId(placeId) &&
+        data.id == placeId &&
+        isValidUid(data.uid) &&
+        data.uid == userId &&
+        isNonEmptyString(data.label, 1, 60) &&
+        isNonEmptyString(data.name, 1, 160) &&
+        isValidLat(data.lat) &&
+        isValidLng(data.lng) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRideLog(data, userId, logId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'source',
+          'startedAtMs',
+          'endedAtMs',
+          'manilaTimestamp',
+          'vehicleType',
+          'passengerType',
+          'originName',
+          'destinationName',
+          'destinationMunicipality',
+          'distanceKm',
+          'durationSec',
+          'fareStatus',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'uid',
+          'source',
+          'tripCode',
+          'startedAtMs',
+          'endedAtMs',
+          'manilaTimestamp',
+          'vehicleType',
+          'passengerType',
+          'originName',
+          'destinationName',
+          'destinationMunicipality',
+          'distanceKm',
+          'durationSec',
+          'farePhp',
+          'fareStatus',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(logId) &&
+        data.id == logId &&
+        isValidUid(data.uid) &&
+        data.uid == userId &&
+        data.source in ['smart_ride', 'gps_meter', 'trip_planner', 'fare_calculator', 'manual'] &&
+        isOptionalString(data, 'tripCode', 40) &&
+        isFiniteNumber(data.startedAtMs) && data.startedAtMs > 0 && data.startedAtMs <= 4102444800000 &&
+        isFiniteNumber(data.endedAtMs) && data.endedAtMs >= data.startedAtMs && data.endedAtMs <= 4102444800000 &&
+        isNonEmptyString(data.manilaTimestamp, 1, 80) &&
+        data.vehicleType in ['jeepney', 'tricycle', 'ferry'] &&
+        data.passengerType in ['regular', 'discounted'] &&
+        isNonEmptyString(data.originName, 1, 160) &&
+        isNonEmptyString(data.destinationName, 1, 160) &&
+        isNonEmptyString(data.destinationMunicipality, 1, 60) &&
+        isFiniteNumber(data.distanceKm) && data.distanceKm >= 0 && data.distanceKm <= 2000 &&
+        isFiniteNumber(data.durationSec) && data.durationSec >= 0 && data.durationSec <= 604800 &&
+        (!('farePhp' in data) || data.farePhp == null || (isFiniteNumber(data.farePhp) && data.farePhp >= 0 && data.farePhp <= 100000)) &&
+        data.fareStatus in ['approved_final', 'approved_estimate', 'meter_rate', 'planned_estimate', 'user_paid', 'unavailable'] &&
+        isOptionalString(data, 'notes', 400) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminDoc(data, userId) {
+      return data.keys().hasAll(['uid', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'grantedAt']) &&
+        isValidUid(data.uid) &&
+        data.uid == userId &&
+        data.grantedAt is timestamp;
+    }
+
+    // ===============================================================
+    // /admins/{userId} — Admin Allowlist (Admin-Only)
+    // ===============================================================
+    match /admins/{userId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidAdminDoc(incoming(), userId) &&
+        incoming().grantedAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && request.auth.uid != userId;
+    }
+
+    // ===============================================================
+    // /users/{userId} — Private Commuter Profile (PII Isolated)
+    // ===============================================================
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().role == 'commuter' &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() && (
+        (
+          isOwner(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'photoURL',
+            'discountType',
+            'homeMunicipality',
+            'language',
+            'updatedAt'
+          ]) &&
+          isValidUserProfile(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().email == existing().email &&
+          incoming().role == existing().role &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time
+        ) || (
+          isAdmin() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']) &&
+          isValidUserProfile(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().email == existing().email &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time
+        )
+      );
+
+      allow delete: if (isVerified() && isOwner(userId)) || isAdmin();
+
+      // -------------------------------------------------------------
+      // /users/{userId}/savedPlaces/{placeId} — Private Saved Pins
+      // -------------------------------------------------------------
+      match /savedPlaces/{placeId} {
+        allow get, list: if isOwner(userId) || isAdmin();
+
+        allow create: if isVerified() &&
+          isOwner(userId) &&
+          hasValidParentUser(userId) &&
+          isValidSavedPlace(incoming(), userId, placeId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerified() &&
+          isOwner(userId) &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['label', 'name', 'lat', 'lng', 'updatedAt']) &&
+          isValidSavedPlace(incoming(), userId, placeId) &&
+          incoming().id == existing().id &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if (isVerified() && isOwner(userId)) || isAdmin();
+      }
+
+      // -------------------------------------------------------------
+      // /users/{userId}/rideLogs/{logId} — Private Synced Ride Logs
+      // -------------------------------------------------------------
+      match /rideLogs/{logId} {
+        allow get, list: if isOwner(userId) || isAdmin();
+
+        allow create: if isVerified() &&
+          isOwner(userId) &&
+          hasValidParentUser(userId) &&
+          isValidRideLog(incoming(), userId, logId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerified() &&
+          isOwner(userId) &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'notes',
+            'farePhp',
+            'fareStatus',
+            'originName',
+            'destinationName',
+            'updatedAt'
+          ]) &&
+          isValidRideLog(incoming(), userId, logId) &&
+          incoming().id == existing().id &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if (isVerified() && isOwner(userId)) || isAdmin();
+      }
+    }
+
+    // ===============================================================
+    // Global Default-Deny Catch-All
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

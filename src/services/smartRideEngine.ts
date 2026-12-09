@@ -24,7 +24,7 @@ import {
   validateCoordinate
 } from "../utils/gpsEngine";
 import type { GpsFilterState } from "../utils/gpsEngine";
-import type { MunicipalityBoundary, IslandSettlement } from "../types/moryon";
+import type { MunicipalityBoundary, IslandSettlement, RouteData } from "../types/moryon";
 import {
   FareCalculationAudit,
   SmartFareEngine,
@@ -133,6 +133,8 @@ export function validateAndBuildDestination(input: {
   fareRecordId?: string;
   fareZoneId?: string;
   adjustedByUser?: boolean;
+  coordinateVerified?: boolean;
+  coordinatePrecisionLabel?: string;
 }): { valid: true; destination: SmartRideDestination } | { valid: false; error: string } {
   const name = (input.name || "").trim();
   if (!name) {
@@ -156,6 +158,11 @@ export function validateAndBuildDestination(input: {
     sourceKind: input.sourceKind,
     adjustedByUser: input.adjustedByUser
   });
+  const isUnverifiedFallback = input.coordinateVerified === false && !input.adjustedByUser;
+  const isBroadArea = precision.isBroadArea || isUnverifiedFallback;
+  const geofenceRadiusM = isUnverifiedFallback
+    ? SMART_RIDE_THRESHOLDS.broadAreaGeofenceM
+    : precision.geofenceRadiusM;
 
   return {
     valid: true,
@@ -172,10 +179,187 @@ export function validateAndBuildDestination(input: {
       stopId: input.stopId,
       fareRecordId: input.fareRecordId,
       fareZoneId: input.fareZoneId,
-      isBroadArea: precision.isBroadArea,
+      isBroadArea,
       adjustedByUser: Boolean(input.adjustedByUser),
-      geofenceRadiusM: precision.geofenceRadiusM
+      geofenceRadiusM,
+      coordinateVerified: input.adjustedByUser ? true : input.coordinateVerified ?? true,
+      coordinatePrecisionLabel:
+        input.coordinatePrecisionLabel ||
+        (input.adjustedByUser
+          ? "User-pinned WGS84"
+          : isUnverifiedFallback
+            ? "Area center fallback — refine pin"
+            : input.sourceKind === "coordinates"
+              ? "Direct WGS84 input"
+              : input.sourceKind === "fare_record"
+                ? "Verified MTRB matrix pin"
+                : input.sourceKind === "municipality"
+                  ? "Municipality center"
+                  : "Verified mapped coordinate")
     }
+  };
+}
+
+export interface VerifiedRoutePreviewDistance {
+  distanceKm: number | null;
+  directGeodesicKm: number | null;
+  basis: "verified_route_polyline" | "direct_wgs84" | "no_gps";
+  routeId: string | null;
+  routeLabel: string | null;
+  originOffsetM: number | null;
+  destinationOffsetM: number | null;
+}
+
+/**
+ * Computes exact preview distance between the passenger's real phone GPS fix and the chosen
+ * destination WITHOUT synthetic multipliers (no 1.18x/1.24x/1.28x) and WITHOUT adding walking legs.
+ * For Jeepney rides, if an explicitly selected or matching Jeepney route polyline passes within
+ * `maxCorridorOffsetM` (default 600 m) of BOTH origin and destination, sums exact vertex-to-vertex
+ * WGS84 distances along that road polyline. Otherwise returns pure direct WGS84 geodesic km.
+ */
+export function computeVerifiedRoutePreviewDistanceKm(params: {
+  originLat: number | null | undefined;
+  originLng: number | null | undefined;
+  destinationLat: number;
+  destinationLng: number;
+  vehicleType: SmartRideVehicleType;
+  selectedRouteId?: string | null;
+  routes?: RouteData[];
+  maxCorridorOffsetM?: number;
+}): VerifiedRoutePreviewDistance {
+  if (
+    typeof params.originLat !== "number" ||
+    typeof params.originLng !== "number" ||
+    !validateCoordinate(params.originLat, params.originLng).valid ||
+    !validateCoordinate(params.destinationLat, params.destinationLng).valid
+  ) {
+    return {
+      distanceKm: null,
+      directGeodesicKm: null,
+      basis: "no_gps",
+      routeId: null,
+      routeLabel: null,
+      originOffsetM: null,
+      destinationOffsetM: null
+    };
+  }
+
+  const directM = calculateDistance(
+    params.originLat,
+    params.originLng,
+    params.destinationLat,
+    params.destinationLng
+  );
+  if (directM === null) {
+    return {
+      distanceKm: null,
+      directGeodesicKm: null,
+      basis: "no_gps",
+      routeId: null,
+      routeLabel: null,
+      originOffsetM: null,
+      destinationOffsetM: null
+    };
+  }
+  const directKm = Math.round((directM / 1000) * 100) / 100;
+
+  // Tricycle rides are door-to-door; only match fixed road polylines for Jeepney rides.
+  if (params.vehicleType === "jeepney" && Array.isArray(params.routes) && params.routes.length > 0) {
+    const maxOffsetM = params.maxCorridorOffsetM ?? 600;
+    const pool = params.selectedRouteId
+      ? params.routes.filter((r) => r.mode === "jeepney" && r.id === params.selectedRouteId)
+      : params.routes.filter((r) => r.mode === "jeepney");
+
+    let bestMatch: {
+      route: RouteData;
+      polyKm: number;
+      origOffM: number;
+      destOffM: number;
+      score: number;
+    } | null = null;
+
+    for (const r of pool) {
+      const coords = r.coords || [];
+      if (coords.length < 2) continue;
+
+      let origIdx = -1;
+      let origMinM = Infinity;
+      let destIdx = -1;
+      let destMinM = Infinity;
+
+      for (let i = 0; i < coords.length; i++) {
+        const [lng, lat] = coords[i];
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        const dOrig = calculateDistance(params.originLat, params.originLng, lat, lng);
+        if (dOrig !== null && dOrig < origMinM) {
+          origMinM = dOrig;
+          origIdx = i;
+        }
+        const dDest = calculateDistance(params.destinationLat, params.destinationLng, lat, lng);
+        if (dDest !== null && dDest < destMinM) {
+          destMinM = dDest;
+          destIdx = i;
+        }
+      }
+
+      if (origIdx === -1 || destIdx === -1 || origIdx === destIdx) continue;
+      if (origMinM > maxOffsetM || destMinM > maxOffsetM) continue;
+
+      const start = Math.min(origIdx, destIdx);
+      const end = Math.max(origIdx, destIdx);
+      let polyM = 0;
+      for (let i = start + 1; i <= end; i++) {
+        const [lng1, lat1] = coords[i - 1];
+        const [lng2, lat2] = coords[i];
+        if (
+          !Number.isFinite(lat1) ||
+          !Number.isFinite(lng1) ||
+          !Number.isFinite(lat2) ||
+          !Number.isFinite(lng2)
+        ) {
+          continue;
+        }
+        const seg = calculateDistance(lat1, lng1, lat2, lng2);
+        if (seg !== null) polyM += seg;
+      }
+
+      const polyKm = Math.round((polyM / 1000) * 100) / 100;
+      // Reject degenerate polyline slices shorter than 90% of actual endpoint gap
+      if (polyKm <= 0 || (directKm >= 0.3 && polyKm < directKm * 0.9)) continue;
+
+      const score = origMinM + destMinM + polyM * 0.05;
+      if (!bestMatch || score < bestMatch.score) {
+        bestMatch = {
+          route: r,
+          polyKm,
+          origOffM: Math.round(origMinM),
+          destOffM: Math.round(destMinM),
+          score
+        };
+      }
+    }
+
+    if (bestMatch) {
+      return {
+        distanceKm: bestMatch.polyKm,
+        directGeodesicKm: directKm,
+        basis: "verified_route_polyline",
+        routeId: bestMatch.route.id,
+        routeLabel: `${bestMatch.route.code} · ${bestMatch.route.name}`,
+        originOffsetM: bestMatch.origOffM,
+        destinationOffsetM: bestMatch.destOffM
+      };
+    }
+  }
+
+  return {
+    distanceKm: directKm,
+    directGeodesicKm: directKm,
+    basis: "direct_wgs84",
+    routeId: null,
+    routeLabel: null,
+    originOffsetM: null,
+    destinationOffsetM: null
   };
 }
 
@@ -205,8 +389,8 @@ export function estimatePreviewDistanceKm(params: {
       params.destinationLng
     );
     if (straightM !== null) {
-      // Conservative road winding factor 1.18x for preview estimation only
-      return Math.round((straightM / 1000) * 1.18 * 100) / 100;
+      // Exact pure WGS84 geodesic straight-line distance — zero guessed road multiplier
+      return Math.round((straightM / 1000) * 100) / 100;
     }
   }
   return 0;
@@ -295,11 +479,11 @@ export function resolveFareCalculatorDistanceKm(params: {
     ) {
       const straightM = calculateDistance(liveGpsLat, liveGpsLng, targetLat, targetLng);
       if (straightM !== null) {
-        const estKm = Math.round((straightM / 1000) * 1.18 * 100) / 100;
+        const directKm = Math.round((straightM / 1000) * 100) / 100;
         return {
-          distanceKm: estKm,
+          distanceKm: directKm,
           resolvedSource: "live_gps_to_target",
-          sourceLabel: `Live GPS → destination (~${estKm.toFixed(2)} km road est.)`
+          sourceLabel: `Live GPS → destination (${directKm.toFixed(2)} km direct WGS84)`
         };
       }
     }
@@ -809,9 +993,16 @@ export function applySmartRideGpsFix(params: {
       ? Math.round((nextDistM / elapsedSec) * 3.6 * 10) / 10
       : session.avgSpeedKmh;
 
+  const resolvedOriginLabel =
+    session.originLat === null
+      ? areaContext?.label ||
+        `${raw.latitude.toFixed(4)}, ${raw.longitude.toFixed(4)}`
+      : session.originLabel;
+
   const updatedSession: SmartRideSession = {
     ...session,
     status: nextStatus,
+    originLabel: resolvedOriginLabel,
     originLat: session.originLat ?? raw.latitude,
     originLng: session.originLng ?? raw.longitude,
     movementConfirmed: movementConfirmedNow,
@@ -982,3 +1173,130 @@ export function finalizeSmartRideSession(params: {
     calcAuditEntry
   };
 }
+
+export type SmartRideDirectionAlignment =
+  | "on_course"
+  | "slight_left"
+  | "slight_right"
+  | "turn_left"
+  | "turn_right"
+  | "moving_away"
+  | "stationary";
+
+export interface SmartRideDirectionGuidance {
+  /** Geodesic bearing from the user's current position toward the destination (0..360° clockwise from North). */
+  bearingToDestDeg: number;
+  /** 8-point compass direction toward the destination (e.g. N, NE, E, SW). */
+  destCompass: string;
+  /** Signed relative angle (-180..+180°): positive = destination is to your right, negative = left, null = stationary. */
+  relativeAngleDeg: number | null;
+  /** Alignment classification comparing current travel heading against bearing to destination. */
+  alignment: SmartRideDirectionAlignment;
+  /** Arrow rotation in degrees for UI display (relative angle when moving, else absolute compass bearing). */
+  arrowRotationDeg: number;
+  labelEn: string;
+  labelFil: string;
+}
+
+function compass8(deg: number): string {
+  const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  const norm = ((deg % 360) + 360) % 360;
+  return dirs[Math.round(norm / 45) % 8];
+}
+
+function geodesicBearingDeg(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const rad = Math.PI / 180;
+  const phi1 = lat1 * rad;
+  const phi2 = lat2 * rad;
+  const dLambda = (lng2 - lng1) * rad;
+  const y = Math.sin(dLambda) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/**
+ * Evaluates live Smart Ride direction guidance based on the user's real WGS84 coordinates,
+ * actual movement heading, and chosen destination coordinate.
+ */
+export function evaluateSmartRideDirection(params: {
+  userLat: number;
+  userLng: number;
+  destLat: number;
+  destLng: number;
+  travelHeadingDeg: number | null;
+  speedKmh: number | null;
+}): SmartRideDirectionGuidance {
+  const bearingToDestDeg = Math.round(
+    geodesicBearingDeg(params.userLat, params.userLng, params.destLat, params.destLng)
+  ) % 360;
+  const destCompass = compass8(bearingToDestDeg);
+
+  const hasHeading =
+    typeof params.travelHeadingDeg === "number" && Number.isFinite(params.travelHeadingDeg);
+  const isMoving =
+    hasHeading && (params.speedKmh === null || params.speedKmh >= 1.2);
+
+  if (!isMoving || !hasHeading) {
+    return {
+      bearingToDestDeg,
+      destCompass,
+      relativeAngleDeg: null,
+      alignment: "stationary",
+      arrowRotationDeg: bearingToDestDeg,
+      labelEn: `Head ${destCompass} (${bearingToDestDeg}°)`,
+      labelFil: `Patungong ${destCompass} (${bearingToDestDeg}°)`
+    };
+  }
+
+  const rawDiff = ((bearingToDestDeg - (params.travelHeadingDeg as number) + 540) % 360) - 180;
+  const relativeAngleDeg = Math.round(rawDiff);
+  const absDiff = Math.abs(relativeAngleDeg);
+
+  if (absDiff <= 25) {
+    return {
+      bearingToDestDeg,
+      destCompass,
+      relativeAngleDeg,
+      alignment: "on_course",
+      arrowRotationDeg: relativeAngleDeg,
+      labelEn: `On course · ${destCompass}`,
+      labelFil: `Tamang direksyon · ${destCompass}`
+    };
+  }
+  if (absDiff <= 60) {
+    const isRight = relativeAngleDeg > 0;
+    return {
+      bearingToDestDeg,
+      destCompass,
+      relativeAngleDeg,
+      alignment: isRight ? "slight_right" : "slight_left",
+      arrowRotationDeg: relativeAngleDeg,
+      labelEn: isRight ? "Bear slight right" : "Bear slight left",
+      labelFil: isRight ? "Bahagyang kanan" : "Bahagyang kaliwa"
+    };
+  }
+  if (absDiff <= 125) {
+    const isRight = relativeAngleDeg > 0;
+    return {
+      bearingToDestDeg,
+      destCompass,
+      relativeAngleDeg,
+      alignment: isRight ? "turn_right" : "turn_left",
+      arrowRotationDeg: relativeAngleDeg,
+      labelEn: isRight ? "Destination to right" : "Destination to left",
+      labelFil: isRight ? "Nasa kanan ang punta" : "Nasa kaliwa ang punta"
+    };
+  }
+  return {
+    bearingToDestDeg,
+    destCompass,
+    relativeAngleDeg,
+    alignment: "moving_away",
+    arrowRotationDeg: relativeAngleDeg,
+    labelEn: "Moving away — check route",
+    labelFil: "Lumalayo — tingnan ang ruta"
+  };
+}
+

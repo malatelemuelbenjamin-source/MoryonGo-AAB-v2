@@ -1266,12 +1266,19 @@ export function evaluateGpsFix(
     };
   }
 
-  // Heading: prefer valid device bearing; else derive geodesic bearing only on reliable non-gap movement
+  // Heading: prefer valid device bearing; guard against Android's 0° default when Doppler speed is low/missing
   const derivedBearing =
     !isGap && distM >= Math.max(2.0, effAccM * 0.25)
       ? calculateBearing(prevRaw.latitude, prevRaw.longitude, raw.latitude, raw.longitude)
       : null;
-  const heading = raw.heading ?? derivedBearing ?? prevState.lastAcceptedPoint.heading ?? null;
+  const suspiciousZeroHardwareHeading =
+    raw.heading === 0 &&
+    (raw.speed === null || raw.speed < 0.5) &&
+    derivedBearing !== null &&
+    Math.min(derivedBearing, 360 - derivedBearing) > 15;
+  const usableHardwareHeading =
+    raw.heading !== null && !suspiciousZeroHardwareHeading ? raw.heading : null;
+  const heading = usableHardwareHeading ?? derivedBearing ?? prevState.lastAcceptedPoint.heading ?? null;
 
   // Speed: prefer device GPS Doppler speed; else estimate only when reliable & not across a gap
   let speedKmh: number | null = null;

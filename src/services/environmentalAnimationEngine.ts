@@ -1476,3 +1476,403 @@ export function formatDataBasisBadge(basis: EnvironmentalDataBasis, fil: boolean
       return fil ? "Walang data" : "Unavailable";
   }
 }
+
+export interface EnvironmentalAnimationCatalogItem {
+  id: EnvironmentalAnimationId;
+  code: "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L";
+  icon: string;
+  labelEn: string;
+  labelFil: string;
+  autoRuleEn: string;
+  autoRuleFil: string;
+  previewSummaryEn: string;
+  previewSummaryFil: string;
+  useNightMapBackdrop: boolean;
+}
+
+/**
+ * Complete catalog describing all 12 coordinated environmental animation types (A–L)
+ * and the exact real-world conditions that trigger each one automatically.
+ */
+export const ENV_ANIMATION_CATALOG: readonly EnvironmentalAnimationCatalogItem[] = [
+  {
+    id: "sunrise",
+    code: "A",
+    icon: "🌅",
+    labelEn: "Sunrise & Morning Glow",
+    labelFil: "Pagsikat ng Araw",
+    autoRuleEn: "Auto ON in Auto Night mode during local Marinduque dawn, sunrise & early morning (PHT solar clock).",
+    autoRuleFil: "Auto ON sa madaling-araw hanggang unang oras ng umaga batay sa oras ng pagsikat ng araw (PHT).",
+    previewSummaryEn: "Sample dawn warmth & eastern horizon sun glow",
+    previewSummaryFil: "Halimbawang liwanag ng bukang-liwayway sa silangan",
+    useNightMapBackdrop: false
+  },
+  {
+    id: "sunny",
+    code: "B",
+    icon: "☀️",
+    labelEn: "Sunny & Heat Haze",
+    labelFil: "Maaraw at Alinsangan",
+    autoRuleEn: "Auto ON in daytime when skies are clear/partly cloudy; heat haze adds at ≥ 32°C (or ≥ 33°C feels-like).",
+    autoRuleFil: "Auto ON kapag maaraw sa araw; may heat haze kapag ≥ 32°C (o ≥ 33°C ramdam na init).",
+    previewSummaryEn: "Sample bright daylight sunbeams & warm 34°C thermal shimmer",
+    previewSummaryFil: "Halimbawang sinag ng araw at 34°C alinsangan",
+    useNightMapBackdrop: false
+  },
+  {
+    id: "rainfall",
+    code: "C",
+    icon: "🌧️",
+    labelEn: "Localized Rainfall",
+    labelFil: "Lokal na Ulan",
+    autoRuleEn: "Auto ON strictly per municipality reporting live current rain (> 0 mm or rain WMO code — never forecast % alone).",
+    autoRuleFil: "Auto ON sa bawat bayang may aktwal na ulan ngayon (> 0 mm o rain code — hindi hula lang).",
+    previewSummaryEn: "Sample localized rain streaks, ripples & wet-road sheen",
+    previewSummaryFil: "Halimbawang patak ng ulan at basang kalsada",
+    useNightMapBackdrop: false
+  },
+  {
+    id: "thunderstorm",
+    code: "D",
+    icon: "⛈️",
+    labelEn: "Thunderstorm & Lightning",
+    labelFil: "Bagyo at Kidlat",
+    autoRuleEn: "Auto ON only in municipalities reporting live WMO thunderstorm codes (95, 96, or 99).",
+    autoRuleFil: "Auto ON lamang sa bayang may aktwal na thunderstorm code (WMO 95, 96, o 99).",
+    previewSummaryEn: "Sample heavy storm cell with realistic branching lightning pulses",
+    previewSummaryFil: "Halimbawang malakas na ulan na may pagkidlat",
+    useNightMapBackdrop: false
+  },
+  {
+    id: "clouds",
+    code: "E",
+    icon: "☁️",
+    labelEn: "Moving Clouds & Shadows",
+    labelFil: "Gumagalaw na Ulap",
+    autoRuleEn: "Auto ON per municipality when live cloud cover is partly cloudy, cloudy, or overcast (≥ 25% cover).",
+    autoRuleFil: "Auto ON kapag bahagyang maulap hanggang makapal ang ulap (≥ 25% cloud cover).",
+    previewSummaryEn: "Sample drifting layered clouds with soft ground shadows",
+    previewSummaryFil: "Halimbawang dumaraang ulap na may banayad na anino",
+    useNightMapBackdrop: false
+  },
+  {
+    id: "fog",
+    code: "F",
+    icon: "🌫️",
+    labelEn: "Localized Fog & Mist",
+    labelFil: "Hamog at Manipis na Ulap",
+    autoRuleEn: "Auto ON when a town reports WMO fog/mist codes (45/48) or visibility drops to ≤ 5 km.",
+    autoRuleFil: "Auto ON kapag may fog code (WMO 45/48) o mababa ang visibility (≤ 5 km).",
+    previewSummaryEn: "Sample soft drifting mist bank reducing contrast gently",
+    previewSummaryFil: "Halimbawang makapal na hamog sa kapatagan at bundok",
+    useNightMapBackdrop: false
+  },
+  {
+    id: "sunset",
+    code: "G",
+    icon: "🌇",
+    labelEn: "Sunset & Golden Hour",
+    labelFil: "Paglubog ng Araw",
+    autoRuleEn: "Auto ON from 45 min before local sunset through twilight/dusk (mutually exclusive with sunrise).",
+    autoRuleFil: "Auto ON mula 45 minuto bago lumubog ang araw hanggang takipsilim (PHT).",
+    previewSummaryEn: "Sample warm amber-rose sunset & western dusk transition",
+    previewSummaryFil: "Halimbawang ginintuang dapit-hapon sa kanluran",
+    useNightMapBackdrop: false
+  },
+  {
+    id: "night_sky",
+    code: "H",
+    icon: "🌌",
+    labelEn: "Night Sky & Stars",
+    labelFil: "Gabi at Bituin",
+    autoRuleEn: "Auto ON after dusk / in Night mode; stars peak on clear skies and automatically dim under clouds or rain.",
+    autoRuleFil: "Auto ON sa gabi; malinaw ang bituin kapag maaliwalas at dumidilim kapag maulap o maulan.",
+    previewSummaryEn: "Sample clear Marinduque night sky with twinkling stars & moonlight",
+    previewSummaryFil: "Halimbawang maaliwalas na gabi na may bituin at liwanag ng buwan",
+    useNightMapBackdrop: true
+  },
+  {
+    id: "ocean_waves",
+    code: "I",
+    icon: "🌊",
+    labelEn: "Ocean Waves & Coast",
+    labelFil: "Alon sa Baybayin",
+    autoRuleEn: "Auto ON along Marinduque's coastline; wave speed & height scale to Open-Meteo Marine data when synced.",
+    autoRuleFil: "Auto ON sa baybayin ng Marinduque; sumusunod sa taas at bilis ng alon mula sa Marine data.",
+    previewSummaryEn: "Sample 1.6 m coastal swells & shoreline shimmer outside the island",
+    previewSummaryFil: "Halimbawang 1.6 m alon sa paligid ng baybayin",
+    useNightMapBackdrop: false
+  },
+  {
+    id: "wind",
+    code: "J",
+    icon: "💨",
+    labelEn: "Wind Flow Particles",
+    labelFil: "Galaw ng Hangin",
+    autoRuleEn: "Auto ON when live wind speed reaches ≥ 7 km/h, or anytime the Wind map overlay is turned on.",
+    autoRuleFil: "Auto ON kapag ≥ 7 km/h ang bilis ng hangin, o kapag naka-on ang Wind layer.",
+    previewSummaryEn: "Sample 28 km/h directional breeze streamlines across all 6 towns",
+    previewSummaryFil: "Halimbawang 28 km/h ihip ng hangin sa 6 na bayan",
+    useNightMapBackdrop: false
+  },
+  {
+    id: "rainbow",
+    code: "K",
+    icon: "🌈",
+    labelEn: "Post-Rain Rainbow",
+    labelFil: "Bahaghari (Post-Rain)",
+    autoRuleEn: "Auto ON softly during daylight when skies clear within 45 min after real measured rainfall stops.",
+    autoRuleFil: "Auto ON sa araw kapag humupa at luminaw ang langit sa loob ng 45 min matapos ang totoong ulan.",
+    previewSummaryEn: "Sample decorative post-rain clearing rainbow arc over the island",
+    previewSummaryFil: "Halimbawang bahaghari matapos ang pagtila ng ulan",
+    useNightMapBackdrop: false
+  },
+  {
+    id: "night_lights",
+    code: "L",
+    icon: "💡",
+    labelEn: "Smart Night Lights",
+    labelFil: "Ilaw sa Gabi",
+    autoRuleEn: "Auto ON at night/dusk when Night Lighting is enabled, highlighting verified lamps, plazas & wet-road bloom.",
+    autoRuleFil: "Auto ON sa gabi kapag naka-on ang Night Lighting para sa mga ilaw sa kalsada, plaza, at pantalan.",
+    previewSummaryEn: "Sample nighttime streetlight halos & subtle wet-road sparkle",
+    previewSummaryFil: "Halimbawang liwanag ng mga streetlight at basang kalsada sa gabi",
+    useNightMapBackdrop: true
+  }
+] as const;
+
+export function getEnvAnimationCatalogItem(
+  id: EnvironmentalAnimationId
+): EnvironmentalAnimationCatalogItem {
+  return ENV_ANIMATION_CATALOG.find((item) => item.id === id) ?? ENV_ANIMATION_CATALOG[0];
+}
+
+/**
+ * Builds an isolated synthetic CoordinatedEnvironmentState to showcase one of the
+ * 12 environmental animation types on the live map WITHOUT mutating real weather data.
+ */
+export function buildEnvironmentalPreviewState(
+  effectId: EnvironmentalAnimationId,
+  baseEnv: CoordinatedEnvironmentState
+): CoordinatedEnvironmentState {
+  const allMunis: MunicipalityName[] = MARINDUQUE_MUNICIPALITY_COORDS.map((m) => m.name);
+  const nowMs = baseEnv.evaluatedAtMs;
+
+  const isNightPreview = effectId === "night_sky" || effectId === "night_lights";
+  const isSunrisePreview = effectId === "sunrise";
+  const isSunsetPreview = effectId === "sunset";
+  const isStormPreview = effectId === "thunderstorm";
+  const isRainPreview = effectId === "rainfall";
+  const isWetNightLights = effectId === "night_lights";
+
+  const diurnalStage: DiurnalStage = isSunrisePreview
+    ? "sunrise"
+    : isSunsetPreview
+      ? "sunset"
+      : isNightPreview
+        ? "night"
+        : "daylight";
+
+  const effectiveNightFactor = isNightPreview ? 0.96 : isSunrisePreview ? 0.14 : isSunsetPreview ? 0.22 : 0;
+  const effectiveIsNight = effectiveNightFactor >= 0.45;
+
+  const morning: MorningAtmosphereState = {
+    ...baseEnv.morning,
+    isActive: isSunrisePreview,
+    stage: isSunrisePreview ? "sunrise" : isNightPreview ? "night" : isSunsetPreview ? "sunset" : "daylight",
+    stageProgress: isSunrisePreview ? 0.58 : 0,
+    morningProgress: isSunrisePreview ? 0.52 : isNightPreview ? 0 : 1,
+    coordinatedNightFactor: effectiveNightFactor,
+    streetlightFadeFactor: isNightPreview ? 1 : isSunrisePreview ? 0.35 : 0,
+    warmGlowStrength: isSunrisePreview ? 0.88 : 0,
+    softLightStrength: isSunrisePreview ? 0.65 : 0,
+    sunElevationProgress: isSunrisePreview ? 0.42 : 0,
+    sunGlowAlpha: isSunrisePreview ? 0.85 : 0,
+    cloudIlluminationStrength: isSunrisePreview ? 0.72 : 0,
+    mistStrength: isSunrisePreview ? 0.22 : 0,
+    mistSupportedByWeather: isSunrisePreview,
+    weatherProfile: isSunrisePreview ? "partly_cloudy" : "clear",
+    rainyMunicipalities: []
+  };
+
+  const sunset: SunsetAtmosphereState = {
+    ...baseEnv.sunset,
+    isActive: isSunsetPreview,
+    stage: isSunsetPreview ? "sunset" : "none",
+    stageProgress: isSunsetPreview ? 0.55 : 0,
+    warmGlowStrength: isSunsetPreview ? 0.92 : 0,
+    sunGlowAlpha: isSunsetPreview ? 0.86 : 0,
+    cloudRimStrength: isSunsetPreview ? 0.78 : 0,
+    duskDepth: isSunsetPreview ? 0.46 : 0
+  };
+
+  const nightSky: NightSkyState = isNightPreview
+    ? {
+        isActive: true,
+        starAlpha: effectId === "night_sky" ? 0.95 : 0.45,
+        moonAlpha: effectId === "night_sky" ? 0.88 : 0.38,
+        skyKind: effectId === "night_sky" ? "clear_night" : "partly_cloudy_night"
+      }
+    : {
+        isActive: false,
+        starAlpha: 0,
+        moonAlpha: 0,
+        skyKind: "none"
+      };
+
+  const municipalities = {} as Record<MunicipalityName, MunicipalityEnvironmentalState>;
+  const municipalityList: MunicipalityEnvironmentalState[] = [];
+
+  for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+    const base = baseEnv.municipalities[def.name];
+    const nextMarine: MunicipalityMarineEffect = {
+      ...base.marine,
+      hasReliableData: effectId === "ocean_waves" ? true : base.marine.hasReliableData,
+      freshness: effectId === "ocean_waves" ? "fresh" : base.marine.freshness,
+      waveHeightM: effectId === "ocean_waves" ? 1.65 : 0.35,
+      waveDirectionDeg: effectId === "ocean_waves" ? 68 : base.marine.waveDirectionDeg ?? 75,
+      wavePeriodSec: effectId === "ocean_waves" ? 6.5 : base.marine.wavePeriodSec ?? 8,
+      seaStateLabel: effectId === "ocean_waves" ? "Moderate swell (Preview)" : base.marine.seaStateLabel,
+      waveIntensity: effectId === "ocean_waves" ? 0.94 : 0.14,
+      cadenceHz: effectId === "ocean_waves" ? 0.16 : 0.08,
+      dataBasis: effectId === "ocean_waves" ? "modeled_marine" : "decorative_atmosphere"
+    };
+
+    const nextMuni: MunicipalityEnvironmentalState = {
+      ...base,
+      freshness: "fresh",
+      hasLiveSupportedWeather: true,
+      isFromCache: false,
+      fetchedAtMs: nowMs,
+      category:
+        isStormPreview
+          ? "thunderstorm"
+          : isRainPreview
+            ? "heavy_rain"
+            : effectId === "fog"
+              ? "fog"
+              : effectId === "clouds"
+                ? "cloudy"
+                : effectId === "sunny"
+                  ? "sunny"
+                  : effectId === "rainbow"
+                    ? "partly_cloudy"
+                    : effectId === "wind"
+                      ? "partly_cloudy"
+                      : isNightPreview
+                        ? "sunny"
+                        : "partly_cloudy",
+      temperatureC: effectId === "sunny" ? 34.4 : isNightPreview ? 25.2 : 28.5,
+      apparentTemperatureC: effectId === "sunny" ? 37.8 : isNightPreview ? 26.4 : 30.2,
+      cloudCoverPct:
+        effectId === "clouds"
+          ? 86
+          : isStormPreview
+            ? 95
+            : isRainPreview
+              ? 82
+              : isSunrisePreview || isSunsetPreview || effectId === "rainbow"
+                ? 44
+                : 12,
+      precipitationMm: isStormPreview ? 14.5 : isRainPreview ? 6.8 : 0,
+      precipitationProbabilityPct: isStormPreview ? 95 : isRainPreview ? 85 : 10,
+      visibilityMeters: effectId === "fog" ? 1200 : isStormPreview ? 3800 : 12000,
+      windSpeedKmh: effectId === "wind" ? 29 : isStormPreview ? 32 : isRainPreview ? 16 : 6,
+      windDirectionDeg: effectId === "wind" ? 65 : isStormPreview ? 225 : 78,
+      sunnyActive: effectId === "sunny" || effectId === "rainbow",
+      sunStrength: effectId === "sunny" ? 0.95 : effectId === "rainbow" ? 0.55 : 0,
+      heatHazeActive: effectId === "sunny",
+      heatHazeStrength: effectId === "sunny" ? 0.85 : 0,
+      rainTier: isStormPreview ? "heavy" : isRainPreview ? "moderate" : "none",
+      rainActive: isRainPreview || isStormPreview,
+      rainStrength: isStormPreview ? 0.94 : isRainPreview ? 0.86 : 0,
+      wetRoadStrength: isStormPreview ? 0.92 : isRainPreview ? 0.82 : isWetNightLights ? 0.65 : 0,
+      thunderstormActive: isStormPreview,
+      stormStrength: isStormPreview ? 0.95 : 0,
+      cloudsActive:
+        effectId === "clouds" ||
+        isStormPreview ||
+        isRainPreview ||
+        isSunrisePreview ||
+        isSunsetPreview,
+      cloudDensity:
+        effectId === "clouds"
+          ? 0.92
+          : isStormPreview
+            ? 0.85
+            : isRainPreview
+              ? 0.68
+              : isSunrisePreview || isSunsetPreview
+                ? 0.42
+                : 0,
+      cloudShadowStrength:
+        effectId === "clouds" ? 0.78 : isStormPreview ? 0.65 : isRainPreview ? 0.42 : 0,
+      fogActive: effectId === "fog",
+      fogStrength: effectId === "fog" ? 0.9 : 0,
+      windActive: effectId === "wind" || isStormPreview,
+      windStrength: effectId === "wind" ? 0.95 : isStormPreview ? 0.68 : 0,
+      rainbowActive: effectId === "rainbow",
+      rainbowStrength: effectId === "rainbow" ? 0.96 : 0,
+      rainbowBasis: effectId === "rainbow" ? "recent_transition" : "none",
+      marine: nextMarine,
+      nightWetBloomBoost: isWetNightLights ? 0.95 : effectId === "night_sky" ? 0.25 : 0,
+      hasForecastRainChanceOnly: false
+    };
+
+    municipalities[def.name] = nextMuni;
+    municipalityList.push(nextMuni);
+  }
+
+  const catalogItem = getEnvAnimationCatalogItem(effectId);
+
+  const effects: EnvironmentalEffectDescriptor[] = baseEnv.effects.map((eff) => {
+    const isSelected = eff.id === effectId;
+    const isCompanion =
+      (isStormPreview && (eff.id === "rainfall" || eff.id === "clouds" || eff.id === "wind")) ||
+      (isRainPreview && eff.id === "clouds") ||
+      (isWetNightLights && eff.id === "night_sky");
+    const active = isSelected || isCompanion;
+    return {
+      ...eff,
+      active,
+      status: active ? "active" : "standby",
+      municipalities: active ? [...allMunis] : [],
+      detailEn: isSelected ? `Previewing: ${catalogItem.previewSummaryEn}` : eff.detailEn,
+      detailFil: isSelected ? `Preview: ${catalogItem.previewSummaryFil}` : eff.detailFil
+    };
+  });
+
+  return {
+    ...baseEnv,
+    diurnalStage,
+    isAutoMode: false,
+    effectiveIsNight,
+    effectiveNightFactor,
+    solarAltitudeDeg: isSunrisePreview ? 5 : isSunsetPreview ? 4 : isNightPreview ? -24 : 52,
+    morning,
+    sunset,
+    nightSky,
+    municipalities,
+    municipalityList,
+    rainyMunicipalities: isRainPreview || isStormPreview ? [...allMunis] : isWetNightLights ? ["Boac", "Gasan", "Mogpog"] : [],
+    thunderstormMunicipalities: isStormPreview ? [...allMunis] : [],
+    foggyMunicipalities: effectId === "fog" ? [...allMunis] : [],
+    sunnyMunicipalities: effectId === "sunny" || effectId === "rainbow" ? [...allMunis] : [],
+    heatHazeMunicipalities: effectId === "sunny" ? [...allMunis] : [],
+    cloudyMunicipalities:
+      effectId === "clouds" || isRainPreview || isStormPreview || isSunrisePreview || isSunsetPreview
+        ? [...allMunis]
+        : [],
+    windyMunicipalities: effectId === "wind" || isStormPreview ? [...allMunis] : [],
+    rainbowMunicipalities: effectId === "rainbow" ? [...allMunis] : [],
+    staleMunicipalities: [],
+    missingMunicipalities: [],
+    hasAnyLiveMarineData: effectId === "ocean_waves" ? true : baseEnv.hasAnyLiveMarineData,
+    hasAnyOverlayEffect: true,
+    needsContinuousFrames: true,
+    effects,
+    combinationLabelEn: `Preview · ${catalogItem.code}. ${catalogItem.labelEn}`,
+    combinationLabelFil: `Preview · ${catalogItem.code}. ${catalogItem.labelFil}`
+  };
+}
+

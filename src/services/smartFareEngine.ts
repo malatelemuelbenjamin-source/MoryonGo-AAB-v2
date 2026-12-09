@@ -169,7 +169,8 @@ export const PassengerDiscountResolver = {
       };
     }
 
-    const pct = Math.min(100, Math.max(0, Number(params.discountPercentage) || 20));
+    const rawPct = Number(params.discountPercentage);
+    const pct = Number.isFinite(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 0;
     const discounted = FareRoundingHandler.round(gross * (1 - pct / 100), params.roundingMode);
     const discountAmountPhp = Math.max(0, Math.round((gross - discounted) * 100) / 100);
     return {
@@ -809,9 +810,22 @@ export const TricycleFareCalculator = {
     const isNight = nightNotice ? isManilaNightWindow(atMs, 21, 4) : false;
 
     if (isNight && nightNotice) {
-      const baseKm = Math.max(0, Number(nightNotice.baseDistanceKm) || 3);
-      const baseFare = Math.max(0, Number(nightNotice.baseFare) || 135);
-      const perKm = Math.max(0, Number(nightNotice.additionalPerKmFare) || 10);
+      const rawBaseKm = Number(nightNotice.baseDistanceKm);
+      const rawBaseFare = Number(nightNotice.baseFare);
+      const rawPerKm = Number(nightNotice.additionalPerKmFare);
+      if (
+        !Number.isFinite(rawBaseKm) ||
+        rawBaseKm < 0 ||
+        !Number.isFinite(rawBaseFare) ||
+        rawBaseFare <= 0 ||
+        !Number.isFinite(rawPerKm) ||
+        rawPerKm < 0
+      ) {
+        return makeUnavailableResult(atMs, isEstimated);
+      }
+      const baseKm = rawBaseKm;
+      const baseFare = rawBaseFare;
+      const perKm = rawPerKm;
       const excessKm = Math.max(0, (Number(query.distanceKm) || 0) - baseKm);
       const distFare = Math.round(excessKm * perKm * 100) / 100;
       const gross = baseFare + distFare;
@@ -867,13 +881,22 @@ export const TricycleFareCalculator = {
       };
     }
 
+    if (!Number.isFinite(record.regularFare) || record.regularFare <= 0) {
+      return makeUnavailableResult(atMs, isEstimated);
+    }
+
     const disc = PassengerDiscountResolver.resolve({
       grossFarePhp: record.regularFare,
       passengerType: query.passengerType,
       discountEligible: true,
       discountPercentage: 20,
       roundingMode: "exact_centavos",
-      explicitDiscountedFare: record.discountedFare
+      explicitDiscountedFare:
+        typeof record.discountedFare === "number" &&
+        Number.isFinite(record.discountedFare) &&
+        record.discountedFare >= 0
+          ? record.discountedFare
+          : null
     });
 
     const snapshot: FareRuleSnapshot = {
@@ -1065,8 +1088,17 @@ export function calculateFromFrozenSnapshot(params: {
   }
 
   if (snapshot.calculationType === "zone_flat") {
+    const matchedRule = params.rules?.find(
+      (r) => r.id === snapshot.ruleId && r.version === snapshot.version
+    );
+    const extraPax = Math.max(0, (params.passengerCount ?? 1) - 1);
+    const extraPhp =
+      extraPax > 0 && matchedRule?.perExtraPassengerFare && matchedRule.perExtraPassengerFare > 0
+        ? Math.round(extraPax * matchedRule.perExtraPassengerFare * 100) / 100
+        : 0;
+    const gross = Math.max(snapshot.minimumFareRegular, snapshot.baseFareRegular + extraPhp);
     const disc = PassengerDiscountResolver.resolve({
-      grossFarePhp: Math.max(snapshot.minimumFareRegular, snapshot.baseFareRegular),
+      grossFarePhp: gross,
       passengerType,
       discountEligible: snapshot.discountEligible,
       discountPercentage: snapshot.discountPercentage,
@@ -1078,7 +1110,7 @@ export function calculateFromFrozenSnapshot(params: {
       finalFarePhp: disc.finalFarePhp,
       baseFarePhp: snapshot.baseFareRegular,
       distanceFarePhp: 0,
-      extraPassengerFarePhp: 0,
+      extraPassengerFarePhp: extraPhp,
       nightSurchargePhp: 0,
       discountAmountPhp: disc.discountAmountPhp,
       discountApplied: disc.discountApplied,
@@ -1197,6 +1229,192 @@ export const SmartFareEngine = {
     });
   }
 };
+
+/**
+ * Returns true if the resolved approved fare result depends on actual traveled distance km
+ * (including distance-based smart rules AND official Boac MTRB 9 PM–4 AM night distance tariffs).
+ * When true, preview estimation MUST NOT guess a price without the passenger's real phone GPS fix.
+ */
+export function isFareResultDistanceDependent(
+  result: FareCalculationResult | null | undefined
+): boolean {
+  if (!result?.available || !result.ruleSnapshot) return false;
+  const snap = result.ruleSnapshot;
+  if (snap.calculationType === "distance_based") {
+    return true;
+  }
+  if (
+    snap.sourceKind === "official_tricycle_matrix" &&
+    snap.nightSurchargeApplied &&
+    snap.additionalPerKmFare > 0
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export interface VehicleFareEligibility {
+  vehicleType: SmartRideVehicleType;
+  status: "approved_rule" | "official_matrix" | "stage_required" | "unavailable";
+  badgeText: string;
+  detailText: string;
+  ruleTitle: string | null;
+  ruleVersion: number | null;
+  sourceReference: string | null;
+  requiresRealGpsForPreview: boolean;
+  nightTariffActive: boolean;
+  matchedZoneName: string | null;
+  matchedZoneOrigin: { name: string; lat: number; lng: number } | null;
+  matchedMaxCapacityNotice: string | null;
+}
+
+/**
+ * Evaluates verified, approved, active, in-date fare coverage for a vehicle option at a destination.
+ * Never invents or hardcodes pricing; reflects strictly what is approved in smartFareRules or active MTRB matrices.
+ */
+export function assessVehicleFareEligibility(params: {
+  vehicleType: SmartRideVehicleType;
+  municipality: string;
+  destinationLat: number;
+  destinationLng: number;
+  destinationFareRecordId?: string | null;
+  destinationFareZoneId?: string | null;
+  routeId?: string | null;
+  tricycleTripType?: SmartRideTricycleTripType;
+  rules: SmartFareRule[];
+  tricycleFareZones?: TricycleFareZone[];
+  tricycleFareRecords?: TricycleFareRecord[];
+  atMs?: number;
+}): VehicleFareEligibility {
+  const atMs = params.atMs ?? Date.now();
+  const resolved = FareRuleResolver.resolve({
+    vehicleType: params.vehicleType,
+    municipality: params.municipality,
+    distanceKm: 0,
+    passengerType: "regular",
+    tricycleTripType: params.tricycleTripType || "regular",
+    routeId: params.routeId ?? null,
+    destinationLat: params.destinationLat,
+    destinationLng: params.destinationLng,
+    destinationFareRecordId: params.destinationFareRecordId ?? null,
+    destinationFareZoneId: params.destinationFareZoneId ?? null,
+    rules: params.rules,
+    tricycleFareZones: params.tricycleFareZones,
+    tricycleFareRecords: params.tricycleFareRecords,
+    atMs
+  });
+
+  if (!resolved) {
+    return {
+      vehicleType: params.vehicleType,
+      status: "unavailable",
+      badgeText: "No Approved Rule",
+      detailText: "GPS distance & arrival tracking active (no guessed fare)",
+      ruleTitle: null,
+      ruleVersion: null,
+      sourceReference: null,
+      requiresRealGpsForPreview: false,
+      nightTariffActive: false,
+      matchedZoneName: null,
+      matchedZoneOrigin: null,
+      matchedMaxCapacityNotice: null
+    };
+  }
+
+  if (resolved.kind === "official_tricycle_matrix" && resolved.matrixRecord && resolved.matrixZone) {
+    const zone = resolved.matrixZone;
+    const isNight = Boolean(zone.nightTripNotice && isManilaNightWindow(atMs, 21, 4));
+    const hasValidNight = Boolean(
+      isNight &&
+        zone.nightTripNotice &&
+        Number.isFinite(Number(zone.nightTripNotice.baseFare)) &&
+        Number(zone.nightTripNotice.baseFare) > 0 &&
+        Number.isFinite(Number(zone.nightTripNotice.baseDistanceKm)) &&
+        Number.isFinite(Number(zone.nightTripNotice.additionalPerKmFare))
+    );
+    return {
+      vehicleType: "tricycle",
+      status: "official_matrix",
+      badgeText: hasValidNight ? "Official MTRB Night Tariff" : "Official Boac MTRB",
+      detailText: hasValidNight
+        ? `${zone.name} · Distance tariff (${zone.nightTripNotice?.operatingPeriod})`
+        : `${zone.name} · ${resolved.matrixRecord.destination}`,
+      ruleTitle: `${zone.name} · ${resolved.matrixRecord.destination}`,
+      ruleVersion: 1,
+      sourceReference: `Official Boac MTRB Matrix · ${zone.name}`,
+      requiresRealGpsForPreview: hasValidNight && (zone.nightTripNotice?.additionalPerKmFare ?? 0) > 0,
+      nightTariffActive: hasValidNight,
+      matchedZoneName: zone.name,
+      matchedZoneOrigin:
+        zone.origin &&
+        typeof zone.origin.latitude === "number" &&
+        typeof zone.origin.longitude === "number"
+          ? {
+              name: zone.origin.name,
+              lat: zone.origin.latitude,
+              lng: zone.origin.longitude
+            }
+          : null,
+      matchedMaxCapacityNotice: zone.passengerCapacityNotice ?? null
+    };
+  }
+
+  if (resolved.rule) {
+    const r = resolved.rule;
+    const isNight = Boolean(
+      r.nightSurchargeEnabled &&
+        isManilaNightWindow(atMs, r.nightStartHourManila ?? 21, r.nightEndHourManila ?? 4)
+    );
+    if (r.calculationType === "stage_matrix") {
+      return {
+        vehicleType: params.vehicleType,
+        status: "stage_required",
+        badgeText: `Approved v${r.version} · Stage`,
+        detailText: `${r.title} (${(r.stages || []).length} approved stage${(r.stages || []).length === 1 ? "" : "s"})`,
+        ruleTitle: r.title,
+        ruleVersion: r.version,
+        sourceReference: r.sourceReference,
+        requiresRealGpsForPreview: false,
+        nightTariffActive: false,
+        matchedZoneName: null,
+        matchedZoneOrigin: null,
+        matchedMaxCapacityNotice: null
+      };
+    }
+    return {
+      vehicleType: params.vehicleType,
+      status: "approved_rule",
+      badgeText: `Approved v${r.version}`,
+      detailText:
+        r.calculationType === "zone_flat"
+          ? `${r.title} · Flat tariff`
+          : `${r.title} · Distance-based`,
+      ruleTitle: r.title,
+      ruleVersion: r.version,
+      sourceReference: r.sourceReference,
+      requiresRealGpsForPreview: r.calculationType === "distance_based",
+      nightTariffActive: isNight,
+      matchedZoneName: null,
+      matchedZoneOrigin: null,
+      matchedMaxCapacityNotice: null
+    };
+  }
+
+  return {
+    vehicleType: params.vehicleType,
+    status: "unavailable",
+    badgeText: "No Approved Rule",
+    detailText: "GPS distance & arrival tracking active (no guessed fare)",
+    ruleTitle: null,
+    ruleVersion: null,
+    sourceReference: null,
+    requiresRealGpsForPreview: false,
+    nightTariffActive: false,
+    matchedZoneName: null,
+    matchedZoneOrigin: null,
+    matchedMaxCapacityNotice: null
+  };
+}
 
 export interface SmartFareRuleValidationResult {
   valid: boolean;

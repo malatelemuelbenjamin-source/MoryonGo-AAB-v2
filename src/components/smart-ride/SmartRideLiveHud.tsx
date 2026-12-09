@@ -1,6 +1,8 @@
 import React, { useState } from "react";
+import { useAuth } from "../../context/AuthContext";
 import { useMoryon } from "../../context/MoryonContext";
 import { FARE_UNAVAILABLE_MESSAGE } from "../../services/smartFareEngine";
+import { evaluateSmartRideDirection } from "../../services/smartRideEngine";
 import type { SmartRideSessionStatus } from "../../types/smartRide";
 import {
   formatCoordPair,
@@ -68,10 +70,13 @@ export const SmartRideLiveHud: React.FC = () => {
     endSmartRideManually,
     cancelSmartRide,
     openDeviceLocationSettings,
+    prefs,
     camera,
     setCamera,
     setFollowUserLocation
   } = useMoryon();
+  const { user: authUser } = useAuth();
+  const fil = prefs.language === "fil";
 
   const [showDetails, setShowDetails] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -79,7 +84,13 @@ export const SmartRideLiveHud: React.FC = () => {
     null
   );
 
-  if (!smartRideSession && pendingSmartRideCheckpoint) {
+  if (!authUser) return null;
+
+  if (
+    !smartRideSession &&
+    pendingSmartRideCheckpoint &&
+    pendingSmartRideCheckpoint.ownerUid === authUser.uid
+  ) {
     const ck = pendingSmartRideCheckpoint.session;
     return (
       <div
@@ -146,6 +157,24 @@ export const SmartRideLiveHud: React.FC = () => {
         ? "Stationary"
         : "Waiting…";
   const lastPoint = s.points.length > 0 ? s.points[s.points.length - 1] : null;
+  const directionGuidance = s.displayLocation
+    ? evaluateSmartRideDirection({
+        userLat: s.displayLocation.lat,
+        userLng: s.displayLocation.lng,
+        destLat: s.destination.lat,
+        destLng: s.destination.lng,
+        travelHeadingDeg: s.heading,
+        speedKmh: s.speedKmh
+      })
+    : null;
+  const dirColor =
+    directionGuidance?.alignment === "on_course"
+      ? "#059669"
+      : directionGuidance?.alignment === "moving_away"
+        ? "#dc2626"
+        : directionGuidance?.alignment === "stationary"
+          ? "var(--ink-soft)"
+          : "#d97706";
 
   const centerOnRide = () => {
     const targetLat = s.displayLocation?.lat ?? s.destination.lat;
@@ -329,6 +358,63 @@ export const SmartRideLiveHud: React.FC = () => {
           {s.points.length} {s.points.length === 1 ? "pt" : "pts"}
         </span>
       </div>
+
+      {directionGuidance && (
+        <div
+          className="row-between"
+          data-testid="smart_ride_hud_guidance"
+          style={{
+            borderRadius: 10,
+            padding: "5px 9px",
+            fontSize: "0.73rem",
+            fontWeight: 700,
+            background:
+              directionGuidance.alignment === "moving_away"
+                ? "rgba(220,38,38,0.1)"
+                : directionGuidance.alignment === "on_course"
+                  ? "rgba(5,150,105,0.1)"
+                  : "var(--surface-2)",
+            border: `1px solid ${
+              directionGuidance.alignment === "moving_away"
+                ? "rgba(220,38,38,0.45)"
+                : directionGuidance.alignment === "on_course"
+                  ? "rgba(5,150,105,0.4)"
+                  : "var(--line)"
+            }`,
+            color: dirColor,
+            gap: 8
+          }}
+        >
+          <div className="row" style={{ gap: 7, minWidth: 0 }}>
+            <span
+              aria-hidden="true"
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: "50%",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: "var(--surface)",
+                border: `1.5px solid ${dirColor}`,
+                flexShrink: 0,
+                transform: `rotate(${directionGuidance.arrowRotationDeg}deg)`,
+                transition: "transform 220ms ease"
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z" />
+              </svg>
+            </span>
+            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {fil ? directionGuidance.labelFil : directionGuidance.labelEn}
+            </span>
+          </div>
+          <span style={{ fontSize: "0.68rem", opacity: 0.9, flexShrink: 0 }}>
+            {fil ? "Dest:" : "To B:"} {directionGuidance.destCompass} {directionGuidance.bearingToDestDeg}°
+          </span>
+        </div>
+      )}
 
       {s.arrival.needsManualConfirmation && (
         <div

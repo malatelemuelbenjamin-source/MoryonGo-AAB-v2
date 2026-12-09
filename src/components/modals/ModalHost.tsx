@@ -1,5 +1,6 @@
 import React from "react";
 import { useMoryon } from "../../context/MoryonContext";
+import { AuthModal } from "./AuthModal";
 import { Building3DViewerModal } from "./Building3DViewerModal";
 import {
   AddPlaceModal,
@@ -95,6 +96,8 @@ export const ModalHost: React.FC = () => {
       return <SmartRideCompletionModal record={activeModal.record} />;
     case "fare_calculator":
       return <FareCalculator mode="modal" initialRouteId={activeModal.initialRouteId} />;
+    case "auth":
+      return <AuthModal />;
     default:
       return null;
   }

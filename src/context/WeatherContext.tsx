@@ -8,6 +8,7 @@ import React, {
   useState
 } from "react";
 import { STORAGE_KEYS } from "../constants/marinduque";
+import type { EnvironmentalAnimationId } from "../services/environmentalAnimationEngine";
 import {
   OPEN_METEO_ENDPOINT,
   RAINVIEWER_ENDPOINT,
@@ -156,6 +157,11 @@ interface WeatherContextValue {
   setWeatherLayer: (key: keyof WeatherLayerState, enabled: boolean) => void;
   clearOptionalWeatherLayers: () => void;
   activeWeatherLayerCount: number;
+  envPreviewId: EnvironmentalAnimationId | null;
+  setEnvPreviewId: (id: EnvironmentalAnimationId | null) => void;
+  envPreviewTour: boolean;
+  setEnvPreviewTour: (running: boolean) => void;
+  stopEnvPreview: () => void;
   routeWeather: RouteWeatherReport | null;
   refreshAllWeather: (manual?: boolean) => Promise<void>;
   notifPrefs: WeatherNotificationPrefs;
@@ -196,6 +202,21 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     openSubScreen,
     showToast
   } = useMoryon();
+
+  const [envPreviewId, setEnvPreviewIdState] = useState<EnvironmentalAnimationId | null>(null);
+  const [envPreviewTour, setEnvPreviewTour] = useState(false);
+
+  const setEnvPreviewId = useCallback((id: EnvironmentalAnimationId | null) => {
+    setEnvPreviewIdState(id);
+    if (id === null) {
+      setEnvPreviewTour(false);
+    }
+  }, []);
+
+  const stopEnvPreview = useCallback(() => {
+    setEnvPreviewTour(false);
+    setEnvPreviewIdState(null);
+  }, []);
 
   // Hydrate validated persisted cache immediately (honestly flagged `isFromCache: true`)
   const initialCache = useMemo(() => {
@@ -1236,6 +1257,11 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setWeatherLayer,
       clearOptionalWeatherLayers,
       activeWeatherLayerCount,
+      envPreviewId,
+      setEnvPreviewId,
+      envPreviewTour,
+      setEnvPreviewTour,
+      stopEnvPreview,
       routeWeather,
       refreshAllWeather,
       notifPrefs,
@@ -1304,6 +1330,11 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setWeatherLayer,
       clearOptionalWeatherLayers,
       activeWeatherLayerCount,
+      envPreviewId,
+      setEnvPreviewId,
+      envPreviewTour,
+      setEnvPreviewTour,
+      stopEnvPreview,
       routeWeather,
       refreshAllWeather,
       notifPrefs,
