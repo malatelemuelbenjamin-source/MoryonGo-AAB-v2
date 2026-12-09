@@ -475,20 +475,26 @@ export interface PrecomputedMercatorPolyline {
 }
 
 /**
- * Precomputes normalized Web Mercator [0..1] positions ONCE when route geometry loads,
+ * Precomputes normalized Web Mercator [0..1] positions ONCE when geometry loads,
  * eliminating thousands of per-frame Math.log(Math.tan(...)) transcendental calls.
+ * Supports `[lng, lat]` (default GeoJSON order) and `[lat, lng]` coordinate tuples.
  */
-export function precomputeMercatorPolyline(coords: [number, number][]): PrecomputedMercatorPolyline {
+export function precomputeMercatorPolyline(
+  coords: [number, number][],
+  coordOrder: "lng_lat" | "lat_lng" = "lng_lat"
+): PrecomputedMercatorPolyline {
   const count = coords.length;
   const xy = new Float64Array(count * 2);
   let minMx = Number.POSITIVE_INFINITY;
   let maxMx = Number.NEGATIVE_INFINITY;
   let minMy = Number.POSITIVE_INFINITY;
   let maxMy = Number.NEGATIVE_INFINITY;
+  const latFirst = coordOrder === "lat_lng";
 
   for (let i = 0; i < count; i++) {
-    const lo = coords[i][0];
-    const la = Math.max(-85.0511, Math.min(85.0511, coords[i][1]));
+    const lo = latFirst ? coords[i][1] : coords[i][0];
+    const laRaw = latFirst ? coords[i][0] : coords[i][1];
+    const la = Math.max(-85.0511, Math.min(85.0511, laRaw));
     const mx = (lo + 180) / 360;
     const rad = (la * Math.PI) / 180;
     const my = (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) * 0.5;
@@ -513,6 +519,45 @@ export function precomputeMercatorPolyline(coords: [number, number][]): Precompu
   };
 }
 
+export interface ViewportDegreeBounds {
+  minLat: number;
+  maxLat: number;
+  minLng: number;
+  maxLng: number;
+}
+
+/**
+ * Computes a conservative WGS84 bounding box covering the visible canvas (even when rotated or tilted)
+ * so off-screen markers, buildings, and features can be rejected in 4 float comparisons per frame.
+ */
+export function computeViewportBoundsDegrees(
+  lat: number,
+  lng: number,
+  zoom: number,
+  w: number,
+  h: number,
+  bearingDeg: number,
+  tiltDeg: number,
+  padPx = 110
+): ViewportDegreeBounds {
+  const worldSize = 256 * Math.pow(2, zoom);
+  const tiltScale = tiltDeg > 0 ? Math.max(0.5, getTiltScale(tiltDeg)) : 1;
+  const effHalfH = (h * 0.5) / tiltScale + padPx;
+  const effHalfW = w * 0.5 + padPx;
+  const spanX = bearingDeg === 0 ? effHalfW : Math.hypot(effHalfW, effHalfH);
+  const spanY = bearingDeg === 0 ? effHalfH : spanX;
+  const degPerPxLng = 360 / worldSize;
+  const degPerPxLat = degPerPxLng * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const halfLng = spanX * degPerPxLng;
+  const halfLat = spanY * degPerPxLat;
+  return {
+    minLat: lat - halfLat,
+    maxLat: lat + halfLat,
+    minLng: lng - halfLng,
+    maxLng: lng + halfLng
+  };
+}
+
 /**
  * Projects a precomputed Web Mercator polyline into screen coordinates with optional
  * screen-space vertex decimation (`minStepPx`). Always preserves the exact first & last vertices.
@@ -528,7 +573,8 @@ export function projectDecimatedPolyline(
   bearingDeg: number,
   tiltDeg: number,
   minStepPx: number,
-  outBuf: Float32Array
+  outBuf: Float32Array,
+  cullPadPx = 40
 ): number {
   const count = poly.count;
   if (count < 2) return 0;
@@ -540,12 +586,22 @@ export function projectDecimatedPolyline(
 
   // Fast AABB reject when North-up & flat (skip completely off-screen routes in O(1))
   if (isFlatNorth) {
-    const pad = 40;
+    const pad = cullPadPx;
     const boxLeft = halfW + (poly.minMx * worldSize - camWx);
     const boxRight = halfW + (poly.maxMx * worldSize - camWx);
     const boxTop = halfH + (poly.minMy * worldSize - camWy);
     const boxBottom = halfH + (poly.maxMy * worldSize - camWy);
     if (boxRight < -pad || boxLeft > w + pad || boxBottom < -pad || boxTop > h + pad) {
+      return 0;
+    }
+  } else {
+    const tiltScaleSafe = tiltDeg > 0 ? Math.max(0.5, getTiltScale(tiltDeg)) : 1;
+    const maxRadius = Math.hypot(halfW, halfH / tiltScaleSafe) + cullPadPx;
+    const midDx = (poly.minMx + poly.maxMx) * 0.5 * worldSize - camWx;
+    const midDy = (poly.minMy + poly.maxMy) * 0.5 * worldSize - camWy;
+    const halfBoxDiag =
+      Math.hypot(poly.maxMx - poly.minMx, poly.maxMy - poly.minMy) * 0.5 * worldSize;
+    if (Math.hypot(midDx, midDy) > maxRadius + halfBoxDiag) {
       return 0;
     }
   }

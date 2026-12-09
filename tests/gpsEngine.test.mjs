@@ -441,6 +441,82 @@ describe("TEST C — Movement Filtering, Drift, Jump Rejection & Recovery, Raw v
     assert.equal(gnss.accepted, true);
     assert.equal(gnss.status, "accepted");
   });
+
+  it("rejects mock/simulated GPS locations immediately without accepting coordinates", () => {
+    const mockFirst = evaluateGpsFix(
+      {
+        latitude: BOAC_TOWN.lat,
+        longitude: BOAC_TOWN.lng,
+        accuracy: 5,
+        deviceTimestamp: T0,
+        receivedTimestamp: T0,
+        provider: "gps",
+        isMock: true
+      },
+      createInitialGpsFilterState(),
+      { mode: "jeepney" }
+    );
+    assert.equal(mockFirst.accepted, false);
+    assert.equal(mockFirst.status, "invalid");
+    assert.equal(mockFirst.display, null);
+    assert.equal(mockFirst.nextState.lastSeenDeviceTimestamp, 0);
+  });
+
+  it("rejects outdated cached OS coordinates even on the first fix", () => {
+    const staleFirst = evaluateGpsFix(
+      {
+        latitude: BOAC_TOWN.lat,
+        longitude: BOAC_TOWN.lng,
+        accuracy: 12,
+        deviceTimestamp: T0 - 120_000,
+        receivedTimestamp: T0,
+        provider: "network"
+      },
+      createInitialGpsFilterState(),
+      { mode: "jeepney" }
+    );
+    assert.equal(staleFirst.accepted, false);
+    assert.equal(staleFirst.status, "stale_timestamp");
+    assert.equal(staleFirst.nextState.lastAcceptedRaw, null);
+  });
+
+  it("refines a coarse initial lock to an accurate GNSS lock cleanly with zero phantom km", () => {
+    const coarseFirst = evaluateGpsFix(
+      {
+        latitude: BOAC_TOWN.lat,
+        longitude: BOAC_TOWN.lng,
+        accuracy: 85,
+        speed: 0,
+        deviceTimestamp: T0,
+        receivedTimestamp: T0,
+        provider: "network"
+      },
+      createInitialGpsFilterState(),
+      { mode: "tricycle" }
+    );
+    assert.equal(coarseFirst.accepted, true);
+    assert.equal(coarseFirst.distanceDeltaMeters, 0);
+
+    const sharpGnss = evaluateGpsFix(
+      {
+        latitude: BOAC_TOWN.lat + 0.00045, // ~50m within 85m+8m accuracy circle
+        longitude: BOAC_TOWN.lng + 0.00015,
+        accuracy: 8,
+        speed: 0.1,
+        deviceTimestamp: T0 + 2000,
+        receivedTimestamp: T0 + 2000,
+        provider: "gps"
+      },
+      coarseFirst.nextState,
+      { mode: "tricycle" }
+    );
+    assert.equal(sharpGnss.accepted, true);
+    assert.equal(sharpGnss.refinedInitialFix, true);
+    assert.equal(sharpGnss.distanceDeltaMeters, 0);
+    assert.equal(sharpGnss.display?.lat, BOAC_TOWN.lat + 0.00045);
+    assert.equal(sharpGnss.display?.lng, BOAC_TOWN.lng + 0.00015);
+    assert.equal(sharpGnss.display?.smoothed, false);
+  });
 });
 
 function evaluateGpsFilterStateWithBoac(ts) {

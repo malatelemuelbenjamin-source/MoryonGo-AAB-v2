@@ -59,6 +59,7 @@ export const LiveDashboardScreen: React.FC = () => {
     liveMeter,
     smartRideSession,
     liveMonitorSessions,
+    userLiveTelemetry,
     monitorRole,
     setMonitorRole,
     trackingHistory,
@@ -69,6 +70,8 @@ export const LiveDashboardScreen: React.FC = () => {
     setReplayedTripId,
     setActiveModal,
     openSmartRideWizard,
+    locateUserOnMap,
+    navigateTab,
     focusGeoPointOnMap,
     updateRouteVerification,
     deleteAdminRoute,
@@ -417,11 +420,24 @@ export const LiveDashboardScreen: React.FC = () => {
               if (!hasActiveLiveTracking) {
                 openSmartRideWizard();
               } else {
-                focusGeoPointOnMap(
-                  smartRideSession?.displayLocation?.lat ?? selectedSession?.latitude ?? 13.4466,
-                  smartRideSession?.displayLocation?.lng ?? selectedSession?.longitude ?? 121.8417,
-                  14.6
-                );
+                const focusLat =
+                  smartRideSession?.displayLocation?.lat ??
+                  selectedSession?.latitude ??
+                  liveMeter.displayLocation?.lat ??
+                  userLiveTelemetry.displayLocation?.lat ??
+                  null;
+                const focusLng =
+                  smartRideSession?.displayLocation?.lng ??
+                  selectedSession?.longitude ??
+                  liveMeter.displayLocation?.lng ??
+                  userLiveTelemetry.displayLocation?.lng ??
+                  null;
+                if (typeof focusLat === "number" && typeof focusLng === "number") {
+                  focusGeoPointOnMap(focusLat, focusLng, 15.2);
+                } else {
+                  navigateTab("map");
+                  locateUserOnMap({ openSmartRide: false });
+                }
               }
             }}
           >

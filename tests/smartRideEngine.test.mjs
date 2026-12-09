@@ -413,4 +413,124 @@ describe("SmartRideEngine — Session Lifecycle, Movement Trigger, GPS Filtering
     assert.equal(manualRes.resolvedSource, "manual");
     assert.equal(manualRes.distanceKm, 6.45);
   });
+
+  it("upgrades Smart Ride origin coordinates cleanly when a coarse initial fix refines to GNSS without false km", () => {
+    const sess0 = createSmartRideSession({
+      vehicleType: "tricycle",
+      passengerType: "regular",
+      tricycleTripType: "regular",
+      originLabel: "Awaiting Real Phone GPS",
+      originLat: null,
+      originLng: null,
+      destination: dest,
+      rules: [],
+      nowMs: baseT
+    });
+    assert.equal(sess0.originLat, null);
+    assert.equal(sess0.originLng, null);
+
+    // Coarse initial fix (90m)
+    const r1 = applySmartRideGpsFix({
+      session: sess0,
+      filterState: createInitialGpsFilterState(),
+      rawReading: rawFix(13.446, 121.841, baseT + 1000, { accuracy: 90, speed: 0 }),
+      rules: [],
+      nowMs: baseT + 1000
+    });
+    assert.equal(r1.session.originLat, 13.446);
+    assert.equal(r1.session.distanceMeters, 0);
+
+    // Crisp GNSS lock (~55m offset while stationary) -> refines starting point cleanly with 0m added
+    const r2 = applySmartRideGpsFix({
+      session: r1.session,
+      filterState: r1.nextFilterState,
+      rawReading: rawFix(13.4465, 121.8411, baseT + 3000, { accuracy: 7, speed: 0 }),
+      rules: [],
+      nowMs: baseT + 3000
+    });
+    assert.equal(r2.session.originLat, 13.4465);
+    assert.equal(r2.session.originLng, 121.8411);
+    assert.equal(r2.session.distanceMeters, 0);
+    assert.equal(r2.session.movementConfirmed, false);
+    assert.equal(r2.session.points.length, 1);
+    assert.equal(r2.session.points[0].lat, 13.4465);
+  });
+
+  it("seeds real-time phone coordinates seamlessly on Smart Ride boarding and measures 1st vehicle movement with zero false gap", () => {
+    // Non-default passenger position (Santa Cruz) -> verifies real phone location maps directly to Smart Ride origin
+    const paxLat = 13.4767;
+    const paxLng = 122.0282;
+    const farDest = validateAndBuildDestination({
+      name: "Torrijos Town Center",
+      municipality: "Torrijos",
+      lat: 13.3212,
+      lng: 122.0837,
+      source: "saved"
+    });
+    assert.ok(farDest.destination);
+
+    const baseSession = createSmartRideSession({
+      vehicleType: "jeepney",
+      passengerType: "regular",
+      originLabel: "Santa Cruz Public Market",
+      originLat: paxLat,
+      originLng: paxLng,
+      destination: farDest.destination,
+      rules: [APPROVED_JEEPNEY_RULE],
+      nowMs: baseT
+    });
+
+    // Step 1: Seed active live phone GPS fix on boarding
+    const seedRaw = rawFix(paxLat, paxLng, baseT + 500, { accuracy: 7, speed: 0.2 });
+    const seeded = applySmartRideGpsFix({
+      session: baseSession,
+      filterState: createInitialGpsFilterState(),
+      rawReading: seedRaw,
+      rules: [APPROVED_JEEPNEY_RULE],
+      nowMs: baseT + 500
+    });
+
+    assert.equal(seeded.session.originLat, paxLat);
+    assert.equal(seeded.session.originLng, paxLng);
+    assert.equal(seeded.session.points.length, 1);
+    assert.ok(seeded.session.lastFixMs > 0);
+    assert.ok(seeded.session.displayLocation !== null);
+    assert.equal(seeded.session.distanceMeters, 0);
+    assert.equal(seeded.session.movementConfirmed, false);
+
+    // Step 2: Simulate beginSmartRideGpsStream(seeded.session, false) filter reconstruction
+    const handoffFilter = createInitialGpsFilterState(seeded.session.points[0]);
+    handoffFilter.sequenceNumber = seeded.session.sequenceNumber || 0;
+    handoffFilter.forceGapOnNext = false;
+    handoffFilter.lastAcceptedRaw = seeded.session.rawLocation;
+
+    // Duplicate hardware timestamp from cached chip is deduplicated safely without phantom km
+    const dup = applySmartRideGpsFix({
+      session: seeded.session,
+      filterState: handoffFilter,
+      rawReading: rawFix(paxLat, paxLng, baseT + 500, { accuracy: 7, speed: 0.2 }),
+      rules: [APPROVED_JEEPNEY_RULE],
+      nowMs: baseT + 1500
+    });
+    assert.equal(dup.session.distanceMeters, 0);
+    assert.equal(dup.session.gapCount, 0);
+
+    // Step 3: Real vehicle movement (~122m north at ~7 m/s = 25.2 km/h after 18s)
+    const moveRes = applySmartRideGpsFix({
+      session: dup.session,
+      filterState: dup.nextFilterState,
+      rawReading: rawFix(13.4778, paxLng, baseT + 18_500, { accuracy: 6, speed: 7.0 }),
+      rules: [APPROVED_JEEPNEY_RULE],
+      nowMs: baseT + 18_500
+    });
+
+    assert.equal(moveRes.session.gapCount, 0);
+    assert.equal(moveRes.session.movementConfirmed, true);
+    assert.equal(moveRes.session.status, "tracking_active");
+    assert.ok(moveRes.session.distanceMeters > 105 && moveRes.session.distanceMeters < 140);
+    // Origin stays anchored at exact passenger boarding coordinate while live marker moves
+    assert.equal(moveRes.session.originLat, paxLat);
+    assert.equal(moveRes.session.originLng, paxLng);
+    assert.ok(moveRes.session.displayLocation.lat > paxLat);
+  });
 });

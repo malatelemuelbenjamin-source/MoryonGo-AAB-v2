@@ -1875,11 +1875,21 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
         };
       };
 
+      let cachedBoundaryRef = boundaryMapRef.current;
+      let cachedProjKey = "";
+      const cachedTownProj = new Map<
+        MunicipalityName,
+        { geom: ProjectedTownBounds | null; source: "osm_closed" | "voronoi_fallback" }
+      >();
+
       const projectTown = (
         muni: MunicipalityName,
         toScreen: (lo: number, la: number) => [number, number],
         decimateStepSq: number
       ): { geom: ProjectedTownBounds | null; source: "osm_closed" | "voronoi_fallback" } => {
+        const hit = cachedTownProj.get(muni);
+        if (hit) return hit;
+
         const osmRings = boundaryMapRef.current[muni];
         const usesOsm = Boolean(osmRings && osmRings.length > 0);
         const sourceRings = usesOsm ? osmRings! : [FALLBACK_MUNI_POLYGONS[muni]];
@@ -1926,14 +1936,22 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           maxY < -24 ||
           minY > height + 24
         ) {
-          return { geom: null, source };
+          const empty = { geom: null, source } as const;
+          cachedTownProj.set(muni, empty);
+          return empty;
         }
         const boxX = Math.max(-24, minX);
         const boxY = Math.max(-24, minY);
         const boxW = Math.min(width + 24, maxX) - boxX;
         const boxH = Math.min(height + 24, maxY) - boxY;
-        if (boxW < 8 || boxH < 8) return { geom: null, source };
-        return { geom: { rings: projected, boxX, boxY, boxW, boxH }, source };
+        if (boxW < 8 || boxH < 8) {
+          const empty = { geom: null, source } as const;
+          cachedTownProj.set(muni, empty);
+          return empty;
+        }
+        const res = { geom: { rings: projected, boxX, boxY, boxW, boxH }, source } as const;
+        cachedTownProj.set(muni, res);
+        return res;
       };
 
       const drawFrame = (
@@ -1957,6 +1975,13 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           (batterySaver ? 0.55 : 1.0) *
           (isInteracting && perf.isMobile ? 0.52 : 1.0);
         const decimateStepSq = isInteracting ? 25 : perf.isMobile ? 9 : 4;
+
+        const projKey = `${cam.lat.toFixed(6)}|${cam.lng.toFixed(6)}|${cam.zoom.toFixed(4)}|${cam.bearing.toFixed(2)}|${cam.tilt.toFixed(2)}|${width}x${height}|${decimateStepSq}`;
+        if (cachedBoundaryRef !== boundaryMapRef.current || cachedProjKey !== projKey) {
+          cachedBoundaryRef = boundaryMapRef.current;
+          cachedProjKey = projKey;
+          cachedTownProj.clear();
+        }
 
         const cx = lngToWorldX(cam.lng, cam.zoom);
         const cy = latToWorldY(cam.lat, cam.zoom);
@@ -2416,7 +2441,11 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           });
           return;
         }
-        const effectiveFps = batterySaver ? Math.min(16, perf.targetFps) : perf.targetFps;
+        const { cam } = getCamera();
+        let effectiveFps = batterySaver ? Math.min(16, perf.targetFps) : perf.targetFps;
+        if (cam.interacting && perf.isMobile) {
+          effectiveFps = Math.min(16, effectiveFps);
+        }
         const intervalMs = 1000 / effectiveFps;
         const elapsed = nowMs - lastDrawMs;
         if (elapsed >= intervalMs) {

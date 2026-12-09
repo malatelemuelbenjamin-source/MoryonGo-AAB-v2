@@ -27,6 +27,7 @@ import {
   disposeSunriseSprites,
   drawSunriseBaseAtmosphere
 } from "../../utils/sunriseAtmosphereRenderer";
+import { drawSolarVisionOverlay } from "../../utils/solarVisionRenderer";
 import type {
   MarinduquePlace,
   OsmBuilding,
@@ -61,6 +62,7 @@ import {
   clampTilt,
   clampZoom,
   computeReleaseVelocity,
+  computeViewportBoundsDegrees,
   getTiltScale,
   isOutsideIslandViewBounds,
   normalizeBearing,
@@ -102,6 +104,9 @@ import {
   getMapSurfaceTheme,
   getOceanBackdropColor
 } from "../../utils/mapTheme";
+
+const PRECOMPUTED_MAIN_COASTLINE = precomputeMercatorPolyline(MARINDUQUE_COASTLINE, "lng_lat");
+const PRECOMPUTED_MANIWAYA_COASTLINE = precomputeMercatorPolyline(MANIWAYA_ISLAND, "lng_lat");
 
 function readDevicePerfProfile(): MapPerfProfile {
   const hasWindow = typeof window !== "undefined";
@@ -267,14 +272,24 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     userLiveTelemetry,
     is3DMode,
     isMapFullscreen,
+    followUserLocation,
     setFollowUserLocation,
     setActiveModal,
     setTileHealth,
     tileCacheClearTick,
     showToast
   } = useMoryon();
-  const { municipalityWeather, weatherLayers, radar, satellite, activeRadarFrame, pagasa, activeBundle } =
-    useWeather();
+  const {
+    municipalityWeather,
+    weatherLayers,
+    radar,
+    satellite,
+    activeRadarFrame,
+    pagasa,
+    activeBundle,
+    solarPrefs,
+    solarMunicipalSamples
+  } = useWeather();
   const {
     nightPrefs,
     displayNightFactor,
@@ -284,6 +299,12 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   } = useNightVision();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const isCanvasVisibleRef = useRef<boolean>(true);
+  const textWidthCacheRef = useRef<Map<string, number>>(new Map());
+  const followUserLocationRef = useRef<boolean>(followUserLocation);
+  followUserLocationRef.current = followUserLocation;
+
   const tileCacheRef = useRef<Map<string, CachedTileImg>>(new Map());
   const radarTileCacheRef = useRef<Map<string, HTMLImageElement & { _failed?: boolean }>>(new Map());
   const inFlightTilesRef = useRef<number>(0);
@@ -300,7 +321,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   });
   const tileCacheLimitRef = useRef<number>(perfProfileRef.current.tileCacheLimit);
 
-  // Precompute normalized Web Mercator route geometry once when route data changes
+  // Precompute normalized Web Mercator geometry ONCE when datasets change (zero Math.log/tan during 60fps pans)
   const precomputedRoutes = useMemo(() => {
     const map = new Map<string, PrecomputedMercatorPolyline>();
     for (const r of mergedRoutes) {
@@ -310,6 +331,72 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     }
     return map;
   }, [mergedRoutes]);
+
+  const precomputedMuniBoundaries = useMemo(
+    () =>
+      municipalityBoundaries.map((mb, idx) => ({
+        color: MUNI_BOUNDARY_PALETTE[idx % MUNI_BOUNDARY_PALETTE.length],
+        rings: (mb.rings || [])
+          .filter((ring) => ring.length >= 3)
+          .map((ring) => precomputeMercatorPolyline(ring, "lng_lat"))
+      })),
+    [municipalityBoundaries]
+  );
+
+  const muniBrgyCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of municipalities) {
+      map.set(m.name, m.barangays?.length || 0);
+    }
+    return map;
+  }, [municipalities]);
+
+  const precomputedEnvByLayer = useMemo(() => {
+    const result: Record<
+      string,
+      Array<{
+        feature: (typeof envFeatures)[string][number];
+        poly: PrecomputedMercatorPolyline | null;
+      }>
+    > = {};
+    for (const [layerKey, list] of Object.entries(envFeatures)) {
+      if (!list || !list.length) continue;
+      result[layerKey] = list.map((feature) => ({
+        feature,
+        poly:
+          !feature.isPoint && feature.coords && feature.coords.length >= 2
+            ? precomputeMercatorPolyline(feature.coords, "lng_lat")
+            : null
+      }));
+    }
+    return result;
+  }, [envFeatures]);
+
+  const precomputedStreets = useMemo(
+    () =>
+      cellStreets
+        .filter((str) => str.coords && str.coords.length >= 2)
+        .map((str) => ({
+          str,
+          poly: precomputeMercatorPolyline(str.coords, "lat_lng")
+        })),
+    [cellStreets]
+  );
+
+  const selectedPlaceSettlement = useMemo(() => {
+    if (!selectedPlace) return null;
+    const strippedId = selectedPlace.id.replace(/^set_/, "");
+    return (
+      settlements.find(
+        (st) =>
+          st.polygon &&
+          st.polygon.length >= 3 &&
+          (st.id === strippedId ||
+            (Math.abs(st.lat - selectedPlace.lat) < 0.00025 &&
+              Math.abs(st.lng - selectedPlace.lng) < 0.00025))
+      ) || null
+    );
+  }, [selectedPlace, settlements]);
 
   // Memoize sanitized 2D building footprints & segmented GPS trails (avoid per-frame allocations)
   const sanitizedBuildings = useMemo(
@@ -371,6 +458,20 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       gapDistanceMeters: 350
     });
   }, [meterStatus, userLiveTelemetry.watching, userLiveTelemetry.trail]);
+
+  const precomputedActiveTrailPolys = useMemo(() => {
+    if (!activeTrailSegmented) return null;
+    return activeTrailSegmented.segments
+      .filter((seg) => seg.length >= 2)
+      .map((seg) => precomputeMercatorPolyline(seg.map((pt) => [pt.lng, pt.lat]), "lng_lat"));
+  }, [activeTrailSegmented]);
+
+  const precomputedWalkTrailPolys = useMemo(() => {
+    if (!walkTrailSegmented) return null;
+    return walkTrailSegmented.segments
+      .filter((seg) => seg.length >= 2)
+      .map((seg) => precomputeMercatorPolyline(seg.map((pt) => [pt.lng, pt.lat]), "lng_lat"));
+  }, [walkTrailSegmented]);
   const smoothUserRef = useRef<{ lat: number | null; lng: number | null; rafId: number | null }>({
     lat: null,
     lng: null,
@@ -503,11 +604,54 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     return getActivePlottableFareRecords(tricycleFareRecords, zonesToPlot);
   }, [tricycleFareRecords, activeTricycleFareZones, focusedFareZoneId]);
 
+  const precomputedFarePins = useMemo(
+    () =>
+      activeFarePins
+        .slice()
+        .sort((a, b) => (a.record.sortOrder ?? 0) - (b.record.sortOrder ?? 0))
+        .map((pin) => {
+          const rec = pin.record;
+          const latVal = pin.latitude ?? (rec.latitude as number);
+          const lngVal = pin.longitude ?? (rec.longitude as number);
+          const regPeso = formatMatrixPeso(rec.regularFare);
+          const discPeso = formatMatrixPeso(rec.discountedFare);
+          const cleanCompact = formatMapDestinationLabel(pin.label || rec.destination, {
+            full: false,
+            maxLen: 15
+          });
+          const cleanDetailed = formatMapDestinationLabel(pin.label || rec.destination, {
+            full: false,
+            maxLen: 21
+          });
+          const cleanFull = formatMapDestinationLabel(pin.label || rec.destination, {
+            full: true,
+            maxLen: 21
+          });
+          return {
+            pin,
+            lat: latVal,
+            lng: lngVal,
+            cleanCompact,
+            cleanDetailed,
+            cleanFull,
+            regPeso,
+            discPeso,
+            regLine: `REGULAR: ${regPeso}`,
+            discLine: `DISCOUNTED: ${discPeso}`,
+            compactTopShort: `${cleanCompact} · ₱${Math.round(rec.regularFare)}`,
+            compactTopDetailed: `${cleanDetailed} · ${regPeso}`,
+            compactSub: `SC/PWD ${discPeso}`,
+            miniTxt: `₱${Math.round(rec.regularFare)}`
+          };
+        }),
+    [activeFarePins]
+  );
+
   // Touch multi-finger & Mouse drag refs (kept separate so touch capture quirks never break 2-finger pinch/rotate/tilt)
   const touchRef = useRef<{
     panning: boolean;
     dragActivated: boolean;
-    didReleaseFollow: boolean;
+    shouldReleaseFollowOnEnd: boolean;
     pinching: boolean;
     wasMultiTouch: boolean;
     moved: number;
@@ -533,7 +677,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   }>({
     panning: false,
     dragActivated: false,
-    didReleaseFollow: false,
+    shouldReleaseFollowOnEnd: false,
     pinching: false,
     wasMultiTouch: false,
     moved: 0,
@@ -616,9 +760,15 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
   const measureCanvasSize = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return sizeRef.current;
+    if (!canvas) {
+      isCanvasVisibleRef.current = false;
+      return sizeRef.current;
+    }
     // Skip measurement while kept alive in a hidden background tab so cached geometry stays intact
-    if (canvas.offsetParent === null) return sizeRef.current;
+    if (canvas.offsetParent === null) {
+      isCanvasVisibleRef.current = false;
+      return sizeRef.current;
+    }
     const parent = canvas.parentElement;
     const parentRect = parent ? parent.getBoundingClientRect() : null;
     const canvasRect = parentRect && parentRect.width > 10 ? null : canvas.getBoundingClientRect();
@@ -649,6 +799,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const rawDpr = window.devicePixelRatio || 1;
     const safeDpr = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1;
     const dpr = Math.max(1, Math.min(perfProfileRef.current.maxDpr, safeDpr));
+    isCanvasVisibleRef.current = w > 1 && h > 1;
     sizeRef.current = {
       w,
       h,
@@ -752,20 +903,25 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
   }, [camera, isUserInteracting]);
 
   const drawCanvas = useCallback(() => {
+    if (drawRafRef.current) {
+      cancelAnimationFrame(drawRafRef.current);
+      drawRafRef.current = null;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (typeof document !== "undefined" && document.hidden) return;
-    if (canvas.offsetParent === null) return;
+    if (!isCanvasVisibleRef.current) return;
     let { w, h, dpr } = sizeRef.current;
     if (w < 10 || h < 10) {
       ({ w, h, dpr } = measureCanvasSize());
+      if (!isCanvasVisibleRef.current) return;
     }
     const targetW = Math.max(1, Math.round(w * dpr));
     const targetH = Math.max(1, Math.round(h * dpr));
     if (canvas.width !== targetW) canvas.width = targetW;
     if (canvas.height !== targetH) canvas.height = targetH;
 
-    const ctx = canvas.getContext("2d", { alpha: false });
+    const ctx = (ctxRef.current ??= canvas.getContext("2d", { alpha: false }));
     if (!ctx) return;
 
     const perf = perfProfileRef.current;
@@ -774,6 +930,27 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       touchRef.current.pinching ||
       inertiaRef.current.active;
     const isMobileGesture = perf.isMobile && isGestureActive;
+    const textCache = textWidthCacheRef.current;
+    const measureTextCached = (font: string, text: string): number => {
+      const key = `${font}\0${text}`;
+      const hit = textCache.get(key);
+      if (hit !== undefined) return hit;
+      if (ctx.font !== font) ctx.font = font;
+      const measured = ctx.measureText(text).width;
+      if (textCache.size >= 800) {
+        const oldestKey = textCache.keys().next().value;
+        if (oldestKey !== undefined) textCache.delete(oldestKey);
+      }
+      textCache.set(key, measured);
+      return measured;
+    };
+    const getScratch = (pointCount: number): Float32Array => {
+      const needed = pointCount * 2;
+      if (routeScratchBufRef.current.length < needed) {
+        routeScratchBufRef.current = new Float32Array(Math.max(4096, needed));
+      }
+      return routeScratchBufRef.current;
+    };
 
     try {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -802,6 +979,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         interacting: isGestureActive
       };
     }
+    const frameNowMs = Date.now();
+    const viewBounds = computeViewportBoundsDegrees(lat, lng, zoom, w, h, bearing, tilt, 140);
+    const isInsideViewBounds = (la: number, lo: number): boolean =>
+      la >= viewBounds.minLat &&
+      la <= viewBounds.maxLat &&
+      lo >= viewBounds.minLng &&
+      lo <= viewBounds.maxLng;
+
     const style = prefs.mapStyle || "osm";
     const baseNightFactor =
       style === "night"
@@ -854,13 +1039,33 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
     const drawIslandVectorBase = (darkMode: boolean) => {
       const baseTheme = getMapSurfaceTheme(darkMode);
-      const drawPoly = (pts: [number, number][], fill: string, stroke: string, lw = 2.0) => {
+      const coastStepPx = isMobileGesture ? 5 : 0;
+      const drawPrecomputedPoly = (
+        poly: PrecomputedMercatorPolyline,
+        fill: string,
+        stroke: string,
+        lw = 2.0
+      ) => {
+        const scratch = getScratch(poly.count);
+        const vertCount = projectDecimatedPolyline(
+          poly,
+          worldSize,
+          cx,
+          cy,
+          w,
+          h,
+          bearing,
+          tilt,
+          coastStepPx,
+          scratch,
+          60
+        );
+        if (vertCount < 3) return;
         ctx.beginPath();
-        pts.forEach(([lo, la], i) => {
-          const [x, y] = toScreen(lo, la);
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        });
+        ctx.moveTo(scratch[0], scratch[1]);
+        for (let i = 1; i < vertCount; i++) {
+          ctx.lineTo(scratch[i * 2], scratch[i * 2 + 1]);
+        }
         ctx.closePath();
         ctx.fillStyle = fill;
         ctx.fill();
@@ -868,9 +1073,15 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.lineWidth = lw;
         ctx.stroke();
       };
-      drawPoly(MARINDUQUE_COASTLINE, baseTheme.land, baseTheme.shoreline, darkMode ? 1.8 : 2.2);
-      drawPoly(MANIWAYA_ISLAND, baseTheme.land, baseTheme.shoreline, 1.6);
+      drawPrecomputedPoly(
+        PRECOMPUTED_MAIN_COASTLINE,
+        baseTheme.land,
+        baseTheme.shoreline,
+        darkMode ? 1.8 : 2.2
+      );
+      drawPrecomputedPoly(PRECOMPUTED_MANIWAYA_COASTLINE, baseTheme.land, baseTheme.shoreline, 1.6);
       TRES_REYES.forEach(([lo, la]) => {
+        if (!isInsideViewBounds(la, lo)) return;
         const [x, y] = toScreen(lo, la);
         ctx.beginPath();
         ctx.arc(x, y, 4.5, 0, Math.PI * 2);
@@ -936,7 +1147,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       let loadedCount = 0;
       let failedCount = 0;
       let pendingCount = 0;
-      const nowMs = Date.now();
+      const nowMs = frameNowMs;
       const cache = tileCacheRef.current;
       // Avoid flooding weak networks with throwaway intermediate zoom/fast-fling tiles
       const deferNewFetches =
@@ -945,6 +1156,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       const maxConcurrentFetches = perf.maxConcurrentTileFetches;
 
       const scheduleTileRedraw = () => {
+        if (
+          inertiaRef.current.active ||
+          animRef.current.active ||
+          flyRef.current.active ||
+          orientRef.current.active
+        ) {
+          return;
+        }
         if (!drawRafRef.current) {
           drawRafRef.current = requestAnimationFrame(() => {
             drawRafRef.current = null;
@@ -1229,7 +1448,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         drawSunriseBaseAtmosphere(ctx, w, h, morningState, {
           isSatelliteBase: style === "satellite",
           isLowEnd: perf.tier === "mobile_low_end",
-          nowMs: Date.now(),
+          nowMs: frameNowMs,
           reducedMotion: effectiveReducedMotion,
           animationsEnabled: nightPrefs.animationsEnabled && nightPrefs.sunriseAnimationEnabled
         });
@@ -1265,13 +1484,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         drawSunriseBaseAtmosphere(ctx, w, h, morningState, {
           isSatelliteBase: false,
           isLowEnd: perf.tier === "mobile_low_end",
-          nowMs: Date.now(),
+          nowMs: frameNowMs,
           reducedMotion: effectiveReducedMotion,
           animationsEnabled: nightPrefs.animationsEnabled && nightPrefs.sunriseAnimationEnabled
         });
       }
       ctx.save();
       for (const [mName, mLat, mLng] of MUNI_CENTERS) {
+        if (!isInsideViewBounds(mLat, mLng)) continue;
         const [mx, my] = toScreen(mLng, mLat);
         drawCartoHaloText(ctx, mName, mx, my - 10, mapTheme.muniTitle, "center");
       }
@@ -1298,6 +1518,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       const dateIso = satellite.selectedDateIso || "default";
 
       const scheduleSatRedraw = () => {
+        if (
+          inertiaRef.current.active ||
+          animRef.current.active ||
+          flyRef.current.active ||
+          orientRef.current.active
+        ) {
+          return;
+        }
         if (!drawRafRef.current) {
           drawRafRef.current = requestAnimationFrame(() => {
             drawRafRef.current = null;
@@ -1387,6 +1615,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       const rCache = radarTileCacheRef.current;
 
       const scheduleRadarRedraw = () => {
+        if (
+          inertiaRef.current.active ||
+          animRef.current.active ||
+          flyRef.current.active ||
+          orientRef.current.active
+        ) {
+          return;
+        }
         if (!drawRafRef.current) {
           drawRafRef.current = requestAnimationFrame(() => {
             drawRafRef.current = null;
@@ -1474,6 +1710,22 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       }
     }
 
+    drawSolarVisionOverlay({
+      ctx,
+      w,
+      h,
+      cx,
+      cy,
+      zoom,
+      bearing,
+      tilt,
+      worldSize,
+      isDarkSurface,
+      isMobileGesture,
+      solarPrefs,
+      solarSamples: solarMunicipalSamples
+    });
+
     const layers = mapLayers || defaultMapLayersState();
     const showRoutesLayer = !!layers.jeepney_routes;
     const showStopsLayer = !!layers.all_stops;
@@ -1494,7 +1746,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const showComBuildings = !!layers.commercial_buildings;
 
     const drawEnvFeatureList = (
-      list: typeof envFeatures[string] | undefined,
+      list: (typeof precomputedEnvByLayer)[string] | undefined,
       strokeCol: string,
       fillCol: string,
       lineW: number,
@@ -1506,9 +1758,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       ctx.fillStyle = fillCol;
       ctx.lineWidth = lineW;
       if (dash) ctx.setLineDash(dash);
-      for (const f of list) {
+      const envMinStepPx = isMobileGesture ? 3 : 0;
+      const pointStroke = isDarkSurface ? "rgba(15,23,42,0.9)" : "rgba(255,255,255,0.92)";
+      for (const item of list) {
+        const f = item.feature;
         if (!f.coords || !f.coords.length) continue;
         if (f.isPoint) {
+          if (!isInsideViewBounds(f.coords[0][1], f.coords[0][0])) continue;
           const [px, py] = toScreen(f.coords[0][0], f.coords[0][1]);
           if (px < -20 || px > w + 20 || py < -20 || py > h + 20) continue;
           ctx.beginPath();
@@ -1516,46 +1772,31 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ctx.fillStyle = strokeCol;
           ctx.fill();
           ctx.save();
-          ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.9)" : "rgba(255,255,255,0.92)";
+          ctx.strokeStyle = pointStroke;
           ctx.lineWidth = 1.1;
           ctx.stroke();
           ctx.restore();
-        } else {
-          const stepSq = isMobileGesture ? 9 : 0;
-          const coords = f.coords;
-          const len = coords.length;
-          let minX = Number.POSITIVE_INFINITY;
-          let maxX = Number.NEGATIVE_INFINITY;
-          let minY = Number.POSITIVE_INFINITY;
-          let maxY = Number.NEGATIVE_INFINITY;
-          let lastX = 0;
-          let lastY = 0;
+        } else if (item.poly && item.poly.count >= 2) {
+          const scratch = getScratch(item.poly.count);
+          const vertCount = projectDecimatedPolyline(
+            item.poly,
+            worldSize,
+            cx,
+            cy,
+            w,
+            h,
+            bearing,
+            tilt,
+            envMinStepPx,
+            scratch,
+            30
+          );
+          if (vertCount < 2) continue;
           ctx.beginPath();
-          for (let i = 0; i < len; i++) {
-            const [x, y] = toScreen(coords[i][0], coords[i][1]);
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-            if (i === 0) {
-              ctx.moveTo(x, y);
-              lastX = x;
-              lastY = y;
-            } else if (i === len - 1 || stepSq === 0) {
-              ctx.lineTo(x, y);
-              lastX = x;
-              lastY = y;
-            } else {
-              const ddx = x - lastX;
-              const ddy = y - lastY;
-              if (ddx * ddx + ddy * ddy >= stepSq) {
-                ctx.lineTo(x, y);
-                lastX = x;
-                lastY = y;
-              }
-            }
+          ctx.moveTo(scratch[0], scratch[1]);
+          for (let i = 1; i < vertCount; i++) {
+            ctx.lineTo(scratch[i * 2], scratch[i * 2 + 1]);
           }
-          if (maxX < -30 || minX > w + 30 || maxY < -30 || minY > h + 30) continue;
           if (f.isPolygon) {
             ctx.closePath();
             ctx.fill();
@@ -1568,71 +1809,83 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
     // GEOGRAPHY LAYERS (zOrder 4-6)
     if (showParksNatural) {
-      drawEnvFeatureList(envFeatures.parks_natural, mapTheme.parksStroke, mapTheme.parksFill, 1.3);
+      drawEnvFeatureList(precomputedEnvByLayer.parks_natural, mapTheme.parksStroke, mapTheme.parksFill, 1.3);
     }
     if (showCoastBeaches) {
-      ctx.save();
-      ctx.strokeStyle = mapTheme.coastStroke;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      MARINDUQUE_COASTLINE.forEach(([lo, la], i) => {
-        const [x, y] = toScreen(lo, la);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-      ctx.restore();
-      drawEnvFeatureList(envFeatures.coastlines_beaches, mapTheme.beachStroke, mapTheme.beachFill, 1.5);
+      const coastScratch = getScratch(PRECOMPUTED_MAIN_COASTLINE.count);
+      const coastVerts = projectDecimatedPolyline(
+        PRECOMPUTED_MAIN_COASTLINE,
+        worldSize,
+        cx,
+        cy,
+        w,
+        h,
+        bearing,
+        tilt,
+        isMobileGesture ? 3 : 0,
+        coastScratch,
+        30
+      );
+      if (coastVerts >= 2) {
+        ctx.save();
+        ctx.strokeStyle = mapTheme.coastStroke;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(coastScratch[0], coastScratch[1]);
+        for (let i = 1; i < coastVerts; i++) {
+          ctx.lineTo(coastScratch[i * 2], coastScratch[i * 2 + 1]);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      drawEnvFeatureList(
+        precomputedEnvByLayer.coastlines_beaches,
+        mapTheme.beachStroke,
+        mapTheme.beachFill,
+        1.5
+      );
     }
     if (showRivers) {
-      drawEnvFeatureList(envFeatures.rivers_waterways, mapTheme.riverStroke, mapTheme.riverFill, 1.5);
+      drawEnvFeatureList(
+        precomputedEnvByLayer.rivers_waterways,
+        mapTheme.riverStroke,
+        mapTheme.riverFill,
+        1.5
+      );
     }
 
     // Municipality Boundaries (zOrder 10)
     const muniHits: HitMuni[] = [];
     if (showMuniBoundaries) {
-      municipalityBoundaries.forEach((mb, idx) => {
-        const col = MUNI_BOUNDARY_PALETTE[idx % MUNI_BOUNDARY_PALETTE.length];
+      const ringMinStepPx = isMobileGesture ? 3 : 0;
+      for (const mb of precomputedMuniBoundaries) {
+        if (!mb.rings.length) continue;
         ctx.save();
-        ctx.strokeStyle = col;
-        ctx.fillStyle = col;
+        ctx.strokeStyle = mb.color;
+        ctx.fillStyle = mb.color;
         ctx.lineWidth = 1.75;
         ctx.setLineDash([6, 4]);
-        for (const ring of mb.rings || []) {
-          if (ring.length < 3) continue;
-          const ringStepSq = isMobileGesture ? 9 : 0;
-          let minX = Number.POSITIVE_INFINITY;
-          let maxX = Number.NEGATIVE_INFINITY;
-          let minY = Number.POSITIVE_INFINITY;
-          let maxY = Number.NEGATIVE_INFINITY;
-          let lastX = 0;
-          let lastY = 0;
+        for (const ringPoly of mb.rings) {
+          const scratch = getScratch(ringPoly.count);
+          const vertCount = projectDecimatedPolyline(
+            ringPoly,
+            worldSize,
+            cx,
+            cy,
+            w,
+            h,
+            bearing,
+            tilt,
+            ringMinStepPx,
+            scratch,
+            30
+          );
+          if (vertCount < 3) continue;
           ctx.beginPath();
-          for (let i = 0; i < ring.length; i++) {
-            const [x, y] = toScreen(ring[i][0], ring[i][1]);
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-            if (i === 0) {
-              ctx.moveTo(x, y);
-              lastX = x;
-              lastY = y;
-            } else if (i === ring.length - 1 || ringStepSq === 0) {
-              ctx.lineTo(x, y);
-              lastX = x;
-              lastY = y;
-            } else {
-              const ddx = x - lastX;
-              const ddy = y - lastY;
-              if (ddx * ddx + ddy * ddy >= ringStepSq) {
-                ctx.lineTo(x, y);
-                lastX = x;
-                lastY = y;
-              }
-            }
+          ctx.moveTo(scratch[0], scratch[1]);
+          for (let i = 1; i < vertCount; i++) {
+            ctx.lineTo(scratch[i * 2], scratch[i * 2 + 1]);
           }
-          if (maxX < -30 || minX > w + 30 || maxY < -30 || minY > h + 30) continue;
           ctx.closePath();
           ctx.globalAlpha = 0.055;
           ctx.fill();
@@ -1640,18 +1893,19 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ctx.stroke();
         }
         ctx.restore();
-      });
+      }
 
+      const muniFont = `600 10.5px ${MAP_FONT_FAMILY}`;
       MUNI_CENTERS.forEach(([mName, mLat, mLng], idx) => {
+        if (!isInsideViewBounds(mLat, mLng)) return;
         const [mx, my] = toScreen(mLng, mLat);
         if (mx < -40 || mx > w + 40 || my < -40 || my > h + 40) return;
         const col = MUNI_BOUNDARY_PALETTE[idx % MUNI_BOUNDARY_PALETTE.length];
-        const mRec = municipalities.find((m) => m.name === mName);
-        const brgyCount = mRec?.barangays?.length || 0;
+        const brgyCount = muniBrgyCountMap.get(mName) || 0;
         const badgeTxt = brgyCount ? `${mName} · ${brgyCount}` : mName;
         ctx.save();
-        ctx.font = `600 10.5px ${MAP_FONT_FAMILY}`;
-        const tw = ctx.measureText(badgeTxt).width + 22;
+        ctx.font = muniFont;
+        const tw = measureTextCached(muniFont, badgeTxt) + 22;
         const boxLeft = mx - tw / 2;
         const boxTop = my - 22;
         canvasLabelBoxes.push({ left: boxLeft, top: boxTop, right: boxLeft + tw, bottom: boxTop + 20 });
@@ -1676,7 +1930,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
     // Barangay Boundaries, OSM Roads & Street Names, 2D Footprints
     if (showBrgyBoundaries) {
-      drawEnvFeatureList(envFeatures.barangay_boundaries, mapTheme.brgyBoundaryStroke, mapTheme.brgyBoundaryFill, 1.35, [4, 4]);
+      drawEnvFeatureList(
+        precomputedEnvByLayer.barangay_boundaries,
+        mapTheme.brgyBoundaryStroke,
+        mapTheme.brgyBoundaryFill,
+        1.35,
+        [4, 4]
+      );
       if (settlements.length > 0 && zoom >= 11.4) {
         ctx.save();
         ctx.strokeStyle = mapTheme.brgyBoundaryStroke;
@@ -1710,13 +1970,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     // Only draw vector roads & street names in Vector (parchment) mode so raster tiles don't get double street labels
     if (showRoadsLayer && style === "parchment") {
       drawEnvFeatureList(
-        envFeatures.roads_streets,
+        precomputedEnvByLayer.roads_streets,
         mapTheme.roadLocal,
         "transparent",
         1.4
       );
 
-      if (cellStreets.length > 0 && zoom >= 12.2) {
+      if (precomputedStreets.length > 0 && zoom >= 12.2) {
         ctx.save();
         ctx.lineCap = isMobileGesture ? "butt" : "round";
         ctx.lineJoin = isMobileGesture ? "bevel" : "round";
@@ -1724,29 +1984,34 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const secondaryHw = new Set(["secondary", "secondary_link", "tertiary", "tertiary_link"]);
         const minorHw = new Set(["service", "track", "path", "footway", "cycleway", "bridleway", "steps"]);
         const detailScale = zoom >= 15.2 ? 1.25 : zoom >= 13.8 ? 1.0 : 0.85;
+        const streetMinStepPx = isMobileGesture ? 2.5 : 0;
 
-        for (const str of cellStreets) {
-          if (!str.coords || str.coords.length < 2) continue;
+        for (const { str, poly } of precomputedStreets) {
           const hw = (str.highway || "").toLowerCase();
           const isMinor = minorHw.has(hw);
           if (isMinor && zoom < 13.8) continue;
 
-          let minX = Number.POSITIVE_INFINITY;
-          let maxX = Number.NEGATIVE_INFINITY;
-          let minY = Number.POSITIVE_INFINITY;
-          let maxY = Number.NEGATIVE_INFINITY;
+          const scratch = getScratch(poly.count);
+          const vertCount = projectDecimatedPolyline(
+            poly,
+            worldSize,
+            cx,
+            cy,
+            w,
+            h,
+            bearing,
+            tilt,
+            streetMinStepPx,
+            scratch,
+            25
+          );
+          if (vertCount < 2) continue;
+
           ctx.beginPath();
-          for (let i = 0; i < str.coords.length; i++) {
-            const [la, lo] = str.coords[i];
-            const [sx, sy] = toScreen(lo, la);
-            if (sx < minX) minX = sx;
-            if (sx > maxX) maxX = sx;
-            if (sy < minY) minY = sy;
-            if (sy > maxY) maxY = sy;
-            if (i === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
+          ctx.moveTo(scratch[0], scratch[1]);
+          for (let i = 1; i < vertCount; i++) {
+            ctx.lineTo(scratch[i * 2], scratch[i * 2 + 1]);
           }
-          if (maxX < -25 || minX > w + 25 || maxY < -25 || minY > h + 25) continue;
 
           if (majorHw.has(hw)) {
             ctx.setLineDash([]);
@@ -1773,9 +2038,9 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ctx.font = mapTheme.tier3Secondary.font;
           const placedStr: [number, number, string][] = [];
           const minStrDist = zoom >= 15.2 ? 96 : 134;
-          for (const str of cellStreets) {
+          for (const { str } of precomputedStreets) {
             const rawName = (str.name || "").trim();
-            if (!rawName) continue;
+            if (!rawName || !isInsideViewBounds(str.midLat, str.midLng)) continue;
             const [sx, sy] = toScreen(str.midLng, str.midLat);
             if (sx < 14 || sx > w - 14 || sy < 14 || sy > h - 14) continue;
             const normName = rawName.toLowerCase();
@@ -1788,7 +2053,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
               continue;
             }
             const lbl = rawName.slice(0, 24);
-            const tw = ctx.measureText(lbl).width;
+            const tw = measureTextCached(mapTheme.tier3Secondary.font, lbl);
             if (
               !tryPlaceCanvasRect(
                 canvasLabelBoxes,
@@ -1814,6 +2079,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         if (isRes && !showResBuildings) continue;
         if (!isRes && !showComBuildings) continue;
         if (!b.polygon || b.polygon.length < 3) continue;
+        if (!isInsideViewBounds(b.centerLat, b.centerLng)) continue;
         const [cxB, cyB] = toScreen(b.centerLng, b.centerLat);
         if (cxB < -80 || cxB > w + 80 || cyB < -80 || cyB > h + 80) continue;
         ctx.beginPath();
@@ -1839,8 +2105,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         // Privacy guard: never label private residential houses
         if (!isRes && b.hasOfficialName && zoom >= 15.8) {
           const bLbl = b.name.slice(0, 18);
-          ctx.font = mapTheme.tier2.font;
-          const tw = ctx.measureText(bLbl).width;
+          const tw = measureTextCached(mapTheme.tier2.font, bLbl);
           if (
             tryPlaceCanvasRect(
               canvasLabelBoxes,
@@ -1859,11 +2124,6 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
     // Smart Night Vision Lighting Layer (drawn BELOW routes, GPS dot, and place labels; fades gently at sunrise)
     if (effectiveStreetlightFactor > 0.04 && nightPrefs.lightingEnabled && ambientLightNodes.length > 0) {
-      const diagPx = bearing === 0 ? Math.max(w, h) : Math.hypot(w, h);
-      const degPerPxLng = 360 / worldSize;
-      const degPerPxLat = degPerPxLng * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
-      const halfLng = (diagPx / 2) * degPerPxLng;
-      const halfLat = ((diagPx / 2) / Math.max(0.55, tiltScale)) * degPerPxLat;
       drawNightLightingLayer(ctx, {
         w,
         h,
@@ -1872,19 +2132,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         nightBrightness: nightPrefs.nightBrightness,
         allNodes: ambientLightNodes,
         toScreen,
-        viewportBounds: {
-          minLat: lat - halfLat,
-          maxLat: lat + halfLat,
-          minLng: lng - halfLng,
-          maxLng: lng + halfLng
-        },
+        viewportBounds: viewBounds,
         isMobile: perf.isMobile,
         isLowEnd: perf.tier === "mobile_low_end",
         isGestureActive,
         animationsEnabled: nightPrefs.animationsEnabled,
         animationIntensity: nightPrefs.animationIntensity,
         reducedMotion: effectiveReducedMotion,
-        nowMs: Date.now(),
+        nowMs: frameNowMs,
         weatherCategory: nightWeatherCat
       });
     }
@@ -1898,15 +2153,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const routeMinStepPx = isGestureActive
       ? perf.routeMinStepPxInteracting
       : perf.routeMinStepPxIdle;
+    const routeBadgeFont = `700 8.5px ${MAP_FONT_FAMILY}`;
     for (const r of mergedRoutes) {
       const isFocusedActive = activeIds ? activeIds.has(r.id) : false;
       if (!showRoutesLayer && r.id !== highlightedRouteId && !isFocusedActive) continue;
       const poly = precomputedRoutes.get(r.id);
       if (!poly || poly.count < 2) continue;
-      if (routeScratchBufRef.current.length < poly.count * 2) {
-        routeScratchBufRef.current = new Float32Array(poly.count * 2);
-      }
-      const scratch = routeScratchBufRef.current;
+      const scratch = getScratch(poly.count);
       const vertCount = projectDecimatedPolyline(
         poly,
         worldSize,
@@ -1961,8 +2214,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         if (mid[0] > 16 && mid[0] < w - 16 && mid[1] > 16 && mid[1] < h - 16) {
           const code = r.code || r.id;
           ctx.globalAlpha = 1;
-          ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
-          const pw = ctx.measureText(code).width + 8;
+          ctx.font = routeBadgeFont;
+          const pw = measureTextCached(routeBadgeFont, code) + 8;
           const badgeLeft = mid[0] - pw / 2;
           const badgeTop = mid[1] - 7;
           if (
@@ -2062,6 +2315,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       for (const b of filteredBuildings) {
         if (projected.length >= maxBuildings) break;
         if (!b.polygon || b.polygon.length < 3) continue;
+        if (!isInsideViewBounds(b.centerLat, b.centerLng)) continue;
         const [cxB, cyB] = toScreen(b.centerLng, b.centerLat);
         if (cxB < -120 || cxB > w + 120 || cyB < -120 || cyB > h + 120) continue;
         const basePts = b.polygon.map(([bLa, bLo]) => toScreen(bLo, bLa));
@@ -2190,6 +2444,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     }
 
     for (const cl of clusters) {
+      if (!isInsideViewBounds(cl.lat, cl.lng)) continue;
       const [x, y] = toScreen(cl.lng, cl.lat);
       if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
       ctx.save();
@@ -2214,6 +2469,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     }
 
     for (const s of singles) {
+      if (!isInsideViewBounds(s.lat, s.lng)) continue;
       const isSel = selectedStop && selectedStop.id === s.id;
       const isMajor =
         s.kind === "terminal" ||
@@ -2237,8 +2493,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       if (isSel || isMajor || zoom >= 11.7) {
         const lbl = s.name.replace(" Town Center", "");
         const labelStyle = isSel ? mapTheme.tier1 : mapTheme.tier1Muted;
-        ctx.font = labelStyle.font;
-        const tw = ctx.measureText(lbl).width;
+        const tw = measureTextCached(labelStyle.font, lbl);
         const canDraw =
           isSel ||
           tryPlaceCanvasRect(
@@ -2261,7 +2516,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     // Official Tricycle Zone Fare Pins & Non-Overlapping Price Cards (zOrder 35)
     // Always rendered directly on the map (no zoom hide gate) so passengers immediately see fares.
     const fareHits: HitFarePin[] = [];
-    if (showTricycleFares && activeFarePins.length > 0) {
+    if (showTricycleFares && precomputedFarePins.length > 0) {
       ctx.save();
       const isDesktopCanvas = w >= 640;
       const isZoneFocused = Boolean(focusedFareZoneId);
@@ -2269,12 +2524,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ? (isDesktopCanvas && zoom >= 12.2) || zoom >= 13.8
         : (isDesktopCanvas && zoom >= 13.0) || zoom >= 14.4;
       const detailed = isZoneFocused ? zoom >= 12.0 : zoom >= 12.8;
-      const orderedPins = activeFarePins.slice().sort((a, b) => {
-        const aSel = selectedFareRecordId === a.record.id ? 1 : 0;
-        const bSel = selectedFareRecordId === b.record.id ? 1 : 0;
-        if (aSel !== bSel) return bSel - aSel;
-        return (a.record.sortOrder ?? 0) - (b.record.sortOrder ?? 0);
-      });
+
+      const fareTitleFont = `700 10px ${MAP_FONT_FAMILY}`;
+      const fareRegFont = `700 8.5px ${MAP_FONT_FAMILY}`;
+      const fareDiscFont = `600 8.5px ${MAP_FONT_FAMILY}`;
+      const fareCompactFont = `600 9.5px ${MAP_FONT_FAMILY}`;
+      const fareSubFont = `600 8px ${MAP_FONT_FAMILY}`;
+      const fareOriginFont = `700 9px ${MAP_FONT_FAMILY}`;
 
       // Draw optional origin hub star badge when focusing an origin-based zone (e.g. Special Zone I)
       if (isZoneFocused) {
@@ -2282,7 +2538,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         if (
           focusedZone?.origin &&
           typeof focusedZone.origin.latitude === "number" &&
-          typeof focusedZone.origin.longitude === "number"
+          typeof focusedZone.origin.longitude === "number" &&
+          isInsideViewBounds(focusedZone.origin.latitude, focusedZone.origin.longitude)
         ) {
           const [ox, oy] = toScreen(focusedZone.origin.longitude, focusedZone.origin.latitude);
           if (ox >= -80 && ox <= w + 80 && oy >= -50 && oy <= h + 50) {
@@ -2293,12 +2550,12 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
             ctx.strokeStyle = "#FFFFFF";
             ctx.lineWidth = 2;
             ctx.stroke();
-            ctx.font = `700 9px ${MAP_FONT_FAMILY}`;
+            ctx.font = fareOriginFont;
             ctx.fillStyle = "#FFFFFF";
             ctx.textAlign = "center";
             ctx.fillText("★", ox, oy + 3);
             const oLabel = `ORIGIN · ${focusedZone.origin.name.toUpperCase()}`;
-            const oW = Math.round(ctx.measureText(oLabel).width + 12);
+            const oW = Math.round(measureTextCached(fareOriginFont, oLabel) + 12);
             const oH = 18;
             const oBox: LabelRect = {
               left: Math.max(6, Math.min(w - oW - 6, ox - oW / 2)),
@@ -2321,11 +2578,10 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         }
       }
 
-      for (const pin of orderedPins) {
-        const rec = pin.record;
-        const pLat = pin.latitude ?? (rec.latitude as number);
-        const pLng = pin.longitude ?? (rec.longitude as number);
-        const isSel = selectedFareRecordId === rec.id;
+      const drawSingleFarePin = (item: (typeof precomputedFarePins)[number], isSel: boolean) => {
+        const pLat = item.lat;
+        const pLng = item.lng;
+        if (!isInsideViewBounds(pLat, pLng)) return;
 
         // Avoid doubling pin/label if selectedPlace is already pinned at the exact same coordinate
         if (
@@ -2333,11 +2589,11 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           Math.abs(selectedPlace.lat - pLat) < 0.00035 &&
           Math.abs(selectedPlace.lng - pLng) < 0.00035
         ) {
-          continue;
+          return;
         }
 
         const [fx, fy] = toScreen(pLng, pLat);
-        if (fx < -110 || fx > w + 110 || fy < -70 || fy > h + 70) continue;
+        if (fx < -110 || fx > w + 110 || fy < -70 || fy > h + 70) return;
 
         if (isSel) {
           ctx.beginPath();
@@ -2358,37 +2614,27 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.lineWidth = zoom >= 11.4 || isZoneFocused || isSel ? 1.8 : 1.2;
         ctx.stroke();
 
-        const cleanName = formatMapDestinationLabel(pin.label || rec.destination, {
-          full: isSel,
-          maxLen: detailed ? 21 : 15
-        });
-        const regPeso = formatMatrixPeso(rec.regularFare);
-        const discPeso = formatMatrixPeso(rec.discountedFare);
+        const cleanName = isSel
+          ? item.cleanFull
+          : detailed
+            ? item.cleanDetailed
+            : item.cleanCompact;
         const useThreeLine = isSel || showStackedCard;
 
         let boxW = 0;
         let boxH = 0;
-        const regLine = `REGULAR: ${regPeso}`;
-        const discLine = `DISCOUNTED: ${discPeso}`;
-        const compactTop = `${cleanName} · ${detailed ? regPeso : `₱${Math.round(rec.regularFare)}`}`;
-        const compactSub = isZoneFocused || zoom >= 11.8 ? `SC/PWD ${discPeso}` : "";
+        const compactTop = detailed ? item.compactTopDetailed : item.compactTopShort;
+        const compactSub = isZoneFocused || zoom >= 11.8 ? item.compactSub : "";
 
         if (useThreeLine) {
-          ctx.font = `700 10px ${MAP_FONT_FAMILY}`;
-          const nameW = ctx.measureText(cleanName).width;
-          ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
-          const regW = ctx.measureText(regLine).width;
-          const discW = ctx.measureText(discLine).width;
+          const nameW = measureTextCached(fareTitleFont, cleanName);
+          const regW = measureTextCached(fareRegFont, item.regLine);
+          const discW = measureTextCached(fareRegFont, item.discLine);
           boxW = Math.round(Math.max(nameW, regW, discW) + 14);
           boxH = 40;
         } else {
-          ctx.font = `600 9.5px ${MAP_FONT_FAMILY}`;
-          const topW = ctx.measureText(compactTop).width;
-          let subW = 0;
-          if (compactSub) {
-            ctx.font = `600 8px ${MAP_FONT_FAMILY}`;
-            subW = ctx.measureText(compactSub).width;
-          }
+          const topW = measureTextCached(fareCompactFont, compactTop);
+          const subW = compactSub ? measureTextCached(fareSubFont, compactSub) : 0;
           boxW = Math.round(Math.max(topW, subW) + 12);
           boxH = compactSub ? 28 : 19;
         }
@@ -2439,35 +2685,34 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
           ctx.textAlign = "left";
           if (useThreeLine) {
-            ctx.font = `700 10px ${MAP_FONT_FAMILY}`;
+            ctx.font = fareTitleFont;
             ctx.fillStyle = isSel ? "#FFFFFF" : mapTheme.cardTitle;
             ctx.fillText(cleanName, boxX + 7, boxY + 12.5);
 
-            ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
+            ctx.font = fareRegFont;
             ctx.fillStyle = isSel ? "#FFFFFF" : isDarkSurface ? "#FDA4AF" : "#B3122C";
-            ctx.fillText(regLine, boxX + 7, boxY + 24);
+            ctx.fillText(item.regLine, boxX + 7, boxY + 24);
 
-            ctx.font = `600 8.5px ${MAP_FONT_FAMILY}`;
+            ctx.font = fareDiscFont;
             ctx.fillStyle = isSel ? "#CCFBF1" : mapTheme.cardAccent;
-            ctx.fillText(discLine, boxX + 7, boxY + 34.5);
+            ctx.fillText(item.discLine, boxX + 7, boxY + 34.5);
           } else {
-            ctx.font = `600 9.5px ${MAP_FONT_FAMILY}`;
+            ctx.font = fareCompactFont;
             ctx.fillStyle = mapTheme.cardTitle;
             ctx.fillText(compactTop, boxX + 6, boxY + (compactSub ? 12 : 13));
 
             if (compactSub) {
-              ctx.font = `600 8px ${MAP_FONT_FAMILY}`;
+              ctx.font = fareSubFont;
               ctx.fillStyle = mapTheme.cardAccent;
               ctx.fillText(compactSub, boxX + 6, boxY + 22.5);
             }
           }
 
-          fareHits.push({ pin, x: fx, y: fy, boxX, boxY, boxW, boxH });
+          fareHits.push({ pin: item.pin, x: fx, y: fy, boxX, boxY, boxW, boxH });
         } else {
           // Fallback compact price chip (e.g., ₱32) so fares stay readable directly on the map
-          const miniTxt = `₱${Math.round(rec.regularFare)}`;
-          ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
-          const miniW = Math.round(ctx.measureText(miniTxt).width + 9);
+          ctx.font = fareRegFont;
+          const miniW = Math.round(measureTextCached(fareRegFont, item.miniTxt) + 9);
           const miniH = 16;
           const miniCands: Array<[number, number]> = [
             [fx - miniW / 2, fy - miniH - 7],
@@ -2493,13 +2738,32 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
             ctx.stroke();
             ctx.textAlign = "center";
             ctx.fillStyle = isDarkSurface ? "#FDA4AF" : "#B3122C";
-            ctx.fillText(miniTxt, miniBox.left + miniW / 2, miniBox.top + 11);
+            ctx.fillText(item.miniTxt, miniBox.left + miniW / 2, miniBox.top + 11);
             ctx.textAlign = "left";
-            fareHits.push({ pin, x: fx, y: fy, boxX: miniBox.left, boxY: miniBox.top, boxW: miniW, boxH: miniH });
+            fareHits.push({
+              pin: item.pin,
+              x: fx,
+              y: fy,
+              boxX: miniBox.left,
+              boxY: miniBox.top,
+              boxW: miniW,
+              boxH: miniH
+            });
           } else {
-            fareHits.push({ pin, x: fx, y: fy, boxX: fx - 10, boxY: fy - 10, boxW: 20, boxH: 20 });
+            fareHits.push({ pin: item.pin, x: fx, y: fy, boxX: fx - 10, boxY: fy - 10, boxW: 20, boxH: 20 });
           }
         }
+      };
+
+      const selectedIdx = selectedFareRecordId
+        ? precomputedFarePins.findIndex((p) => p.pin.record.id === selectedFareRecordId)
+        : -1;
+      if (selectedIdx >= 0) {
+        drawSingleFarePin(precomputedFarePins[selectedIdx], true);
+      }
+      for (let i = 0; i < precomputedFarePins.length; i++) {
+        if (i === selectedIdx) continue;
+        drawSingleFarePin(precomputedFarePins[i], false);
       }
       ctx.restore();
     }
@@ -2537,6 +2801,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         };
       }
       for (const cl of pClusters) {
+        if (!isInsideViewBounds(cl.lat, cl.lng)) continue;
         const [x, y] = toScreen(cl.lng, cl.lat);
         if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
         ctx.save();
@@ -2562,6 +2827,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         placeClusterHits.push({ cluster: cl, x, y });
       }
       for (const pl of pSingles) {
+        if (!isInsideViewBounds(pl.lat, pl.lng)) continue;
         const [x, y] = toScreen(pl.lng, pl.lat);
         if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
         const cat = getPlaceCategoryDef(pl.category);
@@ -2579,9 +2845,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.textAlign = "center";
         ctx.fillText(cat.badge, x, y + 2.4);
         if (!isSel && zoom >= 13.6 && !(perf.deferSecondaryLabelsDuringGesture && isGestureActive)) {
-          ctx.font = mapTheme.tier2.font;
           const lbl = pl.name.slice(0, 22);
-          const tw = ctx.measureText(lbl).width;
+          const tw = measureTextCached(mapTheme.tier2.font, lbl);
           if (
             tryPlaceCanvasRect(
               canvasLabelBoxes,
@@ -2616,12 +2881,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
             if (pass === "secondary" && isPrimary) continue;
             if (isPrimary && !showBrgyInfo) continue;
             if (!isPrimary && (!showSubdivisionsSitios || zoom < 13.0)) continue;
+            if (!isInsideViewBounds(st.lat, st.lng)) continue;
 
             if (
               isBrgy &&
               showTricycleFares &&
               zoom >= 11.4 &&
-              activeFarePins.length > 0 &&
+              precomputedFarePins.length > 0 &&
               findMatchingFareRecordForPoint(
                 tricycleFareRecords,
                 activeTricycleFareZones,
@@ -2640,8 +2906,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
                   ? `Sitio ${st.name}`
                   : st.name;
             const stStyle = isPrimary ? mapTheme.tier3Primary : mapTheme.tier3Secondary;
-            ctx.font = stStyle.font;
-            const tw = ctx.measureText(lbl).width;
+            const tw = measureTextCached(stStyle.font, lbl);
             if (
               !tryPlaceCanvasRect(
                 canvasLabelBoxes,
@@ -2657,12 +2922,11 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           }
         }
       } else if (showBrgyInfo) {
-        ctx.font = mapTheme.tier3Primary.font;
         for (const s of stops) {
-          if (!s.barangay) continue;
+          if (!s.barangay || !isInsideViewBounds(s.lat, s.lng)) continue;
           const [bx, by] = toScreen(s.lng, s.lat);
           const lbl = `Brgy. ${s.barangay}`;
-          const tw = ctx.measureText(lbl).width;
+          const tw = measureTextCached(mapTheme.tier3Primary.font, lbl);
           if (
             !tryPlaceCanvasRect(
               canvasLabelBoxes,
@@ -2683,6 +2947,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     // Verified Ports & Terminals (zOrder 50)
     if (showPortsTerminals) {
       for (const hub of verifiedHubs) {
+        if (!isInsideViewBounds(hub.lat, hub.lng)) continue;
         const [hx, hy] = toScreen(hub.lng, hub.lat);
         if (hx < -30 || hx > w + 30 || hy < -30 || hy > h + 30) continue;
         const bg =
@@ -2712,8 +2977,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ((hub.category === "seaport" && zoom >= 11.4) || zoom >= 13.0)
         ) {
           const lbl = hub.name.slice(0, 22);
-          ctx.font = mapTheme.tier2.font;
-          const tw = ctx.measureText(lbl).width;
+          const tw = measureTextCached(mapTheme.tier2.font, lbl);
           if (
             tryPlaceCanvasRect(
               canvasLabelBoxes,
@@ -2734,20 +2998,21 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     // Geographic Feature Labels (Parks, Coastlines/Beaches, Rivers) — crisp & collision-free
     if (!isFastMoving && !(perf.deferSecondaryLabelsDuringGesture && isGestureActive)) {
       const labelFeatures = (
-        list: typeof envFeatures[string] | undefined,
+        list: (typeof precomputedEnvByLayer)[string] | undefined,
         minZoom: number,
         fillOverride?: string
       ) => {
         if (!list || !list.length || zoom < minZoom) return;
-        for (const f of list) {
+        for (const item of list) {
+          const f = item.feature;
           const nm = (f.name || "").trim();
           if (!nm || !f.coords || !f.coords.length) continue;
           const midPt = f.isPoint ? f.coords[0] : f.coords[Math.floor(f.coords.length / 2)];
+          if (!isInsideViewBounds(midPt[1], midPt[0])) continue;
           const [fx, fy] = toScreen(midPt[0], midPt[1]);
           if (fx < 12 || fx > w - 12 || fy < 12 || fy > h - 12) continue;
           const lbl = nm.slice(0, 24);
-          ctx.font = mapTheme.tier3Primary.font;
-          const tw = ctx.measureText(lbl).width;
+          const tw = measureTextCached(mapTheme.tier3Primary.font, lbl);
           if (
             tryPlaceCanvasRect(
               canvasLabelBoxes,
@@ -2764,21 +3029,21 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
       if (showParksNatural) {
         labelFeatures(
-          envFeatures.parks_natural,
+          precomputedEnvByLayer.parks_natural,
           11.6,
           isDarkSurface ? "#86EFAC" : "#166534"
         );
       }
       if (showCoastBeaches) {
         labelFeatures(
-          envFeatures.coastlines_beaches,
+          precomputedEnvByLayer.coastlines_beaches,
           12.0,
           isDarkSurface ? "#FCD34D" : "#9A3412"
         );
       }
       if (showRivers) {
         labelFeatures(
-          envFeatures.rivers_waterways,
+          precomputedEnvByLayer.rivers_waterways,
           11.8,
           isDarkSurface ? "#7DD3FC" : "#0E7490"
         );
@@ -2831,20 +3096,36 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         }
 
         // Draw each valid continuous segment
-        for (const seg of segments) {
-          if (seg.length < 2) continue;
-          ctx.beginPath();
-          seg.forEach((pt, idx) => {
-            const [tx, ty] = toScreen(pt.lng, pt.lat);
-            if (idx === 0) ctx.moveTo(tx, ty);
-            else ctx.lineTo(tx, ty);
-          });
-          ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.88)" : "rgba(255,255,255,0.92)";
-          ctx.lineWidth = 7.5;
-          ctx.stroke();
-          ctx.strokeStyle = "#0D9488";
-          ctx.lineWidth = 4.5;
-          ctx.stroke();
+        if (precomputedActiveTrailPolys) {
+          const trailMinStepPx = isMobileGesture ? 2.5 : 0;
+          for (const poly of precomputedActiveTrailPolys) {
+            const scratch = getScratch(poly.count);
+            const vertCount = projectDecimatedPolyline(
+              poly,
+              worldSize,
+              cx,
+              cy,
+              w,
+              h,
+              bearing,
+              tilt,
+              trailMinStepPx,
+              scratch,
+              30
+            );
+            if (vertCount < 2) continue;
+            ctx.beginPath();
+            ctx.moveTo(scratch[0], scratch[1]);
+            for (let i = 1; i < vertCount; i++) {
+              ctx.lineTo(scratch[i * 2], scratch[i * 2 + 1]);
+            }
+            ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.88)" : "rgba(255,255,255,0.92)";
+            ctx.lineWidth = 7.5;
+            ctx.stroke();
+            ctx.strokeStyle = "#0D9488";
+            ctx.lineWidth = 4.5;
+            ctx.stroke();
+          }
         }
 
         // Hollow rings at gap boundary endpoints
@@ -2999,8 +3280,9 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
         const shortLabel =
           dest.name.length > 26 ? `${dest.name.slice(0, 24)}…` : dest.name;
-        ctx.font = `700 10.5px ${MAP_FONT_FAMILY}`;
-        const tw = ctx.measureText(shortLabel).width;
+        const destFont = `700 10.5px ${MAP_FONT_FAMILY}`;
+        ctx.font = destFont;
+        const tw = measureTextCached(destFont, shortLabel);
         const bx = dx - tw / 2 - 7;
         const by = dy - 28;
         ctx.fillStyle = isDarkSurface ? "rgba(15,23,42,0.9)" : "rgba(255,255,255,0.95)";
@@ -3021,6 +3303,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     if (showSavedPlaces && savedPlaces.length) {
       for (const pl of savedPlaces) {
         if (typeof pl.lat !== "number" || typeof pl.lng !== "number") continue;
+        if (!isInsideViewBounds(pl.lat, pl.lng)) continue;
         const [px, py] = toScreen(pl.lng, pl.lat);
         if (px < -30 || px > w + 30 || py < -30 || py > h + 30) continue;
         const low = (pl.label || "").toLowerCase();
@@ -3052,7 +3335,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     if (showLiveShared) {
       const liveSessions = liveMonitorSessions.filter((s) => !s.isOwnSession && s.status !== "ended");
       const activeRemoteIds = new Set<string>();
-      const nowMs = Date.now();
+      const nowMs = frameNowMs;
       const metersPerPx = Math.max(0.05, (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom));
       for (const s of liveSessions) {
         const rawLat = typeof s.rawLatitude === "number" ? s.rawLatitude : s.latitude;
@@ -3078,6 +3361,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const plotLng = showRawUserMarker
           ? rawLng
           : smoothedRemote?.lng ?? s.longitude;
+        if (!isInsideViewBounds(plotLat, plotLng)) continue;
         const [bx, by] = toScreen(plotLng, plotLat);
         if (bx < -40 || bx > w + 40 || by < -40 || by > h + 40) continue;
         const accInfo = calculateLocationAccuracy(s.accuracy);
@@ -3153,22 +3437,39 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ctx.setLineDash([]);
       }
 
-      for (const seg of walkSegments) {
-        if (seg.length < 2) continue;
-        ctx.beginPath();
-        seg.forEach((pt, idx) => {
-          const [tx, ty] = toScreen(pt.lng, pt.lat);
-          if (idx === 0) ctx.moveTo(tx, ty);
-          else ctx.lineTo(tx, ty);
-        });
-        ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.86)" : "rgba(255,255,255,0.9)";
-        ctx.lineWidth = 6;
-        ctx.stroke();
-        ctx.strokeStyle = "#0D9488";
-        ctx.lineWidth = 3.4;
-        ctx.setLineDash([7, 5]);
-        ctx.stroke();
-        ctx.setLineDash([]);
+      if (precomputedWalkTrailPolys) {
+        const walkMinStepPx = isMobileGesture ? 2.5 : 0;
+        for (const poly of precomputedWalkTrailPolys) {
+          const scratch = getScratch(poly.count);
+          const vertCount = projectDecimatedPolyline(
+            poly,
+            worldSize,
+            cx,
+            cy,
+            w,
+            h,
+            bearing,
+            tilt,
+            walkMinStepPx,
+            scratch,
+            30
+          );
+          if (vertCount < 2) continue;
+          ctx.beginPath();
+          ctx.moveTo(scratch[0], scratch[1]);
+          for (let i = 1; i < vertCount; i++) {
+            ctx.lineTo(scratch[i * 2], scratch[i * 2 + 1]);
+          }
+          ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.86)" : "rgba(255,255,255,0.9)";
+          ctx.lineWidth = 6;
+          ctx.setLineDash([]);
+          ctx.stroke();
+          ctx.strokeStyle = "#0D9488";
+          ctx.lineWidth = 3.4;
+          ctx.setLineDash([7, 5]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
       }
 
       const startPt = walkSegments[0]?.[0];
@@ -3194,18 +3495,10 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       isFinite(selectedPlace.lng)
     ) {
       // Softly outline matching settlement polygon if available
-      const matchedSettlement = settlements.find(
-        (st) =>
-          st.polygon &&
-          st.polygon.length >= 3 &&
-          (st.id === selectedPlace.id.replace(/^set_/, "") ||
-            (Math.abs(st.lat - selectedPlace.lat) < 0.00025 &&
-              Math.abs(st.lng - selectedPlace.lng) < 0.00025))
-      );
-      if (matchedSettlement && matchedSettlement.polygon && matchedSettlement.polygon.length >= 3) {
+      if (selectedPlaceSettlement && selectedPlaceSettlement.polygon && selectedPlaceSettlement.polygon.length >= 3) {
         ctx.save();
         ctx.beginPath();
-        matchedSettlement.polygon.forEach(([pLa, pLo], idx) => {
+        selectedPlaceSettlement.polygon.forEach(([pLa, pLo], idx) => {
           const [sxP, syP] = toScreen(pLo, pLa);
           if (idx === 0) ctx.moveTo(sxP, syP);
           else ctx.lineTo(sxP, syP);
@@ -3281,10 +3574,10 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const rawTitle = (selectedPlace.name || "Pinned Location").trim();
         const titleLbl = rawTitle.length > 28 ? `${rawTitle.slice(0, 27)}…` : rawTitle;
         const coordLbl = `${selectedPlace.lat.toFixed(4)}° N, ${selectedPlace.lng.toFixed(4)}° E`;
-        ctx.font = `700 11px ${MAP_FONT_FAMILY}`;
-        const tw = ctx.measureText(titleLbl).width;
-        ctx.font = `600 9.2px ${MAP_FONT_FAMILY}`;
-        const cw = ctx.measureText(coordLbl).width;
+        const selTitleFont = `700 11px ${MAP_FONT_FAMILY}`;
+        const selCoordFont = `600 9.2px ${MAP_FONT_FAMILY}`;
+        const tw = measureTextCached(selTitleFont, titleLbl);
+        const cw = measureTextCached(selCoordFont, coordLbl);
         const boxW = Math.max(tw, cw) + 18;
         const boxH = 31;
         const boxX = Math.max(8, Math.min(w - boxW - 8, px - boxW / 2));
@@ -3343,6 +3636,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
       ctx.save();
       for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+        if (!isInsideViewBounds(def.lat, def.lng)) continue;
         const bundle = municipalityWeather[def.name];
         const cur = bundle?.current ?? null;
         if (!cur && !hasIslandPagasaAlert) continue;
@@ -3506,8 +3800,9 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
         if (parts.length > 0 && !isGestureActive) {
           const pillText = `${def.name} · ${parts.join(" · ")}`;
-          ctx.font = "700 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
-          const tw = ctx.measureText(pillText).width;
+          const wxPillFont = "700 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
+          ctx.font = wxPillFont;
+          const tw = measureTextCached(wxPillFont, pillText);
           const pw = tw + 12;
           const ph = 19;
           const px = wx - pw / 2;
@@ -3747,7 +4042,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       }
 
       // Contextual status label
-      const ageSec = effectiveLastFixMs > 0 ? Math.max(0, Math.round((Date.now() - effectiveLastFixMs) / 1000)) : 0;
+      const ageSec = effectiveLastFixMs > 0 ? Math.max(0, Math.round((frameNowMs - effectiveLastFixMs) / 1000)) : 0;
       const compass = showHeadingCone ? formatCompassDirection(effectiveHeading) : null;
       let markerLabel = "";
       if (isPaused) {
@@ -3822,16 +4117,20 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     mapLayers,
     mergedRoutes,
     precomputedRoutes,
+    precomputedMuniBoundaries,
+    muniBrgyCountMap,
+    precomputedEnvByLayer,
+    precomputedStreets,
+    selectedPlaceSettlement,
+    precomputedActiveTrailPolys,
+    precomputedWalkTrailPolys,
+    precomputedFarePins,
     stops,
     mergedPlaces,
     verifiedHubs,
     filteredBuildings,
     sanitizedBuildings,
-    municipalityBoundaries,
-    municipalities,
     settlements,
-    cellStreets,
-    envFeatures,
     activePlan,
     originPoint,
     destinationPoint,
@@ -3840,7 +4139,6 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     selectedPlace,
     selectedFareRecordId,
     focusedFareZoneId,
-    activeFarePins,
     tricycleFareRecords,
     activeTricycleFareZones,
     selectedBuilding,
@@ -3887,7 +4185,9 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     nightFactorOverride,
     effectiveReducedMotion,
     ambientLightNodes,
-    morningState
+    morningState,
+    solarPrefs,
+    solarMunicipalSamples
   ]);
 
   // Gentle, visibility- & gesture-paused ambient night glow breathing timer (zero GPU churn on mobile)
@@ -3924,8 +4224,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const id = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       if (isUserInteracting() || inertiaRef.current.active) return;
-      const el = canvasRef.current;
-      if (!el || el.offsetWidth === 0 || el.offsetHeight === 0) return;
+      if (!isCanvasVisibleRef.current) return;
       if (!drawRafRef.current) {
         drawRafRef.current = requestAnimationFrame(() => {
           drawRafRef.current = null;
@@ -3951,9 +4250,21 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
 
   const drawCanvasRef = useRef(drawCanvas);
   drawCanvasRef.current = drawCanvas;
+  const prevDrawCanvasRef = useRef(drawCanvas);
 
-  // Draw on state updates (coalesced through drawRafRef so back-to-back updates never double-paint)
+  // Draw on state updates (coalesced through drawRafRef and skipping redundant post-commit camera echoes)
   useEffect(() => {
+    const drawFnChanged = prevDrawCanvasRef.current !== drawCanvas;
+    prevDrawCanvasRef.current = drawCanvas;
+    const committed = lastCommittedCamRef.current;
+    const camMatchesCommitted =
+      committed !== null &&
+      Math.abs(committed.lat - camera.lat) < 1e-7 &&
+      Math.abs(committed.lng - camera.lng) < 1e-7 &&
+      Math.abs(committed.zoom - camera.zoom) < 1e-4;
+    if (!drawFnChanged && camMatchesCommitted) {
+      return;
+    }
     if (!drawRafRef.current) {
       drawRafRef.current = requestAnimationFrame(() => {
         drawRafRef.current = null;
@@ -4005,6 +4316,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const fly = flyRef.current;
     const tiles = tileCacheRef.current;
     const remoteKalman = remoteKalmanRef.current;
+    const textCache = textWidthCacheRef.current;
     return () => {
       if (su.rafId) cancelAnimationFrame(su.rafId);
       if (anim.rafId) cancelAnimationFrame(anim.rafId);
@@ -4016,6 +4328,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       tiles.forEach((img) => disposeTileImage(img));
       tiles.clear();
       remoteKalman.clear();
+      textCache.clear();
+      ctxRef.current = null;
       disposeSunriseSprites();
       inFlightTilesRef.current = 0;
     };
@@ -4652,7 +4966,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const now = performance.now();
         ts.panning = true;
         ts.dragActivated = false;
-        ts.didReleaseFollow = false;
+        ts.shouldReleaseFollowOnEnd = false;
         ts.pinching = false;
         ts.wasMultiTouch = false;
         ts.moved = 0;
@@ -4700,9 +5014,12 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ts.lastDist = dist;
         ts.lastAngleDeg = ang;
 
-        if (!ts.didReleaseFollow && (Math.hypot(dxMid, dyMid) > 2 || totalDistDelta > 6 || totalTwist > 4)) {
-          ts.didReleaseFollow = true;
-          setFollowRef.current(false);
+        if (
+          !ts.shouldReleaseFollowOnEnd &&
+          followUserLocationRef.current &&
+          (Math.hypot(dxMid, dyMid) > 2 || totalDistDelta > 6 || totalTwist > 4)
+        ) {
+          ts.shouldReleaseFollowOnEnd = true;
         }
 
         // Detect two-finger parallel vertical tilt vs two-finger rotation
@@ -4776,9 +5093,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ts.lastX = t.clientX;
           ts.lastY = t.clientY;
           ts.velSamples = [{ x: t.clientX, y: t.clientY, ts: now }];
-          if (!ts.didReleaseFollow) {
-            ts.didReleaseFollow = true;
-            setFollowRef.current(false);
+          if (!ts.shouldReleaseFollowOnEnd && followUserLocationRef.current) {
+            ts.shouldReleaseFollowOnEnd = true;
           }
           if (initDx !== 0 || initDy !== 0) {
             camRef.current = panCameraByScreenDelta(
@@ -4845,15 +5161,20 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
             ? computeReleaseVelocity(ts.velSamples, now)
             : { vx: 0, vy: 0 };
 
+        const shouldReleaseFollow = ts.shouldReleaseFollowOnEnd;
         ts.panning = false;
         ts.dragActivated = false;
-        ts.didReleaseFollow = false;
+        ts.shouldReleaseFollowOnEnd = false;
         ts.pinching = false;
         ts.rotateLocked = false;
         ts.tiltLocked = false;
         ts.wasMultiTouch = false;
         ts.moved = 0;
         ts.velSamples = [];
+
+        if (shouldReleaseFollow) {
+          setFollowRef.current(false);
+        }
 
         if (wasRotate && Math.abs(camRef.current.bearing) <= MAP_CAMERA_LIMITS.rotateSnapNorthDeg) {
           animateOrientationTo(0, camRef.current.tilt, 180);

@@ -138,10 +138,10 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
     user && userLiveTelemetry.hasRealFix && userLiveTelemetry.displayLocation !== null
   );
   const originLat: number | null = hasRealOriginGps
-    ? userLiveTelemetry.displayLocation?.lat ?? null
+    ? userLiveTelemetry.rawLocation?.latitude ?? userLiveTelemetry.displayLocation?.lat ?? null
     : null;
   const originLng: number | null = hasRealOriginGps
-    ? userLiveTelemetry.displayLocation?.lng ?? null
+    ? userLiveTelemetry.rawLocation?.longitude ?? userLiveTelemetry.displayLocation?.lng ?? null
     : null;
   const originAccuracyM: number | null = hasRealOriginGps
     ? userLiveTelemetry.accuracyM ?? null
@@ -872,7 +872,7 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
                   fontSize: "0.73rem",
                   whiteSpace: "nowrap"
                 }}
-                onClick={() => locateUserOnMap()}
+                onClick={() => locateUserOnMap({ openSmartRide: false })}
               >
                 {userLiveTelemetry.watching && !hasRealOriginGps
                   ? "⏳ Locating…"
@@ -1692,7 +1692,7 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
                   type="button"
                   className="crimson-btn"
                   style={{ minHeight: 36, fontSize: "0.78rem" }}
-                  onClick={() => locateUserOnMap()}
+                  onClick={() => locateUserOnMap({ openSmartRide: false })}
                 >
                   {userLiveTelemetry.watching
                     ? "⏳ Acquiring Real Phone GPS…"

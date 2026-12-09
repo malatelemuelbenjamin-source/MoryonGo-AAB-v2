@@ -246,6 +246,9 @@ export const DataTransparencySection: React.FC = () => {
     marineFetchedAtMs,
     airQuality,
     historicalClimate,
+    solarLastSyncMs,
+    solarBundles,
+    activeSolarSample,
     providerEndpoints
   } = useWeather();
 
@@ -300,6 +303,25 @@ export const DataTransparencySection: React.FC = () => {
       lastSync: lastMunicipalSyncMs ? `${formatManilaTime(lastMunicipalSyncMs, true)} (${formatRelativeAge(lastMunicipalSyncMs)})` : "Pending",
       status: omStatus,
       coverage: "All 6 municipalities & 218 barangay coords (~9–11 km grid; not ground station sensors)."
+    },
+    {
+      name: "Open-Meteo Solar Radiation API (SolarVision)",
+      type: "Modeled Solar Irradiance (GHI/Direct/Diffuse/DNI/GTI in W/m²)",
+      endpoint: providerEndpoints.openMeteoSolar,
+      interval: "On-demand + 10 min auto-refresh when SolarVision enabled",
+      obsTime: activeSolarSample.timestampIso
+        ? formatManilaTime(activeSolarSample.timestampIso, true)
+        : "—",
+      lastSync: solarLastSyncMs
+        ? `${formatManilaTime(solarLastSyncMs, true)} (${formatRelativeAge(solarLastSyncMs)})`
+        : "Idle (enable SolarVision layer)",
+      status: computeDetailedFreshnessStatus(
+        solarLastSyncMs,
+        Boolean(solarBundles.Boac?.current),
+        solarBundles.Boac?.isFromCache,
+        nowMs
+      ),
+      coverage: "6 Marinduque municipalities (~9–11 km NWP grid cell; past 24h + 48h forecast). Not a ground pyranometer."
     },
     {
       name: "RainViewer v2 API",

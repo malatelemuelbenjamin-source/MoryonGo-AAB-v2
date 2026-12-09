@@ -824,14 +824,25 @@ private class NativeGpsController(
                 if (preferredSingleShotProvider == null && isHighQualityProvider) {
                     preferredSingleShotProvider = provider
                 }
-                // Only reuse a warm cached fix when recent (<= 30s) and accurate (<= 65m), preferring accuracy over raw recency
+                // Only reuse a warm cached fix when genuinely fresh (<= 8s), accurate (<= 30m), and not mocked
                 val last = runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+                val lastIsMock = if (last != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        last.isMock
+                    } else {
+                        @Suppress("DEPRECATION")
+                        last.isFromMockProvider
+                    }
+                } else {
+                    false
+                }
                 if (last != null &&
+                    !lastIsMock &&
                     last.time > 0 &&
-                    (nowMs - last.time) in 0..30_000L &&
+                    (nowMs - last.time) in 0..8_000L &&
                     last.hasAccuracy() &&
                     last.accuracy.isFinite() &&
-                    last.accuracy in 0.1f..65f
+                    last.accuracy in 0.1f..30f
                 ) {
                     val prev = bestWarmLoc
                     if (prev == null ||
@@ -880,6 +891,15 @@ private class NativeGpsController(
         }
 
         val nowMs = System.currentTimeMillis()
+        val isMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            loc.isMock
+        } else {
+            @Suppress("DEPRECATION")
+            loc.isFromMockProvider
+        }
+        if (isMock) return
+        if (loc.time > 0L && (nowMs - loc.time) > 45_000L) return
+
         val provider = loc.provider ?: "android"
         val acc = if (loc.hasAccuracy() && loc.accuracy.isFinite() && loc.accuracy > 0f) {
             loc.accuracy
@@ -910,13 +930,6 @@ private class NativeGpsController(
             lastGoodFixTimeMs = nowMs
             lastGoodAccuracyM = acc
             lastGoodProvider = provider
-        }
-
-        val isMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            loc.isMock
-        } else {
-            @Suppress("DEPRECATION")
-            loc.isFromMockProvider
         }
         val payload = JSONObject().apply {
             put("latitude", lat)

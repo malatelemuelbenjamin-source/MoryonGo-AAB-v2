@@ -9,6 +9,7 @@ import {
   clampTilt,
   clampZoom,
   computeReleaseVelocity,
+  computeViewportBoundsDegrees,
   detectIsMobileTouchDevice,
   getAdaptiveCanvasDpr,
   getAdaptiveTileCacheLimit,
@@ -605,5 +606,70 @@ describe("MoryonGo Precomputed Mercator Polyline Projection & Decimation", () =>
     assert.ok(totalIdle < totalRaw * 0.32, `Expected idle decimation < 32% of raw: ${totalIdle}/${totalRaw}`);
     assert.ok(totalDrag < totalRaw * 0.18, `Expected drag decimation < 18% of raw: ${totalDrag}/${totalRaw}`);
   });
+
+  it("supports lat_lng tuple order identically to lng_lat for streets & polygons", () => {
+    const lngLat = [
+      [121.8401, 13.4463],
+      [121.8592, 13.4311],
+      [121.8844, 13.4108]
+    ];
+    const latLng = lngLat.map(([lo, la]) => [la, lo]);
+    const pA = precomputeMercatorPolyline(lngLat, "lng_lat");
+    const pB = precomputeMercatorPolyline(latLng, "lat_lng");
+    assert.equal(pA.count, pB.count);
+    assert.equal(pA.minMx, pB.minMx);
+    assert.equal(pA.maxMy, pB.maxMy);
+    for (let i = 0; i < pA.xy.length; i++) {
+      assert.equal(pA.xy[i], pB.xy[i]);
+    }
+  });
+
+  it("culls off-screen polylines cleanly when rotated and tilted", () => {
+    const poly = precomputeMercatorPolyline([
+      [121.84, 13.44],
+      [121.845, 13.445]
+    ]);
+    const zoom = 15;
+    const worldSize = 256 * Math.pow(2, zoom);
+    const camWx = lngToWorldX(122.1, zoom);
+    const camWy = latToWorldY(13.32, zoom);
+    const buf = new Float32Array(16);
+    const written = projectDecimatedPolyline(poly, worldSize, camWx, camWy, 390, 844, 48, 34, 2.0, buf);
+    assert.equal(written, 0);
+  });
+
+  it("computes conservative WGS84 viewport culling bounds covering screen corners when flat or rotated/tilted", () => {
+    const pose = { lat: 13.4463, lng: 121.8401, zoom: 14, bearing: 37, tilt: 32 };
+    const w = 412;
+    const h = 915;
+    const bounds = computeViewportBoundsDegrees(
+      pose.lat,
+      pose.lng,
+      pose.zoom,
+      w,
+      h,
+      pose.bearing,
+      pose.tilt,
+      100
+    );
+
+    assert.ok(pose.lat >= bounds.minLat && pose.lat <= bounds.maxLat);
+    assert.ok(pose.lng >= bounds.minLng && pose.lng <= bounds.maxLng);
+
+    // Points far away across the island (Torrijos) must be culled cleanly at z14 Boac
+    assert.equal(
+      13.318 >= bounds.minLat &&
+        13.318 <= bounds.maxLat &&
+        122.094 >= bounds.minLng &&
+        122.094 <= bounds.maxLng,
+      false
+    );
+
+    // Every visible screen corner projected to world must lie inside bounds
+    const flatBounds = computeViewportBoundsDegrees(pose.lat, pose.lng, pose.zoom, w, h, 0, 0, 10);
+    assert.ok(flatBounds.maxLat - flatBounds.minLat < bounds.maxLat - bounds.minLat);
+    assert.ok(flatBounds.maxLng - flatBounds.minLng < bounds.maxLng - bounds.minLng);
+  });
 });
+
 

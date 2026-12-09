@@ -306,11 +306,15 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
       originName,
       destinationName: destName,
       originLat: userLiveTelemetry.hasRealFix
-        ? userLiveTelemetry.displayLocation?.lat ?? originPoint.lat
-        : originPoint.lat,
+        ? userLiveTelemetry.rawLocation?.latitude ?? userLiveTelemetry.displayLocation?.lat ?? null
+        : distanceSource === "live_gps"
+          ? null
+          : originPoint.lat,
       originLng: userLiveTelemetry.hasRealFix
-        ? userLiveTelemetry.displayLocation?.lng ?? originPoint.lng
-        : originPoint.lng,
+        ? userLiveTelemetry.rawLocation?.longitude ?? userLiveTelemetry.displayLocation?.lng ?? null
+        : distanceSource === "live_gps"
+          ? null
+          : originPoint.lng,
       destinationLat: targetCoord?.lat ?? null,
       destinationLng: targetCoord?.lng ?? null,
       destinationFareRecordId:
@@ -339,8 +343,11 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
     passengerCount,
     selectedStageId,
     userLiveTelemetry.hasRealFix,
+    userLiveTelemetry.rawLocation?.latitude,
+    userLiveTelemetry.rawLocation?.longitude,
     userLiveTelemetry.displayLocation?.lat,
     userLiveTelemetry.displayLocation?.lng,
+    distanceSource,
     selectedTrikeRecordId,
     selectedTrikeZoneId,
     smartFareRules,
@@ -416,11 +423,15 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
       passengerCount: vehicleType === "tricycle" ? passengerCount : 1,
       originName,
       originLat: userLiveTelemetry.hasRealFix
-        ? userLiveTelemetry.displayLocation?.lat ?? originPoint.lat
-        : originPoint.lat,
+        ? userLiveTelemetry.rawLocation?.latitude ?? userLiveTelemetry.displayLocation?.lat ?? null
+        : distanceSource === "live_gps"
+          ? null
+          : originPoint.lat,
       originLng: userLiveTelemetry.hasRealFix
-        ? userLiveTelemetry.displayLocation?.lng ?? originPoint.lng
-        : originPoint.lng,
+        ? userLiveTelemetry.rawLocation?.longitude ?? userLiveTelemetry.displayLocation?.lng ?? null
+        : distanceSource === "live_gps"
+          ? null
+          : originPoint.lng,
       destinationName: destName,
       destinationMunicipality: effectiveMunicipality,
       destinationLat: targetCoord?.lat ?? null,
@@ -470,7 +481,7 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
               className="outline-btn"
               data-testid="fare_calc_enable_gps_btn"
               style={{ width: "auto", minHeight: 28, padding: "0 10px", fontSize: "0.72rem" }}
-              onClick={locateUserOnMap}
+              onClick={() => locateUserOnMap({ openSmartRide: true })}
             >
               📡 Start Live GPS
             </button>

@@ -275,6 +275,7 @@ export interface WeatherAdminAnnouncement {
 
 export type WeatherProviderName =
   | "Open-Meteo"
+  | "Open-Meteo Solar"
   | "Open-Meteo Marine"
   | "Open-Meteo Air Quality"
   | "Open-Meteo Archive"

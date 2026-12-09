@@ -825,6 +825,13 @@ export function applySmartRideGpsFix(params: {
     const incDrift = evalRes.status === "stationary_drift" ? 1 : 0;
     const preserveTrusted =
       session.points.length > 0 && evalRes.status !== "stationary_drift";
+    const freshTrustedRecently =
+      preserveTrusted && session.lastFixMs > 0 && nowMs - session.lastFixMs < 15_000;
+    const suppressTransientWarning =
+      freshTrustedRecently &&
+      (evalRes.status === "out_of_order" ||
+        evalRes.status === "stale_timestamp" ||
+        evalRes.status === "duplicate");
     const nextFixMs = evalRes.updateLastFixTimestamp ? nowMs : session.lastFixMs;
     const nextDeviceMs =
       evalRes.updateLastFixTimestamp && evalRes.raw
@@ -886,8 +893,8 @@ export function applySmartRideGpsFix(params: {
         ? session.heading
         : evalRes.heading ?? session.heading,
       rawLocation: preserveTrusted ? session.rawLocation : evalRes.raw ?? session.rawLocation,
-      qualityStatus: evalRes.status,
-      qualityWarning: evalRes.warning,
+      qualityStatus: suppressTransientWarning ? session.qualityStatus : evalRes.status,
+      qualityWarning: suppressTransientWarning ? session.qualityWarning : evalRes.warning,
       outsideOperatingArea: preserveTrusted
         ? session.outsideOperatingArea
         : evalRes.outsideOperatingArea || session.outsideOperatingArea,
@@ -912,7 +919,11 @@ export function applySmartRideGpsFix(params: {
   const display = evalRes.display!;
   const ptSample: GpsPointSample = evalRes.pointSample!;
 
-  let nextPoints = [...session.points, ptSample];
+  const shouldRefineOrigin = Boolean(
+    evalRes.refinedInitialFix && !session.movementConfirmed && session.distanceMeters === 0
+  );
+
+  let nextPoints = shouldRefineOrigin ? [ptSample] : [...session.points, ptSample];
   if (nextPoints.length > 600) {
     nextPoints = thinJourneyPointsPreservingGaps(nextPoints, 600);
   }
@@ -922,6 +933,7 @@ export function applySmartRideGpsFix(params: {
   const nextGapCount = session.gapCount + (evalRes.isGap ? 1 : 0);
 
   const speedIndicatesMove =
+    !shouldRefineOrigin &&
     typeof evalRes.speedKmh === "number" &&
     evalRes.speedKmh >= SMART_RIDE_THRESHOLDS.movementMinSpeedKmh &&
     session.acceptedCount >= 1;
@@ -958,6 +970,18 @@ export function applySmartRideGpsFix(params: {
     nextStatus = arrOut.nextStatusHint;
   }
 
+  const nextOriginLat = shouldRefineOrigin
+    ? raw.latitude
+    : session.originLat ?? raw.latitude;
+  const nextOriginLng = shouldRefineOrigin
+    ? raw.longitude
+    : session.originLng ?? raw.longitude;
+  const resolvedOriginLabel =
+    session.originLat === null || shouldRefineOrigin
+      ? areaContext?.label ||
+        `${raw.latitude.toFixed(4)}, ${raw.longitude.toFixed(4)}`
+      : session.originLabel;
+
   const distanceKm = Math.max(0, nextDistM / 1000);
   const liveFareResult = SmartFareEngine.calculateFare({
     vehicleType: session.vehicleType,
@@ -968,10 +992,10 @@ export function applySmartRideGpsFix(params: {
     passengerCount: session.passengerCount,
     routeId: session.selectedRouteId,
     selectedStageId: session.selectedStageId,
-    originName: session.originLabel,
+    originName: resolvedOriginLabel,
     destinationName: session.destination.name,
-    originLat: session.originLat ?? session.points[0]?.lat ?? raw.latitude,
-    originLng: session.originLng ?? session.points[0]?.lng ?? raw.longitude,
+    originLat: nextOriginLat,
+    originLng: nextOriginLng,
     destinationLat: session.destination.lat,
     destinationLng: session.destination.lng,
     destinationFareRecordId: session.destination.fareRecordId,
@@ -993,18 +1017,12 @@ export function applySmartRideGpsFix(params: {
       ? Math.round((nextDistM / elapsedSec) * 3.6 * 10) / 10
       : session.avgSpeedKmh;
 
-  const resolvedOriginLabel =
-    session.originLat === null
-      ? areaContext?.label ||
-        `${raw.latitude.toFixed(4)}, ${raw.longitude.toFixed(4)}`
-      : session.originLabel;
-
   const updatedSession: SmartRideSession = {
     ...session,
     status: nextStatus,
     originLabel: resolvedOriginLabel,
-    originLat: session.originLat ?? raw.latitude,
-    originLng: session.originLng ?? raw.longitude,
+    originLat: nextOriginLat,
+    originLng: nextOriginLng,
     movementConfirmed: movementConfirmedNow,
     movementDistanceM: nextMovementDistM,
     movementDetectedAtMs:
@@ -1029,7 +1047,7 @@ export function applySmartRideGpsFix(params: {
     displayLocation: display,
     points: nextPoints,
     sequenceNumber: evalRes.nextState.sequenceNumber,
-    acceptedCount: session.acceptedCount + 1,
+    acceptedCount: shouldRefineOrigin ? 1 : session.acceptedCount + 1,
     gapCount: nextGapCount,
     frozenRuleSnapshot: session.frozenRuleSnapshot ?? liveFareResult.ruleSnapshot,
     estimatedFareResult: liveFareResult,

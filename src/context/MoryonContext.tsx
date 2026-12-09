@@ -592,7 +592,7 @@ interface MoryonContextValue {
   isNativeAndroidGps: boolean;
   gpsProviderEnabled: boolean | null;
   openDeviceLocationSettings: () => void;
-  locateUserOnMap: () => void;
+  locateUserOnMap: (options?: { openSmartRide?: boolean }) => void;
   stopLocateWatch: () => void;
 
   // Driver Portal & Fares
@@ -998,6 +998,18 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const smartRideWatchIdRef = useRef<number | null>(null);
   const smartRideTickTimerRef = useRef<number | null>(null);
   const smartRidePollInFlightRef = useRef<boolean>(false);
+  const walkPollInFlightRef = useRef<boolean>(false);
+  const meterPollInFlightRef = useRef<boolean>(false);
+  const lastMeterTickAtRef = useRef<number>(Date.now());
+  const pendingPostAuthActionRef = useRef<
+    | null
+    | { type: "live_gps_smart_ride" }
+    | {
+        type: "smart_ride_wizard";
+        initialDestination: SmartRideDestination | null;
+        options?: { routeId?: string | null; vehicleType?: SmartRideVehicleType };
+      }
+  >(null);
   const nativeWatchModeRef = useRef<"none" | "meter" | "walk" | "smart_ride">("none");
   const lastNativeFixAtRef = useRef<number>(0);
 
@@ -1436,8 +1448,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (smartRideSession && smartRideSession.finalizedAtMs === null) {
       const sr = smartRideSession;
       const lastPt = sr.points.length > 0 ? sr.points[sr.points.length - 1] : null;
-      const lat = sr.displayLocation?.lat ?? lastPt?.lat ?? sr.originLat ?? sr.destination.lat;
-      const lng = sr.displayLocation?.lng ?? lastPt?.lng ?? sr.originLng ?? sr.destination.lng;
+      const lat = sr.displayLocation?.lat ?? lastPt?.lat ?? sr.originLat;
+      const lng = sr.displayLocation?.lng ?? lastPt?.lng ?? sr.originLng;
       const sid = sr.sessionId || "smart_ride_active_session";
       if (!seenIds.has(sid) && typeof lat === "number" && typeof lng === "number") {
         seenIds.add(sid);
@@ -1821,7 +1833,14 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (window.location.pathname !== "/more") window.history.pushState({}, "", "/more");
   }, []);
 
-  const closeModal = useCallback(() => setActiveModal(null), []);
+  const closeModal = useCallback(() => {
+    setActiveModal((cur) => {
+      if (cur?.type === "auth") {
+        pendingPostAuthActionRef.current = null;
+      }
+      return null;
+    });
+  }, []);
 
   // Preferences
   const updatePrefs = useCallback((patch: Partial<UserPrefs>) => {
@@ -2440,6 +2459,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       window.clearInterval(gpsTickTimerRef.current);
       gpsTickTimerRef.current = null;
     }
+    meterPollInFlightRef.current = false;
     stopNativeWatchIfMode("meter");
   }, [stopNativeWatchIfMode]);
 
@@ -2457,8 +2477,18 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [stopNativeWatchIfMode]);
 
   const requireSignedInForTracking = useCallback(
-    (featureLabel: string): boolean => {
+    (
+      featureLabel: string,
+      pendingAction?:
+        | { type: "live_gps_smart_ride" }
+        | {
+            type: "smart_ride_wizard";
+            initialDestination: SmartRideDestination | null;
+            options?: { routeId?: string | null; vehicleType?: SmartRideVehicleType };
+          }
+    ): boolean => {
       if (auth.currentUser) return true;
+      pendingPostAuthActionRef.current = pendingAction ?? null;
       const msg =
         prefs.language === "fil"
           ? `Mag-sign in muna gamit ang Google para magamit ang ${featureLabel}.`
@@ -2979,7 +3009,12 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const raw = evalRes.raw!;
       const display = evalRes.display!;
       const ptSample = evalRes.pointSample!;
-      const nextTrail = thinJourneyPointsPreservingGaps([...prevTel.trail, ptSample], 220);
+      const replaceInitialTrail = Boolean(
+        evalRes.refinedInitialFix && prevTel.distanceMeters === 0 && prevTel.trail.length <= 2
+      );
+      const nextTrail = replaceInitialTrail
+        ? [ptSample]
+        : thinJourneyPointsPreservingGaps([...prevTel.trail, ptSample], 220);
       const nextDist = prevTel.distanceMeters + evalRes.distanceDeltaMeters;
       const areaContext = resolveMarinduqueAreaContext({
         lat: raw.latitude,
@@ -3451,24 +3486,66 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           },
           {
             enableHighAccuracy: prof !== "battery_saver",
-            maximumAge: 2000,
+            maximumAge: 0,
             timeout: 25000
           }
         );
       }
 
+      lastMeterTickAtRef.current = Date.now();
       gpsTickTimerRef.current = window.setInterval(() => {
         if (!meterWatchActiveRef.current || meterWatchTokenRef.current !== myMeterToken) return;
+        const nowT = Date.now();
+        const dtSec = Math.max(1, Math.round((nowT - lastMeterTickAtRef.current) / 1000));
+        lastMeterTickAtRef.current = nowT;
+        const curSnap = liveMeterRef.current;
+        if (
+          navigator.geolocation &&
+          ["tracking", "acquiring"].includes(curSnap.status) &&
+          curSnap.permissionState !== "denied" &&
+          nativeWatchModeRef.current !== "meter" &&
+          !meterPollInFlightRef.current &&
+          (curSnap.lastFixMs === 0 || nowT - curSnap.lastFixMs >= 2500)
+        ) {
+          meterPollInFlightRef.current = true;
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              meterPollInFlightRef.current = false;
+              if (!meterWatchActiveRef.current || meterWatchTokenRef.current !== myMeterToken) return;
+              const c = pos.coords;
+              processMeterGpsInput({
+                latitude: c.latitude,
+                longitude: c.longitude,
+                accuracy: typeof c.accuracy === "number" ? c.accuracy : null,
+                altitude: typeof c.altitude === "number" ? c.altitude : null,
+                altitudeAccuracy: typeof c.altitudeAccuracy === "number" ? c.altitudeAccuracy : null,
+                speed: typeof c.speed === "number" ? c.speed : null,
+                heading: typeof c.heading === "number" ? c.heading : null,
+                deviceTimestamp:
+                  typeof pos.timestamp === "number" && pos.timestamp > 0 ? pos.timestamp : Date.now(),
+                provider: "browser_geolocation"
+              });
+            },
+            () => {
+              meterPollInFlightRef.current = false;
+            },
+            {
+              enableHighAccuracy: prof !== "battery_saver",
+              maximumAge: 0,
+              timeout: 4000
+            }
+          );
+        }
+
         setLiveMeter((prev) => {
           if (!["tracking", "acquiring", "stale", "disconnected"].includes(prev.status)) return prev;
-          const nowT = Date.now();
           let nextStatus = prev.status;
           if (isOfflineRef.current) {
             nextStatus = "disconnected";
           } else if (prev.lastFixMs > 0 && nowT - prev.lastFixMs > CANONICAL_SESSION_THRESHOLDS.staleMs) {
             nextStatus = "stale";
           }
-          const nextElapsed = prev.elapsedSec + 1;
+          const nextElapsed = prev.elapsedSec + dtSec;
           const nextAvg =
             nextElapsed >= 5 && prev.distanceMeters >= 10
               ? Math.round((prev.distanceMeters / nextElapsed) * 3.6 * 10) / 10
@@ -3512,6 +3589,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const resumeLiveMeter = useCallback(() => {
     meterFilterRef.current.forceGapOnNext = true;
+    lastMeterTickAtRef.current = Date.now();
     setLiveMeter((prev) => {
       if (prev.status !== "paused") return prev;
       // Do NOT fake lastFixMs on resume — wait for the next real device GPS fix!
@@ -3720,46 +3798,25 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     writeJson(STORAGE_KEYS.monitorRole, role);
   }, []);
 
-  const locateUserOnMap = useCallback(() => {
-    if (!requireSignedInForTracking("Live GPS Tracking")) return;
-    setFollowUserLocation(true);
+  const startWalkGpsWatchInternal = useCallback(() => {
     const nativeBridge = getNativeGpsBridge();
     if (!navigator.geolocation && !nativeBridge?.startForegroundWatch) {
       showToast("Device GPS is unavailable on this device");
       return;
     }
 
-    // If live meter is already running, re-center strictly on its last REAL GPS fix (never fallback to Boac default)
-    if (
-      meterWatchActiveRef.current &&
-      (gpsWatchIdRef.current !== null || nativeWatchModeRef.current === "meter")
-    ) {
-      const meterLoc = liveMeterRef.current.displayLocation;
-      if (liveMeterRef.current.lastFixMs > 0 && meterLoc) {
-        const targetZoom = Math.max(cameraRef.current.zoom, 15.6);
-        window.dispatchEvent(
-          new CustomEvent("moryongo:flyto", { detail: { lat: meterLoc.lat, lng: meterLoc.lng, zoom: targetZoom } })
-        );
-        setCamera({ lat: meterLoc.lat, lng: meterLoc.lng, zoom: targetZoom });
-      } else {
-        showToast("Still acquiring real GPS satellite fix…");
-      }
-      return;
-    }
-
-    // If passive walking GPS watch is already running with a real fix, re-center strictly on that REAL fix
     if (
       walkWatchActiveRef.current &&
-      (locateWatchIdRef.current !== null || nativeWatchModeRef.current === "walk") &&
-      userLiveTelemetryRef.current.hasRealFix &&
-      userLiveTelemetryRef.current.displayLocation
+      (locateWatchIdRef.current !== null || nativeWatchModeRef.current === "walk")
     ) {
-      const liveLoc = userLiveTelemetryRef.current.displayLocation;
-      const targetZoom = Math.max(cameraRef.current.zoom, 15.8);
-      window.dispatchEvent(
-        new CustomEvent("moryongo:flyto", { detail: { lat: liveLoc.lat, lng: liveLoc.lng, zoom: targetZoom } })
-      );
-      setCamera({ lat: liveLoc.lat, lng: liveLoc.lng, zoom: targetZoom });
+      if (userLiveTelemetryRef.current.hasRealFix && userLiveTelemetryRef.current.displayLocation) {
+        const liveLoc = userLiveTelemetryRef.current.displayLocation;
+        const targetZoom = Math.max(cameraRef.current.zoom, 15.8);
+        window.dispatchEvent(
+          new CustomEvent("moryongo:flyto", { detail: { lat: liveLoc.lat, lng: liveLoc.lng, zoom: targetZoom } })
+        );
+        setCamera({ lat: liveLoc.lat, lng: liveLoc.lng, zoom: targetZoom });
+      }
       return;
     }
 
@@ -3771,6 +3828,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       window.clearInterval(locateTickTimerRef.current);
       locateTickTimerRef.current = null;
     }
+    walkPollInFlightRef.current = false;
     walkWatchActiveRef.current = true;
     const myToken = ++walkWatchTokenRef.current;
     walkFilterRef.current = createInitialGpsFilterState();
@@ -3819,23 +3877,13 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
       };
 
+      // Strict high-accuracy initial real GPS fix (never accept stale low-accuracy cell-tower cache as origin)
       navigator.geolocation.getCurrentPosition(
         (pos) => handleBrowserWalk(pos, true),
-        (err) => {
-          if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
-          if (err?.code === 1 || userLiveTelemetryRef.current.hasRealFix) return;
-          // Fast indoor warm fallback while high-accuracy watchPosition keeps locking GNSS satellites
-          navigator.geolocation.getCurrentPosition(
-            (fallbackPos) => {
-              if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
-              if (userLiveTelemetryRef.current.hasRealFix) return;
-              handleBrowserWalk(fallbackPos, true);
-            },
-            () => {},
-            { enableHighAccuracy: false, maximumAge: 15000, timeout: 8000 }
-          );
+        () => {
+          // watchPosition + active 2.5s high-accuracy poll fallback below continue acquiring GNSS fix
         },
-        { enableHighAccuracy: true, maximumAge: 2000, timeout: 8000 }
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
       );
 
       locateWatchIdRef.current = navigator.geolocation.watchPosition(
@@ -3854,10 +3902,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               ? "Location permission denied. Enable GPS access in settings to track your walk."
               : err?.code === 2
                 ? "GPS signal unavailable. Check that Location/GPS is enabled on your device."
-                : "Waiting for GPS signal… step outdoors for accurate tracking.";
+                : "Waiting for real GPS satellite lock… step toward open sky for accurate coordinates.";
           if (err?.code === 1) {
             walkWatchActiveRef.current = false;
             walkWatchTokenRef.current += 1;
+            walkPollInFlightRef.current = false;
             setFollowUserLocation(false);
             if (locateWatchIdRef.current !== null) {
               navigator.geolocation.clearWatch(locateWatchIdRef.current);
@@ -3888,12 +3937,51 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           userLiveTelemetryRef.current = updatedErrTel;
           setUserLiveTelemetry(updatedErrTel);
         },
-        { enableHighAccuracy: true, maximumAge: 2000, timeout: 25000 }
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 25000 }
       );
     }
 
     locateTickTimerRef.current = window.setInterval(() => {
       if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
+      const curTel = userLiveTelemetryRef.current;
+      const nowT = Date.now();
+      if (
+        navigator.geolocation &&
+        curTel.watching &&
+        curTel.permissionState !== "denied" &&
+        nativeWatchModeRef.current !== "walk" &&
+        !walkPollInFlightRef.current &&
+        (curTel.lastFixMs === 0 || nowT - curTel.lastFixMs >= 2500)
+      ) {
+        walkPollInFlightRef.current = true;
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            walkPollInFlightRef.current = false;
+            if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
+            const c = pos.coords;
+            processWalkGpsInput(
+              {
+                latitude: c.latitude,
+                longitude: c.longitude,
+                accuracy: typeof c.accuracy === "number" ? c.accuracy : null,
+                altitude: typeof c.altitude === "number" ? c.altitude : null,
+                altitudeAccuracy: typeof c.altitudeAccuracy === "number" ? c.altitudeAccuracy : null,
+                speed: typeof c.speed === "number" ? c.speed : null,
+                heading: typeof c.heading === "number" ? c.heading : null,
+                deviceTimestamp:
+                  typeof pos.timestamp === "number" && pos.timestamp > 0 ? pos.timestamp : Date.now(),
+                provider: "browser_geolocation"
+              },
+              !userLiveTelemetryRef.current.hasRealFix
+            );
+          },
+          () => {
+            walkPollInFlightRef.current = false;
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 4000 }
+        );
+      }
+
       setUserLiveTelemetry((prev) => {
         if (!walkWatchActiveRef.current || !prev.watching || !prev.hasRealFix || prev.lastFixMs <= 0) return prev;
         const isStale = Date.now() - prev.lastFixMs > CANONICAL_SESSION_THRESHOLDS.staleMs;
@@ -3902,8 +3990,77 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         userLiveTelemetryRef.current = next;
         return next;
       });
-    }, 3000);
-  }, [processWalkGpsInput, requireSignedInForTracking, setFollowUserLocation, stopNativeWatchIfMode, showToast]);
+    }, 2000);
+  }, [processWalkGpsInput, setFollowUserLocation, stopNativeWatchIfMode, showToast]);
+
+  const locateUserOnMap = useCallback(
+    (options?: { openSmartRide?: boolean }) => {
+      const wantSmartRide = options?.openSmartRide === true;
+      if (
+        !requireSignedInForTracking(
+          wantSmartRide ? "Live GPS & Smart Ride" : "Live GPS Tracking",
+          wantSmartRide ? { type: "live_gps_smart_ride" } : undefined
+        )
+      ) {
+        return;
+      }
+
+      setFollowUserLocation(true);
+
+      // If live meter is already running, re-center strictly on its last REAL GPS fix
+      if (
+        meterWatchActiveRef.current &&
+        (gpsWatchIdRef.current !== null || nativeWatchModeRef.current === "meter")
+      ) {
+        const meterLoc = liveMeterRef.current.displayLocation;
+        if (liveMeterRef.current.lastFixMs > 0 && meterLoc) {
+          const targetZoom = Math.max(cameraRef.current.zoom, 15.6);
+          window.dispatchEvent(
+            new CustomEvent("moryongo:flyto", { detail: { lat: meterLoc.lat, lng: meterLoc.lng, zoom: targetZoom } })
+          );
+          setCamera({ lat: meterLoc.lat, lng: meterLoc.lng, zoom: targetZoom });
+        } else {
+          showToast("Still acquiring real GPS satellite fix…");
+        }
+        return;
+      }
+
+      // If Smart Ride is already active, focus the live map & Smart Ride HUD cleanly without restarting
+      const activeSr = smartRideSessionRef.current;
+      if (activeSr && !canStartNewSmartRideSession(activeSr)) {
+        if (wantSmartRide) {
+          setTab("map");
+          setSubScreen(null);
+        }
+        const srLoc = activeSr.displayLocation;
+        if (activeSr.lastFixMs > 0 && srLoc) {
+          const targetZoom = Math.max(cameraRef.current.zoom, 15.6);
+          window.dispatchEvent(
+            new CustomEvent("moryongo:flyto", { detail: { lat: srLoc.lat, lng: srLoc.lng, zoom: targetZoom } })
+          );
+          setCamera({ lat: srLoc.lat, lng: srLoc.lng, zoom: targetZoom });
+        } else {
+          showToast("Smart Ride active — acquiring real phone GPS fix…");
+        }
+        return;
+      }
+
+      startWalkGpsWatchInternal();
+
+      // Unified Live GPS + Smart Ride trigger: automatically open Smart Ride alongside Live GPS
+      if (wantSmartRide && !isPickingOnMap) {
+        setActiveModal((cur) => {
+          if (cur?.type === "smart_ride_wizard") return cur;
+          return {
+            type: "smart_ride_wizard",
+            initialDestination: null,
+            initialRouteId: null
+          };
+        });
+      }
+    },
+    [isPickingOnMap, requireSignedInForTracking, setFollowUserLocation, showToast, startWalkGpsWatchInternal]
+  );
 
   // Driver Portal & Fares
   const saveDriverProfile = useCallback(
@@ -4511,7 +4668,13 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const lastPt = session.points.length ? session.points[session.points.length - 1] : null;
       smartRideFilterRef.current = createInitialGpsFilterState(lastPt);
       smartRideFilterRef.current.sequenceNumber = session.sequenceNumber || 0;
-      if (isResume && session.points.length > 0) {
+      if (!isResume) {
+        // Continuous handoff from Walk GPS lock: keep 1st vehicle movement segment connected with zero synthetic gap
+        smartRideFilterRef.current.forceGapOnNext = false;
+        if (session.rawLocation) {
+          smartRideFilterRef.current.lastAcceptedRaw = session.rawLocation;
+        }
+      } else if (session.points.length > 0) {
         smartRideFilterRef.current.forceGapOnNext = true;
       }
 
@@ -4535,6 +4698,30 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            if (!smartRideWatchActiveRef.current || smartRideWatchTokenRef.current !== myToken) return;
+            if (nativeWatchModeRef.current === "smart_ride" && Date.now() - lastNativeFixAtRef.current < 2500) {
+              return;
+            }
+            const c = pos.coords;
+            processSmartRideGpsInput({
+              latitude: c.latitude,
+              longitude: c.longitude,
+              accuracy: typeof c.accuracy === "number" ? c.accuracy : null,
+              altitude: typeof c.altitude === "number" ? c.altitude : null,
+              altitudeAccuracy: typeof c.altitudeAccuracy === "number" ? c.altitudeAccuracy : null,
+              speed: typeof c.speed === "number" ? c.speed : null,
+              heading: typeof c.heading === "number" ? c.heading : null,
+              deviceTimestamp: typeof pos.timestamp === "number" && pos.timestamp > 0 ? pos.timestamp : Date.now(),
+              provider: "browser_geolocation"
+            });
+          },
+          () => {
+            // watchPosition + 2.5s high-accuracy poll continue acquiring real GPS lock
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
+        );
         smartRideWatchIdRef.current = navigator.geolocation.watchPosition(
           (pos) => {
             if (!smartRideWatchActiveRef.current || smartRideWatchTokenRef.current !== myToken) return;
@@ -4679,7 +4866,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       initialDestination: SmartRideDestination | null = null,
       options?: { routeId?: string | null; vehicleType?: SmartRideVehicleType }
     ) => {
-      if (!requireSignedInForTracking("Smart Ride")) return;
+      if (
+        !requireSignedInForTracking("Smart Ride", {
+          type: "smart_ride_wizard",
+          initialDestination,
+          options
+        })
+      ) {
+        return;
+      }
       const currentSession = smartRideSessionRef.current;
       if (!canStartNewSmartRideSession(currentSession)) {
         showToast("Smart Ride Tracking is already active.");
@@ -4703,6 +4898,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast("End the current Live Fare Meter session before starting Smart Ride Tracking.");
         return;
       }
+      // Automatically start real phone Live GPS watch alongside Smart Ride so starting point locks cleanly
+      setFollowUserLocation(true);
+      startWalkGpsWatchInternal();
       setActiveModal({
         type: "smart_ride_wizard",
         initialDestination,
@@ -4710,8 +4908,28 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         initialVehicleType: options?.vehicleType
       });
     },
-    [requireSignedInForTracking, setFollowUserLocation, showToast]
+    [requireSignedInForTracking, setFollowUserLocation, showToast, startWalkGpsWatchInternal]
   );
+
+  // Resume pending Live GPS + Smart Ride trigger seamlessly right after Sign-In completes
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      if (!fbUser) return;
+      const pending = pendingPostAuthActionRef.current;
+      if (!pending) return;
+      pendingPostAuthActionRef.current = null;
+      setActiveModal((cur) => (cur?.type === "auth" ? null : cur));
+      window.setTimeout(() => {
+        if (!auth.currentUser) return;
+        if (pending.type === "live_gps_smart_ride") {
+          locateUserOnMap({ openSmartRide: true });
+        } else if (pending.type === "smart_ride_wizard") {
+          openSmartRideWizard(pending.initialDestination, pending.options);
+        }
+      }, 60);
+    });
+    return () => unsub();
+  }, [locateUserOnMap, openSmartRideWizard]);
 
   const startSmartRideSession = useCallback(
     (cfg: {
@@ -4746,16 +4964,20 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         typeof cfg.originLat === "number"
           ? cfg.originLat
           : userLiveTelemetryRef.current.hasRealFix
-            ? userLiveTelemetryRef.current.displayLocation?.lat ?? null
+            ? userLiveTelemetryRef.current.rawLocation?.latitude ??
+              userLiveTelemetryRef.current.displayLocation?.lat ??
+              null
             : null;
       const origLng =
         typeof cfg.originLng === "number"
           ? cfg.originLng
           : userLiveTelemetryRef.current.hasRealFix
-            ? userLiveTelemetryRef.current.displayLocation?.lng ?? null
+            ? userLiveTelemetryRef.current.rawLocation?.longitude ??
+              userLiveTelemetryRef.current.displayLocation?.lng ??
+              null
             : null;
 
-      const session = createSmartRideSession({
+      let initialSession = createSmartRideSession({
         vehicleType: cfg.vehicleType,
         passengerType: cfg.passengerType,
         tricycleTripType: cfg.tricycleTripType,
@@ -4778,9 +5000,34 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         tricycleFareRecords: tricycleFareRecordsRef.current
       });
 
+      const liveTel = userLiveTelemetryRef.current;
+      const seedNowMs = Date.now();
+      if (
+        liveTel.hasRealFix &&
+        liveTel.rawLocation &&
+        !liveTel.rawLocation.isMock &&
+        seedNowMs - liveTel.lastFixMs <= 25_000 &&
+        seedNowMs - liveTel.rawLocation.deviceTimestamp <= 25_000
+      ) {
+        const seeded = applySmartRideGpsFix({
+          session: initialSession,
+          filterState: createInitialGpsFilterState(),
+          rawReading: {
+            ...liveTel.rawLocation,
+            receivedTimestamp: seedNowMs
+          },
+          rules: smartFareRulesRef.current,
+          tricycleFareZones: tricycleFareZonesRef.current,
+          tricycleFareRecords: tricycleFareRecordsRef.current,
+          nowMs: seedNowMs,
+          gpsProviderEnabled: gpsProviderEnabledRef.current
+        });
+        initialSession = seeded.session;
+      }
+
       setPendingSmartRideCheckpoint(null);
       setActiveModal(null);
-      beginSmartRideGpsStream(session, false);
+      beginSmartRideGpsStream(initialSession, false);
       showToast(`Waiting for ${cfg.vehicleType === "jeepney" ? "Jeepney" : "Tricycle"} movement…`);
       return { ok: true };
     },

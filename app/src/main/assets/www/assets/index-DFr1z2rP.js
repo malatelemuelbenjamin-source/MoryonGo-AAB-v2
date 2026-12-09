@@ -49597,6 +49597,8 @@ const STORAGE_KEYS = {
   weatherAdminNotices: "moryongo.weatherAdminNotices.v1",
   weatherSelectedMuni: "moryongo.weatherSelectedMuni.v1",
   weatherAlertHistory: "moryongo.weatherAlertHistory.v1",
+  solarVisionCache: "moryongo.solarVisionCache.v1",
+  solarVisionPrefs: "moryongo.solarVisionPrefs.v1",
   nightVisionPrefs: "moryongo.nightVisionPrefs.v1",
   nightLightingRecords: "moryongo.nightLightingRecords.v1",
   nightLightingLogs: "moryongo.nightLightingLogs.v1",
@@ -50322,7 +50324,7 @@ function createInitialGpsFilterState(seedPoint) {
   };
 }
 function evaluateGpsFix(input, prevState, policyOverride) {
-  var _a2, _b2, _c2, _d2, _e2;
+  var _a2, _b2, _c2, _d2, _e2, _f2;
   const mode = (policyOverride == null ? void 0 : policyOverride.mode) || "jeepney";
   const policy = {
     ...DEFAULT_TRACKING_POLICIES[mode],
@@ -50354,6 +50356,29 @@ function evaluateGpsFix(input, prevState, policyOverride) {
       nextState: prevState
     };
   }
+  if (input.isMock === true) {
+    return {
+      accepted: false,
+      appendToPath: false,
+      updateMarker: false,
+      updateLastFixTimestamp: false,
+      status: "invalid",
+      warning: "Mock/simulated GPS location rejected — real device GPS required.",
+      accuracy: accInfo,
+      outsideOperatingArea: false,
+      raw: null,
+      display: prevState.lastDisplay,
+      pointSample: null,
+      distanceDeltaMeters: 0,
+      speedKmh: null,
+      speedSource: "unavailable",
+      heading: ((_b2 = prevState.lastAcceptedPoint) == null ? void 0 : _b2.heading) ?? null,
+      isGap: false,
+      gapSeconds: 0,
+      impliedSpeedMps: null,
+      nextState: prevState
+    };
+  }
   const deviceTs = typeof input.deviceTimestamp === "number" && Number.isFinite(input.deviceTimestamp) && input.deviceTimestamp > 0 ? input.deviceTimestamp : receivedTs;
   const raw = {
     latitude: coordCheck.normalized.latitude,
@@ -50366,7 +50391,7 @@ function evaluateGpsFix(input, prevState, policyOverride) {
     deviceTimestamp: deviceTs,
     receivedTimestamp: receivedTs,
     provider: (input.provider || "browser_geolocation").trim(),
-    isMock: input.isMock === true ? true : void 0
+    isMock: void 0
   };
   const areaCheck = checkMarinduqueOperatingArea(
     raw.latitude,
@@ -50377,7 +50402,7 @@ function evaluateGpsFix(input, prevState, policyOverride) {
   const outsideOperatingArea = !areaCheck.inside;
   const outsideNote = outsideOperatingArea ? "Location is outside the Marinduque operating area (raw coordinate preserved)." : null;
   const ageMs = receivedTs - raw.deviceTimestamp;
-  if (ageMs > policy.maxOutdatedAgeMs && prevState.lastAcceptedRaw) {
+  if (ageMs > policy.maxOutdatedAgeMs) {
     return {
       accepted: false,
       appendToPath: false,
@@ -50393,7 +50418,7 @@ function evaluateGpsFix(input, prevState, policyOverride) {
       distanceDeltaMeters: 0,
       speedKmh: null,
       speedSource: "unavailable",
-      heading: ((_b2 = prevState.lastAcceptedPoint) == null ? void 0 : _b2.heading) ?? null,
+      heading: ((_c2 = prevState.lastAcceptedPoint) == null ? void 0 : _c2.heading) ?? null,
       isGap: false,
       gapSeconds: 0,
       impliedSpeedMps: null,
@@ -50416,7 +50441,7 @@ function evaluateGpsFix(input, prevState, policyOverride) {
       distanceDeltaMeters: 0,
       speedKmh: null,
       speedSource: "unavailable",
-      heading: ((_c2 = prevState.lastAcceptedPoint) == null ? void 0 : _c2.heading) ?? null,
+      heading: ((_d2 = prevState.lastAcceptedPoint) == null ? void 0 : _d2.heading) ?? null,
       isGap: false,
       gapSeconds: 0,
       impliedSpeedMps: null,
@@ -50439,7 +50464,7 @@ function evaluateGpsFix(input, prevState, policyOverride) {
       distanceDeltaMeters: 0,
       speedKmh: null,
       speedSource: "unavailable",
-      heading: ((_d2 = prevState.lastAcceptedPoint) == null ? void 0 : _d2.heading) ?? null,
+      heading: ((_e2 = prevState.lastAcceptedPoint) == null ? void 0 : _e2.heading) ?? null,
       isGap: false,
       gapSeconds: 0,
       impliedSpeedMps: null,
@@ -50463,7 +50488,7 @@ function evaluateGpsFix(input, prevState, policyOverride) {
       distanceDeltaMeters: 0,
       speedKmh: null,
       speedSource: "unavailable",
-      heading: raw.heading ?? ((_e2 = prevState.lastAcceptedPoint) == null ? void 0 : _e2.heading) ?? null,
+      heading: raw.heading ?? ((_f2 = prevState.lastAcceptedPoint) == null ? void 0 : _f2.heading) ?? null,
       isGap: false,
       gapSeconds: 0,
       impliedSpeedMps: null,
@@ -50672,12 +50697,15 @@ function evaluateGpsFix(input, prevState, policyOverride) {
     };
   }
   const isGap = prevState.forceGapOnNext || dtSec >= policy.gapTimeSeconds || distM >= policy.gapDistanceMeters;
+  const isRefinedInitialFix = !prevState.forceGapOnNext && prevState.sequenceNumber <= 2 && prevAccM > 35 && effAccM <= 25 && effAccM <= prevAccM * 0.65 && distM <= prevAccM + effAccM && (raw.speed === null || raw.speed < 0.8);
+  const effectiveGap = isGap && !isRefinedInitialFix;
   const dynamicDriftFloorM = Math.max(
     policy.minMovementMeters,
     Math.min(18, effAccM * policy.driftAccuracyFactor)
   );
   const deviceReportsStationary = raw.speed === null || raw.speed < 0.35;
-  const isStationaryDrift = !isGap && distM < dynamicDriftFloorM && (deviceReportsStationary || distM < policy.minMovementMeters);
+  const dopplerStationaryInsideUncertainty = raw.speed !== null && raw.speed < 0.35 && distM <= Math.min(40, (prevAccM + effAccM) * 0.65);
+  const isStationaryDrift = !effectiveGap && !isRefinedInitialFix && (distM < dynamicDriftFloorM && (deviceReportsStationary || distM < policy.minMovementMeters) || dopplerStationaryInsideUncertainty);
   if (isStationaryDrift) {
     const speedKmh2 = raw.speed !== null ? Math.round(raw.speed * 3.6 * 10) / 10 : null;
     const speedSource2 = raw.speed !== null ? "gps" : "unavailable";
@@ -50710,7 +50738,7 @@ function evaluateGpsFix(input, prevState, policyOverride) {
   }
   let display;
   let nextVarianceM2 = effAccM * effAccM;
-  if (isGap || !prevState.lastDisplay) {
+  if (effectiveGap || isRefinedInitialFix || !prevState.lastDisplay) {
     display = {
       lat: raw.latitude,
       lng: raw.longitude,
@@ -50734,7 +50762,7 @@ function evaluateGpsFix(input, prevState, policyOverride) {
       basedOnRawTimestamp: raw.deviceTimestamp
     };
   }
-  const derivedBearing = !isGap && distM >= Math.max(2, effAccM * 0.25) ? calculateBearing(prevRaw.latitude, prevRaw.longitude, raw.latitude, raw.longitude) : null;
+  const derivedBearing = !effectiveGap && !isRefinedInitialFix && distM >= Math.max(2, effAccM * 0.25) ? calculateBearing(prevRaw.latitude, prevRaw.longitude, raw.latitude, raw.longitude) : null;
   const suspiciousZeroHardwareHeading = raw.heading === 0 && (raw.speed === null || raw.speed < 0.5) && derivedBearing !== null && Math.min(derivedBearing, 360 - derivedBearing) > 15;
   const usableHardwareHeading = raw.heading !== null && !suspiciousZeroHardwareHeading ? raw.heading : null;
   const heading = usableHardwareHeading ?? derivedBearing ?? prevState.lastAcceptedPoint.heading ?? null;
@@ -50743,13 +50771,13 @@ function evaluateGpsFix(input, prevState, policyOverride) {
   if (raw.speed !== null) {
     speedKmh = Math.round(raw.speed * 3.6 * 10) / 10;
     speedSource = "gps";
-  } else if (!isGap && dtSec >= 1 && distM >= Math.max(2.5, effAccM * 0.35) && !isLowConf) {
+  } else if (!effectiveGap && !isRefinedInitialFix && dtSec >= 1 && distM >= Math.max(2.5, effAccM * 0.35) && !isLowConf) {
     speedKmh = Math.round(impliedMps * 3.6 * 10) / 10;
     speedSource = "calculated";
   }
-  const distanceDeltaMeters = isGap ? 0 : distM;
+  const distanceDeltaMeters = effectiveGap || isRefinedInitialFix ? 0 : distM;
   const status = outsideOperatingArea ? "out_of_bounds" : isLowConf ? "low_confidence" : "accepted";
-  const warning = outsideNote ? outsideNote : isLowConf ? raw.accuracy === null ? "GPS accuracy unavailable — sample marked low confidence." : `Low-confidence GPS fix (${accInfo.formattedMeters}) — distance/position may vary.` : isGap ? `Tracking gap detected (${Math.round(dtSec)}s) — trail segmented without joining gap distance.` : null;
+  const warning = outsideNote ? outsideNote : isLowConf ? raw.accuracy === null ? "GPS accuracy unavailable — sample marked low confidence." : `Low-confidence GPS fix (${accInfo.formattedMeters}) — distance/position may vary.` : effectiveGap ? `Tracking gap detected (${Math.round(dtSec)}s) — trail segmented without joining gap distance.` : null;
   const pointSample = {
     lat: raw.latitude,
     lng: raw.longitude,
@@ -50765,8 +50793,8 @@ function evaluateGpsFix(input, prevState, policyOverride) {
     provider: raw.provider,
     seq,
     quality: status,
-    gapBefore: isGap || void 0,
-    gapSeconds: isGap ? Math.round(dtSec) : void 0,
+    gapBefore: effectiveGap || void 0,
+    gapSeconds: effectiveGap ? Math.round(dtSec) : void 0,
     lowConfidence: isLowConf || void 0,
     outsideArea: outsideOperatingArea || void 0
   };
@@ -50786,9 +50814,10 @@ function evaluateGpsFix(input, prevState, policyOverride) {
     speedKmh,
     speedSource,
     heading,
-    isGap,
-    gapSeconds: isGap ? Math.round(dtSec) : 0,
+    isGap: effectiveGap,
+    gapSeconds: effectiveGap ? Math.round(dtSec) : 0,
     impliedSpeedMps: impliedMps,
+    refinedInitialFix: isRefinedInitialFix || void 0,
     nextState: {
       lastAcceptedRaw: raw,
       lastAcceptedPoint: pointSample,
@@ -55832,19 +55861,19 @@ function makeLog(provider, endpoint, ok, statusCode, startedMs, message, cached 
     cached
   };
 }
-const inFlightRequests = /* @__PURE__ */ new Map();
+const inFlightRequests$1 = /* @__PURE__ */ new Map();
 const pointMemoryCache = /* @__PURE__ */ new Map();
-function dedupe$1(key, runner) {
-  const existing = inFlightRequests.get(key);
+function dedupe$2(key, runner) {
+  const existing = inFlightRequests$1.get(key);
   if (existing) return existing;
   const p2 = runner().finally(() => {
-    inFlightRequests.delete(key);
+    inFlightRequests$1.delete(key);
   });
-  inFlightRequests.set(key, p2);
+  inFlightRequests$1.set(key, p2);
   return p2;
 }
 function fetchAllSixMunicipalitiesWeather() {
-  return dedupe$1("open_meteo:all_six", async () => {
+  return dedupe$2("open_meteo:all_six", async () => {
     const startedMs = Date.now();
     const lats = MARINDUQUE_MUNICIPALITY_COORDS.map((m) => m.lat);
     const lngs = MARINDUQUE_MUNICIPALITY_COORDS.map((m) => m.lng);
@@ -55946,7 +55975,7 @@ function fetchPointWeather(lat, lng, label, municipality, forceRefresh = false) 
       error: null
     });
   }
-  return dedupe$1(`open_meteo:${cacheKey}`, async () => {
+  return dedupe$2(`open_meteo:${cacheKey}`, async () => {
     const startedMs = Date.now();
     const url = buildOpenMeteoUrl([valid.lat], [valid.lng]);
     const resolvedMuni = municipality ?? findNearestMunicipalityDef(valid.lat, valid.lng).name;
@@ -56012,7 +56041,7 @@ function fetchPointWeather(lat, lng, label, municipality, forceRefresh = false) 
   });
 }
 function fetchRainViewerRadarMetadata() {
-  return dedupe$1("rainviewer:meta", async () => {
+  return dedupe$2("rainviewer:meta", async () => {
     var _a2;
     const startedMs = Date.now();
     try {
@@ -56130,7 +56159,7 @@ function fetchPagasaViaNativeBridge(timeoutMs = 1e4) {
   });
 }
 function fetchPagasaOfficialAlerts() {
-  return dedupe$1("pagasa:cap_feed", async () => {
+  return dedupe$2("pagasa:cap_feed", async () => {
     const startedMs = Date.now();
     const endpoint = PAGASA_OFFICIAL_URLS.capFeed;
     const bridge = getNativeWeatherBridge();
@@ -56682,16 +56711,18 @@ function resolveMapPerfProfile(env) {
     bootOverpassDelayMs: 2800
   };
 }
-function precomputeMercatorPolyline(coords) {
+function precomputeMercatorPolyline(coords, coordOrder = "lng_lat") {
   const count = coords.length;
   const xy = new Float64Array(count * 2);
   let minMx = Number.POSITIVE_INFINITY;
   let maxMx = Number.NEGATIVE_INFINITY;
   let minMy = Number.POSITIVE_INFINITY;
   let maxMy = Number.NEGATIVE_INFINITY;
+  const latFirst = coordOrder === "lat_lng";
   for (let i2 = 0; i2 < count; i2++) {
-    const lo = coords[i2][0];
-    const la = Math.max(-85.0511, Math.min(85.0511, coords[i2][1]));
+    const lo = latFirst ? coords[i2][1] : coords[i2][0];
+    const laRaw = latFirst ? coords[i2][0] : coords[i2][1];
+    const la = Math.max(-85.0511, Math.min(85.0511, laRaw));
     const mx = (lo + 180) / 360;
     const rad = la * Math.PI / 180;
     const my = (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) * 0.5;
@@ -56714,7 +56745,25 @@ function precomputeMercatorPolyline(coords) {
     midMy: count > 0 ? xy[midIdx * 2 + 1] : 0
   };
 }
-function projectDecimatedPolyline(poly, worldSize, camWx, camWy, w, h, bearingDeg2, tiltDeg, minStepPx, outBuf) {
+function computeViewportBoundsDegrees(lat, lng, zoom, w, h, bearingDeg2, tiltDeg, padPx = 110) {
+  const worldSize = 256 * Math.pow(2, zoom);
+  const tiltScale = tiltDeg > 0 ? Math.max(0.5, getTiltScale(tiltDeg)) : 1;
+  const effHalfH = h * 0.5 / tiltScale + padPx;
+  const effHalfW = w * 0.5 + padPx;
+  const spanX = bearingDeg2 === 0 ? effHalfW : Math.hypot(effHalfW, effHalfH);
+  const spanY = bearingDeg2 === 0 ? effHalfH : spanX;
+  const degPerPxLng = 360 / worldSize;
+  const degPerPxLat = degPerPxLng * Math.max(0.2, Math.cos(lat * Math.PI / 180));
+  const halfLng = spanX * degPerPxLng;
+  const halfLat = spanY * degPerPxLat;
+  return {
+    minLat: lat - halfLat,
+    maxLat: lat + halfLat,
+    minLng: lng - halfLng,
+    maxLng: lng + halfLng
+  };
+}
+function projectDecimatedPolyline(poly, worldSize, camWx, camWy, w, h, bearingDeg2, tiltDeg, minStepPx, outBuf, cullPadPx = 40) {
   const count = poly.count;
   if (count < 2) return 0;
   const halfW = w * 0.5;
@@ -56722,12 +56771,21 @@ function projectDecimatedPolyline(poly, worldSize, camWx, camWy, w, h, bearingDe
   const xy = poly.xy;
   const isFlatNorth = bearingDeg2 === 0 && tiltDeg === 0;
   if (isFlatNorth) {
-    const pad = 40;
+    const pad = cullPadPx;
     const boxLeft = halfW + (poly.minMx * worldSize - camWx);
     const boxRight = halfW + (poly.maxMx * worldSize - camWx);
     const boxTop = halfH + (poly.minMy * worldSize - camWy);
     const boxBottom = halfH + (poly.maxMy * worldSize - camWy);
     if (boxRight < -pad || boxLeft > w + pad || boxBottom < -pad || boxTop > h + pad) {
+      return 0;
+    }
+  } else {
+    const tiltScaleSafe = tiltDeg > 0 ? Math.max(0.5, getTiltScale(tiltDeg)) : 1;
+    const maxRadius = Math.hypot(halfW, halfH / tiltScaleSafe) + cullPadPx;
+    const midDx = (poly.minMx + poly.maxMx) * 0.5 * worldSize - camWx;
+    const midDy = (poly.minMy + poly.maxMy) * 0.5 * worldSize - camWy;
+    const halfBoxDiag = Math.hypot(poly.maxMx - poly.minMx, poly.maxMy - poly.minMy) * 0.5 * worldSize;
+    if (Math.hypot(midDx, midDy) > maxRadius + halfBoxDiag) {
       return 0;
     }
   }
@@ -61248,7 +61306,6 @@ function evaluateArrivalGeofence(params) {
   };
 }
 function applySmartRideGpsFix(params) {
-  var _a2, _b2;
   const { session, filterState, rawReading } = params;
   const nowMs = params.nowMs ?? Date.now();
   if (session.finalizedAtMs !== null || isSessionTerminalStatus(session.status)) {
@@ -61266,6 +61323,8 @@ function applySmartRideGpsFix(params) {
     const incJump = evalRes.status === "jump_rejected" ? 1 : 0;
     const incDrift = evalRes.status === "stationary_drift" ? 1 : 0;
     const preserveTrusted = session.points.length > 0 && evalRes.status !== "stationary_drift";
+    const freshTrustedRecently = preserveTrusted && session.lastFixMs > 0 && nowMs - session.lastFixMs < 15e3;
+    const suppressTransientWarning = freshTrustedRecently && (evalRes.status === "out_of_order" || evalRes.status === "stale_timestamp" || evalRes.status === "duplicate");
     const nextFixMs = evalRes.updateLastFixTimestamp ? nowMs : session.lastFixMs;
     const nextDeviceMs = evalRes.updateLastFixTimestamp && evalRes.raw ? evalRes.raw.deviceTimestamp : session.lastDeviceFixMs;
     let nextArrival = session.arrival;
@@ -61296,8 +61355,8 @@ function applySmartRideGpsFix(params) {
       speedSource: preserveTrusted ? session.speedSource : evalRes.speedSource === "gps" ? "gps" : session.speedSource,
       heading: preserveTrusted ? session.heading : evalRes.heading ?? session.heading,
       rawLocation: preserveTrusted ? session.rawLocation : evalRes.raw ?? session.rawLocation,
-      qualityStatus: evalRes.status,
-      qualityWarning: evalRes.warning,
+      qualityStatus: suppressTransientWarning ? session.qualityStatus : evalRes.status,
+      qualityWarning: suppressTransientWarning ? session.qualityWarning : evalRes.warning,
       outsideOperatingArea: preserveTrusted ? session.outsideOperatingArea : evalRes.outsideOperatingArea || session.outsideOperatingArea,
       rejectedJumpCount: session.rejectedJumpCount + incJump,
       driftSuppressedCount: session.driftSuppressedCount + incDrift,
@@ -61317,14 +61376,17 @@ function applySmartRideGpsFix(params) {
   const raw = evalRes.raw;
   const display = evalRes.display;
   const ptSample = evalRes.pointSample;
-  let nextPoints = [...session.points, ptSample];
+  const shouldRefineOrigin = Boolean(
+    evalRes.refinedInitialFix && !session.movementConfirmed && session.distanceMeters === 0
+  );
+  let nextPoints = shouldRefineOrigin ? [ptSample] : [...session.points, ptSample];
   if (nextPoints.length > 600) {
     nextPoints = thinJourneyPointsPreservingGaps(nextPoints, 600);
   }
   const nextDistM = session.distanceMeters + evalRes.distanceDeltaMeters;
   const nextMovementDistM = session.movementDistanceM + evalRes.distanceDeltaMeters;
   const nextGapCount = session.gapCount + (evalRes.isGap ? 1 : 0);
-  const speedIndicatesMove = typeof evalRes.speedKmh === "number" && evalRes.speedKmh >= SMART_RIDE_THRESHOLDS.movementMinSpeedKmh && session.acceptedCount >= 1;
+  const speedIndicatesMove = !shouldRefineOrigin && typeof evalRes.speedKmh === "number" && evalRes.speedKmh >= SMART_RIDE_THRESHOLDS.movementMinSpeedKmh && session.acceptedCount >= 1;
   const distIndicatesMove = nextMovementDistM >= SMART_RIDE_THRESHOLDS.movementMinMeters;
   const movementConfirmedNow = session.movementConfirmed || speedIndicatesMove || distIndicatesMove;
   const movementJustConfirmed = !session.movementConfirmed && movementConfirmedNow;
@@ -61350,6 +61412,9 @@ function applySmartRideGpsFix(params) {
   if (arrOut.nextStatusHint && movementConfirmedNow) {
     nextStatus = arrOut.nextStatusHint;
   }
+  const nextOriginLat = shouldRefineOrigin ? raw.latitude : session.originLat ?? raw.latitude;
+  const nextOriginLng = shouldRefineOrigin ? raw.longitude : session.originLng ?? raw.longitude;
+  const resolvedOriginLabel = session.originLat === null || shouldRefineOrigin ? (areaContext == null ? void 0 : areaContext.label) || `${raw.latitude.toFixed(4)}, ${raw.longitude.toFixed(4)}` : session.originLabel;
   const distanceKm = Math.max(0, nextDistM / 1e3);
   const liveFareResult = SmartFareEngine.calculateFare({
     vehicleType: session.vehicleType,
@@ -61360,10 +61425,10 @@ function applySmartRideGpsFix(params) {
     passengerCount: session.passengerCount,
     routeId: session.selectedRouteId,
     selectedStageId: session.selectedStageId,
-    originName: session.originLabel,
+    originName: resolvedOriginLabel,
     destinationName: session.destination.name,
-    originLat: session.originLat ?? ((_a2 = session.points[0]) == null ? void 0 : _a2.lat) ?? raw.latitude,
-    originLng: session.originLng ?? ((_b2 = session.points[0]) == null ? void 0 : _b2.lng) ?? raw.longitude,
+    originLat: nextOriginLat,
+    originLng: nextOriginLng,
     destinationLat: session.destination.lat,
     destinationLng: session.destination.lng,
     destinationFareRecordId: session.destination.fareRecordId,
@@ -61380,13 +61445,12 @@ function applySmartRideGpsFix(params) {
     Math.round((nowMs - session.startedAtMs) / 1e3)
   );
   const avgSpeedKmh = elapsedSec >= 5 && nextDistM >= 10 ? Math.round(nextDistM / elapsedSec * 3.6 * 10) / 10 : session.avgSpeedKmh;
-  const resolvedOriginLabel = session.originLat === null ? (areaContext == null ? void 0 : areaContext.label) || `${raw.latitude.toFixed(4)}, ${raw.longitude.toFixed(4)}` : session.originLabel;
   const updatedSession = {
     ...session,
     status: nextStatus,
     originLabel: resolvedOriginLabel,
-    originLat: session.originLat ?? raw.latitude,
-    originLng: session.originLng ?? raw.longitude,
+    originLat: nextOriginLat,
+    originLng: nextOriginLng,
     movementConfirmed: movementConfirmedNow,
     movementDistanceM: nextMovementDistM,
     movementDetectedAtMs: session.movementDetectedAtMs ?? (movementConfirmedNow ? nowMs : null),
@@ -61410,7 +61474,7 @@ function applySmartRideGpsFix(params) {
     displayLocation: display,
     points: nextPoints,
     sequenceNumber: evalRes.nextState.sequenceNumber,
-    acceptedCount: session.acceptedCount + 1,
+    acceptedCount: shouldRefineOrigin ? 1 : session.acceptedCount + 1,
     gapCount: nextGapCount,
     frozenRuleSnapshot: session.frozenRuleSnapshot ?? liveFareResult.ruleSnapshot,
     estimatedFareResult: liveFareResult,
@@ -62490,6 +62554,10 @@ const MoryonProvider = ({ children }) => {
   const smartRideWatchIdRef = reactExports.useRef(null);
   const smartRideTickTimerRef = reactExports.useRef(null);
   const smartRidePollInFlightRef = reactExports.useRef(false);
+  const walkPollInFlightRef = reactExports.useRef(false);
+  const meterPollInFlightRef = reactExports.useRef(false);
+  const lastMeterTickAtRef = reactExports.useRef(Date.now());
+  const pendingPostAuthActionRef = reactExports.useRef(null);
   const nativeWatchModeRef = reactExports.useRef("none");
   const lastNativeFixAtRef = reactExports.useRef(0);
   const [smartFareRules, setSmartFareRules] = reactExports.useState(
@@ -62856,8 +62924,8 @@ const MoryonProvider = ({ children }) => {
     if (smartRideSession && smartRideSession.finalizedAtMs === null) {
       const sr = smartRideSession;
       const lastPt = sr.points.length > 0 ? sr.points[sr.points.length - 1] : null;
-      const lat = ((_e2 = sr.displayLocation) == null ? void 0 : _e2.lat) ?? (lastPt == null ? void 0 : lastPt.lat) ?? sr.originLat ?? sr.destination.lat;
-      const lng = ((_f2 = sr.displayLocation) == null ? void 0 : _f2.lng) ?? (lastPt == null ? void 0 : lastPt.lng) ?? sr.originLng ?? sr.destination.lng;
+      const lat = ((_e2 = sr.displayLocation) == null ? void 0 : _e2.lat) ?? (lastPt == null ? void 0 : lastPt.lat) ?? sr.originLat;
+      const lng = ((_f2 = sr.displayLocation) == null ? void 0 : _f2.lng) ?? (lastPt == null ? void 0 : lastPt.lng) ?? sr.originLng;
       const sid = sr.sessionId || "smart_ride_active_session";
       if (!seenIds.has(sid) && typeof lat === "number" && typeof lng === "number") {
         seenIds.add(sid);
@@ -63184,7 +63252,14 @@ const MoryonProvider = ({ children }) => {
     setTab("more");
     if (window.location.pathname !== "/more") window.history.pushState({}, "", "/more");
   }, []);
-  const closeModal = reactExports.useCallback(() => setActiveModal(null), []);
+  const closeModal = reactExports.useCallback(() => {
+    setActiveModal((cur) => {
+      if ((cur == null ? void 0 : cur.type) === "auth") {
+        pendingPostAuthActionRef.current = null;
+      }
+      return null;
+    });
+  }, []);
   const updatePrefs = reactExports.useCallback((patch) => {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
@@ -63690,6 +63765,7 @@ const MoryonProvider = ({ children }) => {
       window.clearInterval(gpsTickTimerRef.current);
       gpsTickTimerRef.current = null;
     }
+    meterPollInFlightRef.current = false;
     stopNativeWatchIfMode("meter");
   }, [stopNativeWatchIfMode]);
   const stopSmartRideTimers = reactExports.useCallback(() => {
@@ -63705,8 +63781,9 @@ const MoryonProvider = ({ children }) => {
     stopNativeWatchIfMode("smart_ride");
   }, [stopNativeWatchIfMode]);
   const requireSignedInForTracking = reactExports.useCallback(
-    (featureLabel) => {
+    (featureLabel, pendingAction) => {
       if (auth.currentUser) return true;
+      pendingPostAuthActionRef.current = pendingAction ?? null;
       const msg = prefs.language === "fil" ? `Mag-sign in muna gamit ang Google para magamit ang ${featureLabel}.` : `Please sign in with Google first to use ${featureLabel}.`;
       showToast(msg);
       setActiveModal({ type: "auth" });
@@ -64112,7 +64189,10 @@ const MoryonProvider = ({ children }) => {
       const raw = evalRes.raw;
       const display = evalRes.display;
       const ptSample = evalRes.pointSample;
-      const nextTrail = thinJourneyPointsPreservingGaps([...prevTel.trail, ptSample], 220);
+      const replaceInitialTrail = Boolean(
+        evalRes.refinedInitialFix && prevTel.distanceMeters === 0 && prevTel.trail.length <= 2
+      );
+      const nextTrail = replaceInitialTrail ? [ptSample] : thinJourneyPointsPreservingGaps([...prevTel.trail, ptSample], 220);
       const nextDist = prevTel.distanceMeters + evalRes.distanceDeltaMeters;
       const areaContext = resolveMarinduqueAreaContext({
         lat: raw.latitude,
@@ -64523,23 +64603,56 @@ const MoryonProvider = ({ children }) => {
           },
           {
             enableHighAccuracy: prof !== "battery_saver",
-            maximumAge: 2e3,
+            maximumAge: 0,
             timeout: 25e3
           }
         );
       }
+      lastMeterTickAtRef.current = Date.now();
       gpsTickTimerRef.current = window.setInterval(() => {
         if (!meterWatchActiveRef.current || meterWatchTokenRef.current !== myMeterToken) return;
+        const nowT = Date.now();
+        const dtSec = Math.max(1, Math.round((nowT - lastMeterTickAtRef.current) / 1e3));
+        lastMeterTickAtRef.current = nowT;
+        const curSnap = liveMeterRef.current;
+        if (navigator.geolocation && ["tracking", "acquiring"].includes(curSnap.status) && curSnap.permissionState !== "denied" && nativeWatchModeRef.current !== "meter" && !meterPollInFlightRef.current && (curSnap.lastFixMs === 0 || nowT - curSnap.lastFixMs >= 2500)) {
+          meterPollInFlightRef.current = true;
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              meterPollInFlightRef.current = false;
+              if (!meterWatchActiveRef.current || meterWatchTokenRef.current !== myMeterToken) return;
+              const c = pos.coords;
+              processMeterGpsInput({
+                latitude: c.latitude,
+                longitude: c.longitude,
+                accuracy: typeof c.accuracy === "number" ? c.accuracy : null,
+                altitude: typeof c.altitude === "number" ? c.altitude : null,
+                altitudeAccuracy: typeof c.altitudeAccuracy === "number" ? c.altitudeAccuracy : null,
+                speed: typeof c.speed === "number" ? c.speed : null,
+                heading: typeof c.heading === "number" ? c.heading : null,
+                deviceTimestamp: typeof pos.timestamp === "number" && pos.timestamp > 0 ? pos.timestamp : Date.now(),
+                provider: "browser_geolocation"
+              });
+            },
+            () => {
+              meterPollInFlightRef.current = false;
+            },
+            {
+              enableHighAccuracy: prof !== "battery_saver",
+              maximumAge: 0,
+              timeout: 4e3
+            }
+          );
+        }
         setLiveMeter((prev) => {
           if (!["tracking", "acquiring", "stale", "disconnected"].includes(prev.status)) return prev;
-          const nowT = Date.now();
           let nextStatus = prev.status;
           if (isOfflineRef.current) {
             nextStatus = "disconnected";
           } else if (prev.lastFixMs > 0 && nowT - prev.lastFixMs > CANONICAL_SESSION_THRESHOLDS.staleMs) {
             nextStatus = "stale";
           }
-          const nextElapsed = prev.elapsedSec + 1;
+          const nextElapsed = prev.elapsedSec + dtSec;
           const nextAvg = nextElapsed >= 5 && prev.distanceMeters >= 10 ? Math.round(prev.distanceMeters / nextElapsed * 3.6 * 10) / 10 : prev.avgSpeedKmh;
           const next = { ...prev, elapsedSec: nextElapsed, avgSpeedKmh: nextAvg, status: nextStatus };
           liveMeterRef.current = next;
@@ -64575,6 +64688,7 @@ const MoryonProvider = ({ children }) => {
   }, [saveCheckpointToStorage, showToast]);
   const resumeLiveMeter = reactExports.useCallback(() => {
     meterFilterRef.current.forceGapOnNext = true;
+    lastMeterTickAtRef.current = Date.now();
     setLiveMeter((prev) => {
       if (prev.status !== "paused") return prev;
       const next = {
@@ -64766,34 +64880,21 @@ const MoryonProvider = ({ children }) => {
     setMonitorRoleState(role);
     writeJson(STORAGE_KEYS.monitorRole, role);
   }, []);
-  const locateUserOnMap = reactExports.useCallback(() => {
-    if (!requireSignedInForTracking("Live GPS Tracking")) return;
-    setFollowUserLocation(true);
+  const startWalkGpsWatchInternal = reactExports.useCallback(() => {
     const nativeBridge = getNativeGpsBridge();
     if (!navigator.geolocation && !(nativeBridge == null ? void 0 : nativeBridge.startForegroundWatch)) {
       showToast("Device GPS is unavailable on this device");
       return;
     }
-    if (meterWatchActiveRef.current && (gpsWatchIdRef.current !== null || nativeWatchModeRef.current === "meter")) {
-      const meterLoc = liveMeterRef.current.displayLocation;
-      if (liveMeterRef.current.lastFixMs > 0 && meterLoc) {
-        const targetZoom = Math.max(cameraRef.current.zoom, 15.6);
+    if (walkWatchActiveRef.current && (locateWatchIdRef.current !== null || nativeWatchModeRef.current === "walk")) {
+      if (userLiveTelemetryRef.current.hasRealFix && userLiveTelemetryRef.current.displayLocation) {
+        const liveLoc = userLiveTelemetryRef.current.displayLocation;
+        const targetZoom = Math.max(cameraRef.current.zoom, 15.8);
         window.dispatchEvent(
-          new CustomEvent("moryongo:flyto", { detail: { lat: meterLoc.lat, lng: meterLoc.lng, zoom: targetZoom } })
+          new CustomEvent("moryongo:flyto", { detail: { lat: liveLoc.lat, lng: liveLoc.lng, zoom: targetZoom } })
         );
-        setCamera({ lat: meterLoc.lat, lng: meterLoc.lng, zoom: targetZoom });
-      } else {
-        showToast("Still acquiring real GPS satellite fix…");
+        setCamera({ lat: liveLoc.lat, lng: liveLoc.lng, zoom: targetZoom });
       }
-      return;
-    }
-    if (walkWatchActiveRef.current && (locateWatchIdRef.current !== null || nativeWatchModeRef.current === "walk") && userLiveTelemetryRef.current.hasRealFix && userLiveTelemetryRef.current.displayLocation) {
-      const liveLoc = userLiveTelemetryRef.current.displayLocation;
-      const targetZoom = Math.max(cameraRef.current.zoom, 15.8);
-      window.dispatchEvent(
-        new CustomEvent("moryongo:flyto", { detail: { lat: liveLoc.lat, lng: liveLoc.lng, zoom: targetZoom } })
-      );
-      setCamera({ lat: liveLoc.lat, lng: liveLoc.lng, zoom: targetZoom });
       return;
     }
     if (locateWatchIdRef.current !== null && navigator.geolocation) {
@@ -64804,6 +64905,7 @@ const MoryonProvider = ({ children }) => {
       window.clearInterval(locateTickTimerRef.current);
       locateTickTimerRef.current = null;
     }
+    walkPollInFlightRef.current = false;
     walkWatchActiveRef.current = true;
     const myToken = ++walkWatchTokenRef.current;
     walkFilterRef.current = createInitialGpsFilterState();
@@ -64850,21 +64952,9 @@ const MoryonProvider = ({ children }) => {
       };
       navigator.geolocation.getCurrentPosition(
         (pos) => handleBrowserWalk(pos, true),
-        (err) => {
-          if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
-          if ((err == null ? void 0 : err.code) === 1 || userLiveTelemetryRef.current.hasRealFix) return;
-          navigator.geolocation.getCurrentPosition(
-            (fallbackPos) => {
-              if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
-              if (userLiveTelemetryRef.current.hasRealFix) return;
-              handleBrowserWalk(fallbackPos, true);
-            },
-            () => {
-            },
-            { enableHighAccuracy: false, maximumAge: 15e3, timeout: 8e3 }
-          );
+        () => {
         },
-        { enableHighAccuracy: true, maximumAge: 2e3, timeout: 8e3 }
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 1e4 }
       );
       locateWatchIdRef.current = navigator.geolocation.watchPosition(
         (pos) => handleBrowserWalk(pos, !userLiveTelemetryRef.current.hasRealFix),
@@ -64877,10 +64967,11 @@ const MoryonProvider = ({ children }) => {
           if (nativeWatchModeRef.current === "walk" && Date.now() - lastNativeFixAtRef.current < 1e4 && (err == null ? void 0 : err.code) !== 1) {
             return;
           }
-          const msg = (err == null ? void 0 : err.code) === 1 ? "Location permission denied. Enable GPS access in settings to track your walk." : (err == null ? void 0 : err.code) === 2 ? "GPS signal unavailable. Check that Location/GPS is enabled on your device." : "Waiting for GPS signal… step outdoors for accurate tracking.";
+          const msg = (err == null ? void 0 : err.code) === 1 ? "Location permission denied. Enable GPS access in settings to track your walk." : (err == null ? void 0 : err.code) === 2 ? "GPS signal unavailable. Check that Location/GPS is enabled on your device." : "Waiting for real GPS satellite lock… step toward open sky for accurate coordinates.";
           if ((err == null ? void 0 : err.code) === 1) {
             walkWatchActiveRef.current = false;
             walkWatchTokenRef.current += 1;
+            walkPollInFlightRef.current = false;
             setFollowUserLocation(false);
             if (locateWatchIdRef.current !== null) {
               navigator.geolocation.clearWatch(locateWatchIdRef.current);
@@ -64911,11 +65002,41 @@ const MoryonProvider = ({ children }) => {
           userLiveTelemetryRef.current = updatedErrTel;
           setUserLiveTelemetry(updatedErrTel);
         },
-        { enableHighAccuracy: true, maximumAge: 2e3, timeout: 25e3 }
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 25e3 }
       );
     }
     locateTickTimerRef.current = window.setInterval(() => {
       if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
+      const curTel = userLiveTelemetryRef.current;
+      const nowT = Date.now();
+      if (navigator.geolocation && curTel.watching && curTel.permissionState !== "denied" && nativeWatchModeRef.current !== "walk" && !walkPollInFlightRef.current && (curTel.lastFixMs === 0 || nowT - curTel.lastFixMs >= 2500)) {
+        walkPollInFlightRef.current = true;
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            walkPollInFlightRef.current = false;
+            if (!walkWatchActiveRef.current || walkWatchTokenRef.current !== myToken) return;
+            const c = pos.coords;
+            processWalkGpsInput(
+              {
+                latitude: c.latitude,
+                longitude: c.longitude,
+                accuracy: typeof c.accuracy === "number" ? c.accuracy : null,
+                altitude: typeof c.altitude === "number" ? c.altitude : null,
+                altitudeAccuracy: typeof c.altitudeAccuracy === "number" ? c.altitudeAccuracy : null,
+                speed: typeof c.speed === "number" ? c.speed : null,
+                heading: typeof c.heading === "number" ? c.heading : null,
+                deviceTimestamp: typeof pos.timestamp === "number" && pos.timestamp > 0 ? pos.timestamp : Date.now(),
+                provider: "browser_geolocation"
+              },
+              !userLiveTelemetryRef.current.hasRealFix
+            );
+          },
+          () => {
+            walkPollInFlightRef.current = false;
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 4e3 }
+        );
+      }
       setUserLiveTelemetry((prev) => {
         if (!walkWatchActiveRef.current || !prev.watching || !prev.hasRealFix || prev.lastFixMs <= 0) return prev;
         const isStale = Date.now() - prev.lastFixMs > CANONICAL_SESSION_THRESHOLDS.staleMs;
@@ -64924,8 +65045,63 @@ const MoryonProvider = ({ children }) => {
         userLiveTelemetryRef.current = next;
         return next;
       });
-    }, 3e3);
-  }, [processWalkGpsInput, requireSignedInForTracking, setFollowUserLocation, stopNativeWatchIfMode, showToast]);
+    }, 2e3);
+  }, [processWalkGpsInput, setFollowUserLocation, stopNativeWatchIfMode, showToast]);
+  const locateUserOnMap = reactExports.useCallback(
+    (options) => {
+      const wantSmartRide = (options == null ? void 0 : options.openSmartRide) === true;
+      if (!requireSignedInForTracking(
+        wantSmartRide ? "Live GPS & Smart Ride" : "Live GPS Tracking",
+        wantSmartRide ? { type: "live_gps_smart_ride" } : void 0
+      )) {
+        return;
+      }
+      setFollowUserLocation(true);
+      if (meterWatchActiveRef.current && (gpsWatchIdRef.current !== null || nativeWatchModeRef.current === "meter")) {
+        const meterLoc = liveMeterRef.current.displayLocation;
+        if (liveMeterRef.current.lastFixMs > 0 && meterLoc) {
+          const targetZoom = Math.max(cameraRef.current.zoom, 15.6);
+          window.dispatchEvent(
+            new CustomEvent("moryongo:flyto", { detail: { lat: meterLoc.lat, lng: meterLoc.lng, zoom: targetZoom } })
+          );
+          setCamera({ lat: meterLoc.lat, lng: meterLoc.lng, zoom: targetZoom });
+        } else {
+          showToast("Still acquiring real GPS satellite fix…");
+        }
+        return;
+      }
+      const activeSr = smartRideSessionRef.current;
+      if (activeSr && !canStartNewSmartRideSession(activeSr)) {
+        if (wantSmartRide) {
+          setTab("map");
+          setSubScreen(null);
+        }
+        const srLoc = activeSr.displayLocation;
+        if (activeSr.lastFixMs > 0 && srLoc) {
+          const targetZoom = Math.max(cameraRef.current.zoom, 15.6);
+          window.dispatchEvent(
+            new CustomEvent("moryongo:flyto", { detail: { lat: srLoc.lat, lng: srLoc.lng, zoom: targetZoom } })
+          );
+          setCamera({ lat: srLoc.lat, lng: srLoc.lng, zoom: targetZoom });
+        } else {
+          showToast("Smart Ride active — acquiring real phone GPS fix…");
+        }
+        return;
+      }
+      startWalkGpsWatchInternal();
+      if (wantSmartRide && !isPickingOnMap) {
+        setActiveModal((cur) => {
+          if ((cur == null ? void 0 : cur.type) === "smart_ride_wizard") return cur;
+          return {
+            type: "smart_ride_wizard",
+            initialDestination: null,
+            initialRouteId: null
+          };
+        });
+      }
+    },
+    [isPickingOnMap, requireSignedInForTracking, setFollowUserLocation, showToast, startWalkGpsWatchInternal]
+  );
   const saveDriverProfile = reactExports.useCallback(
     (profile) => {
       setDriverProfile(profile);
@@ -65479,7 +65655,12 @@ const MoryonProvider = ({ children }) => {
       const lastPt = session.points.length ? session.points[session.points.length - 1] : null;
       smartRideFilterRef.current = createInitialGpsFilterState(lastPt);
       smartRideFilterRef.current.sequenceNumber = session.sequenceNumber || 0;
-      if (isResume && session.points.length > 0) {
+      if (!isResume) {
+        smartRideFilterRef.current.forceGapOnNext = false;
+        if (session.rawLocation) {
+          smartRideFilterRef.current.lastAcceptedRaw = session.rawLocation;
+        }
+      } else if (session.points.length > 0) {
         smartRideFilterRef.current.forceGapOnNext = true;
       }
       smartRideSessionRef.current = session;
@@ -65500,6 +65681,29 @@ const MoryonProvider = ({ children }) => {
         }
       }
       if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            if (!smartRideWatchActiveRef.current || smartRideWatchTokenRef.current !== myToken) return;
+            if (nativeWatchModeRef.current === "smart_ride" && Date.now() - lastNativeFixAtRef.current < 2500) {
+              return;
+            }
+            const c = pos.coords;
+            processSmartRideGpsInput({
+              latitude: c.latitude,
+              longitude: c.longitude,
+              accuracy: typeof c.accuracy === "number" ? c.accuracy : null,
+              altitude: typeof c.altitude === "number" ? c.altitude : null,
+              altitudeAccuracy: typeof c.altitudeAccuracy === "number" ? c.altitudeAccuracy : null,
+              speed: typeof c.speed === "number" ? c.speed : null,
+              heading: typeof c.heading === "number" ? c.heading : null,
+              deviceTimestamp: typeof pos.timestamp === "number" && pos.timestamp > 0 ? pos.timestamp : Date.now(),
+              provider: "browser_geolocation"
+            });
+          },
+          () => {
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 8e3 }
+        );
         smartRideWatchIdRef.current = navigator.geolocation.watchPosition(
           (pos) => {
             if (!smartRideWatchActiveRef.current || smartRideWatchTokenRef.current !== myToken) return;
@@ -65611,7 +65815,13 @@ const MoryonProvider = ({ children }) => {
   );
   const openSmartRideWizard = reactExports.useCallback(
     (initialDestination = null, options) => {
-      if (!requireSignedInForTracking("Smart Ride")) return;
+      if (!requireSignedInForTracking("Smart Ride", {
+        type: "smart_ride_wizard",
+        initialDestination,
+        options
+      })) {
+        return;
+      }
       const currentSession = smartRideSessionRef.current;
       if (!canStartNewSmartRideSession(currentSession)) {
         showToast("Smart Ride Tracking is already active.");
@@ -65635,6 +65845,8 @@ const MoryonProvider = ({ children }) => {
         showToast("End the current Live Fare Meter session before starting Smart Ride Tracking.");
         return;
       }
+      setFollowUserLocation(true);
+      startWalkGpsWatchInternal();
       setActiveModal({
         type: "smart_ride_wizard",
         initialDestination,
@@ -65642,11 +65854,29 @@ const MoryonProvider = ({ children }) => {
         initialVehicleType: options == null ? void 0 : options.vehicleType
       });
     },
-    [requireSignedInForTracking, setFollowUserLocation, showToast]
+    [requireSignedInForTracking, setFollowUserLocation, showToast, startWalkGpsWatchInternal]
   );
+  reactExports.useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      if (!fbUser) return;
+      const pending = pendingPostAuthActionRef.current;
+      if (!pending) return;
+      pendingPostAuthActionRef.current = null;
+      setActiveModal((cur) => (cur == null ? void 0 : cur.type) === "auth" ? null : cur);
+      window.setTimeout(() => {
+        if (!auth.currentUser) return;
+        if (pending.type === "live_gps_smart_ride") {
+          locateUserOnMap({ openSmartRide: true });
+        } else if (pending.type === "smart_ride_wizard") {
+          openSmartRideWizard(pending.initialDestination, pending.options);
+        }
+      }, 60);
+    });
+    return () => unsub();
+  }, [locateUserOnMap, openSmartRideWizard]);
   const startSmartRideSession = reactExports.useCallback(
     (cfg) => {
-      var _a3, _b2, _c2;
+      var _a3, _b2, _c2, _d2, _e2;
       if (!requireSignedInForTracking("Smart Ride")) {
         return { ok: false, error: "Please sign in with Google to use Smart Ride." };
       }
@@ -65660,9 +65890,9 @@ const MoryonProvider = ({ children }) => {
         showToast(msg);
         return { ok: false, error: msg };
       }
-      const origLat = typeof cfg.originLat === "number" ? cfg.originLat : userLiveTelemetryRef.current.hasRealFix ? ((_a3 = userLiveTelemetryRef.current.displayLocation) == null ? void 0 : _a3.lat) ?? null : null;
-      const origLng = typeof cfg.originLng === "number" ? cfg.originLng : userLiveTelemetryRef.current.hasRealFix ? ((_b2 = userLiveTelemetryRef.current.displayLocation) == null ? void 0 : _b2.lng) ?? null : null;
-      const session = createSmartRideSession({
+      const origLat = typeof cfg.originLat === "number" ? cfg.originLat : userLiveTelemetryRef.current.hasRealFix ? ((_a3 = userLiveTelemetryRef.current.rawLocation) == null ? void 0 : _a3.latitude) ?? ((_b2 = userLiveTelemetryRef.current.displayLocation) == null ? void 0 : _b2.lat) ?? null : null;
+      const origLng = typeof cfg.originLng === "number" ? cfg.originLng : userLiveTelemetryRef.current.hasRealFix ? ((_c2 = userLiveTelemetryRef.current.rawLocation) == null ? void 0 : _c2.longitude) ?? ((_d2 = userLiveTelemetryRef.current.displayLocation) == null ? void 0 : _d2.lng) ?? null : null;
+      let initialSession = createSmartRideSession({
         vehicleType: cfg.vehicleType,
         passengerType: cfg.passengerType,
         tricycleTripType: cfg.tricycleTripType,
@@ -65670,7 +65900,7 @@ const MoryonProvider = ({ children }) => {
         selectedRouteId: cfg.selectedRouteId,
         selectedRouteName: cfg.selectedRouteName,
         selectedStageId: cfg.selectedStageId,
-        originLabel: origLat !== null && origLng !== null ? cfg.originLabel || ((_c2 = userLiveTelemetryRef.current.areaContext) == null ? void 0 : _c2.label) || `${origLat.toFixed(4)}, ${origLng.toFixed(4)}` : "Awaiting Real Phone GPS",
+        originLabel: origLat !== null && origLng !== null ? cfg.originLabel || ((_e2 = userLiveTelemetryRef.current.areaContext) == null ? void 0 : _e2.label) || `${origLat.toFixed(4)}, ${origLng.toFixed(4)}` : "Awaiting Real Phone GPS",
         originLat: origLat,
         originLng: origLng,
         destination: cfg.destination,
@@ -65679,9 +65909,27 @@ const MoryonProvider = ({ children }) => {
         tricycleFareZones: tricycleFareZonesRef.current,
         tricycleFareRecords: tricycleFareRecordsRef.current
       });
+      const liveTel = userLiveTelemetryRef.current;
+      const seedNowMs = Date.now();
+      if (liveTel.hasRealFix && liveTel.rawLocation && !liveTel.rawLocation.isMock && seedNowMs - liveTel.lastFixMs <= 25e3 && seedNowMs - liveTel.rawLocation.deviceTimestamp <= 25e3) {
+        const seeded = applySmartRideGpsFix({
+          session: initialSession,
+          filterState: createInitialGpsFilterState(),
+          rawReading: {
+            ...liveTel.rawLocation,
+            receivedTimestamp: seedNowMs
+          },
+          rules: smartFareRulesRef.current,
+          tricycleFareZones: tricycleFareZonesRef.current,
+          tricycleFareRecords: tricycleFareRecordsRef.current,
+          nowMs: seedNowMs,
+          gpsProviderEnabled: gpsProviderEnabledRef.current
+        });
+        initialSession = seeded.session;
+      }
       setPendingSmartRideCheckpoint(null);
       setActiveModal(null);
-      beginSmartRideGpsStream(session, false);
+      beginSmartRideGpsStream(initialSession, false);
       showToast(`Waiting for ${cfg.vehicleType === "jeepney" ? "Jeepney" : "Tricycle"} movement…`);
       return { ok: true };
     },
@@ -69146,7 +69394,7 @@ const airCache = /* @__PURE__ */ new Map();
 const archiveCache = /* @__PURE__ */ new Map();
 let marineCache = null;
 let cycloneCache = null;
-function dedupe(key, fn) {
+function dedupe$1(key, fn) {
   const cur = inFlight.get(key);
   if (cur) return cur;
   const p2 = fn().finally(() => {
@@ -69191,7 +69439,7 @@ function fetchAllSixMarineWeather(force = false) {
       error: null
     });
   }
-  return dedupe("om_marine:six", async () => {
+  return dedupe$1("om_marine:six", async () => {
     const startedMs = Date.now();
     const lats = MARINDUQUE_COASTAL_ZONES.map((z) => z.lat.toFixed(4)).join(",");
     const lngs = MARINDUQUE_COASTAL_ZONES.map((z) => z.lng.toFixed(4)).join(",");
@@ -69261,7 +69509,7 @@ function fetchPointAirQuality(lat, lng, label, force = false) {
   if (!force && cached && Date.now() - cached.fetchedAtMs < EXTENDED_CACHE_TTL_MS.airQuality) {
     return Promise.resolve({ ok: true, bundle: { ...cached, label }, log: null, error: null });
   }
-  return dedupe(`om_aq:${key}`, async () => {
+  return dedupe$1(`om_aq:${key}`, async () => {
     const startedMs = Date.now();
     const url = `${OPEN_METEO_AIR_QUALITY_ENDPOINT}?latitude=${valid.lat.toFixed(4)}&longitude=${valid.lng.toFixed(4)}&current=us_aqi,pm10,pm2_5,uv_index,uv_index_clear_sky&hourly=uv_index,us_aqi&forecast_days=2&timezone=${encodeURIComponent("Asia/Manila")}`;
     try {
@@ -69322,7 +69570,7 @@ function fetchMunicipalityHistoricalClimate(municipality, force = false) {
   if (!force && cached && Date.now() - cached.fetchedAtMs < EXTENDED_CACHE_TTL_MS.archive) {
     return Promise.resolve({ ok: true, bundle: cached, log: null, error: null });
   }
-  return dedupe(`om_arch:${municipality}`, async () => {
+  return dedupe$1(`om_arch:${municipality}`, async () => {
     const startedMs = Date.now();
     const endDt = new Date(Date.now() - 6 * 864e5);
     const startDt = new Date(Date.UTC(endDt.getUTCFullYear() - 2, endDt.getUTCMonth(), 1));
@@ -69384,7 +69632,7 @@ function fetchActiveTropicalCyclones(force = false) {
       error: null
     });
   }
-  return dedupe("nasa_eonet:storms", async () => {
+  return dedupe$1("nasa_eonet:storms", async () => {
     const startedMs = Date.now();
     try {
       const res = await fetchJsonWithTimeout(NASA_EONET_STORMS_ENDPOINT, 11e3);
@@ -69429,1041 +69677,65 @@ function fetchActiveTropicalCyclones(force = false) {
     }
   });
 }
-const DEFAULT_WEATHER_LAYERS = {
-  animatedEffects: true,
-  rainfallRadar: false,
-  satelliteCloud: false,
-  precipitationIntensity: false,
-  cloudCoverage: false,
-  temperature: false,
-  windDirection: false,
-  windSpeed: false,
-  weatherAlerts: true
+const SOLAR_INTENSITY_LEGEND = [
+  {
+    tier: "very_low",
+    minWm2: 1,
+    maxWm2: 199,
+    labelEn: "Very Low",
+    labelFil: "Napakahina",
+    rangeLabel: "1–199 W/m²",
+    hexColor: "#FEF08A",
+    rgbaSample: "rgba(254, 240, 138, 0.36)"
+  },
+  {
+    tier: "low",
+    minWm2: 200,
+    maxWm2: 399,
+    labelEn: "Low",
+    labelFil: "Mahina",
+    rangeLabel: "200–399 W/m²",
+    hexColor: "#FDE047",
+    rgbaSample: "rgba(253, 224, 71, 0.48)"
+  },
+  {
+    tier: "moderate",
+    minWm2: 400,
+    maxWm2: 599,
+    labelEn: "Moderate",
+    labelFil: "Katamtaman",
+    rangeLabel: "400–599 W/m²",
+    hexColor: "#FACC15",
+    rgbaSample: "rgba(250, 204, 21, 0.58)"
+  },
+  {
+    tier: "high",
+    minWm2: 600,
+    maxWm2: 799,
+    labelEn: "High",
+    labelFil: "Malakas",
+    rangeLabel: "600–799 W/m²",
+    hexColor: "#F97316",
+    rgbaSample: "rgba(249, 115, 22, 0.66)"
+  },
+  {
+    tier: "very_high",
+    minWm2: 800,
+    maxWm2: null,
+    labelEn: "Very High",
+    labelFil: "Napakalakas",
+    rangeLabel: "≥800 W/m²",
+    hexColor: "#EA580C",
+    rgbaSample: "rgba(234, 88, 12, 0.74)"
+  }
+];
+const DEFAULT_SOLAR_VISION_PREFS = {
+  enabled: false,
+  opacity: 0.58,
+  selectedTimeIso: null,
+  autoHideAtNight: true,
+  focusTarget: "Boac"
 };
-const DEFAULT_WEATHER_NOTIF_PREFS = {
-  enabled: true,
-  monitoredMunicipalities: ["Boac", "Mogpog", "Gasan", "Buenavista", "Torrijos", "Santa Cruz"],
-  rainAlert: true,
-  heavyRainAlert: true,
-  thunderstormAlert: true,
-  cycloneAlert: true,
-  strongWindAlert: true,
-  significantChangeAlert: true,
-  quietHoursEnabled: false,
-  quietStartHour: 22,
-  quietEndHour: 6
-};
-function isValidMuniName(val) {
-  return typeof val === "string" && MARINDUQUE_MUNICIPALITY_COORDS.some((m) => m.name === val);
-}
-const WeatherContext = reactExports.createContext(null);
-const WeatherProvider = ({ children }) => {
-  var _a2, _b2, _c2, _d2, _e2, _f2, _g2, _h2, _i2, _j2;
-  const {
-    isOffline,
-    userLiveTelemetry,
-    liveMeter,
-    activePlan,
-    originPoint,
-    destinationPoint,
-    driverProfile,
-    monitorRole,
-    openSubScreen,
-    showToast
-  } = useMoryon();
-  const [envPreviewId, setEnvPreviewIdState] = reactExports.useState(null);
-  const [envPreviewTour, setEnvPreviewTour] = reactExports.useState(false);
-  const setEnvPreviewId = reactExports.useCallback((id) => {
-    setEnvPreviewIdState(id);
-    if (id === null) {
-      setEnvPreviewTour(false);
-    }
-  }, []);
-  const stopEnvPreview = reactExports.useCallback(() => {
-    setEnvPreviewTour(false);
-    setEnvPreviewIdState(null);
-  }, []);
-  const initialCache = reactExports.useMemo(() => {
-    const raw = readJson(STORAGE_KEYS.weatherCache, null);
-    if (!raw || typeof raw !== "object" || !raw.municipalities) return null;
-    const marked = {};
-    for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
-      const b2 = raw.municipalities[def.name];
-      if (b2 && typeof b2.fetchedAtMs === "number" && b2.fetchedAtMs > 0) {
-        marked[def.name] = { ...b2, isFromCache: true };
-      }
-    }
-    return {
-      savedAtMs: typeof raw.savedAtMs === "number" ? raw.savedAtMs : 0,
-      municipalities: marked,
-      pagasa: raw.pagasa
-    };
-  }, []);
-  const [municipalityWeather, setMunicipalityWeather] = reactExports.useState(() => (initialCache == null ? void 0 : initialCache.municipalities) ?? {});
-  const municipalityWeatherRef = reactExports.useRef(municipalityWeather);
-  reactExports.useEffect(() => {
-    municipalityWeatherRef.current = municipalityWeather;
-  }, [municipalityWeather]);
-  const [lastMunicipalSyncMs, setLastMunicipalSyncMs] = reactExports.useState(() => {
-    if (!initialCache) return null;
-    const times = Object.values(initialCache.municipalities).map((b2) => (b2 == null ? void 0 : b2.fetchedAtMs) ?? 0).filter((t) => t > 0);
-    return times.length ? Math.max(...times) : null;
-  });
-  const [isLoadingMunicipalities, setIsLoadingMunicipalities] = reactExports.useState(false);
-  const [municipalError, setMunicipalError] = reactExports.useState(null);
-  const [selectedTarget, setSelectedTarget] = reactExports.useState(() => {
-    const saved = readJson(STORAGE_KEYS.weatherSelectedMuni, "Boac");
-    const muni = isValidMuniName(saved) ? saved : "Boac";
-    const def = MARINDUQUE_MUNICIPALITY_COORDS.find((m) => m.name === muni) ?? MARINDUQUE_MUNICIPALITY_COORDS[0];
-    return {
-      kind: "municipality",
-      municipality: def.name,
-      label: `${def.name}, Marinduque`,
-      lat: def.lat,
-      lng: def.lng
-    };
-  });
-  const [gpsPointWeather, setGpsPointWeather] = reactExports.useState(null);
-  const [customPointWeather, setCustomPointWeather] = reactExports.useState(null);
-  const [isLoadingPoint, setIsLoadingPoint] = reactExports.useState(false);
-  const [weatherLayers, setWeatherLayersState] = reactExports.useState(() => {
-    const stored = readJson(STORAGE_KEYS.weatherLayers, null);
-    return { ...DEFAULT_WEATHER_LAYERS, ...stored || {} };
-  });
-  const [radar, setRadar] = reactExports.useState({
-    host: null,
-    generatedSec: null,
-    fetchedAtMs: null,
-    pastFrames: [],
-    activeFrameIndex: 0,
-    playing: false,
-    maxZoom: WEATHER_CACHE_POLICY.rainViewerMaxZoom,
-    colorScheme: WEATHER_CACHE_POLICY.rainViewerColorScheme,
-    status: "idle",
-    error: null
-  });
-  const [pagasa, setPagasa] = reactExports.useState(() => {
-    var _a3, _b3, _c3, _d3, _e3, _f3;
-    return {
-      status: ((_b3 = (_a3 = initialCache == null ? void 0 : initialCache.pagasa) == null ? void 0 : _a3.alerts) == null ? void 0 : _b3.length) ? "ok" : "idle",
-      fetchedAtMs: ((_c3 = initialCache == null ? void 0 : initialCache.pagasa) == null ? void 0 : _c3.fetchedAtMs) ?? null,
-      endpoint: PAGASA_OFFICIAL_URLS.capFeed,
-      alerts: ((_d3 = initialCache == null ? void 0 : initialCache.pagasa) == null ? void 0 : _d3.alerts) ?? [],
-      message: null,
-      transport: ((_f3 = (_e3 = initialCache == null ? void 0 : initialCache.pagasa) == null ? void 0 : _e3.alerts) == null ? void 0 : _f3.length) ? "cache" : "none"
-    };
-  });
-  const pagasaRef = reactExports.useRef(pagasa);
-  reactExports.useEffect(() => {
-    pagasaRef.current = pagasa;
-  }, [pagasa]);
-  const [notifPrefs, setNotifPrefs] = reactExports.useState(() => {
-    const saved = readJson(STORAGE_KEYS.weatherNotifPrefs, null);
-    return {
-      ...DEFAULT_WEATHER_NOTIF_PREFS,
-      ...saved || {},
-      monitoredMunicipalities: Array.isArray(saved == null ? void 0 : saved.monitoredMunicipalities) ? saved.monitoredMunicipalities.filter(isValidMuniName) : DEFAULT_WEATHER_NOTIF_PREFS.monitoredMunicipalities
-    };
-  });
-  const notifPrefsRef = reactExports.useRef(notifPrefs);
-  reactExports.useEffect(() => {
-    notifPrefsRef.current = notifPrefs;
-  }, [notifPrefs]);
-  const [notifications, setNotifications] = reactExports.useState(() => {
-    const saved = readJson(STORAGE_KEYS.weatherNotifications, []);
-    return Array.isArray(saved) ? saved.slice(0, 60) : [];
-  });
-  const notificationsRef = reactExports.useRef(notifications);
-  reactExports.useEffect(() => {
-    notificationsRef.current = notifications;
-  }, [notifications]);
-  const [adminAnnouncements, setAdminAnnouncements] = reactExports.useState(() => {
-    const saved = readJson(STORAGE_KEYS.weatherAdminNotices, []);
-    return Array.isArray(saved) ? saved.slice(0, 40) : [];
-  });
-  const [satellite, setSatellite] = reactExports.useState(() => ({
-    provider: "NASA GIBS / JMA Himawari-9",
-    layerId: GIBS_HIMAWARI_LAYER,
-    selectedDateIso: "default",
-    availableDates: buildRecentSatelliteDates(Date.now(), 5),
-    maxZoom: GIBS_HIMAWARI_MAX_ZOOM,
-    opacity: 0.48
-  }));
-  const [alertHistory, setAlertHistory] = reactExports.useState(() => {
-    const saved = readJson(STORAGE_KEYS.weatherAlertHistory, []);
-    return Array.isArray(saved) ? saved.slice(0, 60) : [];
-  });
-  const [cyclones, setCyclones] = reactExports.useState({
-    status: "idle",
-    fetchedAtMs: null,
-    endpoint: NASA_EONET_STORMS_ENDPOINT,
-    storms: [],
-    message: null
-  });
-  const [marineWeather, setMarineWeather] = reactExports.useState({});
-  const [marineLoading, setMarineLoading] = reactExports.useState(false);
-  const [marineError, setMarineError] = reactExports.useState(null);
-  const [marineFetchedAtMs, setMarineFetchedAtMs] = reactExports.useState(null);
-  const [airQuality, setAirQuality] = reactExports.useState(null);
-  const [airQualityLoading, setAirQualityLoading] = reactExports.useState(false);
-  const [airQualityError, setAirQualityError] = reactExports.useState(null);
-  const [historicalClimate, setHistoricalClimate] = reactExports.useState({});
-  const [historicalLoading, setHistoricalLoading] = reactExports.useState(false);
-  const [historicalError, setHistoricalError] = reactExports.useState(null);
-  const [apiLogs, setApiLogs] = reactExports.useState([]);
-  const [routeWeather, setRouteWeather] = reactExports.useState(null);
-  const lastManualRefreshRef = reactExports.useRef(0);
-  const lastGpsFetchCoordRef = reactExports.useRef(null);
-  const isOfflineRef = reactExports.useRef(isOffline);
-  reactExports.useEffect(() => {
-    isOfflineRef.current = isOffline;
-  }, [isOffline]);
-  const appendLog = reactExports.useCallback((entry) => {
-    if (!entry) return;
-    setApiLogs((prev) => [entry, ...prev].slice(0, 80));
-  }, []);
-  const persistCache = reactExports.useCallback(
-    (nextMunis, nextPagasa) => {
-      const payload = {
-        savedAtMs: Date.now(),
-        municipalities: nextMunis,
-        pagasa: nextPagasa ?? (pagasaRef.current.fetchedAtMs ? { fetchedAtMs: pagasaRef.current.fetchedAtMs, alerts: pagasaRef.current.alerts } : void 0)
-      };
-      writeJson(STORAGE_KEYS.weatherCache, payload);
-    },
-    []
-  );
-  const runNotificationCheck = reactExports.useCallback(
-    (prevBundles, nextBundles, alerts) => {
-      const existingKeys = new Set(notificationsRef.current.map((n) => n.dedupeKey));
-      const created = evaluateWeatherNotifications({
-        prevBundles,
-        nextBundles,
-        officialAlerts: alerts,
-        prefs: notifPrefsRef.current,
-        existingDedupeKeys: existingKeys
-      });
-      if (!created.length) return;
-      const nowMs = Date.now();
-      const quiet = isInQuietHours(notifPrefsRef.current, nowMs);
-      const allowed = quiet ? created.filter((n) => n.severity === "emergency" || n.kind === "tropical_cyclone") : created;
-      if (!allowed.length) return;
-      const merged = [...allowed, ...notificationsRef.current].slice(0, 60);
-      notificationsRef.current = merged;
-      setNotifications(merged);
-      writeJson(STORAGE_KEYS.weatherNotifications, merged);
-      const urgent = allowed.find(
-        (n) => n.severity === "emergency" || n.severity === "warning"
-      );
-      if (urgent && (!quiet || urgent.severity === "emergency")) {
-        showToast(`⚠️ ${urgent.title}`);
-      }
-    },
-    [showToast]
-  );
-  const syncAlertHistory = reactExports.useCallback((activeAlerts, nowMs) => {
-    setAlertHistory((prev) => {
-      const activeIds = new Set(activeAlerts.map((a) => a.id));
-      const map = /* @__PURE__ */ new Map();
-      for (const old of prev) {
-        const expMs = old.expiresAtIso ? Date.parse(old.expiresAtIso) : NaN;
-        const expired = !activeIds.has(old.id) || Number.isFinite(expMs) && expMs < nowMs;
-        map.set(old.id, { ...old, status: expired ? "expired" : "active" });
-      }
-      for (const a of activeAlerts) {
-        const existing = map.get(a.id);
-        map.set(a.id, {
-          ...a,
-          firstSeenAtMs: (existing == null ? void 0 : existing.firstSeenAtMs) ?? nowMs,
-          lastSeenAtMs: nowMs,
-          status: "active"
-        });
-      }
-      const next = Array.from(map.values()).sort((a, b2) => {
-        if (a.status !== b2.status) return a.status === "active" ? -1 : 1;
-        return (b2.issuedAtMs ?? b2.lastSeenAtMs) - (a.issuedAtMs ?? a.lastSeenAtMs);
-      }).slice(0, 60);
-      writeJson(STORAGE_KEYS.weatherAlertHistory, next);
-      return next;
-    });
-  }, []);
-  const clearExpiredAlertHistory = reactExports.useCallback(() => {
-    setAlertHistory((prev) => {
-      const next = prev.filter((a) => a.status === "active");
-      writeJson(STORAGE_KEYS.weatherAlertHistory, next);
-      return next;
-    });
-    showToast("Cleared expired alert history");
-  }, [showToast]);
-  const setSatelliteDate = reactExports.useCallback((dateIso) => {
-    const clean = dateIso.trim();
-    if (clean !== "default" && !/^\d{4}-\d{2}-\d{2}$/.test(clean)) return;
-    setSatellite((prev) => ({ ...prev, selectedDateIso: clean }));
-  }, []);
-  const loadMarineWeather = reactExports.useCallback(
-    async (force = false) => {
-      if (isOfflineRef.current) {
-        setMarineError("Offline — marine wave forecasts require internet connection");
-        return;
-      }
-      setMarineLoading(true);
-      setMarineError(null);
-      const res = await fetchAllSixMarineWeather(force);
-      appendLog(res.log);
-      if (res.ok) {
-        setMarineWeather((prev) => ({ ...prev, ...res.bundles }));
-        setMarineFetchedAtMs(res.fetchedAtMs);
-        setMarineError(null);
-      } else {
-        setMarineError(res.error || "Marine wave data unavailable");
-      }
-      setMarineLoading(false);
-    },
-    [appendLog]
-  );
-  const selectedTargetRef = reactExports.useRef(selectedTarget);
-  reactExports.useEffect(() => {
-    selectedTargetRef.current = selectedTarget;
-  }, [selectedTarget]);
-  const loadAirQualityForTarget = reactExports.useCallback(
-    async (force = false) => {
-      if (isOfflineRef.current) {
-        setAirQualityError("Offline — air quality & live UV index require internet");
-        return;
-      }
-      const tgt = selectedTargetRef.current;
-      setAirQualityLoading(true);
-      setAirQualityError(null);
-      const res = await fetchPointAirQuality(tgt.lat, tgt.lng, tgt.label, force);
-      appendLog(res.log);
-      if (res.bundle) {
-        setAirQuality(res.bundle);
-      }
-      if (!res.ok) {
-        setAirQualityError(res.error || "Air quality data unavailable");
-      }
-      setAirQualityLoading(false);
-    },
-    [appendLog]
-  );
-  const loadHistoricalClimate = reactExports.useCallback(
-    async (muni, force = false) => {
-      if (isOfflineRef.current) {
-        setHistoricalError("Offline — ERA5 historical reanalysis requires internet");
-        return;
-      }
-      setHistoricalLoading(true);
-      setHistoricalError(null);
-      const res = await fetchMunicipalityHistoricalClimate(muni, force);
-      appendLog(res.log);
-      if (res.bundle) {
-        setHistoricalClimate((prev) => ({ ...prev, [muni]: res.bundle }));
-      }
-      if (!res.ok) {
-        setHistoricalError(res.error || "Historical climate data unavailable");
-      }
-      setHistoricalLoading(false);
-    },
-    [appendLog]
-  );
-  const loadCyclones = reactExports.useCallback(
-    async (force = false) => {
-      if (isOfflineRef.current) {
-        setCyclones((prev) => ({
-          ...prev,
-          status: prev.storms.length ? "ok" : "offline",
-          message: "Offline — unable to refresh NASA EONET severe storm tracks."
-        }));
-        return;
-      }
-      setCyclones((prev) => ({ ...prev, status: "loading", message: null }));
-      const res = await fetchActiveTropicalCyclones(force);
-      appendLog(res.log);
-      if (res.ok) {
-        const parCount = res.storms.filter((s) => s.inPar).length;
-        setCyclones({
-          status: "ok",
-          fetchedAtMs: res.fetchedAtMs,
-          endpoint: NASA_EONET_STORMS_ENDPOINT,
-          storms: res.storms,
-          message: parCount > 0 ? `${parCount} active cyclone(s) tracked inside the Philippine Area of Responsibility (PAR). Verify official PAGASA bulletins.` : "No active tropical cyclone currently tracked inside the Philippine Area of Responsibility (PAR)."
-        });
-      } else {
-        setCyclones((prev) => ({
-          ...prev,
-          status: "error",
-          message: res.error || "Unable to load NASA EONET severe storm feed."
-        }));
-      }
-    },
-    [appendLog]
-  );
-  const refreshRadarNow = reactExports.useCallback(async () => {
-    if (isOfflineRef.current) {
-      setRadar((prev) => ({
-        ...prev,
-        status: prev.pastFrames.length ? "ok" : "offline",
-        error: "Offline — radar tiles require internet connection"
-      }));
-      return;
-    }
-    setRadar((prev) => ({ ...prev, status: "loading", error: null }));
-    const res = await fetchRainViewerRadarMetadata();
-    appendLog(res.log);
-    if (res.ok && res.host && res.pastFrames.length) {
-      setRadar((prev) => ({
-        ...prev,
-        host: res.host,
-        generatedSec: res.generatedSec,
-        fetchedAtMs: res.fetchedAtMs,
-        pastFrames: res.pastFrames,
-        activeFrameIndex: res.pastFrames.length - 1,
-        // Latest real observed frame
-        status: "ok",
-        error: null
-      }));
-    } else {
-      setRadar((prev) => ({
-        ...prev,
-        status: prev.pastFrames.length ? "ok" : "error",
-        error: res.error || "RainViewer radar unavailable"
-      }));
-    }
-  }, [appendLog]);
-  const refreshAllWeather = reactExports.useCallback(
-    async (manual = false) => {
-      const nowMs = Date.now();
-      if (manual) {
-        const elapsed = nowMs - lastManualRefreshRef.current;
-        if (elapsed < WEATHER_CACHE_POLICY.manualRefreshCooldownMs) {
-          const waitSec = Math.ceil((WEATHER_CACHE_POLICY.manualRefreshCooldownMs - elapsed) / 1e3);
-          showToast(`Weather refreshed recently — retry in ${waitSec}s`);
-          return;
-        }
-        lastManualRefreshRef.current = nowMs;
-      }
-      if (isOfflineRef.current) {
-        setMunicipalError("Offline — showing last cached weather data where available");
-        setPagasa((prev) => ({
-          ...prev,
-          status: prev.alerts.length ? "ok" : "offline",
-          message: "Offline — unable to refresh official DOST-PAGASA feed."
-        }));
-        if (manual) showToast("Offline — displaying cached weather");
-        return;
-      }
-      setIsLoadingMunicipalities(true);
-      setMunicipalError(null);
-      setPagasa((prev) => ({ ...prev, status: "loading" }));
-      const [sixRes, pagasaRes] = await Promise.all([
-        fetchAllSixMunicipalitiesWeather(),
-        fetchPagasaOfficialAlerts()
-      ]);
-      appendLog(sixRes.log);
-      appendLog(pagasaRes.log);
-      const prevMunis = municipalityWeatherRef.current;
-      let mergedMunis = prevMunis;
-      if (sixRes.ok) {
-        mergedMunis = { ...prevMunis, ...sixRes.bundles };
-        municipalityWeatherRef.current = mergedMunis;
-        setMunicipalityWeather(mergedMunis);
-        setLastMunicipalSyncMs(sixRes.fetchedAtMs);
-        setMunicipalError(null);
-      } else {
-        setMunicipalError(sixRes.error || "Weather provider unavailable");
-      }
-      const nextPagasa = pagasaRes.status === "ok" ? {
-        status: "ok",
-        fetchedAtMs: pagasaRes.fetchedAtMs,
-        endpoint: PAGASA_OFFICIAL_URLS.capFeed,
-        alerts: pagasaRes.alerts,
-        message: pagasaRes.message,
-        transport: pagasaRes.transport
-      } : {
-        ...pagasaRef.current,
-        status: pagasaRes.status,
-        endpoint: PAGASA_OFFICIAL_URLS.capFeed,
-        message: pagasaRes.message,
-        transport: pagasaRes.transport
-      };
-      pagasaRef.current = nextPagasa;
-      setPagasa(nextPagasa);
-      if (pagasaRes.status === "ok") {
-        syncAlertHistory(pagasaRes.alerts, pagasaRes.fetchedAtMs);
-      }
-      if (sixRes.ok || pagasaRes.status === "ok") {
-        persistCache(
-          mergedMunis,
-          pagasaRes.status === "ok" ? { fetchedAtMs: pagasaRes.fetchedAtMs, alerts: pagasaRes.alerts } : void 0
-        );
-        runNotificationCheck(prevMunis, mergedMunis, nextPagasa.alerts);
-      }
-      if (weatherLayers.rainfallRadar) {
-        await refreshRadarNow();
-      }
-      setIsLoadingMunicipalities(false);
-      if (manual) {
-        showToast(
-          sixRes.ok ? "Updated weather for all 6 Marinduque municipalities" : "Weather refresh failed — showing cached data"
-        );
-      }
-    },
-    [appendLog, persistCache, refreshRadarNow, runNotificationCheck, showToast, syncAlertHistory, weatherLayers.rainfallRadar]
-  );
-  reactExports.useEffect(() => {
-    const cacheAge = lastMunicipalSyncMs ? Date.now() - lastMunicipalSyncMs : Infinity;
-    const hasAllSix = MARINDUQUE_MUNICIPALITY_COORDS.every((m) => Boolean(municipalityWeatherRef.current[m.name]));
-    if (!hasAllSix || cacheAge >= WEATHER_CACHE_POLICY.openMeteoTtlMs) {
-      const defer = window.setTimeout(() => {
-        void refreshAllWeather(false);
-      }, 350);
-      return () => window.clearTimeout(defer);
-    }
-    return void 0;
-  }, []);
-  reactExports.useEffect(() => {
-    const interval = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      if (isOfflineRef.current) return;
-      void refreshAllWeather(false);
-    }, WEATHER_CACHE_POLICY.openMeteoTtlMs);
-    const onOnline = () => {
-      void refreshAllWeather(false);
-    };
-    window.addEventListener("online", onOnline);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener("online", onOnline);
-    };
-  }, [refreshAllWeather]);
-  reactExports.useEffect(() => {
-    if (!weatherLayers.rainfallRadar) {
-      setRadar((prev) => prev.playing ? { ...prev, playing: false } : prev);
-      return;
-    }
-    const age = radar.fetchedAtMs ? Date.now() - radar.fetchedAtMs : Infinity;
-    if (radar.pastFrames.length === 0 || age >= WEATHER_CACHE_POLICY.rainViewerTtlMs) {
-      void refreshRadarNow();
-    }
-    const id = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      if (isOfflineRef.current) return;
-      void refreshRadarNow();
-    }, WEATHER_CACHE_POLICY.rainViewerTtlMs);
-    return () => window.clearInterval(id);
-  }, [weatherLayers.rainfallRadar]);
-  reactExports.useEffect(() => {
-    if (!weatherLayers.rainfallRadar || !radar.playing || radar.pastFrames.length < 2) return;
-    const id = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      setRadar((prev) => {
-        if (prev.pastFrames.length < 2) return prev;
-        return {
-          ...prev,
-          activeFrameIndex: (prev.activeFrameIndex + 1) % prev.pastFrames.length
-        };
-      });
-    }, 950);
-    return () => window.clearInterval(id);
-  }, [weatherLayers.rainfallRadar, radar.playing, radar.pastFrames.length]);
-  const activeGpsLat = liveMeter.status !== "idle" && liveMeter.lastFixMs > 0 ? ((_a2 = liveMeter.rawLocation) == null ? void 0 : _a2.latitude) ?? ((_b2 = liveMeter.displayLocation) == null ? void 0 : _b2.lat) ?? null : userLiveTelemetry.watching && userLiveTelemetry.hasRealFix ? ((_c2 = userLiveTelemetry.rawLocation) == null ? void 0 : _c2.latitude) ?? ((_d2 = userLiveTelemetry.displayLocation) == null ? void 0 : _d2.lat) ?? null : null;
-  const activeGpsLng = liveMeter.status !== "idle" && liveMeter.lastFixMs > 0 ? ((_e2 = liveMeter.rawLocation) == null ? void 0 : _e2.longitude) ?? ((_f2 = liveMeter.displayLocation) == null ? void 0 : _f2.lng) ?? null : userLiveTelemetry.watching && userLiveTelemetry.hasRealFix ? ((_g2 = userLiveTelemetry.rawLocation) == null ? void 0 : _g2.longitude) ?? ((_h2 = userLiveTelemetry.displayLocation) == null ? void 0 : _h2.lng) ?? null : null;
-  const activeGpsAreaLabel = liveMeter.status !== "idle" && liveMeter.lastFixMs > 0 ? ((_i2 = liveMeter.areaContext) == null ? void 0 : _i2.label) || "My GPS Location" : userLiveTelemetry.watching && userLiveTelemetry.hasRealFix ? ((_j2 = userLiveTelemetry.areaContext) == null ? void 0 : _j2.label) || "My GPS Location" : null;
-  reactExports.useEffect(() => {
-    if (activeGpsLat === null || activeGpsLng === null) return;
-    if (!validateWeatherCoord(activeGpsLat, activeGpsLng).valid) return;
-    if (isOfflineRef.current) return;
-    const prev = lastGpsFetchCoordRef.current;
-    const nowMs = Date.now();
-    if (prev && haversineKm(prev.lat, prev.lng, activeGpsLat, activeGpsLng) < 1.2 && nowMs - prev.atMs < WEATHER_CACHE_POLICY.pointTtlMs) {
-      return;
-    }
-    lastGpsFetchCoordRef.current = { lat: activeGpsLat, lng: activeGpsLng, atMs: nowMs };
-    const nearMuni = findNearestMunicipalityDef(activeGpsLat, activeGpsLng);
-    let cancelled = false;
-    void fetchPointWeather(
-      activeGpsLat,
-      activeGpsLng,
-      activeGpsAreaLabel || `Near ${nearMuni.name}`,
-      nearMuni.name
-    ).then((res) => {
-      if (cancelled) return;
-      appendLog(res.log);
-      if (res.bundle) setGpsPointWeather(res.bundle);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeGpsLat, activeGpsLng, activeGpsAreaLabel, appendLog]);
-  reactExports.useEffect(() => {
-    var _a3, _b3, _c3, _d3;
-    if (!activePlan) {
-      setRouteWeather(null);
-      return;
-    }
-    const geom = activePlan.geometry || [];
-    const origLat = (originPoint == null ? void 0 : originPoint.lat) ?? (((_a3 = geom[0]) == null ? void 0 : _a3[1]) ?? null);
-    const origLng = (originPoint == null ? void 0 : originPoint.lng) ?? (((_b3 = geom[0]) == null ? void 0 : _b3[0]) ?? null);
-    const destLat = (destinationPoint == null ? void 0 : destinationPoint.lat) ?? (((_c3 = geom[geom.length - 1]) == null ? void 0 : _c3[1]) ?? null);
-    const destLng = (destinationPoint == null ? void 0 : destinationPoint.lng) ?? (((_d3 = geom[geom.length - 1]) == null ? void 0 : _d3[0]) ?? null);
-    if (origLat === null || origLng === null || destLat === null || destLng === null) {
-      setRouteWeather(null);
-      return;
-    }
-    const etaMin = Math.max(1, Math.round(activePlan.totalMinutes || 0));
-    const routeKey = `${origLat.toFixed(3)},${origLng.toFixed(3)}->${destLat.toFixed(3)},${destLng.toFixed(3)}:${etaMin}`;
-    const midSpecs = [];
-    if (geom.length >= 6 && activePlan.totalDistanceKm >= 8) {
-      const fractions = activePlan.totalDistanceKm >= 24 ? [0.35, 0.7] : [0.5];
-      for (const frac of fractions) {
-        const pt2 = geom[Math.min(geom.length - 1, Math.max(1, Math.floor(geom.length * frac)))];
-        if (pt2 && Number.isFinite(pt2[1]) && Number.isFinite(pt2[0])) {
-          const near = findNearestMunicipalityDef(pt2[1], pt2[0]);
-          midSpecs.push({ lat: pt2[1], lng: pt2[0], fraction: frac, label: `Along ${near.name}` });
-        }
-      }
-    }
-    let cancelled = false;
-    const resolveBundleForCoord = async (lat, lng, label) => {
-      const near = findNearestMunicipalityDef(lat, lng);
-      const cachedMuni = municipalityWeatherRef.current[near.name];
-      if (cachedMuni && haversineKm(lat, lng, near.lat, near.lng) <= 3.5 && Date.now() - cachedMuni.fetchedAtMs < WEATHER_CACHE_POLICY.openMeteoTtlMs) {
-        return cachedMuni;
-      }
-      if (isOfflineRef.current) {
-        return cachedMuni ?? null;
-      }
-      const res = await fetchPointWeather(lat, lng, label, near.name);
-      if (res.log) appendLog(res.log);
-      return res.bundle ?? cachedMuni ?? null;
-    };
-    const run = async () => {
-      const nowMs = Date.now();
-      setRouteWeather(
-        (prev) => prev && prev.routeKey === routeKey ? prev : buildRouteWeatherReport({
-          routeKey,
-          etaMinutes: etaMin,
-          origin: null,
-          intermediates: [],
-          destination: null,
-          officialAlerts: pagasaRef.current.alerts,
-          nowMs,
-          isLoading: true
-        })
-      );
-      const [origBundle, destBundle, ...midBundles] = await Promise.all([
-        resolveBundleForCoord(origLat, origLng, activePlan.fromName || "Start"),
-        resolveBundleForCoord(destLat, destLng, activePlan.toName || "Destination"),
-        ...midSpecs.map((ms) => resolveBundleForCoord(ms.lat, ms.lng, ms.label))
-      ]);
-      if (cancelled) return;
-      const toSample = (role, label, lat, lng, etaOffsetMin, b2) => ({
-        role,
-        label,
-        municipality: (b2 == null ? void 0 : b2.municipality) ?? findNearestMunicipalityDef(lat, lng).name,
-        lat,
-        lng,
-        current: (b2 == null ? void 0 : b2.current) ?? null,
-        etaForecast: b2 ? pickForecastForTimestamp(b2.hourly, nowMs + etaOffsetMin * 6e4) : null,
-        etaOffsetMin,
-        fetchedAtMs: (b2 == null ? void 0 : b2.fetchedAtMs) ?? null,
-        source: (b2 == null ? void 0 : b2.source) ?? "Open-Meteo"
-      });
-      const originSample = toSample("origin", activePlan.fromName || "Starting location", origLat, origLng, 0, origBundle);
-      const destSample = toSample("destination", activePlan.toName || "Destination", destLat, destLng, etaMin, destBundle);
-      const interSamples = midSpecs.map(
-        (ms, i2) => toSample(
-          "intermediate",
-          ms.label,
-          ms.lat,
-          ms.lng,
-          Math.round(etaMin * ms.fraction),
-          midBundles[i2] ?? null
-        )
-      );
-      const report = buildRouteWeatherReport({
-        routeKey,
-        etaMinutes: etaMin,
-        origin: originSample,
-        intermediates: interSamples,
-        destination: destSample,
-        officialAlerts: pagasaRef.current.alerts,
-        nowMs: Date.now(),
-        isLoading: false,
-        error: !origBundle && !destBundle ? "Weather data unavailable for this route (check connection)." : null
-      });
-      setRouteWeather(report);
-    };
-    void run();
-    return () => {
-      cancelled = true;
-    };
-  }, [activePlan, originPoint, destinationPoint, lastMunicipalSyncMs, pagasa.alerts, appendLog]);
-  const selectMunicipality = reactExports.useCallback((muni) => {
-    const def = MARINDUQUE_MUNICIPALITY_COORDS.find((m) => m.name === muni) ?? MARINDUQUE_MUNICIPALITY_COORDS[0];
-    setSelectedTarget({
-      kind: "municipality",
-      municipality: def.name,
-      label: `${def.name}, Marinduque`,
-      lat: def.lat,
-      lng: def.lng
-    });
-    writeJson(STORAGE_KEYS.weatherSelectedMuni, def.name);
-  }, []);
-  const selectGpsWeather = reactExports.useCallback(() => {
-    if (activeGpsLat === null || activeGpsLng === null) {
-      showToast("Start Live GPS on the map to monitor exact device weather");
-      return;
-    }
-    const near = findNearestMunicipalityDef(activeGpsLat, activeGpsLng);
-    setSelectedTarget({
-      kind: "gps",
-      municipality: near.name,
-      label: activeGpsAreaLabel || `My GPS (${near.name})`,
-      lat: activeGpsLat,
-      lng: activeGpsLng
-    });
-  }, [activeGpsLat, activeGpsLng, activeGpsAreaLabel, showToast]);
-  const inspectWeatherAtPoint = reactExports.useCallback(
-    async (lat, lng, label, openDashboard = true) => {
-      if (!validateWeatherCoord(lat, lng).valid) {
-        showToast("Invalid coordinates for weather lookup");
-        return;
-      }
-      const near = findNearestMunicipalityDef(lat, lng);
-      setSelectedTarget({
-        kind: "point",
-        municipality: near.name,
-        label,
-        lat,
-        lng
-      });
-      if (openDashboard) openSubScreen("weather_dashboard");
-      setIsLoadingPoint(true);
-      const res = await fetchPointWeather(lat, lng, label, near.name);
-      appendLog(res.log);
-      setIsLoadingPoint(false);
-      if (res.bundle) {
-        setCustomPointWeather(res.bundle);
-      } else if (municipalityWeatherRef.current[near.name]) {
-        setCustomPointWeather({
-          ...municipalityWeatherRef.current[near.name],
-          label: `${label} (nearest: ${near.name})`,
-          isFromCache: true
-        });
-      } else {
-        showToast("Weather unavailable for this location right now");
-      }
-    },
-    [appendLog, openSubScreen, showToast]
-  );
-  const inspectBarangayWeather = reactExports.useCallback(
-    async (barangayName, municipality, lat, lng) => {
-      if (!validateWeatherCoord(lat, lng).valid) {
-        showToast("Invalid barangay coordinates");
-        return;
-      }
-      const label = `Brgy. ${barangayName}, ${municipality}`;
-      setSelectedTarget({
-        kind: "point",
-        municipality,
-        label,
-        lat,
-        lng,
-        barangayName
-      });
-      setIsLoadingPoint(true);
-      const res = await fetchPointWeather(lat, lng, label, municipality);
-      appendLog(res.log);
-      setIsLoadingPoint(false);
-      if (res.bundle) {
-        setCustomPointWeather(res.bundle);
-      } else if (municipalityWeatherRef.current[municipality]) {
-        setCustomPointWeather({
-          ...municipalityWeatherRef.current[municipality],
-          label: `${label} (municipal grid: ${municipality})`,
-          isFromCache: true
-        });
-      } else {
-        showToast("Weather unavailable for this barangay right now");
-      }
-    },
-    [appendLog, showToast]
-  );
-  const activeBundle = reactExports.useMemo(() => {
-    if (selectedTarget.kind === "gps") {
-      return gpsPointWeather ?? municipalityWeather[selectedTarget.municipality] ?? null;
-    }
-    if (selectedTarget.kind === "point") {
-      return customPointWeather ?? municipalityWeather[selectedTarget.municipality] ?? null;
-    }
-    return municipalityWeather[selectedTarget.municipality] ?? municipalityWeather.Boac ?? null;
-  }, [selectedTarget, gpsPointWeather, customPointWeather, municipalityWeather]);
-  const activeFreshness = reactExports.useMemo(
-    () => computeWeatherFreshness((activeBundle == null ? void 0 : activeBundle.fetchedAtMs) ?? null),
-    [activeBundle == null ? void 0 : activeBundle.fetchedAtMs]
-  );
-  const setWeatherLayer = reactExports.useCallback((key, enabled) => {
-    setWeatherLayersState((prev) => {
-      if (prev[key] === enabled) return prev;
-      const next = { ...prev, [key]: enabled };
-      writeJson(STORAGE_KEYS.weatherLayers, next);
-      return next;
-    });
-  }, []);
-  const clearOptionalWeatherLayers = reactExports.useCallback(() => {
-    const next = {
-      animatedEffects: false,
-      rainfallRadar: false,
-      satelliteCloud: false,
-      precipitationIntensity: false,
-      cloudCoverage: false,
-      temperature: false,
-      windDirection: false,
-      windSpeed: false,
-      weatherAlerts: false
-    };
-    setWeatherLayersState(next);
-    writeJson(STORAGE_KEYS.weatherLayers, next);
-    setRadar((prev) => ({ ...prev, playing: false }));
-  }, []);
-  const activeWeatherLayerCount = reactExports.useMemo(
-    () => Object.values(weatherLayers).filter(Boolean).length,
-    [weatherLayers]
-  );
-  const activeRadarFrame = reactExports.useMemo(() => {
-    if (!radar.pastFrames.length) return null;
-    const idx = Math.max(0, Math.min(radar.pastFrames.length - 1, radar.activeFrameIndex));
-    return radar.pastFrames[idx] ?? null;
-  }, [radar.pastFrames, radar.activeFrameIndex]);
-  const setRadarFrameIndex = reactExports.useCallback((idx) => {
-    setRadar((prev) => {
-      if (!prev.pastFrames.length) return prev;
-      const clamped = Math.max(0, Math.min(prev.pastFrames.length - 1, idx));
-      return { ...prev, activeFrameIndex: clamped, playing: false };
-    });
-  }, []);
-  const toggleRadarPlayback = reactExports.useCallback(() => {
-    setRadar((prev) => {
-      if (prev.pastFrames.length < 2) return prev;
-      return { ...prev, playing: !prev.playing };
-    });
-  }, []);
-  const updateNotifPrefs = reactExports.useCallback((patch) => {
-    setNotifPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      notifPrefsRef.current = next;
-      writeJson(STORAGE_KEYS.weatherNotifPrefs, next);
-      return next;
-    });
-  }, []);
-  const markAllNotificationsRead = reactExports.useCallback(() => {
-    setNotifications((prev) => {
-      const next = prev.map((n) => n.read ? n : { ...n, read: true });
-      notificationsRef.current = next;
-      writeJson(STORAGE_KEYS.weatherNotifications, next);
-      return next;
-    });
-  }, []);
-  const clearNotifications = reactExports.useCallback(() => {
-    notificationsRef.current = [];
-    setNotifications([]);
-    writeJson(STORAGE_KEYS.weatherNotifications, []);
-    showToast("Cleared weather notifications");
-  }, [showToast]);
-  const unreadNotificationCount = reactExports.useMemo(
-    () => notifications.filter((n) => !n.read).length,
-    [notifications]
-  );
-  const addAdminAnnouncement = reactExports.useCallback(
-    (title, message, municipality) => {
-      if (monitorRole !== "authorized_monitor") {
-        showToast("Switch to Authorized Monitor mode to post admin announcements");
-        return;
-      }
-      const cleanTitle = title.trim().slice(0, 120);
-      const cleanMsg = message.trim().slice(0, 360);
-      if (!cleanTitle || !cleanMsg) {
-        showToast("Enter both a title and announcement message");
-        return;
-      }
-      const entry = {
-        id: `wadm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        title: cleanTitle,
-        message: cleanMsg,
-        municipality,
-        createdAtMs: Date.now(),
-        author: (driverProfile == null ? void 0 : driverProfile.driverName) || "Authorized Monitor",
-        isOfficialWeather: false
-      };
-      setAdminAnnouncements((prev) => {
-        const next = [entry, ...prev].slice(0, 40);
-        writeJson(STORAGE_KEYS.weatherAdminNotices, next);
-        return next;
-      });
-      showToast("Posted admin notice (separate from official weather data)");
-    },
-    [driverProfile == null ? void 0 : driverProfile.driverName, monitorRole, showToast]
-  );
-  const deleteAdminAnnouncement = reactExports.useCallback(
-    (id) => {
-      setAdminAnnouncements((prev) => {
-        const next = prev.filter((a) => a.id !== id);
-        writeJson(STORAGE_KEYS.weatherAdminNotices, next);
-        return next;
-      });
-      showToast("Removed admin announcement");
-    },
-    [showToast]
-  );
-  const clearApiLogs = reactExports.useCallback(() => {
-    setApiLogs([]);
-  }, []);
-  const value = reactExports.useMemo(
-    () => ({
-      municipalityWeather,
-      selectedTarget,
-      selectMunicipality,
-      selectGpsWeather,
-      inspectWeatherAtPoint,
-      inspectBarangayWeather,
-      activeBundle,
-      activeFreshness,
-      gpsPointWeather,
-      customPointWeather,
-      isLoadingMunicipalities,
-      isLoadingPoint,
-      lastMunicipalSyncMs,
-      municipalError,
-      radar,
-      activeRadarFrame,
-      setRadarFrameIndex,
-      toggleRadarPlayback,
-      refreshRadarNow,
-      satellite,
-      setSatelliteDate,
-      pagasa,
-      alertHistory,
-      clearExpiredAlertHistory,
-      cyclones,
-      loadCyclones,
-      marineWeather,
-      marineLoading,
-      marineError,
-      marineFetchedAtMs,
-      loadMarineWeather,
-      airQuality,
-      airQualityLoading,
-      airQualityError,
-      loadAirQualityForTarget,
-      historicalClimate,
-      historicalLoading,
-      historicalError,
-      loadHistoricalClimate,
-      weatherLayers,
-      setWeatherLayer,
-      clearOptionalWeatherLayers,
-      activeWeatherLayerCount,
-      envPreviewId,
-      setEnvPreviewId,
-      envPreviewTour,
-      setEnvPreviewTour,
-      stopEnvPreview,
-      routeWeather,
-      refreshAllWeather,
-      notifPrefs,
-      updateNotifPrefs,
-      notifications,
-      unreadNotificationCount,
-      markAllNotificationsRead,
-      clearNotifications,
-      adminAnnouncements,
-      addAdminAnnouncement,
-      deleteAdminAnnouncement,
-      apiLogs,
-      clearApiLogs,
-      providerEndpoints: {
-        openMeteo: OPEN_METEO_ENDPOINT,
-        rainViewer: RAINVIEWER_ENDPOINT,
-        pagasaCap: PAGASA_OFFICIAL_URLS.capFeed,
-        marine: OPEN_METEO_MARINE_ENDPOINT,
-        airQuality: OPEN_METEO_AIR_QUALITY_ENDPOINT,
-        archive: OPEN_METEO_ARCHIVE_ENDPOINT,
-        gibsSatellite: NASA_GIBS_SATELLITE_ENDPOINT,
-        nasaEonet: NASA_EONET_STORMS_ENDPOINT
-      }
-    }),
-    [
-      municipalityWeather,
-      selectedTarget,
-      selectMunicipality,
-      selectGpsWeather,
-      inspectWeatherAtPoint,
-      inspectBarangayWeather,
-      activeBundle,
-      activeFreshness,
-      gpsPointWeather,
-      customPointWeather,
-      isLoadingMunicipalities,
-      isLoadingPoint,
-      lastMunicipalSyncMs,
-      municipalError,
-      radar,
-      activeRadarFrame,
-      setRadarFrameIndex,
-      toggleRadarPlayback,
-      refreshRadarNow,
-      satellite,
-      setSatelliteDate,
-      pagasa,
-      alertHistory,
-      clearExpiredAlertHistory,
-      cyclones,
-      loadCyclones,
-      marineWeather,
-      marineLoading,
-      marineError,
-      marineFetchedAtMs,
-      loadMarineWeather,
-      airQuality,
-      airQualityLoading,
-      airQualityError,
-      loadAirQualityForTarget,
-      historicalClimate,
-      historicalLoading,
-      historicalError,
-      loadHistoricalClimate,
-      weatherLayers,
-      setWeatherLayer,
-      clearOptionalWeatherLayers,
-      activeWeatherLayerCount,
-      envPreviewId,
-      setEnvPreviewId,
-      envPreviewTour,
-      setEnvPreviewTour,
-      stopEnvPreview,
-      routeWeather,
-      refreshAllWeather,
-      notifPrefs,
-      updateNotifPrefs,
-      notifications,
-      unreadNotificationCount,
-      markAllNotificationsRead,
-      clearNotifications,
-      adminAnnouncements,
-      addAdminAnnouncement,
-      deleteAdminAnnouncement,
-      apiLogs,
-      clearApiLogs
-    ]
-  );
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(WeatherContext.Provider, { value, children });
-};
-function useWeather() {
-  const ctx = reactExports.useContext(WeatherContext);
-  if (!ctx) throw new Error("useWeather must be used inside WeatherProvider");
-  return ctx;
-}
 const MARINDUQUE_SOLAR_LAT = 13.4483;
 const MARINDUQUE_SOLAR_LNG = 121.8418;
 const MANILA_OFFSET_MS = 8 * 36e5;
@@ -70589,8 +69861,8 @@ const LIGHTING_TYPE_LABELS = {
     colorKey: "warm_sodium"
   }
 };
-const DEG_TO_RAD = Math.PI / 180;
-const RAD_TO_DEG = 180 / Math.PI;
+const DEG_TO_RAD$1 = Math.PI / 180;
+const RAD_TO_DEG$1 = 180 / Math.PI;
 function smoothstep$2(edge0, edge1, x2) {
   if (edge1 <= edge0) return x2 >= edge1 ? 1 : 0;
   const t = Math.max(0, Math.min(1, (x2 - edge0) / (edge1 - edge0)));
@@ -70636,8 +69908,8 @@ function computeNoaaSolarTimes(utcMs, lat = MARINDUQUE_SOLAR_LAT, lng = MARINDUQ
     return { eqTimeMin, declRad };
   };
   const noonAngles = calcAngles(12);
-  const latRad = lat * DEG_TO_RAD;
-  const zenithRad = 90.833 * DEG_TO_RAD;
+  const latRad = lat * DEG_TO_RAD$1;
+  const zenithRad = 90.833 * DEG_TO_RAD$1;
   const cosHa = Math.max(
     -1,
     Math.min(
@@ -70645,7 +69917,7 @@ function computeNoaaSolarTimes(utcMs, lat = MARINDUQUE_SOLAR_LAT, lng = MARINDUQ
       Math.cos(zenithRad) / (Math.cos(latRad) * Math.cos(noonAngles.declRad)) - Math.tan(latRad) * Math.tan(noonAngles.declRad)
     )
   );
-  const haDeg = Math.acos(cosHa) * RAD_TO_DEG;
+  const haDeg = Math.acos(cosHa) * RAD_TO_DEG$1;
   const tzOffsetHrs = 8;
   const solarNoonMin = 720 - 4 * lng - noonAngles.eqTimeMin + tzOffsetHrs * 60;
   const sunriseMin = solarNoonMin - haDeg * 4;
@@ -70653,8 +69925,8 @@ function computeNoaaSolarTimes(utcMs, lat = MARINDUQUE_SOLAR_LAT, lng = MARINDUQ
   const curAngles = calcAngles(localHourFrac);
   const trueSolarTimeMin = (localHourFrac * 60 + curAngles.eqTimeMin + 4 * lng - 60 * tzOffsetHrs + 1440) % 1440;
   const hourAngleDeg = trueSolarTimeMin / 4 - 180;
-  const sinAlt = Math.sin(latRad) * Math.sin(curAngles.declRad) + Math.cos(latRad) * Math.cos(curAngles.declRad) * Math.cos(hourAngleDeg * DEG_TO_RAD);
-  const solarAltitudeDeg = Math.asin(Math.max(-1, Math.min(1, sinAlt))) * RAD_TO_DEG;
+  const sinAlt = Math.sin(latRad) * Math.sin(curAngles.declRad) + Math.cos(latRad) * Math.cos(curAngles.declRad) * Math.cos(hourAngleDeg * DEG_TO_RAD$1);
+  const solarAltitudeDeg = Math.asin(Math.max(-1, Math.min(1, sinAlt))) * RAD_TO_DEG$1;
   return {
     sunriseMs: Math.round(parts.midnightUtcMs + sunriseMin * 6e4),
     sunsetMs: Math.round(parts.midnightUtcMs + sunsetMin * 6e4),
@@ -71247,6 +70519,2025 @@ function analyzeRouteNightLighting(params) {
     caveatEn: "Missing lighting data does not mean a road is unlit or unsafe — it reflects where official streetlight coordinates have not yet been surveyed.",
     caveatFil: "Ang kawalan ng datos ay hindi nangangahulugang madilim o delikado ang kalsada; wala pa lamang itong opisyal na tala ng streetlight."
   };
+}
+const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
+const COMPASS_16 = [
+  "N",
+  "NNE",
+  "NE",
+  "ENE",
+  "E",
+  "ESE",
+  "SE",
+  "SSE",
+  "S",
+  "SSW",
+  "SW",
+  "WSW",
+  "W",
+  "WNW",
+  "NW",
+  "NNW"
+];
+function solarAzimuthToCompass(deg) {
+  if (!Number.isFinite(deg)) return "—";
+  const normalized = (deg % 360 + 360) % 360;
+  return COMPASS_16[Math.round(normalized / 22.5) % 16];
+}
+function formatDurationHoursMinutes(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0m";
+  const totalMin = Math.round(seconds / 60);
+  const hrs = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hrs <= 0) return `${mins}m`;
+  if (mins === 0) return `${hrs}h`;
+  return `${hrs}h ${String(mins).padStart(2, "0")}m`;
+}
+function computeSolarPosition(utcMs, lat = MARINDUQUE_SOLAR_LAT, lng = MARINDUQUE_SOLAR_LNG, options) {
+  const safeLat = Number.isFinite(lat) ? Math.max(-89.9, Math.min(89.9, lat)) : MARINDUQUE_SOLAR_LAT;
+  const safeLng = Number.isFinite(lng) ? lng : MARINDUQUE_SOLAR_LNG;
+  const safeUtcMs = Number.isFinite(utcMs) ? utcMs : Date.now();
+  const parts = getManilaDateParts(safeUtcMs);
+  const noaa = computeNoaaSolarTimes(safeUtcMs, safeLat, safeLng);
+  const daysInYear = parts.year % 4 === 0 && parts.year % 100 !== 0 || parts.year % 400 === 0 ? 366 : 365;
+  const localHourFrac = parts.hour + parts.minute / 60 + parts.second / 3600;
+  const gamma = 2 * Math.PI / daysInYear * (parts.dayOfYear - 1 + (localHourFrac - 12) / 24);
+  const eqTimeMin = 229.18 * (75e-6 + 1868e-6 * Math.cos(gamma) - 0.032077 * Math.sin(gamma) - 0.014615 * Math.cos(2 * gamma) - 0.040849 * Math.sin(2 * gamma));
+  const declRad = 6918e-6 - 0.399912 * Math.cos(gamma) + 0.070257 * Math.sin(gamma) - 6758e-6 * Math.cos(2 * gamma) + 907e-6 * Math.sin(2 * gamma) - 2697e-6 * Math.cos(3 * gamma) + 148e-5 * Math.sin(3 * gamma);
+  const tzOffsetHrs = 8;
+  const trueSolarTimeMin = (localHourFrac * 60 + eqTimeMin + 4 * safeLng - 60 * tzOffsetHrs + 1440) % 1440;
+  const hourAngleDeg = trueSolarTimeMin / 4 - 180;
+  const latRad = safeLat * DEG_TO_RAD;
+  const haRad = hourAngleDeg * DEG_TO_RAD;
+  const sinAlt = Math.max(
+    -1,
+    Math.min(
+      1,
+      Math.sin(latRad) * Math.sin(declRad) + Math.cos(latRad) * Math.cos(declRad) * Math.cos(haRad)
+    )
+  );
+  const zenithRad = Math.acos(sinAlt);
+  const solarElevationDeg = Math.round((90 - zenithRad * RAD_TO_DEG) * 10) / 10;
+  const sinZenith = Math.sin(zenithRad);
+  const denom = Math.cos(latRad) * sinZenith;
+  let solarAzimuthDeg = 0;
+  if (Math.abs(denom) > 1e-6) {
+    const cosAzRaw = (Math.sin(latRad) * Math.cos(zenithRad) - Math.sin(declRad)) / denom;
+    const cosAz = Math.max(-1, Math.min(1, cosAzRaw));
+    const acosDeg = Math.acos(cosAz) * RAD_TO_DEG;
+    solarAzimuthDeg = hourAngleDeg > 0 ? (acosDeg + 180) % 360 : (540 - acosDeg) % 360;
+  } else {
+    solarAzimuthDeg = declRad >= latRad ? 0 : 180;
+  }
+  solarAzimuthDeg = Math.round(solarAzimuthDeg * 10) / 10;
+  if (solarAzimuthDeg >= 360) solarAzimuthDeg = 0;
+  let sunriseMs = noaa.sunriseMs;
+  let sunsetMs = noaa.sunsetMs;
+  let source = "noaa_astronomical";
+  if ((options == null ? void 0 : options.openMeteoSunriseIso) && (options == null ? void 0 : options.openMeteoSunsetIso)) {
+    const srRaw = parseManilaIso(options.openMeteoSunriseIso);
+    const ssRaw = parseManilaIso(options.openMeteoSunsetIso);
+    if (srRaw !== null && ssRaw !== null && ssRaw > srRaw) {
+      const srDate = getManilaDateParts(srRaw).dateIso;
+      const ssDate = getManilaDateParts(ssRaw).dateIso;
+      const srDiffMin = Math.abs(srRaw - noaa.sunriseMs) / 6e4;
+      const ssDiffMin = Math.abs(ssRaw - noaa.sunsetMs) / 6e4;
+      if (srDate === parts.dateIso && ssDate === parts.dateIso && srDiffMin <= 35 && ssDiffMin <= 35) {
+        sunriseMs = srRaw;
+        sunsetMs = ssRaw;
+        source = "open_meteo_daily";
+      }
+    }
+  }
+  const daylightDurationSec = typeof (options == null ? void 0 : options.openMeteoDaylightSec) === "number" && Number.isFinite(options.openMeteoDaylightSec) && options.openMeteoDaylightSec > 3600 && options.openMeteoDaylightSec < 86400 && source === "open_meteo_daily" ? Math.round(options.openMeteoDaylightSec) : Math.max(0, Math.round((sunsetMs - sunriseMs) / 1e3));
+  const remainingDaylightSec = safeUtcMs < sunriseMs ? daylightDurationSec : safeUtcMs >= sunsetMs ? 0 : Math.max(0, Math.round((sunsetMs - safeUtcMs) / 1e3));
+  const isDayAstronomical = solarElevationDeg > 0 && safeUtcMs >= sunriseMs && safeUtcMs < sunsetMs;
+  const isSunsetWindow = solarElevationDeg >= -2 && solarElevationDeg <= 12 && safeUtcMs > noaa.solarNoonMs;
+  const isSunriseWindow = solarElevationDeg >= -2 && solarElevationDeg <= 12 && safeUtcMs <= noaa.solarNoonMs;
+  return {
+    lat: Math.round(safeLat * 1e4) / 1e4,
+    lng: Math.round(safeLng * 1e4) / 1e4,
+    timestampMs: safeUtcMs,
+    dateIso: parts.dateIso,
+    localTimeLabelPht: `${formatPhtClock(safeUtcMs)} PHT`,
+    timezone: "Asia/Manila",
+    solarElevationDeg,
+    solarAzimuthDeg,
+    solarAzimuthCompass: solarAzimuthToCompass(solarAzimuthDeg),
+    sunriseMs,
+    sunsetMs,
+    solarNoonMs: noaa.solarNoonMs,
+    sunriseLabelPht: `${formatPhtClock(sunriseMs)} PHT`,
+    sunsetLabelPht: `${formatPhtClock(sunsetMs)} PHT`,
+    solarNoonLabelPht: `${formatPhtClock(noaa.solarNoonMs)} PHT`,
+    daylightDurationSec,
+    daylightDurationLabel: formatDurationHoursMinutes(daylightDurationSec),
+    remainingDaylightSec,
+    remainingDaylightLabel: remainingDaylightSec <= 0 ? "0m (after sunset)" : formatDurationHoursMinutes(remainingDaylightSec),
+    isDayAstronomical,
+    isSunsetWindow,
+    isSunriseWindow,
+    source
+  };
+}
+function parseManilaIso(iso) {
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const candidate = !hasZone && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed) ? `${trimmed}+08:00` : trimmed;
+  const ms = Date.parse(candidate);
+  return Number.isFinite(ms) ? ms : null;
+}
+function resolvePermissionSafeSolarCoords(params) {
+  if (params.gpsPermissionState === "granted" && typeof params.userLat === "number" && typeof params.userLng === "number") {
+    const check = validateWeatherCoord(params.userLat, params.userLng);
+    if (check.valid && check.lat !== null && check.lng !== null) {
+      return { lat: check.lat, lng: check.lng, usingDeviceGps: true };
+    }
+  }
+  return {
+    lat: params.fallbackLat,
+    lng: params.fallbackLng,
+    usingDeviceGps: false
+  };
+}
+function formatManilaHourTick(utcMs) {
+  const shifted = new Date(utcMs + MANILA_OFFSET_MS);
+  const hh = shifted.getUTCHours();
+  const suffix = hh >= 12 ? "PM" : "AM";
+  const h12 = hh % 12 === 0 ? 12 : hh % 12;
+  return `${h12}${suffix}`;
+}
+const MAX_SOLAR_IRRADIANCE_WM2 = 1450;
+function classifySolarIntensityTier(ghiWm2, isNightContext) {
+  if (ghiWm2 === null || ghiWm2 === void 0 || !Number.isFinite(ghiWm2)) {
+    return isNightContext ? "night" : "unavailable";
+  }
+  if (ghiWm2 < 0) return "unavailable";
+  if (isNightContext && ghiWm2 <= 2) return "night";
+  if (ghiWm2 < 1) return isNightContext ? "night" : "very_low";
+  if (ghiWm2 < 200) return "very_low";
+  if (ghiWm2 < 400) return "low";
+  if (ghiWm2 < 600) return "moderate";
+  if (ghiWm2 < 800) return "high";
+  return "very_high";
+}
+function getSolarIntensityOverlayColor(params) {
+  const { ghiWm2, solarElevationDeg, condition, opacity, autoHideAtNight = true } = params;
+  const clampedOpacity = Math.max(0.1, Math.min(0.9, Number.isFinite(opacity) ? opacity : 0.58));
+  if (condition === "unavailable" || ghiWm2 === null || !Number.isFinite(ghiWm2)) {
+    return { tier: "unavailable", r: 0, g: 0, b: 0, alpha: 0, cssRgba: "rgba(0,0,0,0)" };
+  }
+  if (condition === "night" || autoHideAtNight && solarElevationDeg <= -0.5 && ghiWm2 <= 2 || ghiWm2 <= 0.5) {
+    return { tier: "night", r: 0, g: 0, b: 0, alpha: 0, cssRgba: "rgba(0,0,0,0)" };
+  }
+  const tier = classifySolarIntensityTier(ghiWm2, false);
+  let r = 254;
+  let g2 = 240;
+  let b2 = 138;
+  let baseAlpha = 0.24;
+  if (ghiWm2 < 200) {
+    const t = Math.max(0, Math.min(1, ghiWm2 / 200));
+    r = Math.round(254 - t * 1);
+    g2 = Math.round(245 - t * 16);
+    b2 = Math.round(165 - t * 65);
+    baseAlpha = 0.16 + t * 0.16;
+  } else if (ghiWm2 < 400) {
+    const t = (ghiWm2 - 200) / 200;
+    r = Math.round(253 - t * 3);
+    g2 = Math.round(224 - t * 20);
+    b2 = Math.round(71 - t * 50);
+    baseAlpha = 0.32 + t * 0.12;
+  } else if (ghiWm2 < 600) {
+    const t = (ghiWm2 - 400) / 200;
+    r = Math.round(250 - t * 5);
+    g2 = Math.round(204 - t * 46);
+    b2 = Math.round(21 - t * 10);
+    baseAlpha = 0.44 + t * 0.1;
+  } else if (ghiWm2 < 800) {
+    const t = (ghiWm2 - 600) / 200;
+    r = Math.round(245 + t * 4);
+    g2 = Math.round(158 - t * 43);
+    b2 = Math.round(11 + t * 11);
+    baseAlpha = 0.54 + t * 0.08;
+  } else {
+    const t = Math.max(0, Math.min(1, (ghiWm2 - 800) / 350));
+    r = Math.round(249 - t * 15);
+    g2 = Math.round(115 - t * 27);
+    b2 = Math.round(22 - t * 10);
+    baseAlpha = 0.62 + t * 0.12;
+  }
+  let elevationAttenuation = 1;
+  if (solarElevationDeg < 10) {
+    elevationAttenuation = Math.max(0.28, Math.min(1, (solarElevationDeg + 1) / 11));
+  }
+  if (condition === "rainy") {
+    baseAlpha *= 0.78;
+  }
+  const finalAlpha = Math.max(0.06, Math.min(0.78, baseAlpha * clampedOpacity * 1.45 * elevationAttenuation));
+  return {
+    tier,
+    r,
+    g: g2,
+    b: b2,
+    alpha: Math.round(finalAlpha * 1e3) / 1e3,
+    cssRgba: `rgba(${r}, ${g2}, ${b2}, ${finalAlpha.toFixed(3)})`
+  };
+}
+function classifySolarConditionState(params) {
+  const {
+    ghiWm2,
+    solarElevationDeg,
+    isDayModel,
+    isSunsetWindow,
+    weatherCode,
+    cloudCoverPct,
+    precipitationMm
+  } = params;
+  if (ghiWm2 === null || !Number.isFinite(ghiWm2)) {
+    return "unavailable";
+  }
+  if (!isDayModel && solarElevationDeg <= 0.2 && ghiWm2 <= 2 || solarElevationDeg < -1 && ghiWm2 <= 2) {
+    return "night";
+  }
+  const wmo = weatherCode !== null ? decodeWmoWeatherCode(weatherCode, isDayModel) : null;
+  const isRainCategory2 = (wmo == null ? void 0 : wmo.category) === "rain" || (wmo == null ? void 0 : wmo.category) === "heavy_rain" || (wmo == null ? void 0 : wmo.category) === "drizzle" || (wmo == null ? void 0 : wmo.category) === "thunderstorm";
+  if (isRainCategory2 || precipitationMm !== null && precipitationMm >= 0.4) {
+    return "rainy";
+  }
+  if (isSunsetWindow && solarElevationDeg >= -1.5 && solarElevationDeg <= 12) {
+    return "sunset";
+  }
+  if ((wmo == null ? void 0 : wmo.category) === "cloudy" || (wmo == null ? void 0 : wmo.category) === "fog" || cloudCoverPct !== null && cloudCoverPct >= 80 && ghiWm2 < 380) {
+    return "cloudy";
+  }
+  if ((wmo == null ? void 0 : wmo.category) === "partly_cloudy" || cloudCoverPct !== null && cloudCoverPct >= 30 && cloudCoverPct < 80 && ghiWm2 < 700 || solarElevationDeg > 20 && ghiWm2 < 450) {
+    return "partly_cloudy";
+  }
+  if (ghiWm2 >= 180 || solarElevationDeg > 0 && (wmo == null ? void 0 : wmo.category) === "sunny") {
+    return "sunny";
+  }
+  return "partly_cloudy";
+}
+function describeSolarCondition(condition, fil = false) {
+  switch (condition) {
+    case "sunny":
+      return { label: fil ? "Maaraw" : "Sunny", icon: "☀️", badgeColor: "#EA580C" };
+    case "partly_cloudy":
+      return { label: fil ? "Bahagyang Maulap" : "Partly Cloudy", icon: "⛅", badgeColor: "#D97706" };
+    case "cloudy":
+      return { label: fil ? "Maulap" : "Cloudy", icon: "☁️", badgeColor: "#64748B" };
+    case "rainy":
+      return { label: fil ? "Maulan" : "Rainy", icon: "🌧️", badgeColor: "#0284C7" };
+    case "sunset":
+      return { label: fil ? "Takipsilim" : "Sunset", icon: "🌇", badgeColor: "#C2410C" };
+    case "night":
+      return { label: fil ? "Gabi" : "Night", icon: "🌙", badgeColor: "#475569" };
+    default:
+      return { label: fil ? "Walang Data" : "Data Unavailable", icon: "⚠️", badgeColor: "#DC2626" };
+  }
+}
+function describeSolarDataKind(kind, fil = false) {
+  if (kind === "modeled_current_estimate") {
+    return fil ? "Kasalukuyang Modelong Taya" : "Modeled Current Estimate";
+  }
+  if (kind === "forecast") {
+    return fil ? "Oras-oras na Taya (Forecast)" : "Hourly Forecast";
+  }
+  if (kind === "historical_model") {
+    return fil ? "Nakaraang Oras ng Modelo" : "Past Model Hour";
+  }
+  return fil ? "Walang Data" : "Unavailable";
+}
+function parseOpenMeteoSolarResponse(raw, meta) {
+  const emptyError = (msg) => ({
+    id: meta.id,
+    municipality: meta.municipality,
+    label: meta.label,
+    requestedLat: meta.requestedLat,
+    requestedLng: meta.requestedLng,
+    gridLat: meta.requestedLat,
+    gridLng: meta.requestedLng,
+    fetchedAtMs: meta.fetchedAtMs,
+    source: "Open-Meteo Solar Radiation API (IFS/ICON NWP Model)",
+    providerEndpoint: meta.endpoint,
+    spatialResolutionNote: "~9–11 km regional NWP model grid (modeled horizontal/tilted irradiance, not a local street pyranometer).",
+    modelTimezone: "Asia/Manila",
+    current: null,
+    hourly: [],
+    daily: [],
+    todaySunriseIso: null,
+    todaySunsetIso: null,
+    todayDaylightDurationSec: null,
+    isFromCache: false,
+    error: msg
+  });
+  if (!raw || typeof raw !== "object") {
+    return emptyError("Malformed Open-Meteo Solar payload");
+  }
+  const obj = raw;
+  if (obj.error === true) {
+    return emptyError(
+      typeof obj.reason === "string" ? obj.reason : "Open-Meteo Solar returned API error"
+    );
+  }
+  const gridLat = finiteInRange(obj.latitude, -90, 90, 6) ?? meta.requestedLat;
+  const gridLng = finiteInRange(obj.longitude, -180, 180, 6) ?? meta.requestedLng;
+  const modelTimezone = typeof obj.timezone === "string" ? obj.timezone : "Asia/Manila";
+  const curRaw = obj.current && typeof obj.current === "object" ? obj.current : null;
+  let current = null;
+  if (curRaw) {
+    const obsIso = typeof curRaw.time === "string" ? curRaw.time : null;
+    const obsMs = parseIsoTimeMs(obsIso, true);
+    const ghi = finiteInRange(curRaw.shortwave_radiation, 0, MAX_SOLAR_IRRADIANCE_WM2, 1);
+    const direct = finiteInRange(curRaw.direct_radiation, 0, MAX_SOLAR_IRRADIANCE_WM2, 1);
+    const diffuse = finiteInRange(curRaw.diffuse_radiation, 0, MAX_SOLAR_IRRADIANCE_WM2, 1);
+    const dni = finiteInRange(curRaw.direct_normal_irradiance, 0, MAX_SOLAR_IRRADIANCE_WM2, 1);
+    const gti = finiteInRange(curRaw.global_tilted_irradiance, 0, MAX_SOLAR_IRRADIANCE_WM2, 1);
+    const terrestrial = finiteInRange(curRaw.terrestrial_radiation, 0, MAX_SOLAR_IRRADIANCE_WM2, 1);
+    const cloudCover = finiteInRange(curRaw.cloud_cover, 0, 100, 0);
+    const weatherCode = finiteInRange(curRaw.weather_code, 0, 99, 0);
+    const isDay = typeof curRaw.is_day === "number" ? curRaw.is_day === 1 : ghi !== null && ghi > 2;
+    if (ghi !== null || direct !== null || diffuse !== null) {
+      current = {
+        observationTimeIso: obsIso,
+        observationTimeMs: obsMs,
+        dataKind: "modeled_current_estimate",
+        ghiWm2: ghi,
+        directWm2: direct,
+        diffuseWm2: diffuse,
+        dniWm2: dni,
+        gtiWm2: gti,
+        terrestrialWm2: terrestrial,
+        cloudCoverPct: cloudCover,
+        weatherCode,
+        isDay
+      };
+    }
+  }
+  const refHourMs = (current == null ? void 0 : current.observationTimeMs) ?? meta.fetchedAtMs;
+  const hourlyRaw = obj.hourly && typeof obj.hourly === "object" ? obj.hourly : null;
+  const hourly = [];
+  if (hourlyRaw && Array.isArray(hourlyRaw.time)) {
+    const times = hourlyRaw.time;
+    const ghiArr = Array.isArray(hourlyRaw.shortwave_radiation) ? hourlyRaw.shortwave_radiation : [];
+    const dirArr = Array.isArray(hourlyRaw.direct_radiation) ? hourlyRaw.direct_radiation : [];
+    const difArr = Array.isArray(hourlyRaw.diffuse_radiation) ? hourlyRaw.diffuse_radiation : [];
+    const dniArr = Array.isArray(hourlyRaw.direct_normal_irradiance) ? hourlyRaw.direct_normal_irradiance : [];
+    const gtiArr = Array.isArray(hourlyRaw.global_tilted_irradiance) ? hourlyRaw.global_tilted_irradiance : [];
+    const terArr = Array.isArray(hourlyRaw.terrestrial_radiation) ? hourlyRaw.terrestrial_radiation : [];
+    const ccArr = Array.isArray(hourlyRaw.cloud_cover) ? hourlyRaw.cloud_cover : [];
+    const wcArr = Array.isArray(hourlyRaw.weather_code) ? hourlyRaw.weather_code : [];
+    const dayArr = Array.isArray(hourlyRaw.is_day) ? hourlyRaw.is_day : [];
+    for (let i2 = 0; i2 < times.length; i2++) {
+      const tIso = typeof times[i2] === "string" ? times[i2] : null;
+      const tMs = parseIsoTimeMs(tIso, true);
+      if (!tIso || tMs === null) continue;
+      const ghi = finiteInRange(ghiArr[i2], 0, MAX_SOLAR_IRRADIANCE_WM2, 1);
+      const dataKind = tMs < refHourMs - 30 * 6e4 ? "historical_model" : tMs <= refHourMs + 30 * 6e4 ? "modeled_current_estimate" : "forecast";
+      hourly.push({
+        timeIso: tIso,
+        timeMs: tMs,
+        dataKind,
+        ghiWm2: ghi,
+        directWm2: finiteInRange(dirArr[i2], 0, MAX_SOLAR_IRRADIANCE_WM2, 1),
+        diffuseWm2: finiteInRange(difArr[i2], 0, MAX_SOLAR_IRRADIANCE_WM2, 1),
+        dniWm2: finiteInRange(dniArr[i2], 0, MAX_SOLAR_IRRADIANCE_WM2, 1),
+        gtiWm2: finiteInRange(gtiArr[i2], 0, MAX_SOLAR_IRRADIANCE_WM2, 1),
+        terrestrialWm2: finiteInRange(terArr[i2], 0, MAX_SOLAR_IRRADIANCE_WM2, 1),
+        cloudCoverPct: finiteInRange(ccArr[i2], 0, 100, 0),
+        weatherCode: finiteInRange(wcArr[i2], 0, 99, 0),
+        isDay: typeof dayArr[i2] === "number" ? dayArr[i2] === 1 : (ghi ?? 0) > 2
+      });
+    }
+  }
+  const dailyRaw = obj.daily && typeof obj.daily === "object" ? obj.daily : null;
+  const daily = [];
+  const todayDateIso = getManilaDateParts(meta.fetchedAtMs).dateIso;
+  let todaySunriseIso = null;
+  let todaySunsetIso = null;
+  let todayDaylightDurationSec = null;
+  if (dailyRaw && Array.isArray(dailyRaw.time)) {
+    const dTimes = dailyRaw.time;
+    const srArr = Array.isArray(dailyRaw.sunrise) ? dailyRaw.sunrise : [];
+    const ssArr = Array.isArray(dailyRaw.sunset) ? dailyRaw.sunset : [];
+    const dlArr = Array.isArray(dailyRaw.daylight_duration) ? dailyRaw.daylight_duration : [];
+    for (let i2 = 0; i2 < dTimes.length; i2++) {
+      const dateIso = typeof dTimes[i2] === "string" ? dTimes[i2] : null;
+      if (!dateIso) continue;
+      const sunriseIso = typeof srArr[i2] === "string" ? srArr[i2] : null;
+      const sunsetIso = typeof ssArr[i2] === "string" ? ssArr[i2] : null;
+      const daylightDurationSec = finiteInRange(dlArr[i2], 0, 86400, 0);
+      daily.push({ dateIso, sunriseIso, sunsetIso, daylightDurationSec });
+      if (dateIso === todayDateIso) {
+        todaySunriseIso = sunriseIso;
+        todaySunsetIso = sunsetIso;
+        todayDaylightDurationSec = daylightDurationSec;
+      }
+    }
+  }
+  if (!current && hourly.length === 0) {
+    return emptyError("No irradiance measurements returned by Open-Meteo");
+  }
+  return {
+    id: meta.id,
+    municipality: meta.municipality,
+    label: meta.label,
+    requestedLat: meta.requestedLat,
+    requestedLng: meta.requestedLng,
+    gridLat,
+    gridLng,
+    fetchedAtMs: meta.fetchedAtMs,
+    source: "Open-Meteo Solar Radiation API (IFS/ICON NWP Model)",
+    providerEndpoint: meta.endpoint,
+    spatialResolutionNote: `NWP grid (${gridLat.toFixed(3)}°, ${gridLng.toFixed(3)}° · ~9–11 km cell). Modeled regional solar irradiance, not a street pyranometer.`,
+    modelTimezone,
+    current,
+    hourly,
+    daily,
+    todaySunriseIso,
+    todaySunsetIso,
+    todayDaylightDurationSec,
+    isFromCache: false,
+    error: null
+  };
+}
+function resolveSolarSample(params) {
+  var _a2, _b2, _c2, _d2, _e2, _f2, _g2, _h2, _i2, _j2, _k2, _l2, _m2, _n3, _o2, _p2;
+  const nowMs = params.nowMs ?? Date.now();
+  const b2 = params.bundle;
+  const lat = (b2 == null ? void 0 : b2.requestedLat) ?? ((_a2 = params.fallbackCoord) == null ? void 0 : _a2.lat) ?? 13.4483;
+  const lng = (b2 == null ? void 0 : b2.requestedLng) ?? ((_b2 = params.fallbackCoord) == null ? void 0 : _b2.lng) ?? 121.8418;
+  const municipality = (b2 == null ? void 0 : b2.municipality) ?? ((_c2 = params.fallbackCoord) == null ? void 0 : _c2.municipality) ?? findNearestMunicipalityDef(lat, lng).name;
+  const label = (b2 == null ? void 0 : b2.label) ?? municipality;
+  const findDailyForDate = (targetMs) => {
+    const dIso = getManilaDateParts(targetMs).dateIso;
+    const match = b2 == null ? void 0 : b2.daily.find((d) => d.dateIso === dIso);
+    return {
+      openMeteoSunriseIso: (match == null ? void 0 : match.sunriseIso) ?? (b2 == null ? void 0 : b2.todaySunriseIso) ?? null,
+      openMeteoSunsetIso: (match == null ? void 0 : match.sunsetIso) ?? (b2 == null ? void 0 : b2.todaySunsetIso) ?? null,
+      openMeteoDaylightSec: (match == null ? void 0 : match.daylightDurationSec) ?? (b2 == null ? void 0 : b2.todayDaylightDurationSec) ?? null
+    };
+  };
+  if (!b2 || b2.error && !b2.current && b2.hourly.length === 0) {
+    const pos2 = computeSolarPosition(nowMs, lat, lng);
+    return {
+      municipality,
+      label,
+      lat,
+      lng,
+      gridLat: lat,
+      gridLng: lng,
+      timestampIso: null,
+      timestampMs: nowMs,
+      dataKind: "unavailable",
+      ghiWm2: null,
+      directWm2: null,
+      diffuseWm2: null,
+      dniWm2: null,
+      gtiWm2: null,
+      terrestrialWm2: null,
+      cloudCoverPct: null,
+      weatherCode: null,
+      precipitationMm: null,
+      isDayModel: pos2.isDayAstronomical,
+      tier: "unavailable",
+      condition: "unavailable",
+      position: pos2,
+      isStale: true,
+      isAvailable: false
+    };
+  }
+  let chosenHourly = null;
+  if (params.selectedTimeIso) {
+    chosenHourly = b2.hourly.find((h) => h.timeIso === params.selectedTimeIso) ?? null;
+    if (!chosenHourly && b2.hourly.length > 0) {
+      const targetMs = parseIsoTimeMs(params.selectedTimeIso, true);
+      if (targetMs !== null) {
+        let bestDiff = Infinity;
+        for (const h of b2.hourly) {
+          const diff = Math.abs(h.timeMs - targetMs);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            chosenHourly = h;
+          }
+        }
+      }
+    }
+  }
+  const isTimeline = Boolean(params.selectedTimeIso && chosenHourly);
+  const sampleMs = isTimeline ? chosenHourly.timeMs : ((_d2 = b2.current) == null ? void 0 : _d2.observationTimeMs) ?? nowMs;
+  const dailySun = findDailyForDate(sampleMs);
+  const pos = computeSolarPosition(sampleMs, lat, lng, dailySun);
+  const ghiWm2 = isTimeline ? chosenHourly.ghiWm2 : ((_e2 = b2.current) == null ? void 0 : _e2.ghiWm2) ?? null;
+  const directWm2 = isTimeline ? chosenHourly.directWm2 : ((_f2 = b2.current) == null ? void 0 : _f2.directWm2) ?? null;
+  const diffuseWm2 = isTimeline ? chosenHourly.diffuseWm2 : ((_g2 = b2.current) == null ? void 0 : _g2.diffuseWm2) ?? null;
+  const dniWm2 = isTimeline ? chosenHourly.dniWm2 : ((_h2 = b2.current) == null ? void 0 : _h2.dniWm2) ?? null;
+  const gtiWm2 = isTimeline ? chosenHourly.gtiWm2 : ((_i2 = b2.current) == null ? void 0 : _i2.gtiWm2) ?? null;
+  const terrestrialWm2 = isTimeline ? chosenHourly.terrestrialWm2 : ((_j2 = b2.current) == null ? void 0 : _j2.terrestrialWm2) ?? null;
+  const wxCurrent = !isTimeline ? ((_k2 = params.weatherBundle) == null ? void 0 : _k2.current) ?? null : null;
+  const wxHourly = isTimeline && params.weatherBundle ? params.weatherBundle.hourly.find((wh) => wh.timeIso === chosenHourly.timeIso) ?? null : null;
+  const cloudCoverPct = isTimeline ? chosenHourly.cloudCoverPct ?? (wxHourly == null ? void 0 : wxHourly.cloudCoverPct) ?? null : ((_l2 = b2.current) == null ? void 0 : _l2.cloudCoverPct) ?? (wxCurrent == null ? void 0 : wxCurrent.cloudCoverPct) ?? null;
+  const weatherCode = isTimeline ? chosenHourly.weatherCode ?? (wxHourly == null ? void 0 : wxHourly.weatherCode) ?? null : ((_m2 = b2.current) == null ? void 0 : _m2.weatherCode) ?? (wxCurrent == null ? void 0 : wxCurrent.weatherCode) ?? null;
+  const precipitationMm = isTimeline ? (wxHourly == null ? void 0 : wxHourly.precipitationMm) ?? null : (wxCurrent == null ? void 0 : wxCurrent.precipitationMm) ?? null;
+  const isDayModel = isTimeline ? chosenHourly.isDay : ((_n3 = b2.current) == null ? void 0 : _n3.isDay) ?? pos.isDayAstronomical;
+  const dataKind = isTimeline ? chosenHourly.dataKind : ((_o2 = b2.current) == null ? void 0 : _o2.dataKind) ?? "modeled_current_estimate";
+  const condition = classifySolarConditionState({
+    ghiWm2,
+    solarElevationDeg: pos.solarElevationDeg,
+    isDayModel,
+    isSunsetWindow: pos.isSunsetWindow,
+    weatherCode,
+    cloudCoverPct,
+    precipitationMm
+  });
+  const tier = classifySolarIntensityTier(ghiWm2, condition === "night");
+  const isStale = !isTimeline && nowMs - b2.fetchedAtMs > 30 * 6e4;
+  return {
+    municipality,
+    label,
+    lat,
+    lng,
+    gridLat: b2.gridLat,
+    gridLng: b2.gridLng,
+    timestampIso: isTimeline ? chosenHourly.timeIso : ((_p2 = b2.current) == null ? void 0 : _p2.observationTimeIso) ?? null,
+    timestampMs: sampleMs,
+    dataKind,
+    ghiWm2,
+    directWm2,
+    diffuseWm2,
+    dniWm2,
+    gtiWm2,
+    terrestrialWm2,
+    cloudCoverPct,
+    weatherCode,
+    precipitationMm,
+    isDayModel,
+    tier,
+    condition,
+    position: pos,
+    isStale,
+    isAvailable: ghiWm2 !== null
+  };
+}
+const OPEN_METEO_SOLAR_BASE = "https://api.open-meteo.com/v1/forecast";
+const SOLAR_CURRENT_VARS = [
+  "shortwave_radiation",
+  "direct_radiation",
+  "diffuse_radiation",
+  "direct_normal_irradiance",
+  "global_tilted_irradiance",
+  "terrestrial_radiation",
+  "cloud_cover",
+  "weather_code",
+  "is_day"
+].join(",");
+const SOLAR_HOURLY_VARS = [
+  "shortwave_radiation",
+  "direct_radiation",
+  "diffuse_radiation",
+  "direct_normal_irradiance",
+  "global_tilted_irradiance",
+  "terrestrial_radiation",
+  "cloud_cover",
+  "weather_code",
+  "is_day"
+].join(",");
+const SOLAR_DAILY_VARS = ["sunrise", "sunset", "daylight_duration"].join(",");
+const inFlightRequests = /* @__PURE__ */ new Map();
+function dedupe(key, work) {
+  const existing = inFlightRequests.get(key);
+  if (existing) return existing;
+  const promise = work().finally(() => {
+    inFlightRequests.delete(key);
+  });
+  inFlightRequests.set(key, promise);
+  return promise;
+}
+async function fetchJsonTimed(url, timeoutMs = 1e4) {
+  const t0 = performance.now();
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
+    const durationMs = Math.round(performance.now() - t0);
+    if (!res.ok) {
+      return { ok: false, status: res.status, durationMs, data: null, error: `HTTP ${res.status}` };
+    }
+    const data = await res.json();
+    return { ok: true, status: res.status, durationMs, data };
+  } catch (err) {
+    const durationMs = Math.round(performance.now() - t0);
+    const msg = err instanceof Error && err.name === "AbortError" ? "Request timed out" : err instanceof Error ? err.message : "Network request failed";
+    return { ok: false, status: 0, durationMs, data: null, error: msg };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+function buildAllMunicipalitiesSolarUrl() {
+  const lats = MARINDUQUE_MUNICIPALITY_COORDS.map((m) => m.lat.toFixed(4)).join(",");
+  const lngs = MARINDUQUE_MUNICIPALITY_COORDS.map((m) => m.lng.toFixed(4)).join(",");
+  return `${OPEN_METEO_SOLAR_BASE}?latitude=${lats}&longitude=${lngs}&current=${SOLAR_CURRENT_VARS}&hourly=${SOLAR_HOURLY_VARS}&daily=${SOLAR_DAILY_VARS}&timezone=Asia%2FManila&past_days=1&forecast_days=2`;
+}
+function buildPointSolarUrl(lat, lng) {
+  return `${OPEN_METEO_SOLAR_BASE}?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&current=${SOLAR_CURRENT_VARS}&hourly=${SOLAR_HOURLY_VARS}&daily=${SOLAR_DAILY_VARS}&timezone=Asia%2FManila&past_days=1&forecast_days=2`;
+}
+async function fetchAllSixMunicipalitiesSolar(onLog) {
+  const url = buildAllMunicipalitiesSolarUrl();
+  return dedupe("solar:all6", async () => {
+    const res = await fetchJsonTimed(url, 11e3);
+    const fetchedAtMs = Date.now();
+    if (!res.ok || !res.data) {
+      onLog == null ? void 0 : onLog({
+        id: `log_solar6_${fetchedAtMs}`,
+        timestampMs: fetchedAtMs,
+        provider: "Open-Meteo Solar",
+        endpoint: url,
+        ok: false,
+        statusCode: res.status || null,
+        durationMs: res.durationMs,
+        message: res.error || "Failed to fetch solar irradiance across 6 municipalities"
+      });
+      return {
+        bundles: {},
+        error: res.error || "Failed to fetch Open-Meteo solar irradiance"
+      };
+    }
+    const list = Array.isArray(res.data) ? res.data : [res.data];
+    const bundles = {};
+    let okCount = 0;
+    for (let i2 = 0; i2 < MARINDUQUE_MUNICIPALITY_COORDS.length; i2++) {
+      const def = MARINDUQUE_MUNICIPALITY_COORDS[i2];
+      const item = list[i2];
+      const muniSlug = def.name.toLowerCase().replace(/\s+/g, "_");
+      const parsed = parseOpenMeteoSolarResponse(item, {
+        id: `solar_${muniSlug}`,
+        municipality: def.name,
+        label: def.name,
+        requestedLat: def.lat,
+        requestedLng: def.lng,
+        endpoint: buildPointSolarUrl(def.lat, def.lng),
+        fetchedAtMs
+      });
+      bundles[def.name] = parsed;
+      if (!parsed.error) okCount++;
+    }
+    onLog == null ? void 0 : onLog({
+      id: `log_solar6_${fetchedAtMs}`,
+      timestampMs: fetchedAtMs,
+      provider: "Open-Meteo Solar",
+      endpoint: url,
+      ok: okCount > 0,
+      statusCode: res.status,
+      durationMs: res.durationMs,
+      message: okCount === MARINDUQUE_MUNICIPALITY_COORDS.length ? "Loaded solar irradiance for all 6 municipalities (past 24h + 48h forecast)" : `Loaded ${okCount}/6 solar municipality grids`
+    });
+    return {
+      bundles,
+      error: okCount === 0 ? "No valid solar irradiance data returned for Marinduque" : null
+    };
+  });
+}
+async function fetchPointSolar(lat, lng, label, onLog) {
+  const check = validateWeatherCoord(lat, lng);
+  if (!check.valid || check.lat === null || check.lng === null) {
+    throw new Error("Invalid coordinates for solar irradiance lookup");
+  }
+  const url = buildPointSolarUrl(check.lat, check.lng);
+  const nearest = findNearestMunicipalityDef(check.lat, check.lng);
+  return dedupe(`solar:pt:${check.lat.toFixed(3)},${check.lng.toFixed(3)}`, async () => {
+    const res = await fetchJsonTimed(url, 1e4);
+    const fetchedAtMs = Date.now();
+    if (!res.ok || !res.data) {
+      onLog == null ? void 0 : onLog({
+        id: `log_solarpt_${fetchedAtMs}`,
+        timestampMs: fetchedAtMs,
+        provider: "Open-Meteo Solar",
+        endpoint: url,
+        ok: false,
+        statusCode: res.status || null,
+        durationMs: res.durationMs,
+        message: res.error || `Point solar fetch failed (${label})`
+      });
+      throw new Error(res.error || "Point solar irradiance fetch failed");
+    }
+    const parsed = parseOpenMeteoSolarResponse(res.data, {
+      id: `solar_pt_${check.lat.toFixed(3)}_${check.lng.toFixed(3)}`,
+      municipality: nearest.name,
+      label,
+      requestedLat: check.lat,
+      requestedLng: check.lng,
+      endpoint: url,
+      fetchedAtMs
+    });
+    onLog == null ? void 0 : onLog({
+      id: `log_solarpt_${fetchedAtMs}`,
+      timestampMs: fetchedAtMs,
+      provider: "Open-Meteo Solar",
+      endpoint: url,
+      ok: !parsed.error,
+      statusCode: res.status,
+      durationMs: res.durationMs,
+      message: parsed.error || `Loaded point solar irradiance (${label})`
+    });
+    return parsed;
+  });
+}
+const DEFAULT_WEATHER_LAYERS = {
+  animatedEffects: true,
+  rainfallRadar: false,
+  satelliteCloud: false,
+  precipitationIntensity: false,
+  cloudCoverage: false,
+  temperature: false,
+  windDirection: false,
+  windSpeed: false,
+  weatherAlerts: true
+};
+const DEFAULT_WEATHER_NOTIF_PREFS = {
+  enabled: true,
+  monitoredMunicipalities: ["Boac", "Mogpog", "Gasan", "Buenavista", "Torrijos", "Santa Cruz"],
+  rainAlert: true,
+  heavyRainAlert: true,
+  thunderstormAlert: true,
+  cycloneAlert: true,
+  strongWindAlert: true,
+  significantChangeAlert: true,
+  quietHoursEnabled: false,
+  quietStartHour: 22,
+  quietEndHour: 6
+};
+function isValidMuniName(val) {
+  return typeof val === "string" && MARINDUQUE_MUNICIPALITY_COORDS.some((m) => m.name === val);
+}
+const WeatherContext = reactExports.createContext(null);
+const WeatherProvider = ({ children }) => {
+  var _a2, _b2, _c2, _d2, _e2, _f2, _g2, _h2, _i2, _j2;
+  const {
+    isOffline,
+    userLiveTelemetry,
+    gpsPermissionState,
+    liveMeter,
+    activePlan,
+    originPoint,
+    destinationPoint,
+    driverProfile,
+    monitorRole,
+    openSubScreen,
+    showToast
+  } = useMoryon();
+  const [envPreviewId, setEnvPreviewIdState] = reactExports.useState(null);
+  const [envPreviewTour, setEnvPreviewTour] = reactExports.useState(false);
+  const setEnvPreviewId = reactExports.useCallback((id) => {
+    setEnvPreviewIdState(id);
+    if (id === null) {
+      setEnvPreviewTour(false);
+    }
+  }, []);
+  const stopEnvPreview = reactExports.useCallback(() => {
+    setEnvPreviewTour(false);
+    setEnvPreviewIdState(null);
+  }, []);
+  const initialCache = reactExports.useMemo(() => {
+    const raw = readJson(STORAGE_KEYS.weatherCache, null);
+    if (!raw || typeof raw !== "object" || !raw.municipalities) return null;
+    const marked = {};
+    for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+      const b2 = raw.municipalities[def.name];
+      if (b2 && typeof b2.fetchedAtMs === "number" && b2.fetchedAtMs > 0) {
+        marked[def.name] = { ...b2, isFromCache: true };
+      }
+    }
+    return {
+      savedAtMs: typeof raw.savedAtMs === "number" ? raw.savedAtMs : 0,
+      municipalities: marked,
+      pagasa: raw.pagasa
+    };
+  }, []);
+  const [municipalityWeather, setMunicipalityWeather] = reactExports.useState(() => (initialCache == null ? void 0 : initialCache.municipalities) ?? {});
+  const municipalityWeatherRef = reactExports.useRef(municipalityWeather);
+  reactExports.useEffect(() => {
+    municipalityWeatherRef.current = municipalityWeather;
+  }, [municipalityWeather]);
+  const [lastMunicipalSyncMs, setLastMunicipalSyncMs] = reactExports.useState(() => {
+    if (!initialCache) return null;
+    const times = Object.values(initialCache.municipalities).map((b2) => (b2 == null ? void 0 : b2.fetchedAtMs) ?? 0).filter((t) => t > 0);
+    return times.length ? Math.max(...times) : null;
+  });
+  const [isLoadingMunicipalities, setIsLoadingMunicipalities] = reactExports.useState(false);
+  const [municipalError, setMunicipalError] = reactExports.useState(null);
+  const [selectedTarget, setSelectedTarget] = reactExports.useState(() => {
+    const saved = readJson(STORAGE_KEYS.weatherSelectedMuni, "Boac");
+    const muni = isValidMuniName(saved) ? saved : "Boac";
+    const def = MARINDUQUE_MUNICIPALITY_COORDS.find((m) => m.name === muni) ?? MARINDUQUE_MUNICIPALITY_COORDS[0];
+    return {
+      kind: "municipality",
+      municipality: def.name,
+      label: `${def.name}, Marinduque`,
+      lat: def.lat,
+      lng: def.lng
+    };
+  });
+  const [gpsPointWeather, setGpsPointWeather] = reactExports.useState(null);
+  const [customPointWeather, setCustomPointWeather] = reactExports.useState(null);
+  const [isLoadingPoint, setIsLoadingPoint] = reactExports.useState(false);
+  const [weatherLayers, setWeatherLayersState] = reactExports.useState(() => {
+    const stored = readJson(STORAGE_KEYS.weatherLayers, null);
+    return { ...DEFAULT_WEATHER_LAYERS, ...stored || {} };
+  });
+  const [radar, setRadar] = reactExports.useState({
+    host: null,
+    generatedSec: null,
+    fetchedAtMs: null,
+    pastFrames: [],
+    activeFrameIndex: 0,
+    playing: false,
+    maxZoom: WEATHER_CACHE_POLICY.rainViewerMaxZoom,
+    colorScheme: WEATHER_CACHE_POLICY.rainViewerColorScheme,
+    status: "idle",
+    error: null
+  });
+  const [pagasa, setPagasa] = reactExports.useState(() => {
+    var _a3, _b3, _c3, _d3, _e3, _f3;
+    return {
+      status: ((_b3 = (_a3 = initialCache == null ? void 0 : initialCache.pagasa) == null ? void 0 : _a3.alerts) == null ? void 0 : _b3.length) ? "ok" : "idle",
+      fetchedAtMs: ((_c3 = initialCache == null ? void 0 : initialCache.pagasa) == null ? void 0 : _c3.fetchedAtMs) ?? null,
+      endpoint: PAGASA_OFFICIAL_URLS.capFeed,
+      alerts: ((_d3 = initialCache == null ? void 0 : initialCache.pagasa) == null ? void 0 : _d3.alerts) ?? [],
+      message: null,
+      transport: ((_f3 = (_e3 = initialCache == null ? void 0 : initialCache.pagasa) == null ? void 0 : _e3.alerts) == null ? void 0 : _f3.length) ? "cache" : "none"
+    };
+  });
+  const pagasaRef = reactExports.useRef(pagasa);
+  reactExports.useEffect(() => {
+    pagasaRef.current = pagasa;
+  }, [pagasa]);
+  const [notifPrefs, setNotifPrefs] = reactExports.useState(() => {
+    const saved = readJson(STORAGE_KEYS.weatherNotifPrefs, null);
+    return {
+      ...DEFAULT_WEATHER_NOTIF_PREFS,
+      ...saved || {},
+      monitoredMunicipalities: Array.isArray(saved == null ? void 0 : saved.monitoredMunicipalities) ? saved.monitoredMunicipalities.filter(isValidMuniName) : DEFAULT_WEATHER_NOTIF_PREFS.monitoredMunicipalities
+    };
+  });
+  const notifPrefsRef = reactExports.useRef(notifPrefs);
+  reactExports.useEffect(() => {
+    notifPrefsRef.current = notifPrefs;
+  }, [notifPrefs]);
+  const [notifications, setNotifications] = reactExports.useState(() => {
+    const saved = readJson(STORAGE_KEYS.weatherNotifications, []);
+    return Array.isArray(saved) ? saved.slice(0, 60) : [];
+  });
+  const notificationsRef = reactExports.useRef(notifications);
+  reactExports.useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+  const [adminAnnouncements, setAdminAnnouncements] = reactExports.useState(() => {
+    const saved = readJson(STORAGE_KEYS.weatherAdminNotices, []);
+    return Array.isArray(saved) ? saved.slice(0, 40) : [];
+  });
+  const [satellite, setSatellite] = reactExports.useState(() => ({
+    provider: "NASA GIBS / JMA Himawari-9",
+    layerId: GIBS_HIMAWARI_LAYER,
+    selectedDateIso: "default",
+    availableDates: buildRecentSatelliteDates(Date.now(), 5),
+    maxZoom: GIBS_HIMAWARI_MAX_ZOOM,
+    opacity: 0.48
+  }));
+  const [alertHistory, setAlertHistory] = reactExports.useState(() => {
+    const saved = readJson(STORAGE_KEYS.weatherAlertHistory, []);
+    return Array.isArray(saved) ? saved.slice(0, 60) : [];
+  });
+  const [cyclones, setCyclones] = reactExports.useState({
+    status: "idle",
+    fetchedAtMs: null,
+    endpoint: NASA_EONET_STORMS_ENDPOINT,
+    storms: [],
+    message: null
+  });
+  const [marineWeather, setMarineWeather] = reactExports.useState({});
+  const [marineLoading, setMarineLoading] = reactExports.useState(false);
+  const [marineError, setMarineError] = reactExports.useState(null);
+  const [marineFetchedAtMs, setMarineFetchedAtMs] = reactExports.useState(null);
+  const [airQuality, setAirQuality] = reactExports.useState(null);
+  const [airQualityLoading, setAirQualityLoading] = reactExports.useState(false);
+  const [airQualityError, setAirQualityError] = reactExports.useState(null);
+  const [historicalClimate, setHistoricalClimate] = reactExports.useState({});
+  const [historicalLoading, setHistoricalLoading] = reactExports.useState(false);
+  const [historicalError, setHistoricalError] = reactExports.useState(null);
+  const initialSolarCache = reactExports.useMemo(() => {
+    const raw = readJson(STORAGE_KEYS.solarVisionCache, null);
+    if (!raw || typeof raw !== "object" || !raw.municipalities) return null;
+    const marked = {};
+    for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+      const b2 = raw.municipalities[def.name];
+      if (b2 && typeof b2.fetchedAtMs === "number" && b2.fetchedAtMs > 0) {
+        marked[def.name] = { ...b2, isFromCache: true };
+      }
+    }
+    return marked;
+  }, []);
+  const [solarBundles, setSolarBundles] = reactExports.useState(() => initialSolarCache ?? {});
+  const solarBundlesRef = reactExports.useRef(solarBundles);
+  reactExports.useEffect(() => {
+    solarBundlesRef.current = solarBundles;
+  }, [solarBundles]);
+  const [solarGpsBundle, setSolarGpsBundle] = reactExports.useState(null);
+  const [solarLoading, setSolarLoading] = reactExports.useState(false);
+  const [solarError, setSolarError] = reactExports.useState(null);
+  const [solarLastSyncMs, setSolarLastSyncMs] = reactExports.useState(() => {
+    if (!initialSolarCache) return null;
+    const times = Object.values(initialSolarCache).map((b2) => (b2 == null ? void 0 : b2.fetchedAtMs) ?? 0).filter((t) => t > 0);
+    return times.length ? Math.max(...times) : null;
+  });
+  const [solarPrefs, setSolarPrefs] = reactExports.useState(() => {
+    const saved = readJson(STORAGE_KEYS.solarVisionPrefs, null);
+    return {
+      ...DEFAULT_SOLAR_VISION_PREFS,
+      ...saved || {},
+      opacity: typeof (saved == null ? void 0 : saved.opacity) === "number" && Number.isFinite(saved.opacity) ? Math.max(0.15, Math.min(0.85, saved.opacity)) : DEFAULT_SOLAR_VISION_PREFS.opacity,
+      focusTarget: (saved == null ? void 0 : saved.focusTarget) === "gps" || isValidMuniName(saved == null ? void 0 : saved.focusTarget) ? saved.focusTarget : DEFAULT_SOLAR_VISION_PREFS.focusTarget
+    };
+  });
+  const lastSolarGpsFetchRef = reactExports.useRef(null);
+  const [apiLogs, setApiLogs] = reactExports.useState([]);
+  const [routeWeather, setRouteWeather] = reactExports.useState(null);
+  const lastManualRefreshRef = reactExports.useRef(0);
+  const lastGpsFetchCoordRef = reactExports.useRef(null);
+  const isOfflineRef = reactExports.useRef(isOffline);
+  reactExports.useEffect(() => {
+    isOfflineRef.current = isOffline;
+  }, [isOffline]);
+  const appendLog = reactExports.useCallback((entry) => {
+    if (!entry) return;
+    setApiLogs((prev) => [entry, ...prev].slice(0, 80));
+  }, []);
+  const persistCache = reactExports.useCallback(
+    (nextMunis, nextPagasa) => {
+      const payload = {
+        savedAtMs: Date.now(),
+        municipalities: nextMunis,
+        pagasa: nextPagasa ?? (pagasaRef.current.fetchedAtMs ? { fetchedAtMs: pagasaRef.current.fetchedAtMs, alerts: pagasaRef.current.alerts } : void 0)
+      };
+      writeJson(STORAGE_KEYS.weatherCache, payload);
+    },
+    []
+  );
+  const runNotificationCheck = reactExports.useCallback(
+    (prevBundles, nextBundles, alerts) => {
+      const existingKeys = new Set(notificationsRef.current.map((n) => n.dedupeKey));
+      const created = evaluateWeatherNotifications({
+        prevBundles,
+        nextBundles,
+        officialAlerts: alerts,
+        prefs: notifPrefsRef.current,
+        existingDedupeKeys: existingKeys
+      });
+      if (!created.length) return;
+      const nowMs = Date.now();
+      const quiet = isInQuietHours(notifPrefsRef.current, nowMs);
+      const allowed = quiet ? created.filter((n) => n.severity === "emergency" || n.kind === "tropical_cyclone") : created;
+      if (!allowed.length) return;
+      const merged = [...allowed, ...notificationsRef.current].slice(0, 60);
+      notificationsRef.current = merged;
+      setNotifications(merged);
+      writeJson(STORAGE_KEYS.weatherNotifications, merged);
+      const urgent = allowed.find(
+        (n) => n.severity === "emergency" || n.severity === "warning"
+      );
+      if (urgent && (!quiet || urgent.severity === "emergency")) {
+        showToast(`⚠️ ${urgent.title}`);
+      }
+    },
+    [showToast]
+  );
+  const syncAlertHistory = reactExports.useCallback((activeAlerts, nowMs) => {
+    setAlertHistory((prev) => {
+      const activeIds = new Set(activeAlerts.map((a) => a.id));
+      const map = /* @__PURE__ */ new Map();
+      for (const old of prev) {
+        const expMs = old.expiresAtIso ? Date.parse(old.expiresAtIso) : NaN;
+        const expired = !activeIds.has(old.id) || Number.isFinite(expMs) && expMs < nowMs;
+        map.set(old.id, { ...old, status: expired ? "expired" : "active" });
+      }
+      for (const a of activeAlerts) {
+        const existing = map.get(a.id);
+        map.set(a.id, {
+          ...a,
+          firstSeenAtMs: (existing == null ? void 0 : existing.firstSeenAtMs) ?? nowMs,
+          lastSeenAtMs: nowMs,
+          status: "active"
+        });
+      }
+      const next = Array.from(map.values()).sort((a, b2) => {
+        if (a.status !== b2.status) return a.status === "active" ? -1 : 1;
+        return (b2.issuedAtMs ?? b2.lastSeenAtMs) - (a.issuedAtMs ?? a.lastSeenAtMs);
+      }).slice(0, 60);
+      writeJson(STORAGE_KEYS.weatherAlertHistory, next);
+      return next;
+    });
+  }, []);
+  const clearExpiredAlertHistory = reactExports.useCallback(() => {
+    setAlertHistory((prev) => {
+      const next = prev.filter((a) => a.status === "active");
+      writeJson(STORAGE_KEYS.weatherAlertHistory, next);
+      return next;
+    });
+    showToast("Cleared expired alert history");
+  }, [showToast]);
+  const setSatelliteDate = reactExports.useCallback((dateIso) => {
+    const clean = dateIso.trim();
+    if (clean !== "default" && !/^\d{4}-\d{2}-\d{2}$/.test(clean)) return;
+    setSatellite((prev) => ({ ...prev, selectedDateIso: clean }));
+  }, []);
+  const loadMarineWeather = reactExports.useCallback(
+    async (force = false) => {
+      if (isOfflineRef.current) {
+        setMarineError("Offline — marine wave forecasts require internet connection");
+        return;
+      }
+      setMarineLoading(true);
+      setMarineError(null);
+      const res = await fetchAllSixMarineWeather(force);
+      appendLog(res.log);
+      if (res.ok) {
+        setMarineWeather((prev) => ({ ...prev, ...res.bundles }));
+        setMarineFetchedAtMs(res.fetchedAtMs);
+        setMarineError(null);
+      } else {
+        setMarineError(res.error || "Marine wave data unavailable");
+      }
+      setMarineLoading(false);
+    },
+    [appendLog]
+  );
+  const selectedTargetRef = reactExports.useRef(selectedTarget);
+  reactExports.useEffect(() => {
+    selectedTargetRef.current = selectedTarget;
+  }, [selectedTarget]);
+  const loadAirQualityForTarget = reactExports.useCallback(
+    async (force = false) => {
+      if (isOfflineRef.current) {
+        setAirQualityError("Offline — air quality & live UV index require internet");
+        return;
+      }
+      const tgt = selectedTargetRef.current;
+      setAirQualityLoading(true);
+      setAirQualityError(null);
+      const res = await fetchPointAirQuality(tgt.lat, tgt.lng, tgt.label, force);
+      appendLog(res.log);
+      if (res.bundle) {
+        setAirQuality(res.bundle);
+      }
+      if (!res.ok) {
+        setAirQualityError(res.error || "Air quality data unavailable");
+      }
+      setAirQualityLoading(false);
+    },
+    [appendLog]
+  );
+  const loadHistoricalClimate = reactExports.useCallback(
+    async (muni, force = false) => {
+      if (isOfflineRef.current) {
+        setHistoricalError("Offline — ERA5 historical reanalysis requires internet");
+        return;
+      }
+      setHistoricalLoading(true);
+      setHistoricalError(null);
+      const res = await fetchMunicipalityHistoricalClimate(muni, force);
+      appendLog(res.log);
+      if (res.bundle) {
+        setHistoricalClimate((prev) => ({ ...prev, [muni]: res.bundle }));
+      }
+      if (!res.ok) {
+        setHistoricalError(res.error || "Historical climate data unavailable");
+      }
+      setHistoricalLoading(false);
+    },
+    [appendLog]
+  );
+  const loadCyclones = reactExports.useCallback(
+    async (force = false) => {
+      if (isOfflineRef.current) {
+        setCyclones((prev) => ({
+          ...prev,
+          status: prev.storms.length ? "ok" : "offline",
+          message: "Offline — unable to refresh NASA EONET severe storm tracks."
+        }));
+        return;
+      }
+      setCyclones((prev) => ({ ...prev, status: "loading", message: null }));
+      const res = await fetchActiveTropicalCyclones(force);
+      appendLog(res.log);
+      if (res.ok) {
+        const parCount = res.storms.filter((s) => s.inPar).length;
+        setCyclones({
+          status: "ok",
+          fetchedAtMs: res.fetchedAtMs,
+          endpoint: NASA_EONET_STORMS_ENDPOINT,
+          storms: res.storms,
+          message: parCount > 0 ? `${parCount} active cyclone(s) tracked inside the Philippine Area of Responsibility (PAR). Verify official PAGASA bulletins.` : "No active tropical cyclone currently tracked inside the Philippine Area of Responsibility (PAR)."
+        });
+      } else {
+        setCyclones((prev) => ({
+          ...prev,
+          status: "error",
+          message: res.error || "Unable to load NASA EONET severe storm feed."
+        }));
+      }
+    },
+    [appendLog]
+  );
+  const refreshRadarNow = reactExports.useCallback(async () => {
+    if (isOfflineRef.current) {
+      setRadar((prev) => ({
+        ...prev,
+        status: prev.pastFrames.length ? "ok" : "offline",
+        error: "Offline — radar tiles require internet connection"
+      }));
+      return;
+    }
+    setRadar((prev) => ({ ...prev, status: "loading", error: null }));
+    const res = await fetchRainViewerRadarMetadata();
+    appendLog(res.log);
+    if (res.ok && res.host && res.pastFrames.length) {
+      setRadar((prev) => ({
+        ...prev,
+        host: res.host,
+        generatedSec: res.generatedSec,
+        fetchedAtMs: res.fetchedAtMs,
+        pastFrames: res.pastFrames,
+        activeFrameIndex: res.pastFrames.length - 1,
+        // Latest real observed frame
+        status: "ok",
+        error: null
+      }));
+    } else {
+      setRadar((prev) => ({
+        ...prev,
+        status: prev.pastFrames.length ? "ok" : "error",
+        error: res.error || "RainViewer radar unavailable"
+      }));
+    }
+  }, [appendLog]);
+  const refreshAllWeather = reactExports.useCallback(
+    async (manual = false) => {
+      const nowMs = Date.now();
+      if (manual) {
+        const elapsed = nowMs - lastManualRefreshRef.current;
+        if (elapsed < WEATHER_CACHE_POLICY.manualRefreshCooldownMs) {
+          const waitSec = Math.ceil((WEATHER_CACHE_POLICY.manualRefreshCooldownMs - elapsed) / 1e3);
+          showToast(`Weather refreshed recently — retry in ${waitSec}s`);
+          return;
+        }
+        lastManualRefreshRef.current = nowMs;
+      }
+      if (isOfflineRef.current) {
+        setMunicipalError("Offline — showing last cached weather data where available");
+        setPagasa((prev) => ({
+          ...prev,
+          status: prev.alerts.length ? "ok" : "offline",
+          message: "Offline — unable to refresh official DOST-PAGASA feed."
+        }));
+        if (manual) showToast("Offline — displaying cached weather");
+        return;
+      }
+      setIsLoadingMunicipalities(true);
+      setMunicipalError(null);
+      setPagasa((prev) => ({ ...prev, status: "loading" }));
+      const [sixRes, pagasaRes] = await Promise.all([
+        fetchAllSixMunicipalitiesWeather(),
+        fetchPagasaOfficialAlerts()
+      ]);
+      appendLog(sixRes.log);
+      appendLog(pagasaRes.log);
+      const prevMunis = municipalityWeatherRef.current;
+      let mergedMunis = prevMunis;
+      if (sixRes.ok) {
+        mergedMunis = { ...prevMunis, ...sixRes.bundles };
+        municipalityWeatherRef.current = mergedMunis;
+        setMunicipalityWeather(mergedMunis);
+        setLastMunicipalSyncMs(sixRes.fetchedAtMs);
+        setMunicipalError(null);
+      } else {
+        setMunicipalError(sixRes.error || "Weather provider unavailable");
+      }
+      const nextPagasa = pagasaRes.status === "ok" ? {
+        status: "ok",
+        fetchedAtMs: pagasaRes.fetchedAtMs,
+        endpoint: PAGASA_OFFICIAL_URLS.capFeed,
+        alerts: pagasaRes.alerts,
+        message: pagasaRes.message,
+        transport: pagasaRes.transport
+      } : {
+        ...pagasaRef.current,
+        status: pagasaRes.status,
+        endpoint: PAGASA_OFFICIAL_URLS.capFeed,
+        message: pagasaRes.message,
+        transport: pagasaRes.transport
+      };
+      pagasaRef.current = nextPagasa;
+      setPagasa(nextPagasa);
+      if (pagasaRes.status === "ok") {
+        syncAlertHistory(pagasaRes.alerts, pagasaRes.fetchedAtMs);
+      }
+      if (sixRes.ok || pagasaRes.status === "ok") {
+        persistCache(
+          mergedMunis,
+          pagasaRes.status === "ok" ? { fetchedAtMs: pagasaRes.fetchedAtMs, alerts: pagasaRes.alerts } : void 0
+        );
+        runNotificationCheck(prevMunis, mergedMunis, nextPagasa.alerts);
+      }
+      if (weatherLayers.rainfallRadar) {
+        await refreshRadarNow();
+      }
+      setIsLoadingMunicipalities(false);
+      if (manual) {
+        showToast(
+          sixRes.ok ? "Updated weather for all 6 Marinduque municipalities" : "Weather refresh failed — showing cached data"
+        );
+      }
+    },
+    [appendLog, persistCache, refreshRadarNow, runNotificationCheck, showToast, syncAlertHistory, weatherLayers.rainfallRadar]
+  );
+  reactExports.useEffect(() => {
+    const cacheAge = lastMunicipalSyncMs ? Date.now() - lastMunicipalSyncMs : Infinity;
+    const hasAllSix = MARINDUQUE_MUNICIPALITY_COORDS.every((m) => Boolean(municipalityWeatherRef.current[m.name]));
+    if (!hasAllSix || cacheAge >= WEATHER_CACHE_POLICY.openMeteoTtlMs) {
+      const defer = window.setTimeout(() => {
+        void refreshAllWeather(false);
+      }, 350);
+      return () => window.clearTimeout(defer);
+    }
+    return void 0;
+  }, []);
+  reactExports.useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (isOfflineRef.current) return;
+      void refreshAllWeather(false);
+    }, WEATHER_CACHE_POLICY.openMeteoTtlMs);
+    const onOnline = () => {
+      void refreshAllWeather(false);
+    };
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [refreshAllWeather]);
+  reactExports.useEffect(() => {
+    if (!weatherLayers.rainfallRadar) {
+      setRadar((prev) => prev.playing ? { ...prev, playing: false } : prev);
+      return;
+    }
+    const age = radar.fetchedAtMs ? Date.now() - radar.fetchedAtMs : Infinity;
+    if (radar.pastFrames.length === 0 || age >= WEATHER_CACHE_POLICY.rainViewerTtlMs) {
+      void refreshRadarNow();
+    }
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (isOfflineRef.current) return;
+      void refreshRadarNow();
+    }, WEATHER_CACHE_POLICY.rainViewerTtlMs);
+    return () => window.clearInterval(id);
+  }, [weatherLayers.rainfallRadar]);
+  reactExports.useEffect(() => {
+    if (!weatherLayers.rainfallRadar || !radar.playing || radar.pastFrames.length < 2) return;
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setRadar((prev) => {
+        if (prev.pastFrames.length < 2) return prev;
+        return {
+          ...prev,
+          activeFrameIndex: (prev.activeFrameIndex + 1) % prev.pastFrames.length
+        };
+      });
+    }, 950);
+    return () => window.clearInterval(id);
+  }, [weatherLayers.rainfallRadar, radar.playing, radar.pastFrames.length]);
+  const activeGpsLat = liveMeter.status !== "idle" && liveMeter.lastFixMs > 0 ? ((_a2 = liveMeter.rawLocation) == null ? void 0 : _a2.latitude) ?? ((_b2 = liveMeter.displayLocation) == null ? void 0 : _b2.lat) ?? null : userLiveTelemetry.watching && userLiveTelemetry.hasRealFix ? ((_c2 = userLiveTelemetry.rawLocation) == null ? void 0 : _c2.latitude) ?? ((_d2 = userLiveTelemetry.displayLocation) == null ? void 0 : _d2.lat) ?? null : null;
+  const activeGpsLng = liveMeter.status !== "idle" && liveMeter.lastFixMs > 0 ? ((_e2 = liveMeter.rawLocation) == null ? void 0 : _e2.longitude) ?? ((_f2 = liveMeter.displayLocation) == null ? void 0 : _f2.lng) ?? null : userLiveTelemetry.watching && userLiveTelemetry.hasRealFix ? ((_g2 = userLiveTelemetry.rawLocation) == null ? void 0 : _g2.longitude) ?? ((_h2 = userLiveTelemetry.displayLocation) == null ? void 0 : _h2.lng) ?? null : null;
+  const activeGpsAreaLabel = liveMeter.status !== "idle" && liveMeter.lastFixMs > 0 ? ((_i2 = liveMeter.areaContext) == null ? void 0 : _i2.label) || "My GPS Location" : userLiveTelemetry.watching && userLiveTelemetry.hasRealFix ? ((_j2 = userLiveTelemetry.areaContext) == null ? void 0 : _j2.label) || "My GPS Location" : null;
+  reactExports.useEffect(() => {
+    if (activeGpsLat === null || activeGpsLng === null) return;
+    if (!validateWeatherCoord(activeGpsLat, activeGpsLng).valid) return;
+    if (isOfflineRef.current) return;
+    const prev = lastGpsFetchCoordRef.current;
+    const nowMs = Date.now();
+    if (prev && haversineKm(prev.lat, prev.lng, activeGpsLat, activeGpsLng) < 1.2 && nowMs - prev.atMs < WEATHER_CACHE_POLICY.pointTtlMs) {
+      return;
+    }
+    lastGpsFetchCoordRef.current = { lat: activeGpsLat, lng: activeGpsLng, atMs: nowMs };
+    const nearMuni = findNearestMunicipalityDef(activeGpsLat, activeGpsLng);
+    let cancelled = false;
+    void fetchPointWeather(
+      activeGpsLat,
+      activeGpsLng,
+      activeGpsAreaLabel || `Near ${nearMuni.name}`,
+      nearMuni.name
+    ).then((res) => {
+      if (cancelled) return;
+      appendLog(res.log);
+      if (res.bundle) setGpsPointWeather(res.bundle);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGpsLat, activeGpsLng, activeGpsAreaLabel, appendLog]);
+  const refreshSolarVision = reactExports.useCallback(
+    async (force = false) => {
+      if (isOfflineRef.current) {
+        setSolarError(
+          Object.keys(solarBundlesRef.current).length > 0 ? "Offline — displaying previously cached solar radiation data" : "Offline — solar radiation data unavailable"
+        );
+        return;
+      }
+      const existingTimes = Object.values(solarBundlesRef.current).map((b2) => (b2 == null ? void 0 : b2.fetchedAtMs) ?? 0).filter((t) => t > 0);
+      const newestMs = existingTimes.length ? Math.max(...existingTimes) : 0;
+      if (!force && newestMs > 0 && Date.now() - newestMs < WEATHER_CACHE_POLICY.openMeteoTtlMs) {
+        return;
+      }
+      setSolarLoading(true);
+      setSolarError(null);
+      const res = await fetchAllSixMunicipalitiesSolar(appendLog);
+      if (Object.keys(res.bundles).length > 0) {
+        setSolarBundles((prev) => {
+          const next = { ...prev, ...res.bundles };
+          writeJson(STORAGE_KEYS.solarVisionCache, {
+            savedAtMs: Date.now(),
+            municipalities: next
+          });
+          return next;
+        });
+        setSolarLastSyncMs(Date.now());
+        setSolarError(res.error);
+      } else {
+        setSolarError(res.error || "Solar irradiance data unavailable");
+      }
+      setSolarLoading(false);
+    },
+    [appendLog]
+  );
+  reactExports.useEffect(() => {
+    if (!solarPrefs.enabled) return;
+    void refreshSolarVision(false);
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (isOfflineRef.current) return;
+      void refreshSolarVision(false);
+    }, WEATHER_CACHE_POLICY.openMeteoTtlMs);
+    return () => window.clearInterval(id);
+  }, [solarPrefs.enabled, refreshSolarVision]);
+  const solarGpsCoords = reactExports.useMemo(
+    () => resolvePermissionSafeSolarCoords({
+      gpsPermissionState,
+      userLat: activeGpsLat,
+      userLng: activeGpsLng,
+      fallbackLat: MARINDUQUE_MUNICIPALITY_COORDS[0].lat,
+      fallbackLng: MARINDUQUE_MUNICIPALITY_COORDS[0].lng
+    }),
+    [gpsPermissionState, activeGpsLat, activeGpsLng]
+  );
+  reactExports.useEffect(() => {
+    if (!solarPrefs.enabled || !solarGpsCoords.usingDeviceGps) return;
+    if (isOfflineRef.current) return;
+    const prev = lastSolarGpsFetchRef.current;
+    const nowMs = Date.now();
+    if (prev && haversineKm(prev.lat, prev.lng, solarGpsCoords.lat, solarGpsCoords.lng) < 1.2 && nowMs - prev.atMs < WEATHER_CACHE_POLICY.pointTtlMs) {
+      return;
+    }
+    lastSolarGpsFetchRef.current = { lat: solarGpsCoords.lat, lng: solarGpsCoords.lng, atMs: nowMs };
+    let cancelled = false;
+    void fetchPointSolar(
+      solarGpsCoords.lat,
+      solarGpsCoords.lng,
+      activeGpsAreaLabel || "My GPS Location",
+      appendLog
+    ).then((bundle) => {
+      if (!cancelled) setSolarGpsBundle(bundle);
+    }).catch(() => {
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    solarPrefs.enabled,
+    solarGpsCoords.usingDeviceGps,
+    solarGpsCoords.lat,
+    solarGpsCoords.lng,
+    activeGpsAreaLabel,
+    appendLog
+  ]);
+  const updateSolarPrefs = reactExports.useCallback((patch) => {
+    setSolarPrefs((prev) => {
+      const next = {
+        ...prev,
+        ...patch,
+        opacity: typeof patch.opacity === "number" ? Math.max(0.15, Math.min(0.85, patch.opacity)) : prev.opacity
+      };
+      writeJson(STORAGE_KEYS.solarVisionPrefs, next);
+      return next;
+    });
+  }, []);
+  const setSolarVisionEnabled = reactExports.useCallback(
+    (enabled) => {
+      updateSolarPrefs({ enabled });
+    },
+    [updateSolarPrefs]
+  );
+  const setSolarVisionOpacity = reactExports.useCallback(
+    (opacity) => {
+      updateSolarPrefs({ opacity });
+    },
+    [updateSolarPrefs]
+  );
+  const setSolarVisionTimeIso = reactExports.useCallback(
+    (selectedTimeIso) => {
+      updateSolarPrefs({ selectedTimeIso });
+    },
+    [updateSolarPrefs]
+  );
+  const setSolarVisionAutoHideAtNight = reactExports.useCallback(
+    (autoHideAtNight) => {
+      updateSolarPrefs({ autoHideAtNight });
+    },
+    [updateSolarPrefs]
+  );
+  const setSolarVisionFocusTarget = reactExports.useCallback(
+    (focusTarget) => {
+      if (focusTarget === "gps" && !solarGpsCoords.usingDeviceGps) {
+        showToast("Grant location permission & start Live GPS to view device-position solar data");
+        return;
+      }
+      updateSolarPrefs({ focusTarget });
+    },
+    [solarGpsCoords.usingDeviceGps, updateSolarPrefs, showToast]
+  );
+  const clearSolarVisionCache = reactExports.useCallback(() => {
+    setSolarBundles({});
+    setSolarGpsBundle(null);
+    setSolarLastSyncMs(null);
+    setSolarError(null);
+    lastSolarGpsFetchRef.current = null;
+    writeJson(STORAGE_KEYS.solarVisionCache, null);
+    showToast("Cleared cached SolarVision radiation data");
+  }, [showToast]);
+  const solarMunicipalSamples = reactExports.useMemo(() => {
+    const nowMs = Date.now();
+    const out = {};
+    for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+      out[def.name] = resolveSolarSample({
+        bundle: solarBundles[def.name],
+        weatherBundle: municipalityWeather[def.name],
+        selectedTimeIso: solarPrefs.selectedTimeIso,
+        nowMs,
+        fallbackCoord: { municipality: def.name, lat: def.lat, lng: def.lng }
+      });
+    }
+    return out;
+  }, [solarBundles, municipalityWeather, solarPrefs.selectedTimeIso]);
+  const activeSolarSample = reactExports.useMemo(() => {
+    const nowMs = Date.now();
+    if (solarPrefs.focusTarget === "gps" && solarGpsCoords.usingDeviceGps) {
+      const nearest = findNearestMunicipalityDef(solarGpsCoords.lat, solarGpsCoords.lng);
+      const bundle = solarGpsBundle ?? solarBundles[nearest.name];
+      return resolveSolarSample({
+        bundle,
+        weatherBundle: gpsPointWeather ?? municipalityWeather[nearest.name],
+        selectedTimeIso: solarPrefs.selectedTimeIso,
+        nowMs,
+        fallbackCoord: {
+          municipality: nearest.name,
+          lat: solarGpsCoords.lat,
+          lng: solarGpsCoords.lng
+        }
+      });
+    }
+    const targetMuni = solarPrefs.focusTarget !== "gps" ? solarPrefs.focusTarget : selectedTarget.municipality;
+    return solarMunicipalSamples[targetMuni] ?? resolveSolarSample({
+      bundle: solarBundles.Boac,
+      weatherBundle: municipalityWeather.Boac,
+      selectedTimeIso: solarPrefs.selectedTimeIso,
+      nowMs,
+      fallbackCoord: { municipality: "Boac", lat: 13.4483, lng: 121.8418 }
+    });
+  }, [
+    solarPrefs.focusTarget,
+    solarPrefs.selectedTimeIso,
+    solarGpsCoords.usingDeviceGps,
+    solarGpsCoords.lat,
+    solarGpsCoords.lng,
+    solarGpsBundle,
+    solarBundles,
+    gpsPointWeather,
+    municipalityWeather,
+    selectedTarget.municipality,
+    solarMunicipalSamples
+  ]);
+  reactExports.useEffect(() => {
+    var _a3, _b3, _c3, _d3;
+    if (!activePlan) {
+      setRouteWeather(null);
+      return;
+    }
+    const geom = activePlan.geometry || [];
+    const origLat = (originPoint == null ? void 0 : originPoint.lat) ?? (((_a3 = geom[0]) == null ? void 0 : _a3[1]) ?? null);
+    const origLng = (originPoint == null ? void 0 : originPoint.lng) ?? (((_b3 = geom[0]) == null ? void 0 : _b3[0]) ?? null);
+    const destLat = (destinationPoint == null ? void 0 : destinationPoint.lat) ?? (((_c3 = geom[geom.length - 1]) == null ? void 0 : _c3[1]) ?? null);
+    const destLng = (destinationPoint == null ? void 0 : destinationPoint.lng) ?? (((_d3 = geom[geom.length - 1]) == null ? void 0 : _d3[0]) ?? null);
+    if (origLat === null || origLng === null || destLat === null || destLng === null) {
+      setRouteWeather(null);
+      return;
+    }
+    const etaMin = Math.max(1, Math.round(activePlan.totalMinutes || 0));
+    const routeKey = `${origLat.toFixed(3)},${origLng.toFixed(3)}->${destLat.toFixed(3)},${destLng.toFixed(3)}:${etaMin}`;
+    const midSpecs = [];
+    if (geom.length >= 6 && activePlan.totalDistanceKm >= 8) {
+      const fractions = activePlan.totalDistanceKm >= 24 ? [0.35, 0.7] : [0.5];
+      for (const frac of fractions) {
+        const pt2 = geom[Math.min(geom.length - 1, Math.max(1, Math.floor(geom.length * frac)))];
+        if (pt2 && Number.isFinite(pt2[1]) && Number.isFinite(pt2[0])) {
+          const near = findNearestMunicipalityDef(pt2[1], pt2[0]);
+          midSpecs.push({ lat: pt2[1], lng: pt2[0], fraction: frac, label: `Along ${near.name}` });
+        }
+      }
+    }
+    let cancelled = false;
+    const resolveBundleForCoord = async (lat, lng, label) => {
+      const near = findNearestMunicipalityDef(lat, lng);
+      const cachedMuni = municipalityWeatherRef.current[near.name];
+      if (cachedMuni && haversineKm(lat, lng, near.lat, near.lng) <= 3.5 && Date.now() - cachedMuni.fetchedAtMs < WEATHER_CACHE_POLICY.openMeteoTtlMs) {
+        return cachedMuni;
+      }
+      if (isOfflineRef.current) {
+        return cachedMuni ?? null;
+      }
+      const res = await fetchPointWeather(lat, lng, label, near.name);
+      if (res.log) appendLog(res.log);
+      return res.bundle ?? cachedMuni ?? null;
+    };
+    const run = async () => {
+      const nowMs = Date.now();
+      setRouteWeather(
+        (prev) => prev && prev.routeKey === routeKey ? prev : buildRouteWeatherReport({
+          routeKey,
+          etaMinutes: etaMin,
+          origin: null,
+          intermediates: [],
+          destination: null,
+          officialAlerts: pagasaRef.current.alerts,
+          nowMs,
+          isLoading: true
+        })
+      );
+      const [origBundle, destBundle, ...midBundles] = await Promise.all([
+        resolveBundleForCoord(origLat, origLng, activePlan.fromName || "Start"),
+        resolveBundleForCoord(destLat, destLng, activePlan.toName || "Destination"),
+        ...midSpecs.map((ms) => resolveBundleForCoord(ms.lat, ms.lng, ms.label))
+      ]);
+      if (cancelled) return;
+      const toSample = (role, label, lat, lng, etaOffsetMin, b2) => ({
+        role,
+        label,
+        municipality: (b2 == null ? void 0 : b2.municipality) ?? findNearestMunicipalityDef(lat, lng).name,
+        lat,
+        lng,
+        current: (b2 == null ? void 0 : b2.current) ?? null,
+        etaForecast: b2 ? pickForecastForTimestamp(b2.hourly, nowMs + etaOffsetMin * 6e4) : null,
+        etaOffsetMin,
+        fetchedAtMs: (b2 == null ? void 0 : b2.fetchedAtMs) ?? null,
+        source: (b2 == null ? void 0 : b2.source) ?? "Open-Meteo"
+      });
+      const originSample = toSample("origin", activePlan.fromName || "Starting location", origLat, origLng, 0, origBundle);
+      const destSample = toSample("destination", activePlan.toName || "Destination", destLat, destLng, etaMin, destBundle);
+      const interSamples = midSpecs.map(
+        (ms, i2) => toSample(
+          "intermediate",
+          ms.label,
+          ms.lat,
+          ms.lng,
+          Math.round(etaMin * ms.fraction),
+          midBundles[i2] ?? null
+        )
+      );
+      const report = buildRouteWeatherReport({
+        routeKey,
+        etaMinutes: etaMin,
+        origin: originSample,
+        intermediates: interSamples,
+        destination: destSample,
+        officialAlerts: pagasaRef.current.alerts,
+        nowMs: Date.now(),
+        isLoading: false,
+        error: !origBundle && !destBundle ? "Weather data unavailable for this route (check connection)." : null
+      });
+      setRouteWeather(report);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [activePlan, originPoint, destinationPoint, lastMunicipalSyncMs, pagasa.alerts, appendLog]);
+  const selectMunicipality = reactExports.useCallback((muni) => {
+    const def = MARINDUQUE_MUNICIPALITY_COORDS.find((m) => m.name === muni) ?? MARINDUQUE_MUNICIPALITY_COORDS[0];
+    setSelectedTarget({
+      kind: "municipality",
+      municipality: def.name,
+      label: `${def.name}, Marinduque`,
+      lat: def.lat,
+      lng: def.lng
+    });
+    writeJson(STORAGE_KEYS.weatherSelectedMuni, def.name);
+  }, []);
+  const selectGpsWeather = reactExports.useCallback(() => {
+    if (activeGpsLat === null || activeGpsLng === null) {
+      showToast("Start Live GPS on the map to monitor exact device weather");
+      return;
+    }
+    const near = findNearestMunicipalityDef(activeGpsLat, activeGpsLng);
+    setSelectedTarget({
+      kind: "gps",
+      municipality: near.name,
+      label: activeGpsAreaLabel || `My GPS (${near.name})`,
+      lat: activeGpsLat,
+      lng: activeGpsLng
+    });
+  }, [activeGpsLat, activeGpsLng, activeGpsAreaLabel, showToast]);
+  const inspectWeatherAtPoint = reactExports.useCallback(
+    async (lat, lng, label, openDashboard = true) => {
+      if (!validateWeatherCoord(lat, lng).valid) {
+        showToast("Invalid coordinates for weather lookup");
+        return;
+      }
+      const near = findNearestMunicipalityDef(lat, lng);
+      setSelectedTarget({
+        kind: "point",
+        municipality: near.name,
+        label,
+        lat,
+        lng
+      });
+      if (openDashboard) openSubScreen("weather_dashboard");
+      setIsLoadingPoint(true);
+      const res = await fetchPointWeather(lat, lng, label, near.name);
+      appendLog(res.log);
+      setIsLoadingPoint(false);
+      if (res.bundle) {
+        setCustomPointWeather(res.bundle);
+      } else if (municipalityWeatherRef.current[near.name]) {
+        setCustomPointWeather({
+          ...municipalityWeatherRef.current[near.name],
+          label: `${label} (nearest: ${near.name})`,
+          isFromCache: true
+        });
+      } else {
+        showToast("Weather unavailable for this location right now");
+      }
+    },
+    [appendLog, openSubScreen, showToast]
+  );
+  const inspectBarangayWeather = reactExports.useCallback(
+    async (barangayName, municipality, lat, lng) => {
+      if (!validateWeatherCoord(lat, lng).valid) {
+        showToast("Invalid barangay coordinates");
+        return;
+      }
+      const label = `Brgy. ${barangayName}, ${municipality}`;
+      setSelectedTarget({
+        kind: "point",
+        municipality,
+        label,
+        lat,
+        lng,
+        barangayName
+      });
+      setIsLoadingPoint(true);
+      const res = await fetchPointWeather(lat, lng, label, municipality);
+      appendLog(res.log);
+      setIsLoadingPoint(false);
+      if (res.bundle) {
+        setCustomPointWeather(res.bundle);
+      } else if (municipalityWeatherRef.current[municipality]) {
+        setCustomPointWeather({
+          ...municipalityWeatherRef.current[municipality],
+          label: `${label} (municipal grid: ${municipality})`,
+          isFromCache: true
+        });
+      } else {
+        showToast("Weather unavailable for this barangay right now");
+      }
+    },
+    [appendLog, showToast]
+  );
+  const activeBundle = reactExports.useMemo(() => {
+    if (selectedTarget.kind === "gps") {
+      return gpsPointWeather ?? municipalityWeather[selectedTarget.municipality] ?? null;
+    }
+    if (selectedTarget.kind === "point") {
+      return customPointWeather ?? municipalityWeather[selectedTarget.municipality] ?? null;
+    }
+    return municipalityWeather[selectedTarget.municipality] ?? municipalityWeather.Boac ?? null;
+  }, [selectedTarget, gpsPointWeather, customPointWeather, municipalityWeather]);
+  const activeFreshness = reactExports.useMemo(
+    () => computeWeatherFreshness((activeBundle == null ? void 0 : activeBundle.fetchedAtMs) ?? null),
+    [activeBundle == null ? void 0 : activeBundle.fetchedAtMs]
+  );
+  const setWeatherLayer = reactExports.useCallback((key, enabled) => {
+    setWeatherLayersState((prev) => {
+      if (prev[key] === enabled) return prev;
+      const next = { ...prev, [key]: enabled };
+      writeJson(STORAGE_KEYS.weatherLayers, next);
+      return next;
+    });
+  }, []);
+  const clearOptionalWeatherLayers = reactExports.useCallback(() => {
+    const next = {
+      animatedEffects: false,
+      rainfallRadar: false,
+      satelliteCloud: false,
+      precipitationIntensity: false,
+      cloudCoverage: false,
+      temperature: false,
+      windDirection: false,
+      windSpeed: false,
+      weatherAlerts: false
+    };
+    setWeatherLayersState(next);
+    writeJson(STORAGE_KEYS.weatherLayers, next);
+    setRadar((prev) => ({ ...prev, playing: false }));
+    updateSolarPrefs({ enabled: false });
+  }, [updateSolarPrefs]);
+  const activeWeatherLayerCount = reactExports.useMemo(
+    () => Object.values(weatherLayers).filter(Boolean).length,
+    [weatherLayers]
+  );
+  const activeRadarFrame = reactExports.useMemo(() => {
+    if (!radar.pastFrames.length) return null;
+    const idx = Math.max(0, Math.min(radar.pastFrames.length - 1, radar.activeFrameIndex));
+    return radar.pastFrames[idx] ?? null;
+  }, [radar.pastFrames, radar.activeFrameIndex]);
+  const setRadarFrameIndex = reactExports.useCallback((idx) => {
+    setRadar((prev) => {
+      if (!prev.pastFrames.length) return prev;
+      const clamped = Math.max(0, Math.min(prev.pastFrames.length - 1, idx));
+      return { ...prev, activeFrameIndex: clamped, playing: false };
+    });
+  }, []);
+  const toggleRadarPlayback = reactExports.useCallback(() => {
+    setRadar((prev) => {
+      if (prev.pastFrames.length < 2) return prev;
+      return { ...prev, playing: !prev.playing };
+    });
+  }, []);
+  const updateNotifPrefs = reactExports.useCallback((patch) => {
+    setNotifPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      notifPrefsRef.current = next;
+      writeJson(STORAGE_KEYS.weatherNotifPrefs, next);
+      return next;
+    });
+  }, []);
+  const markAllNotificationsRead = reactExports.useCallback(() => {
+    setNotifications((prev) => {
+      const next = prev.map((n) => n.read ? n : { ...n, read: true });
+      notificationsRef.current = next;
+      writeJson(STORAGE_KEYS.weatherNotifications, next);
+      return next;
+    });
+  }, []);
+  const clearNotifications = reactExports.useCallback(() => {
+    notificationsRef.current = [];
+    setNotifications([]);
+    writeJson(STORAGE_KEYS.weatherNotifications, []);
+    showToast("Cleared weather notifications");
+  }, [showToast]);
+  const unreadNotificationCount = reactExports.useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+  const addAdminAnnouncement = reactExports.useCallback(
+    (title, message, municipality) => {
+      if (monitorRole !== "authorized_monitor") {
+        showToast("Switch to Authorized Monitor mode to post admin announcements");
+        return;
+      }
+      const cleanTitle = title.trim().slice(0, 120);
+      const cleanMsg = message.trim().slice(0, 360);
+      if (!cleanTitle || !cleanMsg) {
+        showToast("Enter both a title and announcement message");
+        return;
+      }
+      const entry = {
+        id: `wadm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: cleanTitle,
+        message: cleanMsg,
+        municipality,
+        createdAtMs: Date.now(),
+        author: (driverProfile == null ? void 0 : driverProfile.driverName) || "Authorized Monitor",
+        isOfficialWeather: false
+      };
+      setAdminAnnouncements((prev) => {
+        const next = [entry, ...prev].slice(0, 40);
+        writeJson(STORAGE_KEYS.weatherAdminNotices, next);
+        return next;
+      });
+      showToast("Posted admin notice (separate from official weather data)");
+    },
+    [driverProfile == null ? void 0 : driverProfile.driverName, monitorRole, showToast]
+  );
+  const deleteAdminAnnouncement = reactExports.useCallback(
+    (id) => {
+      setAdminAnnouncements((prev) => {
+        const next = prev.filter((a) => a.id !== id);
+        writeJson(STORAGE_KEYS.weatherAdminNotices, next);
+        return next;
+      });
+      showToast("Removed admin announcement");
+    },
+    [showToast]
+  );
+  const clearApiLogs = reactExports.useCallback(() => {
+    setApiLogs([]);
+  }, []);
+  const value = reactExports.useMemo(
+    () => ({
+      municipalityWeather,
+      selectedTarget,
+      selectMunicipality,
+      selectGpsWeather,
+      inspectWeatherAtPoint,
+      inspectBarangayWeather,
+      activeBundle,
+      activeFreshness,
+      gpsPointWeather,
+      customPointWeather,
+      isLoadingMunicipalities,
+      isLoadingPoint,
+      lastMunicipalSyncMs,
+      municipalError,
+      radar,
+      activeRadarFrame,
+      setRadarFrameIndex,
+      toggleRadarPlayback,
+      refreshRadarNow,
+      satellite,
+      setSatelliteDate,
+      pagasa,
+      alertHistory,
+      clearExpiredAlertHistory,
+      cyclones,
+      loadCyclones,
+      marineWeather,
+      marineLoading,
+      marineError,
+      marineFetchedAtMs,
+      loadMarineWeather,
+      airQuality,
+      airQualityLoading,
+      airQualityError,
+      loadAirQualityForTarget,
+      historicalClimate,
+      historicalLoading,
+      historicalError,
+      loadHistoricalClimate,
+      weatherLayers,
+      setWeatherLayer,
+      clearOptionalWeatherLayers,
+      activeWeatherLayerCount,
+      envPreviewId,
+      setEnvPreviewId,
+      envPreviewTour,
+      setEnvPreviewTour,
+      stopEnvPreview,
+      routeWeather,
+      refreshAllWeather,
+      notifPrefs,
+      updateNotifPrefs,
+      notifications,
+      unreadNotificationCount,
+      markAllNotificationsRead,
+      clearNotifications,
+      adminAnnouncements,
+      addAdminAnnouncement,
+      deleteAdminAnnouncement,
+      apiLogs,
+      clearApiLogs,
+      solarBundles,
+      solarGpsBundle,
+      solarPrefs,
+      solarLoading,
+      solarError,
+      solarLastSyncMs,
+      solarMunicipalSamples,
+      activeSolarSample,
+      solarUsingDeviceGps: solarGpsCoords.usingDeviceGps,
+      setSolarVisionEnabled,
+      setSolarVisionOpacity,
+      setSolarVisionTimeIso,
+      setSolarVisionAutoHideAtNight,
+      setSolarVisionFocusTarget,
+      refreshSolarVision,
+      clearSolarVisionCache,
+      providerEndpoints: {
+        openMeteo: OPEN_METEO_ENDPOINT,
+        openMeteoSolar: OPEN_METEO_SOLAR_BASE,
+        rainViewer: RAINVIEWER_ENDPOINT,
+        pagasaCap: PAGASA_OFFICIAL_URLS.capFeed,
+        marine: OPEN_METEO_MARINE_ENDPOINT,
+        airQuality: OPEN_METEO_AIR_QUALITY_ENDPOINT,
+        archive: OPEN_METEO_ARCHIVE_ENDPOINT,
+        gibsSatellite: NASA_GIBS_SATELLITE_ENDPOINT,
+        nasaEonet: NASA_EONET_STORMS_ENDPOINT
+      }
+    }),
+    [
+      municipalityWeather,
+      selectedTarget,
+      selectMunicipality,
+      selectGpsWeather,
+      inspectWeatherAtPoint,
+      inspectBarangayWeather,
+      activeBundle,
+      activeFreshness,
+      gpsPointWeather,
+      customPointWeather,
+      isLoadingMunicipalities,
+      isLoadingPoint,
+      lastMunicipalSyncMs,
+      municipalError,
+      radar,
+      activeRadarFrame,
+      setRadarFrameIndex,
+      toggleRadarPlayback,
+      refreshRadarNow,
+      satellite,
+      setSatelliteDate,
+      pagasa,
+      alertHistory,
+      clearExpiredAlertHistory,
+      cyclones,
+      loadCyclones,
+      marineWeather,
+      marineLoading,
+      marineError,
+      marineFetchedAtMs,
+      loadMarineWeather,
+      airQuality,
+      airQualityLoading,
+      airQualityError,
+      loadAirQualityForTarget,
+      historicalClimate,
+      historicalLoading,
+      historicalError,
+      loadHistoricalClimate,
+      weatherLayers,
+      setWeatherLayer,
+      clearOptionalWeatherLayers,
+      activeWeatherLayerCount,
+      envPreviewId,
+      setEnvPreviewId,
+      envPreviewTour,
+      setEnvPreviewTour,
+      stopEnvPreview,
+      routeWeather,
+      refreshAllWeather,
+      notifPrefs,
+      updateNotifPrefs,
+      notifications,
+      unreadNotificationCount,
+      markAllNotificationsRead,
+      clearNotifications,
+      adminAnnouncements,
+      addAdminAnnouncement,
+      deleteAdminAnnouncement,
+      apiLogs,
+      clearApiLogs,
+      solarBundles,
+      solarGpsBundle,
+      solarPrefs,
+      solarLoading,
+      solarError,
+      solarLastSyncMs,
+      solarMunicipalSamples,
+      activeSolarSample,
+      solarGpsCoords.usingDeviceGps,
+      setSolarVisionEnabled,
+      setSolarVisionOpacity,
+      setSolarVisionTimeIso,
+      setSolarVisionAutoHideAtNight,
+      setSolarVisionFocusTarget,
+      refreshSolarVision,
+      clearSolarVisionCache
+    ]
+  );
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(WeatherContext.Provider, { value, children });
+};
+function useWeather() {
+  const ctx = reactExports.useContext(WeatherContext);
+  if (!ctx) throw new Error("useWeather must be used inside WeatherProvider");
+  return ctx;
 }
 const OVERPASS_TIMEOUT_MS = 9e3;
 const OSM_LAMPS_CACHE_TTL_MS = 6 * 36e5;
@@ -73617,7 +74908,16 @@ const MapLayersModal = () => {
     setEnvPreviewId,
     envPreviewTour,
     setEnvPreviewTour,
-    stopEnvPreview
+    stopEnvPreview,
+    solarPrefs,
+    solarLoading,
+    solarError,
+    solarLastSyncMs,
+    activeSolarSample,
+    setSolarVisionEnabled,
+    setSolarVisionOpacity,
+    setSolarVisionAutoHideAtNight,
+    refreshSolarVision
   } = useWeather();
   const {
     nightPrefs,
@@ -74274,9 +75574,9 @@ const MapLayersModal = () => {
           /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "label-xs", children: fil ? "PANAHON AT RADAR OVERLAYS" : "WEATHER & RADAR OVERLAYS" }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row", style: { gap: 8 }, children: [
             /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "body-sm", children: [
-              activeWeatherLayerCount,
+              activeWeatherLayerCount + (solarPrefs.enabled ? 1 : 0),
               "/",
-              weatherLayerDefs.length,
+              weatherLayerDefs.length + 1,
               " on"
             ] }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -74294,6 +75594,120 @@ const MapLayersModal = () => {
             )
           ] })
         ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "div",
+          {
+            className: "moryon-card pad-12 stack-8",
+            "data-testid": "map_layers_solar_vision_card",
+            style: {
+              background: solarPrefs.enabled ? "rgba(254, 243, 199, 0.25)" : "var(--surface-2)",
+              borderColor: solarPrefs.enabled ? "rgba(245, 158, 11, 0.55)" : "var(--line)"
+            },
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                "label",
+                {
+                  className: `layer-toggle-row ${solarPrefs.enabled ? "on" : ""}`,
+                  "data-testid": "map_layers_solar_vision_toggle",
+                  style: { margin: 0, border: "none", padding: 0, background: "transparent" },
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "layer-toggle-icon", children: "☀️" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grow", children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row", style: { gap: 6, flexWrap: "wrap" }, children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "title-sm", children: "SolarVision" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "layer-count-pill", style: { background: "rgba(249,115,22,0.14)", color: "#c2410c" }, children: [
+                          "W/m² · ",
+                          solarLoading ? "Syncing…" : activeSolarSample.ghiWm2 !== null ? `${Math.round(activeSolarSample.ghiWm2)} W/m²` : "6 Towns"
+                        ] })
+                      ] }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "body-sm", children: fil ? "Nakikitang distribusyon ng sikat ng araw (GHI W/m²) sa buong Marinduque" : "Geographic visualization of sunlight availability & solar irradiance (W/m²) across Marinduque" })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      "input",
+                      {
+                        type: "checkbox",
+                        checked: solarPrefs.enabled,
+                        onChange: (e2) => setSolarVisionEnabled(e2.target.checked)
+                      }
+                    )
+                  ]
+                }
+              ),
+              solarPrefs.enabled && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "stack-6", style: { borderTop: "1px solid var(--line)", paddingTop: 8 }, children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row-between", style: { gap: 8, flexWrap: "wrap" }, children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "row", style: { gap: 6, flex: 1, minWidth: 150 }, children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "label-xs", children: [
+                      "Opacity (",
+                      Math.round(solarPrefs.opacity * 100),
+                      "%)"
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      "input",
+                      {
+                        type: "range",
+                        min: 15,
+                        max: 85,
+                        value: Math.round(solarPrefs.opacity * 100),
+                        style: { flex: 1, accentColor: "#ea580c" },
+                        onChange: (e2) => setSolarVisionOpacity(Number(e2.target.value) / 100)
+                      }
+                    )
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "row", style: { gap: 5, fontSize: "0.72rem", cursor: "pointer" }, children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      "input",
+                      {
+                        type: "checkbox",
+                        checked: solarPrefs.autoHideAtNight,
+                        onChange: (e2) => setSolarVisionAutoHideAtNight(e2.target.checked)
+                      }
+                    ),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: fil ? "Itago sa gabi" : "Auto-hide night" })
+                  ] })
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-legend-box", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-legend-bar", children: SOLAR_INTENSITY_LEGEND.map((stop) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "div",
+                    {
+                      className: "sv-legend-seg",
+                      style: { background: stop.hexColor },
+                      title: `${stop.labelEn}: ${stop.rangeLabel}`
+                    },
+                    stop.tier
+                  )) }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-legend-labels", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "1–199 W/m²" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "400–599" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "≥800 W/m²" })
+                  ] })
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row-between", style: { gap: 6, flexWrap: "wrap" }, children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "label-xs", style: { color: "var(--ink-soft)" }, children: [
+                    describeSolarCondition(activeSolarSample.condition, fil).icon,
+                    " ",
+                    describeSolarCondition(activeSolarSample.condition, fil).label,
+                    " ·",
+                    " ",
+                    solarLastSyncMs ? `${formatManilaTime(solarLastSyncMs, false)} (${formatRelativeAge(solarLastSyncMs)})` : solarLoading ? "Loading…" : "Pending"
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "button",
+                    {
+                      type: "button",
+                      className: "outline-btn",
+                      disabled: solarLoading,
+                      style: { width: "auto", minHeight: 26, padding: "0 8px", fontSize: "0.68rem" },
+                      onClick: () => void refreshSolarVision(true),
+                      children: solarLoading ? "Syncing…" : "↻ Refresh"
+                    }
+                  )
+                ] }),
+                solarError && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "label-xs", style: { color: "#b91c1c" }, children: solarError }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "label-xs", style: { color: "var(--ink-soft)", lineHeight: 1.35 }, children: "Source: © Open-Meteo Solar Radiation API (`shortwave_radiation`, ~9–11 km NWP grid cell) & NOAA Solar Position · Model estimate, not ground pyranometer telemetry." })
+              ] })
+            ]
+          }
+        ),
         weatherLayerDefs.map((def) => {
           const on2 = !!weatherLayers[def.key];
           return /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -76152,7 +77566,7 @@ const FareCalculator = ({
   mode = "panel",
   initialRouteId = null
 }) => {
-  var _a2, _b2, _c2, _d2, _e2;
+  var _a2, _b2, _c2, _d2, _e2, _f2, _g2;
   const {
     closeModal,
     activePlan,
@@ -76363,7 +77777,7 @@ const FareCalculator = ({
     manualDistanceKm
   ]);
   const fareEstimate = reactExports.useMemo(() => {
-    var _a3, _b3;
+    var _a3, _b3, _c3, _d3;
     const originName = (smartRideSession == null ? void 0 : smartRideSession.originLabel) || (routeChoice === ACTIVE_PLAN_ROUTE_VALUE && activePlan ? activePlan.fromName : originPoint.name);
     const destName = (targetCoord == null ? void 0 : targetCoord.name) || (selectedRouteObj == null ? void 0 : selectedRouteObj.destination) || (selectedRouteObj == null ? void 0 : selectedRouteObj.name) || `${effectiveMunicipality} Destination`;
     return SmartFareEngine.calculateFare({
@@ -76377,8 +77791,8 @@ const FareCalculator = ({
       selectedStageId: vehicleType === "jeepney" ? selectedStageId || null : null,
       originName,
       destinationName: destName,
-      originLat: userLiveTelemetry.hasRealFix ? ((_a3 = userLiveTelemetry.displayLocation) == null ? void 0 : _a3.lat) ?? originPoint.lat : originPoint.lat,
-      originLng: userLiveTelemetry.hasRealFix ? ((_b3 = userLiveTelemetry.displayLocation) == null ? void 0 : _b3.lng) ?? originPoint.lng : originPoint.lng,
+      originLat: userLiveTelemetry.hasRealFix ? ((_a3 = userLiveTelemetry.rawLocation) == null ? void 0 : _a3.latitude) ?? ((_b3 = userLiveTelemetry.displayLocation) == null ? void 0 : _b3.lat) ?? null : distanceSource === "live_gps" ? null : originPoint.lat,
+      originLng: userLiveTelemetry.hasRealFix ? ((_c3 = userLiveTelemetry.rawLocation) == null ? void 0 : _c3.longitude) ?? ((_d3 = userLiveTelemetry.displayLocation) == null ? void 0 : _d3.lng) ?? null : distanceSource === "live_gps" ? null : originPoint.lng,
       destinationLat: (targetCoord == null ? void 0 : targetCoord.lat) ?? null,
       destinationLng: (targetCoord == null ? void 0 : targetCoord.lng) ?? null,
       destinationFareRecordId: vehicleType === "tricycle" && selectedTrikeRecordId ? selectedTrikeRecordId : null,
@@ -76405,8 +77819,11 @@ const FareCalculator = ({
     passengerCount,
     selectedStageId,
     userLiveTelemetry.hasRealFix,
-    (_c2 = userLiveTelemetry.displayLocation) == null ? void 0 : _c2.lat,
-    (_d2 = userLiveTelemetry.displayLocation) == null ? void 0 : _d2.lng,
+    (_c2 = userLiveTelemetry.rawLocation) == null ? void 0 : _c2.latitude,
+    (_d2 = userLiveTelemetry.rawLocation) == null ? void 0 : _d2.longitude,
+    (_e2 = userLiveTelemetry.displayLocation) == null ? void 0 : _e2.lat,
+    (_f2 = userLiveTelemetry.displayLocation) == null ? void 0 : _f2.lng,
+    distanceSource,
     selectedTrikeRecordId,
     selectedTrikeZoneId,
     smartFareRules,
@@ -76455,7 +77872,7 @@ const FareCalculator = ({
     });
   };
   const handleSaveEstimateToRideLogs = () => {
-    var _a3, _b3, _c3, _d3, _e3;
+    var _a3, _b3, _c3, _d3, _e3, _f3, _g3;
     const originName = (smartRideSession == null ? void 0 : smartRideSession.originLabel) || (routeChoice === ACTIVE_PLAN_ROUTE_VALUE && activePlan ? activePlan.fromName : originPoint.name);
     const destName = (targetCoord == null ? void 0 : targetCoord.name) || (selectedRouteObj == null ? void 0 : selectedRouteObj.destination) || (selectedRouteObj == null ? void 0 : selectedRouteObj.name) || `${effectiveMunicipality} Destination`;
     const routeName = (selectedRouteObj == null ? void 0 : selectedRouteObj.name) || (routeChoice === ACTIVE_PLAN_ROUTE_VALUE && activePlan ? `${activePlan.fromName} → ${activePlan.toName}` : `${originName} → ${destName}`);
@@ -76466,8 +77883,8 @@ const FareCalculator = ({
       tricycleTripType: vehicleType === "tricycle" ? tricycleTripType : void 0,
       passengerCount: vehicleType === "tricycle" ? passengerCount : 1,
       originName,
-      originLat: userLiveTelemetry.hasRealFix ? ((_a3 = userLiveTelemetry.displayLocation) == null ? void 0 : _a3.lat) ?? originPoint.lat : originPoint.lat,
-      originLng: userLiveTelemetry.hasRealFix ? ((_b3 = userLiveTelemetry.displayLocation) == null ? void 0 : _b3.lng) ?? originPoint.lng : originPoint.lng,
+      originLat: userLiveTelemetry.hasRealFix ? ((_a3 = userLiveTelemetry.rawLocation) == null ? void 0 : _a3.latitude) ?? ((_b3 = userLiveTelemetry.displayLocation) == null ? void 0 : _b3.lat) ?? null : distanceSource === "live_gps" ? null : originPoint.lat,
+      originLng: userLiveTelemetry.hasRealFix ? ((_c3 = userLiveTelemetry.rawLocation) == null ? void 0 : _c3.longitude) ?? ((_d3 = userLiveTelemetry.displayLocation) == null ? void 0 : _d3.lng) ?? null : distanceSource === "live_gps" ? null : originPoint.lng,
       destinationName: destName,
       destinationMunicipality: effectiveMunicipality,
       destinationLat: (targetCoord == null ? void 0 : targetCoord.lat) ?? null,
@@ -76486,9 +77903,9 @@ const FareCalculator = ({
       extraPassengerFarePhp: fareEstimate.extraPassengerFarePhp,
       discountAmountPhp: fareEstimate.discountAmountPhp,
       discountApplied: fareEstimate.discountApplied,
-      ruleTitle: ((_c3 = fareEstimate.ruleSnapshot) == null ? void 0 : _c3.title) ?? null,
-      ruleVersion: ((_d3 = fareEstimate.ruleSnapshot) == null ? void 0 : _d3.version) ?? null,
-      sourceReference: ((_e3 = fareEstimate.ruleSnapshot) == null ? void 0 : _e3.sourceReference) ?? null,
+      ruleTitle: ((_e3 = fareEstimate.ruleSnapshot) == null ? void 0 : _e3.title) ?? null,
+      ruleVersion: ((_f3 = fareEstimate.ruleSnapshot) == null ? void 0 : _f3.version) ?? null,
+      sourceReference: ((_g3 = fareEstimate.ruleSnapshot) == null ? void 0 : _g3.sourceReference) ?? null,
       completionStatus: "logged",
       notes: `Logged from Fare Calculator (${distanceResolution.sourceLabel})`
     });
@@ -76513,7 +77930,7 @@ const FareCalculator = ({
                 className: "outline-btn",
                 "data-testid": "fare_calc_enable_gps_btn",
                 style: { width: "auto", minHeight: 28, padding: "0 10px", fontSize: "0.72rem" },
-                onClick: locateUserOnMap,
+                onClick: () => locateUserOnMap({ openSmartRide: true }),
                 children: "📡 Start Live GPS"
               }
             )
@@ -76862,7 +78279,7 @@ const FareCalculator = ({
                   formatPeso(fareEstimate.extraPassengerFarePhp)
                 ] })
               ] }),
-              ((_e2 = fareEstimate.ruleSnapshot) == null ? void 0 : _e2.sourceReference) && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "label-xs", style: { color: "var(--ink-soft)", marginTop: 2 }, children: [
+              ((_g2 = fareEstimate.ruleSnapshot) == null ? void 0 : _g2.sourceReference) && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "label-xs", style: { color: "var(--ink-soft)", marginTop: 2 }, children: [
                 "Source: ",
                 fareEstimate.ruleSnapshot.sourceReference
               ] })
@@ -77212,7 +78629,7 @@ const SmartRideWizardModal = ({
   initialRouteId = null,
   initialVehicleType
 }) => {
-  var _a2, _b2, _c2, _d2, _e2, _f2, _g2;
+  var _a2, _b2, _c2, _d2, _e2, _f2, _g2, _h2, _i2;
   const { user, profile, isSigningIn, authError, signInWithGoogle, clearAuthError } = useAuth();
   const {
     closeModal,
@@ -77270,8 +78687,8 @@ const SmartRideWizardModal = ({
   const hasRealOriginGps = Boolean(
     user && userLiveTelemetry.hasRealFix && userLiveTelemetry.displayLocation !== null
   );
-  const originLat = hasRealOriginGps ? ((_a2 = userLiveTelemetry.displayLocation) == null ? void 0 : _a2.lat) ?? null : null;
-  const originLng = hasRealOriginGps ? ((_b2 = userLiveTelemetry.displayLocation) == null ? void 0 : _b2.lng) ?? null : null;
+  const originLat = hasRealOriginGps ? ((_a2 = userLiveTelemetry.rawLocation) == null ? void 0 : _a2.latitude) ?? ((_b2 = userLiveTelemetry.displayLocation) == null ? void 0 : _b2.lat) ?? null : null;
+  const originLng = hasRealOriginGps ? ((_c2 = userLiveTelemetry.rawLocation) == null ? void 0 : _c2.longitude) ?? ((_d2 = userLiveTelemetry.displayLocation) == null ? void 0 : _d2.lng) ?? null : null;
   const originAccuracyM = hasRealOriginGps ? userLiveTelemetry.accuracyM ?? null : null;
   const originArea = reactExports.useMemo(() => {
     if (!hasRealOriginGps || originLat === null || originLng === null) return null;
@@ -77666,7 +79083,7 @@ const SmartRideWizardModal = ({
     (farePreview == null ? void 0 : farePreview.available) && isDistanceDependent && !hasRealOriginGps
   );
   const isOfficialDaytimePerPaxMatrix = Boolean(
-    (farePreview == null ? void 0 : farePreview.available) && ((_c2 = farePreview.ruleSnapshot) == null ? void 0 : _c2.sourceKind) === "official_tricycle_matrix" && !farePreview.ruleSnapshot.nightSurchargeApplied && vehicleType === "tricycle" && tricycleTripType === "regular"
+    (farePreview == null ? void 0 : farePreview.available) && ((_e2 = farePreview.ruleSnapshot) == null ? void 0 : _e2.sourceKind) === "official_tricycle_matrix" && !farePreview.ruleSnapshot.nightSurchargeApplied && vehicleType === "tricycle" && tricycleTripType === "regular"
   );
   const matrixOriginAnchorNotice = reactExports.useMemo(() => {
     if (!isOfficialDaytimePerPaxMatrix || !hasRealOriginGps || originLat === null || originLng === null || !(tricycleEligibility == null ? void 0 : tricycleEligibility.matchedZoneOrigin)) {
@@ -77859,7 +79276,7 @@ const SmartRideWizardModal = ({
                     fontSize: "0.73rem",
                     whiteSpace: "nowrap"
                   },
-                  onClick: () => locateUserOnMap(),
+                  onClick: () => locateUserOnMap({ openSmartRide: false }),
                   children: userLiveTelemetry.watching && !hasRealOriginGps ? "⏳ Locating…" : hasRealOriginGps ? "📡 Refresh GPS" : "📡 Get Real GPS"
                 }
               )
@@ -78650,9 +80067,9 @@ const SmartRideWizardModal = ({
                   /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "body-sm", children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: "Refusing to guess km or fare without real GPS." }),
                     " ",
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: (_d2 = farePreview.ruleSnapshot) == null ? void 0 : _d2.title }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: (_f2 = farePreview.ruleSnapshot) == null ? void 0 : _f2.title }),
                     " computes fare by real traveled distance",
-                    ((_e2 = farePreview.ruleSnapshot) == null ? void 0 : _e2.nightSurchargeApplied) ? " (active 9:00 PM – 4:00 AM PHT night tariff)" : "",
+                    ((_g2 = farePreview.ruleSnapshot) == null ? void 0 : _g2.nightSurchargeApplied) ? " (active 9:00 PM – 4:00 AM PHT night tariff)" : "",
                     ". Acquire your phone's real GPS coordinates now for an honest preview."
                   ] }),
                   /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -78661,7 +80078,7 @@ const SmartRideWizardModal = ({
                       type: "button",
                       className: "crimson-btn",
                       style: { minHeight: 36, fontSize: "0.78rem" },
-                      onClick: () => locateUserOnMap(),
+                      onClick: () => locateUserOnMap({ openSmartRide: false }),
                       children: userLiveTelemetry.watching ? "⏳ Acquiring Real Phone GPS…" : "📡 Get My Real GPS Now"
                     }
                   )
@@ -78710,7 +80127,7 @@ const SmartRideWizardModal = ({
                   ),
                   /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "label-xs", style: { color: "var(--ink-soft)", marginTop: 2 }, children: farePreview.fareBasisLabel })
                 ] }),
-                ((_f2 = farePreview.ruleSnapshot) == null ? void 0 : _f2.nightSurchargeApplied) && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                ((_h2 = farePreview.ruleSnapshot) == null ? void 0 : _h2.nightSurchargeApplied) && /* @__PURE__ */ jsxRuntimeExports.jsx(
                   "span",
                   {
                     className: "status-pill",
@@ -78736,7 +80153,7 @@ const SmartRideWizardModal = ({
                     fontVariantNumeric: "tabular-nums"
                   },
                   children: [
-                    ((_g2 = farePreview.ruleSnapshot) == null ? void 0 : _g2.title) && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row-between", style: { gap: 8 }, children: [
+                    ((_i2 = farePreview.ruleSnapshot) == null ? void 0 : _i2.title) && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row-between", style: { gap: 8 }, children: [
                       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "var(--ink-soft)" }, children: "Approved Rule" }),
                       /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { style: { textAlign: "right" }, children: farePreview.ruleSnapshot.title })
                     ] }),
@@ -80644,7 +82061,12 @@ const EnvAnimationEngine = React.memo(
           source: "fallbackCamera"
         };
       };
+      let cachedBoundaryRef = boundaryMapRef.current;
+      let cachedProjKey = "";
+      const cachedTownProj = /* @__PURE__ */ new Map();
       const projectTown = (muni, toScreen, decimateStepSq) => {
+        const hit = cachedTownProj.get(muni);
+        if (hit) return hit;
         const osmRings = boundaryMapRef.current[muni];
         const usesOsm = Boolean(osmRings && osmRings.length > 0);
         const sourceRings = usesOsm ? osmRings : [FALLBACK_MUNI_POLYGONS[muni]];
@@ -80682,14 +82104,22 @@ const EnvAnimationEngine = React.memo(
         }
         const source = usesOsm ? "osm_closed" : "voronoi_fallback";
         if (projected.length === 0 || maxX < -24 || minX > width + 24 || maxY < -24 || minY > height + 24) {
-          return { geom: null, source };
+          const empty = { geom: null, source };
+          cachedTownProj.set(muni, empty);
+          return empty;
         }
         const boxX = Math.max(-24, minX);
         const boxY = Math.max(-24, minY);
         const boxW = Math.min(width + 24, maxX) - boxX;
         const boxH = Math.min(height + 24, maxY) - boxY;
-        if (boxW < 8 || boxH < 8) return { geom: null, source };
-        return { geom: { rings: projected, boxX, boxY, boxW, boxH }, source };
+        if (boxW < 8 || boxH < 8) {
+          const empty = { geom: null, source };
+          cachedTownProj.set(muni, empty);
+          return empty;
+        }
+        const res = { geom: { rings: projected, boxX, boxY, boxW, boxH }, source };
+        cachedTownProj.set(muni, res);
+        return res;
       };
       const drawFrame = (nowMs, dtSec, frameMode) => {
         var _a3, _b3;
@@ -80705,6 +82135,12 @@ const EnvAnimationEngine = React.memo(
         const isInteracting = cam.interacting;
         const qualityScale = perf.particleScale * (batterySaver ? 0.55 : 1) * (isInteracting && perf.isMobile ? 0.52 : 1);
         const decimateStepSq = isInteracting ? 25 : perf.isMobile ? 9 : 4;
+        const projKey = `${cam.lat.toFixed(6)}|${cam.lng.toFixed(6)}|${cam.zoom.toFixed(4)}|${cam.bearing.toFixed(2)}|${cam.tilt.toFixed(2)}|${width}x${height}|${decimateStepSq}`;
+        if (cachedBoundaryRef !== boundaryMapRef.current || cachedProjKey !== projKey) {
+          cachedBoundaryRef = boundaryMapRef.current;
+          cachedProjKey = projKey;
+          cachedTownProj.clear();
+        }
         const cx = lngToWorldX(cam.lng, cam.zoom);
         const cy = latToWorldY(cam.lat, cam.zoom);
         const toScreen = (lo, la) => worldDeltaToScreen(
@@ -81072,7 +82508,11 @@ const EnvAnimationEngine = React.memo(
           });
           return;
         }
-        const effectiveFps = batterySaver ? Math.min(16, perf.targetFps) : perf.targetFps;
+        const { cam } = getCamera();
+        let effectiveFps = batterySaver ? Math.min(16, perf.targetFps) : perf.targetFps;
+        if (cam.interacting && perf.isMobile) {
+          effectiveFps = Math.min(16, effectiveFps);
+        }
         const intervalMs = 1e3 / effectiveFps;
         const elapsed = nowMs - lastDrawMs;
         if (elapsed >= intervalMs) {
@@ -81444,6 +82884,114 @@ function drawSunriseBaseAtmosphere(ctx, w, h, morning, options) {
     mistGrad.addColorStop(1, `rgba(248, 250, 252, ${botA.toFixed(3)})`);
     ctx.fillStyle = mistGrad;
     ctx.fillRect(0, 0, w, h);
+  }
+  ctx.restore();
+}
+const MAIN_CLIP_POLY = precomputeMercatorPolyline(MARINDUQUE_COASTLINE, "lng_lat");
+const MANIWAYA_CLIP_POLY = precomputeMercatorPolyline(MANIWAYA_ISLAND, "lng_lat");
+function drawSolarVisionOverlay(params) {
+  const {
+    ctx,
+    w,
+    h,
+    cx,
+    cy,
+    zoom,
+    bearing,
+    tilt,
+    worldSize,
+    isDarkSurface,
+    isMobileGesture,
+    solarPrefs,
+    solarSamples
+  } = params;
+  if (!solarPrefs.enabled) return;
+  const activeCells = [];
+  for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+    const sample = solarSamples[def.name];
+    if (!sample || !sample.isAvailable || sample.ghiWm2 === null) continue;
+    const color = getSolarIntensityOverlayColor({
+      ghiWm2: sample.ghiWm2,
+      solarElevationDeg: sample.position.solarElevationDeg,
+      condition: sample.condition,
+      opacity: solarPrefs.opacity,
+      autoHideAtNight: solarPrefs.autoHideAtNight
+    });
+    if (color.alpha <= 5e-3) continue;
+    activeCells.push({
+      name: def.name,
+      lat: def.lat,
+      lng: def.lng,
+      ghiWm2: sample.ghiWm2,
+      r: color.r,
+      g: color.g,
+      b: color.b,
+      alpha: color.alpha
+    });
+  }
+  if (activeCells.length === 0) return;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let sumA = 0;
+  for (const c of activeCells) {
+    sumR += c.r;
+    sumG += c.g;
+    sumB += c.b;
+    sumA += c.alpha;
+  }
+  const n = activeCells.length;
+  const meanR = Math.round(sumR / n);
+  const meanG = Math.round(sumG / n);
+  const meanB = Math.round(sumB / n);
+  const meanA = sumA / n;
+  const darkMult = isDarkSurface ? 0.86 : 1;
+  ctx.save();
+  ctx.beginPath();
+  const tracePrecomputed = (poly) => {
+    for (let i2 = 0; i2 < poly.count; i2++) {
+      const dx = poly.xy[i2 * 2] * worldSize - cx;
+      const dy = poly.xy[i2 * 2 + 1] * worldSize - cy;
+      const [sx, sy] = worldDeltaToScreen(dx, dy, w, h, bearing, tilt);
+      if (i2 === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.closePath();
+  };
+  tracePrecomputed(MAIN_CLIP_POLY);
+  tracePrecomputed(MANIWAYA_CLIP_POLY);
+  const tresR = Math.max(3.5, Math.min(18, Math.pow(2, zoom - 10) * 2.2));
+  for (const [lo, la] of TRES_REYES) {
+    const dx = lngToWorldX(lo, zoom) - cx;
+    const dy = latToWorldY(la, zoom) - cy;
+    const [sx, sy] = worldDeltaToScreen(dx, dy, w, h, bearing, tilt);
+    ctx.moveTo(sx + tresR, sy);
+    ctx.arc(sx, sy, tresR, 0, Math.PI * 2);
+  }
+  ctx.clip();
+  ctx.fillStyle = `rgba(${meanR}, ${meanG}, ${meanB}, ${(meanA * 0.52 * darkMult).toFixed(3)})`;
+  ctx.fillRect(0, 0, w, h);
+  if (!isMobileGesture || zoom <= 13.5) {
+    const pxPerDegLng = worldSize / 360 * 0.145;
+    const radiusPx = Math.max(48, Math.min(Math.max(w, h) * 0.72, pxPerDegLng));
+    ctx.globalCompositeOperation = isDarkSurface ? "screen" : "source-over";
+    for (const cell of activeCells) {
+      const dx = lngToWorldX(cell.lng, zoom) - cx;
+      const dy = latToWorldY(cell.lat, zoom) - cy;
+      const [sx, sy] = worldDeltaToScreen(dx, dy, w, h, bearing, tilt);
+      if (sx < -radiusPx || sx > w + radiusPx || sy < -radiusPx || sy > h + radiusPx) {
+        continue;
+      }
+      const peakA = Math.min(0.46, cell.alpha * 0.56 * darkMult);
+      const grad = ctx.createRadialGradient(sx, sy, radiusPx * 0.08, sx, sy, radiusPx);
+      grad.addColorStop(0, `rgba(${cell.r}, ${cell.g}, ${cell.b}, ${peakA.toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(${cell.r}, ${cell.g}, ${cell.b}, ${(peakA * 0.52).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${cell.r}, ${cell.g}, ${cell.b}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(sx, sy, radiusPx, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 }
@@ -81944,6 +83492,8 @@ function computeMarkerLabelLayouts(items, viewportW, viewportH, zoom) {
   }
   return result;
 }
+const PRECOMPUTED_MAIN_COASTLINE = precomputeMercatorPolyline(MARINDUQUE_COASTLINE, "lng_lat");
+const PRECOMPUTED_MANIWAYA_COASTLINE = precomputeMercatorPolyline(MANIWAYA_ISLAND, "lng_lat");
 function readDevicePerfProfile() {
   const hasWindow = typeof window !== "undefined";
   const hasNav = typeof navigator !== "undefined";
@@ -82009,13 +83559,24 @@ const MarinduqueMapCanvasInner = ({
     userLiveTelemetry,
     is3DMode,
     isMapFullscreen,
+    followUserLocation,
     setFollowUserLocation,
     setActiveModal,
     setTileHealth,
     tileCacheClearTick,
     showToast
   } = useMoryon();
-  const { municipalityWeather, weatherLayers, radar, satellite, activeRadarFrame, pagasa, activeBundle } = useWeather();
+  const {
+    municipalityWeather,
+    weatherLayers,
+    radar,
+    satellite,
+    activeRadarFrame,
+    pagasa,
+    activeBundle,
+    solarPrefs,
+    solarMunicipalSamples
+  } = useWeather();
   const {
     nightPrefs,
     displayNightFactor,
@@ -82024,6 +83585,11 @@ const MarinduqueMapCanvasInner = ({
     morningState
   } = useNightVision();
   const canvasRef = reactExports.useRef(null);
+  const ctxRef = reactExports.useRef(null);
+  const isCanvasVisibleRef = reactExports.useRef(true);
+  const textWidthCacheRef = reactExports.useRef(/* @__PURE__ */ new Map());
+  const followUserLocationRef = reactExports.useRef(followUserLocation);
+  followUserLocationRef.current = followUserLocation;
   const tileCacheRef = reactExports.useRef(/* @__PURE__ */ new Map());
   const radarTileCacheRef = reactExports.useRef(/* @__PURE__ */ new Map());
   const inFlightTilesRef = reactExports.useRef(0);
@@ -82048,6 +83614,46 @@ const MarinduqueMapCanvasInner = ({
     }
     return map;
   }, [mergedRoutes]);
+  const precomputedMuniBoundaries = reactExports.useMemo(
+    () => municipalityBoundaries.map((mb, idx) => ({
+      color: MUNI_BOUNDARY_PALETTE[idx % MUNI_BOUNDARY_PALETTE.length],
+      rings: (mb.rings || []).filter((ring) => ring.length >= 3).map((ring) => precomputeMercatorPolyline(ring, "lng_lat"))
+    })),
+    [municipalityBoundaries]
+  );
+  const muniBrgyCountMap = reactExports.useMemo(() => {
+    var _a2;
+    const map = /* @__PURE__ */ new Map();
+    for (const m of municipalities) {
+      map.set(m.name, ((_a2 = m.barangays) == null ? void 0 : _a2.length) || 0);
+    }
+    return map;
+  }, [municipalities]);
+  const precomputedEnvByLayer = reactExports.useMemo(() => {
+    const result = {};
+    for (const [layerKey, list] of Object.entries(envFeatures)) {
+      if (!list || !list.length) continue;
+      result[layerKey] = list.map((feature) => ({
+        feature,
+        poly: !feature.isPoint && feature.coords && feature.coords.length >= 2 ? precomputeMercatorPolyline(feature.coords, "lng_lat") : null
+      }));
+    }
+    return result;
+  }, [envFeatures]);
+  const precomputedStreets = reactExports.useMemo(
+    () => cellStreets.filter((str) => str.coords && str.coords.length >= 2).map((str) => ({
+      str,
+      poly: precomputeMercatorPolyline(str.coords, "lat_lng")
+    })),
+    [cellStreets]
+  );
+  const selectedPlaceSettlement = reactExports.useMemo(() => {
+    if (!selectedPlace) return null;
+    const strippedId = selectedPlace.id.replace(/^set_/, "");
+    return settlements.find(
+      (st2) => st2.polygon && st2.polygon.length >= 3 && (st2.id === strippedId || Math.abs(st2.lat - selectedPlace.lat) < 25e-5 && Math.abs(st2.lng - selectedPlace.lng) < 25e-5)
+    ) || null;
+  }, [selectedPlace, settlements]);
   const sanitizedBuildings = reactExports.useMemo(
     () => buildings.map(sanitizeBuildingPrivacy),
     [buildings]
@@ -82091,6 +83697,14 @@ const MarinduqueMapCanvasInner = ({
       gapDistanceMeters: 350
     });
   }, [meterStatus, userLiveTelemetry.watching, userLiveTelemetry.trail]);
+  const precomputedActiveTrailPolys = reactExports.useMemo(() => {
+    if (!activeTrailSegmented) return null;
+    return activeTrailSegmented.segments.filter((seg) => seg.length >= 2).map((seg) => precomputeMercatorPolyline(seg.map((pt2) => [pt2.lng, pt2.lat]), "lng_lat"));
+  }, [activeTrailSegmented]);
+  const precomputedWalkTrailPolys = reactExports.useMemo(() => {
+    if (!walkTrailSegmented) return null;
+    return walkTrailSegmented.segments.filter((seg) => seg.length >= 2).map((seg) => precomputeMercatorPolyline(seg.map((pt2) => [pt2.lng, pt2.lat]), "lng_lat"));
+  }, [walkTrailSegmented]);
   const smoothUserRef = reactExports.useRef({
     lat: null,
     lng: null,
@@ -82163,10 +83777,48 @@ const MarinduqueMapCanvasInner = ({
     const zonesToPlot = focusedFareZoneId ? activeTricycleFareZones.filter((z) => z.id === focusedFareZoneId) : activeTricycleFareZones;
     return getActivePlottableFareRecords(tricycleFareRecords, zonesToPlot);
   }, [tricycleFareRecords, activeTricycleFareZones, focusedFareZoneId]);
+  const precomputedFarePins = reactExports.useMemo(
+    () => activeFarePins.slice().sort((a, b2) => (a.record.sortOrder ?? 0) - (b2.record.sortOrder ?? 0)).map((pin) => {
+      const rec = pin.record;
+      const latVal = pin.latitude ?? rec.latitude;
+      const lngVal = pin.longitude ?? rec.longitude;
+      const regPeso = formatMatrixPeso(rec.regularFare);
+      const discPeso = formatMatrixPeso(rec.discountedFare);
+      const cleanCompact = formatMapDestinationLabel(pin.label || rec.destination, {
+        full: false,
+        maxLen: 15
+      });
+      const cleanDetailed = formatMapDestinationLabel(pin.label || rec.destination, {
+        full: false,
+        maxLen: 21
+      });
+      const cleanFull = formatMapDestinationLabel(pin.label || rec.destination, {
+        full: true,
+        maxLen: 21
+      });
+      return {
+        pin,
+        lat: latVal,
+        lng: lngVal,
+        cleanCompact,
+        cleanDetailed,
+        cleanFull,
+        regPeso,
+        discPeso,
+        regLine: `REGULAR: ${regPeso}`,
+        discLine: `DISCOUNTED: ${discPeso}`,
+        compactTopShort: `${cleanCompact} · ₱${Math.round(rec.regularFare)}`,
+        compactTopDetailed: `${cleanDetailed} · ${regPeso}`,
+        compactSub: `SC/PWD ${discPeso}`,
+        miniTxt: `₱${Math.round(rec.regularFare)}`
+      };
+    }),
+    [activeFarePins]
+  );
   const touchRef = reactExports.useRef({
     panning: false,
     dragActivated: false,
-    didReleaseFollow: false,
+    shouldReleaseFollowOnEnd: false,
     pinching: false,
     wasMultiTouch: false,
     moved: 0,
@@ -82231,8 +83883,14 @@ const MarinduqueMapCanvasInner = ({
   }, []);
   const measureCanvasSize = reactExports.useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return sizeRef.current;
-    if (canvas.offsetParent === null) return sizeRef.current;
+    if (!canvas) {
+      isCanvasVisibleRef.current = false;
+      return sizeRef.current;
+    }
+    if (canvas.offsetParent === null) {
+      isCanvasVisibleRef.current = false;
+      return sizeRef.current;
+    }
     const parent = canvas.parentElement;
     const parentRect = parent ? parent.getBoundingClientRect() : null;
     const canvasRect = parentRect && parentRect.width > 10 ? null : canvas.getBoundingClientRect();
@@ -82255,6 +83913,7 @@ const MarinduqueMapCanvasInner = ({
     const rawDpr = window.devicePixelRatio || 1;
     const safeDpr = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1;
     const dpr = Math.max(1, Math.min(perfProfileRef.current.maxDpr, safeDpr));
+    isCanvasVisibleRef.current = w > 1 && h > 1;
     sizeRef.current = {
       w,
       h,
@@ -82335,23 +83994,49 @@ const MarinduqueMapCanvasInner = ({
   }, [camera, isUserInteracting]);
   const drawCanvas = reactExports.useCallback(() => {
     var _a2, _b2, _c2, _d2;
+    if (drawRafRef.current) {
+      cancelAnimationFrame(drawRafRef.current);
+      drawRafRef.current = null;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (typeof document !== "undefined" && document.hidden) return;
-    if (canvas.offsetParent === null) return;
+    if (!isCanvasVisibleRef.current) return;
     let { w, h, dpr } = sizeRef.current;
     if (w < 10 || h < 10) {
       ({ w, h, dpr } = measureCanvasSize());
+      if (!isCanvasVisibleRef.current) return;
     }
     const targetW = Math.max(1, Math.round(w * dpr));
     const targetH = Math.max(1, Math.round(h * dpr));
     if (canvas.width !== targetW) canvas.width = targetW;
     if (canvas.height !== targetH) canvas.height = targetH;
-    const ctx = canvas.getContext("2d", { alpha: false });
+    const ctx = ctxRef.current ?? (ctxRef.current = canvas.getContext("2d", { alpha: false }));
     if (!ctx) return;
     const perf = perfProfileRef.current;
     const isGestureActive = touchRef.current.panning && touchRef.current.dragActivated || touchRef.current.pinching || inertiaRef.current.active;
     const isMobileGesture = perf.isMobile && isGestureActive;
+    const textCache = textWidthCacheRef.current;
+    const measureTextCached = (font, text) => {
+      const key = `${font}\0${text}`;
+      const hit = textCache.get(key);
+      if (hit !== void 0) return hit;
+      if (ctx.font !== font) ctx.font = font;
+      const measured = ctx.measureText(text).width;
+      if (textCache.size >= 800) {
+        const oldestKey = textCache.keys().next().value;
+        if (oldestKey !== void 0) textCache.delete(oldestKey);
+      }
+      textCache.set(key, measured);
+      return measured;
+    };
+    const getScratch = (pointCount) => {
+      const needed = pointCount * 2;
+      if (routeScratchBufRef.current.length < needed) {
+        routeScratchBufRef.current = new Float32Array(Math.max(4096, needed));
+      }
+      return routeScratchBufRef.current;
+    };
     try {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (perf.isMobile) {
@@ -82378,6 +84063,9 @@ const MarinduqueMapCanvasInner = ({
           interacting: isGestureActive
         };
       }
+      const frameNowMs = Date.now();
+      const viewBounds = computeViewportBoundsDegrees(lat, lng, zoom, w, h, bearing, tilt, 140);
+      const isInsideViewBounds = (la, lo) => la >= viewBounds.minLat && la <= viewBounds.maxLat && lo >= viewBounds.minLng && lo <= viewBounds.maxLng;
       const style = prefs.mapStyle || "osm";
       const baseNightFactor = style === "night" ? nightPrefs.mode === "day" ? 0 : 1 : displayNightFactor;
       const effectiveNightFactor = typeof nightFactorOverride === "number" && Number.isFinite(nightFactorOverride) ? Math.max(0, Math.min(1, nightFactorOverride)) : baseNightFactor;
@@ -82406,13 +84094,28 @@ const MarinduqueMapCanvasInner = ({
       ctx.fillRect(0, 0, w, h);
       const drawIslandVectorBase = (darkMode) => {
         const baseTheme = getMapSurfaceTheme(darkMode);
-        const drawPoly = (pts, fill, stroke, lw = 2) => {
+        const coastStepPx = isMobileGesture ? 5 : 0;
+        const drawPrecomputedPoly = (poly, fill, stroke, lw = 2) => {
+          const scratch = getScratch(poly.count);
+          const vertCount = projectDecimatedPolyline(
+            poly,
+            worldSize,
+            cx,
+            cy,
+            w,
+            h,
+            bearing,
+            tilt,
+            coastStepPx,
+            scratch,
+            60
+          );
+          if (vertCount < 3) return;
           ctx.beginPath();
-          pts.forEach(([lo, la], i2) => {
-            const [x2, y2] = toScreen(lo, la);
-            if (i2 === 0) ctx.moveTo(x2, y2);
-            else ctx.lineTo(x2, y2);
-          });
+          ctx.moveTo(scratch[0], scratch[1]);
+          for (let i2 = 1; i2 < vertCount; i2++) {
+            ctx.lineTo(scratch[i2 * 2], scratch[i2 * 2 + 1]);
+          }
           ctx.closePath();
           ctx.fillStyle = fill;
           ctx.fill();
@@ -82420,9 +84123,15 @@ const MarinduqueMapCanvasInner = ({
           ctx.lineWidth = lw;
           ctx.stroke();
         };
-        drawPoly(MARINDUQUE_COASTLINE, baseTheme.land, baseTheme.shoreline, darkMode ? 1.8 : 2.2);
-        drawPoly(MANIWAYA_ISLAND, baseTheme.land, baseTheme.shoreline, 1.6);
+        drawPrecomputedPoly(
+          PRECOMPUTED_MAIN_COASTLINE,
+          baseTheme.land,
+          baseTheme.shoreline,
+          darkMode ? 1.8 : 2.2
+        );
+        drawPrecomputedPoly(PRECOMPUTED_MANIWAYA_COASTLINE, baseTheme.land, baseTheme.shoreline, 1.6);
         TRES_REYES.forEach(([lo, la]) => {
+          if (!isInsideViewBounds(la, lo)) return;
           const [x2, y2] = toScreen(lo, la);
           ctx.beginPath();
           ctx.arc(x2, y2, 4.5, 0, Math.PI * 2);
@@ -82463,11 +84172,14 @@ const MarinduqueMapCanvasInner = ({
         let loadedCount = 0;
         let failedCount = 0;
         let pendingCount = 0;
-        const nowMs = Date.now();
+        const nowMs = frameNowMs;
         const cache = tileCacheRef.current;
         const deferNewFetches = touchRef.current.pinching && Math.abs(zoom - tz) > 0.32 || perf.deferTileFetchesDuringFastPan && (touchRef.current.pinching || isFastMoving);
         const maxConcurrentFetches = perf.maxConcurrentTileFetches;
         const scheduleTileRedraw = () => {
+          if (inertiaRef.current.active || animRef.current.active || flyRef.current.active || orientRef.current.active) {
+            return;
+          }
           if (!drawRafRef.current) {
             drawRafRef.current = requestAnimationFrame(() => {
               drawRafRef.current = null;
@@ -82725,7 +84437,7 @@ const MarinduqueMapCanvasInner = ({
           drawSunriseBaseAtmosphere(ctx, w, h, morningState, {
             isSatelliteBase: style === "satellite",
             isLowEnd: perf.tier === "mobile_low_end",
-            nowMs: Date.now(),
+            nowMs: frameNowMs,
             reducedMotion: effectiveReducedMotion,
             animationsEnabled: nightPrefs.animationsEnabled && nightPrefs.sunriseAnimationEnabled
           });
@@ -82753,13 +84465,14 @@ const MarinduqueMapCanvasInner = ({
           drawSunriseBaseAtmosphere(ctx, w, h, morningState, {
             isSatelliteBase: false,
             isLowEnd: perf.tier === "mobile_low_end",
-            nowMs: Date.now(),
+            nowMs: frameNowMs,
             reducedMotion: effectiveReducedMotion,
             animationsEnabled: nightPrefs.animationsEnabled && nightPrefs.sunriseAnimationEnabled
           });
         }
         ctx.save();
         for (const [mName, mLat, mLng] of MUNI_CENTERS) {
+          if (!isInsideViewBounds(mLat, mLng)) continue;
           const [mx, my] = toScreen(mLng, mLat);
           drawCartoHaloText(ctx, mName, mx, my - 10, mapTheme.muniTitle, "center");
         }
@@ -82782,6 +84495,9 @@ const MarinduqueMapCanvasInner = ({
         const rCache = radarTileCacheRef.current;
         const dateIso = satellite.selectedDateIso || "default";
         const scheduleSatRedraw = () => {
+          if (inertiaRef.current.active || animRef.current.active || flyRef.current.active || orientRef.current.active) {
+            return;
+          }
           if (!drawRafRef.current) {
             drawRafRef.current = requestAnimationFrame(() => {
               drawRafRef.current = null;
@@ -82863,6 +84579,9 @@ const MarinduqueMapCanvasInner = ({
         const rEndY = Math.ceil(rCenterY + halfSpanYR / rTileDrawSize);
         const rCache = radarTileCacheRef.current;
         const scheduleRadarRedraw = () => {
+          if (inertiaRef.current.active || animRef.current.active || flyRef.current.active || orientRef.current.active) {
+            return;
+          }
           if (!drawRafRef.current) {
             drawRafRef.current = requestAnimationFrame(() => {
               drawRafRef.current = null;
@@ -82942,6 +84661,21 @@ const MarinduqueMapCanvasInner = ({
           rCache.delete(oldestKey);
         }
       }
+      drawSolarVisionOverlay({
+        ctx,
+        w,
+        h,
+        cx,
+        cy,
+        zoom,
+        bearing,
+        tilt,
+        worldSize,
+        isDarkSurface,
+        isMobileGesture,
+        solarPrefs,
+        solarSamples: solarMunicipalSamples
+      });
       const layers = mapLayers || defaultMapLayersState();
       const showRoutesLayer = !!layers.jeepney_routes;
       const showStopsLayer = !!layers.all_stops;
@@ -82967,9 +84701,13 @@ const MarinduqueMapCanvasInner = ({
         ctx.fillStyle = fillCol;
         ctx.lineWidth = lineW;
         if (dash) ctx.setLineDash(dash);
-        for (const f2 of list) {
+        const envMinStepPx = isMobileGesture ? 3 : 0;
+        const pointStroke = isDarkSurface ? "rgba(15,23,42,0.9)" : "rgba(255,255,255,0.92)";
+        for (const item of list) {
+          const f2 = item.feature;
           if (!f2.coords || !f2.coords.length) continue;
           if (f2.isPoint) {
+            if (!isInsideViewBounds(f2.coords[0][1], f2.coords[0][0])) continue;
             const [px, py] = toScreen(f2.coords[0][0], f2.coords[0][1]);
             if (px < -20 || px > w + 20 || py < -20 || py > h + 20) continue;
             ctx.beginPath();
@@ -82977,46 +84715,31 @@ const MarinduqueMapCanvasInner = ({
             ctx.fillStyle = strokeCol;
             ctx.fill();
             ctx.save();
-            ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.9)" : "rgba(255,255,255,0.92)";
+            ctx.strokeStyle = pointStroke;
             ctx.lineWidth = 1.1;
             ctx.stroke();
             ctx.restore();
-          } else {
-            const stepSq = isMobileGesture ? 9 : 0;
-            const coords = f2.coords;
-            const len = coords.length;
-            let minX = Number.POSITIVE_INFINITY;
-            let maxX = Number.NEGATIVE_INFINITY;
-            let minY = Number.POSITIVE_INFINITY;
-            let maxY = Number.NEGATIVE_INFINITY;
-            let lastX = 0;
-            let lastY = 0;
+          } else if (item.poly && item.poly.count >= 2) {
+            const scratch = getScratch(item.poly.count);
+            const vertCount = projectDecimatedPolyline(
+              item.poly,
+              worldSize,
+              cx,
+              cy,
+              w,
+              h,
+              bearing,
+              tilt,
+              envMinStepPx,
+              scratch,
+              30
+            );
+            if (vertCount < 2) continue;
             ctx.beginPath();
-            for (let i2 = 0; i2 < len; i2++) {
-              const [x2, y2] = toScreen(coords[i2][0], coords[i2][1]);
-              if (x2 < minX) minX = x2;
-              if (x2 > maxX) maxX = x2;
-              if (y2 < minY) minY = y2;
-              if (y2 > maxY) maxY = y2;
-              if (i2 === 0) {
-                ctx.moveTo(x2, y2);
-                lastX = x2;
-                lastY = y2;
-              } else if (i2 === len - 1 || stepSq === 0) {
-                ctx.lineTo(x2, y2);
-                lastX = x2;
-                lastY = y2;
-              } else {
-                const ddx = x2 - lastX;
-                const ddy = y2 - lastY;
-                if (ddx * ddx + ddy * ddy >= stepSq) {
-                  ctx.lineTo(x2, y2);
-                  lastX = x2;
-                  lastY = y2;
-                }
-              }
+            ctx.moveTo(scratch[0], scratch[1]);
+            for (let i2 = 1; i2 < vertCount; i2++) {
+              ctx.lineTo(scratch[i2 * 2], scratch[i2 * 2 + 1]);
             }
-            if (maxX < -30 || minX > w + 30 || maxY < -30 || minY > h + 30) continue;
             if (f2.isPolygon) {
               ctx.closePath();
               ctx.fill();
@@ -83027,69 +84750,81 @@ const MarinduqueMapCanvasInner = ({
         ctx.restore();
       };
       if (showParksNatural) {
-        drawEnvFeatureList(envFeatures.parks_natural, mapTheme.parksStroke, mapTheme.parksFill, 1.3);
+        drawEnvFeatureList(precomputedEnvByLayer.parks_natural, mapTheme.parksStroke, mapTheme.parksFill, 1.3);
       }
       if (showCoastBeaches) {
-        ctx.save();
-        ctx.strokeStyle = mapTheme.coastStroke;
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        MARINDUQUE_COASTLINE.forEach(([lo, la], i2) => {
-          const [x2, y2] = toScreen(lo, la);
-          if (i2 === 0) ctx.moveTo(x2, y2);
-          else ctx.lineTo(x2, y2);
-        });
-        ctx.stroke();
-        ctx.restore();
-        drawEnvFeatureList(envFeatures.coastlines_beaches, mapTheme.beachStroke, mapTheme.beachFill, 1.5);
+        const coastScratch = getScratch(PRECOMPUTED_MAIN_COASTLINE.count);
+        const coastVerts = projectDecimatedPolyline(
+          PRECOMPUTED_MAIN_COASTLINE,
+          worldSize,
+          cx,
+          cy,
+          w,
+          h,
+          bearing,
+          tilt,
+          isMobileGesture ? 3 : 0,
+          coastScratch,
+          30
+        );
+        if (coastVerts >= 2) {
+          ctx.save();
+          ctx.strokeStyle = mapTheme.coastStroke;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(coastScratch[0], coastScratch[1]);
+          for (let i2 = 1; i2 < coastVerts; i2++) {
+            ctx.lineTo(coastScratch[i2 * 2], coastScratch[i2 * 2 + 1]);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+        drawEnvFeatureList(
+          precomputedEnvByLayer.coastlines_beaches,
+          mapTheme.beachStroke,
+          mapTheme.beachFill,
+          1.5
+        );
       }
       if (showRivers) {
-        drawEnvFeatureList(envFeatures.rivers_waterways, mapTheme.riverStroke, mapTheme.riverFill, 1.5);
+        drawEnvFeatureList(
+          precomputedEnvByLayer.rivers_waterways,
+          mapTheme.riverStroke,
+          mapTheme.riverFill,
+          1.5
+        );
       }
       const muniHits = [];
       if (showMuniBoundaries) {
-        municipalityBoundaries.forEach((mb, idx) => {
-          const col = MUNI_BOUNDARY_PALETTE[idx % MUNI_BOUNDARY_PALETTE.length];
+        const ringMinStepPx = isMobileGesture ? 3 : 0;
+        for (const mb of precomputedMuniBoundaries) {
+          if (!mb.rings.length) continue;
           ctx.save();
-          ctx.strokeStyle = col;
-          ctx.fillStyle = col;
+          ctx.strokeStyle = mb.color;
+          ctx.fillStyle = mb.color;
           ctx.lineWidth = 1.75;
           ctx.setLineDash([6, 4]);
-          for (const ring of mb.rings || []) {
-            if (ring.length < 3) continue;
-            const ringStepSq = isMobileGesture ? 9 : 0;
-            let minX = Number.POSITIVE_INFINITY;
-            let maxX = Number.NEGATIVE_INFINITY;
-            let minY = Number.POSITIVE_INFINITY;
-            let maxY = Number.NEGATIVE_INFINITY;
-            let lastX = 0;
-            let lastY = 0;
+          for (const ringPoly of mb.rings) {
+            const scratch = getScratch(ringPoly.count);
+            const vertCount = projectDecimatedPolyline(
+              ringPoly,
+              worldSize,
+              cx,
+              cy,
+              w,
+              h,
+              bearing,
+              tilt,
+              ringMinStepPx,
+              scratch,
+              30
+            );
+            if (vertCount < 3) continue;
             ctx.beginPath();
-            for (let i2 = 0; i2 < ring.length; i2++) {
-              const [x2, y2] = toScreen(ring[i2][0], ring[i2][1]);
-              if (x2 < minX) minX = x2;
-              if (x2 > maxX) maxX = x2;
-              if (y2 < minY) minY = y2;
-              if (y2 > maxY) maxY = y2;
-              if (i2 === 0) {
-                ctx.moveTo(x2, y2);
-                lastX = x2;
-                lastY = y2;
-              } else if (i2 === ring.length - 1 || ringStepSq === 0) {
-                ctx.lineTo(x2, y2);
-                lastX = x2;
-                lastY = y2;
-              } else {
-                const ddx = x2 - lastX;
-                const ddy = y2 - lastY;
-                if (ddx * ddx + ddy * ddy >= ringStepSq) {
-                  ctx.lineTo(x2, y2);
-                  lastX = x2;
-                  lastY = y2;
-                }
-              }
+            ctx.moveTo(scratch[0], scratch[1]);
+            for (let i2 = 1; i2 < vertCount; i2++) {
+              ctx.lineTo(scratch[i2 * 2], scratch[i2 * 2 + 1]);
             }
-            if (maxX < -30 || minX > w + 30 || maxY < -30 || minY > h + 30) continue;
             ctx.closePath();
             ctx.globalAlpha = 0.055;
             ctx.fill();
@@ -83097,18 +84832,18 @@ const MarinduqueMapCanvasInner = ({
             ctx.stroke();
           }
           ctx.restore();
-        });
+        }
+        const muniFont = `600 10.5px ${MAP_FONT_FAMILY}`;
         MUNI_CENTERS.forEach(([mName, mLat, mLng], idx) => {
-          var _a3;
+          if (!isInsideViewBounds(mLat, mLng)) return;
           const [mx, my] = toScreen(mLng, mLat);
           if (mx < -40 || mx > w + 40 || my < -40 || my > h + 40) return;
           const col = MUNI_BOUNDARY_PALETTE[idx % MUNI_BOUNDARY_PALETTE.length];
-          const mRec = municipalities.find((m) => m.name === mName);
-          const brgyCount = ((_a3 = mRec == null ? void 0 : mRec.barangays) == null ? void 0 : _a3.length) || 0;
+          const brgyCount = muniBrgyCountMap.get(mName) || 0;
           const badgeTxt = brgyCount ? `${mName} · ${brgyCount}` : mName;
           ctx.save();
-          ctx.font = `600 10.5px ${MAP_FONT_FAMILY}`;
-          const tw = ctx.measureText(badgeTxt).width + 22;
+          ctx.font = muniFont;
+          const tw = measureTextCached(muniFont, badgeTxt) + 22;
           const boxLeft = mx - tw / 2;
           const boxTop = my - 22;
           canvasLabelBoxes.push({ left: boxLeft, top: boxTop, right: boxLeft + tw, bottom: boxTop + 20 });
@@ -83131,7 +84866,13 @@ const MarinduqueMapCanvasInner = ({
         });
       }
       if (showBrgyBoundaries) {
-        drawEnvFeatureList(envFeatures.barangay_boundaries, mapTheme.brgyBoundaryStroke, mapTheme.brgyBoundaryFill, 1.35, [4, 4]);
+        drawEnvFeatureList(
+          precomputedEnvByLayer.barangay_boundaries,
+          mapTheme.brgyBoundaryStroke,
+          mapTheme.brgyBoundaryFill,
+          1.35,
+          [4, 4]
+        );
         if (settlements.length > 0 && zoom >= 11.4) {
           ctx.save();
           ctx.strokeStyle = mapTheme.brgyBoundaryStroke;
@@ -83164,12 +84905,12 @@ const MarinduqueMapCanvasInner = ({
       }
       if (showRoadsLayer && style === "parchment") {
         drawEnvFeatureList(
-          envFeatures.roads_streets,
+          precomputedEnvByLayer.roads_streets,
           mapTheme.roadLocal,
           "transparent",
           1.4
         );
-        if (cellStreets.length > 0 && zoom >= 12.2) {
+        if (precomputedStreets.length > 0 && zoom >= 12.2) {
           ctx.save();
           ctx.lineCap = isMobileGesture ? "butt" : "round";
           ctx.lineJoin = isMobileGesture ? "bevel" : "round";
@@ -83177,27 +84918,31 @@ const MarinduqueMapCanvasInner = ({
           const secondaryHw = /* @__PURE__ */ new Set(["secondary", "secondary_link", "tertiary", "tertiary_link"]);
           const minorHw = /* @__PURE__ */ new Set(["service", "track", "path", "footway", "cycleway", "bridleway", "steps"]);
           const detailScale = zoom >= 15.2 ? 1.25 : zoom >= 13.8 ? 1 : 0.85;
-          for (const str of cellStreets) {
-            if (!str.coords || str.coords.length < 2) continue;
+          const streetMinStepPx = isMobileGesture ? 2.5 : 0;
+          for (const { str, poly } of precomputedStreets) {
             const hw = (str.highway || "").toLowerCase();
             const isMinor = minorHw.has(hw);
             if (isMinor && zoom < 13.8) continue;
-            let minX = Number.POSITIVE_INFINITY;
-            let maxX = Number.NEGATIVE_INFINITY;
-            let minY = Number.POSITIVE_INFINITY;
-            let maxY = Number.NEGATIVE_INFINITY;
+            const scratch = getScratch(poly.count);
+            const vertCount = projectDecimatedPolyline(
+              poly,
+              worldSize,
+              cx,
+              cy,
+              w,
+              h,
+              bearing,
+              tilt,
+              streetMinStepPx,
+              scratch,
+              25
+            );
+            if (vertCount < 2) continue;
             ctx.beginPath();
-            for (let i2 = 0; i2 < str.coords.length; i2++) {
-              const [la, lo] = str.coords[i2];
-              const [sx, sy] = toScreen(lo, la);
-              if (sx < minX) minX = sx;
-              if (sx > maxX) maxX = sx;
-              if (sy < minY) minY = sy;
-              if (sy > maxY) maxY = sy;
-              if (i2 === 0) ctx.moveTo(sx, sy);
-              else ctx.lineTo(sx, sy);
+            ctx.moveTo(scratch[0], scratch[1]);
+            for (let i2 = 1; i2 < vertCount; i2++) {
+              ctx.lineTo(scratch[i2 * 2], scratch[i2 * 2 + 1]);
             }
-            if (maxX < -25 || minX > w + 25 || maxY < -25 || minY > h + 25) continue;
             if (majorHw.has(hw)) {
               ctx.setLineDash([]);
               ctx.strokeStyle = mapTheme.roadMajor;
@@ -83222,9 +84967,9 @@ const MarinduqueMapCanvasInner = ({
             ctx.font = mapTheme.tier3Secondary.font;
             const placedStr = [];
             const minStrDist = zoom >= 15.2 ? 96 : 134;
-            for (const str of cellStreets) {
+            for (const { str } of precomputedStreets) {
               const rawName = (str.name || "").trim();
-              if (!rawName) continue;
+              if (!rawName || !isInsideViewBounds(str.midLat, str.midLng)) continue;
               const [sx, sy] = toScreen(str.midLng, str.midLat);
               if (sx < 14 || sx > w - 14 || sy < 14 || sy > h - 14) continue;
               const normName = rawName.toLowerCase();
@@ -83235,7 +84980,7 @@ const MarinduqueMapCanvasInner = ({
                 continue;
               }
               const lbl = rawName.slice(0, 24);
-              const tw = ctx.measureText(lbl).width;
+              const tw = measureTextCached(mapTheme.tier3Secondary.font, lbl);
               if (!tryPlaceCanvasRect(
                 canvasLabelBoxes,
                 { left: sx - tw / 2 - 4, top: sy - 14, right: sx + tw / 2 + 4, bottom: sy },
@@ -83259,6 +85004,7 @@ const MarinduqueMapCanvasInner = ({
           if (isRes && !showResBuildings) continue;
           if (!isRes && !showComBuildings) continue;
           if (!b2.polygon || b2.polygon.length < 3) continue;
+          if (!isInsideViewBounds(b2.centerLat, b2.centerLng)) continue;
           const [cxB, cyB] = toScreen(b2.centerLng, b2.centerLat);
           if (cxB < -80 || cxB > w + 80 || cyB < -80 || cyB > h + 80) continue;
           ctx.beginPath();
@@ -83275,8 +85021,7 @@ const MarinduqueMapCanvasInner = ({
           ctx.stroke();
           if (!isRes && b2.hasOfficialName && zoom >= 15.8) {
             const bLbl = b2.name.slice(0, 18);
-            ctx.font = mapTheme.tier2.font;
-            const tw = ctx.measureText(bLbl).width;
+            const tw = measureTextCached(mapTheme.tier2.font, bLbl);
             if (tryPlaceCanvasRect(
               canvasLabelBoxes,
               { left: cxB - tw / 2 - 4, top: cyB - 10, right: cxB + tw / 2 + 4, bottom: cyB + 4 },
@@ -83291,11 +85036,6 @@ const MarinduqueMapCanvasInner = ({
         ctx.restore();
       }
       if (effectiveStreetlightFactor > 0.04 && nightPrefs.lightingEnabled && ambientLightNodes.length > 0) {
-        const diagPx = bearing === 0 ? Math.max(w, h) : Math.hypot(w, h);
-        const degPerPxLng = 360 / worldSize;
-        const degPerPxLat = degPerPxLng * Math.max(0.2, Math.cos(lat * Math.PI / 180));
-        const halfLng = diagPx / 2 * degPerPxLng;
-        const halfLat = diagPx / 2 / Math.max(0.55, tiltScale) * degPerPxLat;
         drawNightLightingLayer(ctx, {
           w,
           h,
@@ -83304,34 +85044,27 @@ const MarinduqueMapCanvasInner = ({
           nightBrightness: nightPrefs.nightBrightness,
           allNodes: ambientLightNodes,
           toScreen,
-          viewportBounds: {
-            minLat: lat - halfLat,
-            maxLat: lat + halfLat,
-            minLng: lng - halfLng,
-            maxLng: lng + halfLng
-          },
+          viewportBounds: viewBounds,
           isMobile: perf.isMobile,
           isLowEnd: perf.tier === "mobile_low_end",
           isGestureActive,
           animationsEnabled: nightPrefs.animationsEnabled,
           animationIntensity: nightPrefs.animationIntensity,
           reducedMotion: effectiveReducedMotion,
-          nowMs: Date.now(),
+          nowMs: frameNowMs,
           weatherCategory: nightWeatherCat
         });
       }
       const activeIds = showActiveJourney && activePlan ? new Set(activePlan.legs.filter((l2) => l2.routeId).map((l2) => l2.routeId)) : null;
       const routeHits = [];
       const routeMinStepPx = isGestureActive ? perf.routeMinStepPxInteracting : perf.routeMinStepPxIdle;
+      const routeBadgeFont = `700 8.5px ${MAP_FONT_FAMILY}`;
       for (const r of mergedRoutes) {
         const isFocusedActive = activeIds ? activeIds.has(r.id) : false;
         if (!showRoutesLayer && r.id !== highlightedRouteId && !isFocusedActive) continue;
         const poly = precomputedRoutes.get(r.id);
         if (!poly || poly.count < 2) continue;
-        if (routeScratchBufRef.current.length < poly.count * 2) {
-          routeScratchBufRef.current = new Float32Array(poly.count * 2);
-        }
-        const scratch = routeScratchBufRef.current;
+        const scratch = getScratch(poly.count);
         const vertCount = projectDecimatedPolyline(
           poly,
           worldSize,
@@ -83381,8 +85114,8 @@ const MarinduqueMapCanvasInner = ({
           if (mid[0] > 16 && mid[0] < w - 16 && mid[1] > 16 && mid[1] < h - 16) {
             const code = r.code || r.id;
             ctx.globalAlpha = 1;
-            ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
-            const pw = ctx.measureText(code).width + 8;
+            ctx.font = routeBadgeFont;
+            const pw = measureTextCached(routeBadgeFont, code) + 8;
             const badgeLeft = mid[0] - pw / 2;
             const badgeTop = mid[1] - 7;
             if (focused || tryPlaceCanvasRect(
@@ -83462,6 +85195,7 @@ const MarinduqueMapCanvasInner = ({
         for (const b2 of filteredBuildings) {
           if (projected.length >= maxBuildings) break;
           if (!b2.polygon || b2.polygon.length < 3) continue;
+          if (!isInsideViewBounds(b2.centerLat, b2.centerLng)) continue;
           const [cxB, cyB] = toScreen(b2.centerLng, b2.centerLat);
           if (cxB < -120 || cxB > w + 120 || cyB < -120 || cyB > h + 120) continue;
           const basePts = b2.polygon.map(([bLa, bLo]) => toScreen(bLo, bLa));
@@ -83563,6 +85297,7 @@ const MarinduqueMapCanvasInner = ({
         stopClusterCacheRef.current = { key: stopCacheKey, stopsRef: stops, singles, clusters };
       }
       for (const cl of clusters) {
+        if (!isInsideViewBounds(cl.lat, cl.lng)) continue;
         const [x2, y2] = toScreen(cl.lng, cl.lat);
         if (x2 < -30 || x2 > w + 30 || y2 < -30 || y2 > h + 30) continue;
         ctx.save();
@@ -83586,6 +85321,7 @@ const MarinduqueMapCanvasInner = ({
         clusterHits.push({ cluster: cl, x: x2, y: y2 });
       }
       for (const s of singles) {
+        if (!isInsideViewBounds(s.lat, s.lng)) continue;
         const isSel = selectedStop && selectedStop.id === s.id;
         const isMajor = s.kind === "terminal" || s.kind === "port" || ["boac", "gasan", "santacruz", "torrijos", "buenavista", "mogpog"].includes(s.id);
         const [x2, y2] = toScreen(s.lng, s.lat);
@@ -83601,8 +85337,7 @@ const MarinduqueMapCanvasInner = ({
         if (isSel || isMajor || zoom >= 11.7) {
           const lbl = s.name.replace(" Town Center", "");
           const labelStyle = isSel ? mapTheme.tier1 : mapTheme.tier1Muted;
-          ctx.font = labelStyle.font;
-          const tw = ctx.measureText(lbl).width;
+          const tw = measureTextCached(labelStyle.font, lbl);
           const canDraw = isSel || tryPlaceCanvasRect(
             canvasLabelBoxes,
             { left: x2 + 6, top: y2 - 8, right: x2 + 10 + tw, bottom: y2 + 6 },
@@ -83620,21 +85355,21 @@ const MarinduqueMapCanvasInner = ({
         stopHits.push({ stop: s, x: x2, y: y2 });
       }
       const fareHits = [];
-      if (showTricycleFares && activeFarePins.length > 0) {
+      if (showTricycleFares && precomputedFarePins.length > 0) {
         ctx.save();
         const isDesktopCanvas = w >= 640;
         const isZoneFocused = Boolean(focusedFareZoneId);
         const showStackedCard = isZoneFocused ? isDesktopCanvas && zoom >= 12.2 || zoom >= 13.8 : isDesktopCanvas && zoom >= 13 || zoom >= 14.4;
         const detailed = isZoneFocused ? zoom >= 12 : zoom >= 12.8;
-        const orderedPins = activeFarePins.slice().sort((a, b2) => {
-          const aSel = selectedFareRecordId === a.record.id ? 1 : 0;
-          const bSel = selectedFareRecordId === b2.record.id ? 1 : 0;
-          if (aSel !== bSel) return bSel - aSel;
-          return (a.record.sortOrder ?? 0) - (b2.record.sortOrder ?? 0);
-        });
+        const fareTitleFont = `700 10px ${MAP_FONT_FAMILY}`;
+        const fareRegFont = `700 8.5px ${MAP_FONT_FAMILY}`;
+        const fareDiscFont = `600 8.5px ${MAP_FONT_FAMILY}`;
+        const fareCompactFont = `600 9.5px ${MAP_FONT_FAMILY}`;
+        const fareSubFont = `600 8px ${MAP_FONT_FAMILY}`;
+        const fareOriginFont = `700 9px ${MAP_FONT_FAMILY}`;
         if (isZoneFocused) {
           const focusedZone = activeTricycleFareZones.find((z) => z.id === focusedFareZoneId);
-          if ((focusedZone == null ? void 0 : focusedZone.origin) && typeof focusedZone.origin.latitude === "number" && typeof focusedZone.origin.longitude === "number") {
+          if ((focusedZone == null ? void 0 : focusedZone.origin) && typeof focusedZone.origin.latitude === "number" && typeof focusedZone.origin.longitude === "number" && isInsideViewBounds(focusedZone.origin.latitude, focusedZone.origin.longitude)) {
             const [ox, oy] = toScreen(focusedZone.origin.longitude, focusedZone.origin.latitude);
             if (ox >= -80 && ox <= w + 80 && oy >= -50 && oy <= h + 50) {
               ctx.beginPath();
@@ -83644,12 +85379,12 @@ const MarinduqueMapCanvasInner = ({
               ctx.strokeStyle = "#FFFFFF";
               ctx.lineWidth = 2;
               ctx.stroke();
-              ctx.font = `700 9px ${MAP_FONT_FAMILY}`;
+              ctx.font = fareOriginFont;
               ctx.fillStyle = "#FFFFFF";
               ctx.textAlign = "center";
               ctx.fillText("★", ox, oy + 3);
               const oLabel = `ORIGIN · ${focusedZone.origin.name.toUpperCase()}`;
-              const oW = Math.round(ctx.measureText(oLabel).width + 12);
+              const oW = Math.round(measureTextCached(fareOriginFont, oLabel) + 12);
               const oH = 18;
               const oBox = {
                 left: Math.max(6, Math.min(w - oW - 6, ox - oW / 2)),
@@ -83671,16 +85406,15 @@ const MarinduqueMapCanvasInner = ({
             }
           }
         }
-        for (const pin of orderedPins) {
-          const rec = pin.record;
-          const pLat = pin.latitude ?? rec.latitude;
-          const pLng = pin.longitude ?? rec.longitude;
-          const isSel = selectedFareRecordId === rec.id;
+        const drawSingleFarePin = (item, isSel) => {
+          const pLat = item.lat;
+          const pLng = item.lng;
+          if (!isInsideViewBounds(pLat, pLng)) return;
           if (selectedPlace && Math.abs(selectedPlace.lat - pLat) < 35e-5 && Math.abs(selectedPlace.lng - pLng) < 35e-5) {
-            continue;
+            return;
           }
           const [fx, fy] = toScreen(pLng, pLat);
-          if (fx < -110 || fx > w + 110 || fy < -70 || fy > h + 70) continue;
+          if (fx < -110 || fx > w + 110 || fy < -70 || fy > h + 70) return;
           if (isSel) {
             ctx.beginPath();
             ctx.arc(fx, fy, 15, 0, Math.PI * 2);
@@ -83698,35 +85432,21 @@ const MarinduqueMapCanvasInner = ({
           ctx.strokeStyle = "#FFFFFF";
           ctx.lineWidth = zoom >= 11.4 || isZoneFocused || isSel ? 1.8 : 1.2;
           ctx.stroke();
-          const cleanName = formatMapDestinationLabel(pin.label || rec.destination, {
-            full: isSel,
-            maxLen: detailed ? 21 : 15
-          });
-          const regPeso = formatMatrixPeso(rec.regularFare);
-          const discPeso = formatMatrixPeso(rec.discountedFare);
+          const cleanName = isSel ? item.cleanFull : detailed ? item.cleanDetailed : item.cleanCompact;
           const useThreeLine = isSel || showStackedCard;
           let boxW = 0;
           let boxH = 0;
-          const regLine = `REGULAR: ${regPeso}`;
-          const discLine = `DISCOUNTED: ${discPeso}`;
-          const compactTop = `${cleanName} · ${detailed ? regPeso : `₱${Math.round(rec.regularFare)}`}`;
-          const compactSub = isZoneFocused || zoom >= 11.8 ? `SC/PWD ${discPeso}` : "";
+          const compactTop = detailed ? item.compactTopDetailed : item.compactTopShort;
+          const compactSub = isZoneFocused || zoom >= 11.8 ? item.compactSub : "";
           if (useThreeLine) {
-            ctx.font = `700 10px ${MAP_FONT_FAMILY}`;
-            const nameW = ctx.measureText(cleanName).width;
-            ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
-            const regW = ctx.measureText(regLine).width;
-            const discW = ctx.measureText(discLine).width;
+            const nameW = measureTextCached(fareTitleFont, cleanName);
+            const regW = measureTextCached(fareRegFont, item.regLine);
+            const discW = measureTextCached(fareRegFont, item.discLine);
             boxW = Math.round(Math.max(nameW, regW, discW) + 14);
             boxH = 40;
           } else {
-            ctx.font = `600 9.5px ${MAP_FONT_FAMILY}`;
-            const topW = ctx.measureText(compactTop).width;
-            let subW = 0;
-            if (compactSub) {
-              ctx.font = `600 8px ${MAP_FONT_FAMILY}`;
-              subW = ctx.measureText(compactSub).width;
-            }
+            const topW = measureTextCached(fareCompactFont, compactTop);
+            const subW = compactSub ? measureTextCached(fareSubFont, compactSub) : 0;
             boxW = Math.round(Math.max(topW, subW) + 12);
             boxH = compactSub ? 28 : 19;
           }
@@ -83773,30 +85493,29 @@ const MarinduqueMapCanvasInner = ({
             ctx.stroke();
             ctx.textAlign = "left";
             if (useThreeLine) {
-              ctx.font = `700 10px ${MAP_FONT_FAMILY}`;
+              ctx.font = fareTitleFont;
               ctx.fillStyle = isSel ? "#FFFFFF" : mapTheme.cardTitle;
               ctx.fillText(cleanName, boxX + 7, boxY + 12.5);
-              ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
+              ctx.font = fareRegFont;
               ctx.fillStyle = isSel ? "#FFFFFF" : isDarkSurface ? "#FDA4AF" : "#B3122C";
-              ctx.fillText(regLine, boxX + 7, boxY + 24);
-              ctx.font = `600 8.5px ${MAP_FONT_FAMILY}`;
+              ctx.fillText(item.regLine, boxX + 7, boxY + 24);
+              ctx.font = fareDiscFont;
               ctx.fillStyle = isSel ? "#CCFBF1" : mapTheme.cardAccent;
-              ctx.fillText(discLine, boxX + 7, boxY + 34.5);
+              ctx.fillText(item.discLine, boxX + 7, boxY + 34.5);
             } else {
-              ctx.font = `600 9.5px ${MAP_FONT_FAMILY}`;
+              ctx.font = fareCompactFont;
               ctx.fillStyle = mapTheme.cardTitle;
               ctx.fillText(compactTop, boxX + 6, boxY + (compactSub ? 12 : 13));
               if (compactSub) {
-                ctx.font = `600 8px ${MAP_FONT_FAMILY}`;
+                ctx.font = fareSubFont;
                 ctx.fillStyle = mapTheme.cardAccent;
                 ctx.fillText(compactSub, boxX + 6, boxY + 22.5);
               }
             }
-            fareHits.push({ pin, x: fx, y: fy, boxX, boxY, boxW, boxH });
+            fareHits.push({ pin: item.pin, x: fx, y: fy, boxX, boxY, boxW, boxH });
           } else {
-            const miniTxt = `₱${Math.round(rec.regularFare)}`;
-            ctx.font = `700 8.5px ${MAP_FONT_FAMILY}`;
-            const miniW = Math.round(ctx.measureText(miniTxt).width + 9);
+            ctx.font = fareRegFont;
+            const miniW = Math.round(measureTextCached(fareRegFont, item.miniTxt) + 9);
             const miniH = 16;
             const miniCands = [
               [fx - miniW / 2, fy - miniH - 7],
@@ -83822,13 +85541,29 @@ const MarinduqueMapCanvasInner = ({
               ctx.stroke();
               ctx.textAlign = "center";
               ctx.fillStyle = isDarkSurface ? "#FDA4AF" : "#B3122C";
-              ctx.fillText(miniTxt, miniBox.left + miniW / 2, miniBox.top + 11);
+              ctx.fillText(item.miniTxt, miniBox.left + miniW / 2, miniBox.top + 11);
               ctx.textAlign = "left";
-              fareHits.push({ pin, x: fx, y: fy, boxX: miniBox.left, boxY: miniBox.top, boxW: miniW, boxH: miniH });
+              fareHits.push({
+                pin: item.pin,
+                x: fx,
+                y: fy,
+                boxX: miniBox.left,
+                boxY: miniBox.top,
+                boxW: miniW,
+                boxH: miniH
+              });
             } else {
-              fareHits.push({ pin, x: fx, y: fy, boxX: fx - 10, boxY: fy - 10, boxW: 20, boxH: 20 });
+              fareHits.push({ pin: item.pin, x: fx, y: fy, boxX: fx - 10, boxY: fy - 10, boxW: 20, boxH: 20 });
             }
           }
+        };
+        const selectedIdx = selectedFareRecordId ? precomputedFarePins.findIndex((p2) => p2.pin.record.id === selectedFareRecordId) : -1;
+        if (selectedIdx >= 0) {
+          drawSingleFarePin(precomputedFarePins[selectedIdx], true);
+        }
+        for (let i2 = 0; i2 < precomputedFarePins.length; i2++) {
+          if (i2 === selectedIdx) continue;
+          drawSingleFarePin(precomputedFarePins[i2], false);
         }
         ctx.restore();
       }
@@ -83861,6 +85596,7 @@ const MarinduqueMapCanvasInner = ({
           };
         }
         for (const cl of pClusters) {
+          if (!isInsideViewBounds(cl.lat, cl.lng)) continue;
           const [x2, y2] = toScreen(cl.lng, cl.lat);
           if (x2 < -30 || x2 > w + 30 || y2 < -30 || y2 > h + 30) continue;
           ctx.save();
@@ -83886,6 +85622,7 @@ const MarinduqueMapCanvasInner = ({
           placeClusterHits.push({ cluster: cl, x: x2, y: y2 });
         }
         for (const pl of pSingles) {
+          if (!isInsideViewBounds(pl.lat, pl.lng)) continue;
           const [x2, y2] = toScreen(pl.lng, pl.lat);
           if (x2 < -30 || x2 > w + 30 || y2 < -30 || y2 > h + 30) continue;
           const cat = getPlaceCategoryDef(pl.category);
@@ -83903,9 +85640,8 @@ const MarinduqueMapCanvasInner = ({
           ctx.textAlign = "center";
           ctx.fillText(cat.badge, x2, y2 + 2.4);
           if (!isSel && zoom >= 13.6 && !(perf.deferSecondaryLabelsDuringGesture && isGestureActive)) {
-            ctx.font = mapTheme.tier2.font;
             const lbl = pl.name.slice(0, 22);
-            const tw = ctx.measureText(lbl).width;
+            const tw = measureTextCached(mapTheme.tier2.font, lbl);
             if (tryPlaceCanvasRect(
               canvasLabelBoxes,
               { left: x2 + 7, top: y2 - 7, right: x2 + 11 + tw, bottom: y2 + 6 },
@@ -83932,7 +85668,8 @@ const MarinduqueMapCanvasInner = ({
               if (pass === "secondary" && isPrimary) continue;
               if (isPrimary && !showBrgyInfo) continue;
               if (!isPrimary && (!showSubdivisionsSitios || zoom < 13)) continue;
-              if (isBrgy && showTricycleFares && zoom >= 11.4 && activeFarePins.length > 0 && findMatchingFareRecordForPoint(
+              if (!isInsideViewBounds(st2.lat, st2.lng)) continue;
+              if (isBrgy && showTricycleFares && zoom >= 11.4 && precomputedFarePins.length > 0 && findMatchingFareRecordForPoint(
                 tricycleFareRecords,
                 activeTricycleFareZones,
                 st2.lat,
@@ -83944,8 +85681,7 @@ const MarinduqueMapCanvasInner = ({
               const [bx, by] = toScreen(st2.lng, st2.lat);
               const lbl = isBrgy && !/^(?:brgy\.?|barangay)\s/i.test(st2.name) ? `Brgy. ${st2.name}` : st2.kind === "sitio" && !/^sitio\s/i.test(st2.name) ? `Sitio ${st2.name}` : st2.name;
               const stStyle = isPrimary ? mapTheme.tier3Primary : mapTheme.tier3Secondary;
-              ctx.font = stStyle.font;
-              const tw = ctx.measureText(lbl).width;
+              const tw = measureTextCached(stStyle.font, lbl);
               if (!tryPlaceCanvasRect(
                 canvasLabelBoxes,
                 { left: bx + 4, top: by - 14, right: bx + 8 + tw, bottom: by },
@@ -83959,12 +85695,11 @@ const MarinduqueMapCanvasInner = ({
             }
           }
         } else if (showBrgyInfo) {
-          ctx.font = mapTheme.tier3Primary.font;
           for (const s of stops) {
-            if (!s.barangay) continue;
+            if (!s.barangay || !isInsideViewBounds(s.lat, s.lng)) continue;
             const [bx, by] = toScreen(s.lng, s.lat);
             const lbl = `Brgy. ${s.barangay}`;
-            const tw = ctx.measureText(lbl).width;
+            const tw = measureTextCached(mapTheme.tier3Primary.font, lbl);
             if (!tryPlaceCanvasRect(
               canvasLabelBoxes,
               { left: bx + 6, top: by - 15, right: bx + 11 + tw, bottom: by - 1 },
@@ -83981,6 +85716,7 @@ const MarinduqueMapCanvasInner = ({
       }
       if (showPortsTerminals) {
         for (const hub of verifiedHubs) {
+          if (!isInsideViewBounds(hub.lat, hub.lng)) continue;
           const [hx, hy] = toScreen(hub.lng, hub.lat);
           if (hx < -30 || hx > w + 30 || hy < -30 || hy > h + 30) continue;
           const bg = hub.category === "seaport" ? MAP_ACCENTS.seaport : hub.category === "tricycle" ? MAP_ACCENTS.transitTerminal : MAP_ACCENTS.transitPrimary;
@@ -84000,8 +85736,7 @@ const MarinduqueMapCanvasInner = ({
           canvasLabelBoxes.push({ left: hx - 8, top: hy - 8, right: hx + 8, bottom: hy + 8 });
           if (!isFastMoving && !(perf.deferSecondaryLabelsDuringGesture && isGestureActive) && (hub.category === "seaport" && zoom >= 11.4 || zoom >= 13)) {
             const lbl = hub.name.slice(0, 22);
-            ctx.font = mapTheme.tier2.font;
-            const tw = ctx.measureText(lbl).width;
+            const tw = measureTextCached(mapTheme.tier2.font, lbl);
             if (tryPlaceCanvasRect(
               canvasLabelBoxes,
               { left: hx + 9, top: hy - 7, right: hx + 13 + tw, bottom: hy + 6 },
@@ -84019,15 +85754,16 @@ const MarinduqueMapCanvasInner = ({
       if (!isFastMoving && !(perf.deferSecondaryLabelsDuringGesture && isGestureActive)) {
         const labelFeatures = (list, minZoom, fillOverride) => {
           if (!list || !list.length || zoom < minZoom) return;
-          for (const f2 of list) {
+          for (const item of list) {
+            const f2 = item.feature;
             const nm = (f2.name || "").trim();
             if (!nm || !f2.coords || !f2.coords.length) continue;
             const midPt = f2.isPoint ? f2.coords[0] : f2.coords[Math.floor(f2.coords.length / 2)];
+            if (!isInsideViewBounds(midPt[1], midPt[0])) continue;
             const [fx, fy] = toScreen(midPt[0], midPt[1]);
             if (fx < 12 || fx > w - 12 || fy < 12 || fy > h - 12) continue;
             const lbl = nm.slice(0, 24);
-            ctx.font = mapTheme.tier3Primary.font;
-            const tw = ctx.measureText(lbl).width;
+            const tw = measureTextCached(mapTheme.tier3Primary.font, lbl);
             if (tryPlaceCanvasRect(
               canvasLabelBoxes,
               { left: fx + 5, top: fy - 11, right: fx + 9 + tw, bottom: fy + 3 },
@@ -84041,21 +85777,21 @@ const MarinduqueMapCanvasInner = ({
         };
         if (showParksNatural) {
           labelFeatures(
-            envFeatures.parks_natural,
+            precomputedEnvByLayer.parks_natural,
             11.6,
             isDarkSurface ? "#86EFAC" : "#166534"
           );
         }
         if (showCoastBeaches) {
           labelFeatures(
-            envFeatures.coastlines_beaches,
+            precomputedEnvByLayer.coastlines_beaches,
             12,
             isDarkSurface ? "#FCD34D" : "#9A3412"
           );
         }
         if (showRivers) {
           labelFeatures(
-            envFeatures.rivers_waterways,
+            precomputedEnvByLayer.rivers_waterways,
             11.8,
             isDarkSurface ? "#7DD3FC" : "#0E7490"
           );
@@ -84101,20 +85837,36 @@ const MarinduqueMapCanvasInner = ({
             }
             ctx.setLineDash([]);
           }
-          for (const seg of segments) {
-            if (seg.length < 2) continue;
-            ctx.beginPath();
-            seg.forEach((pt2, idx) => {
-              const [tx, ty] = toScreen(pt2.lng, pt2.lat);
-              if (idx === 0) ctx.moveTo(tx, ty);
-              else ctx.lineTo(tx, ty);
-            });
-            ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.88)" : "rgba(255,255,255,0.92)";
-            ctx.lineWidth = 7.5;
-            ctx.stroke();
-            ctx.strokeStyle = "#0D9488";
-            ctx.lineWidth = 4.5;
-            ctx.stroke();
+          if (precomputedActiveTrailPolys) {
+            const trailMinStepPx = isMobileGesture ? 2.5 : 0;
+            for (const poly of precomputedActiveTrailPolys) {
+              const scratch = getScratch(poly.count);
+              const vertCount = projectDecimatedPolyline(
+                poly,
+                worldSize,
+                cx,
+                cy,
+                w,
+                h,
+                bearing,
+                tilt,
+                trailMinStepPx,
+                scratch,
+                30
+              );
+              if (vertCount < 2) continue;
+              ctx.beginPath();
+              ctx.moveTo(scratch[0], scratch[1]);
+              for (let i2 = 1; i2 < vertCount; i2++) {
+                ctx.lineTo(scratch[i2 * 2], scratch[i2 * 2 + 1]);
+              }
+              ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.88)" : "rgba(255,255,255,0.92)";
+              ctx.lineWidth = 7.5;
+              ctx.stroke();
+              ctx.strokeStyle = "#0D9488";
+              ctx.lineWidth = 4.5;
+              ctx.stroke();
+            }
           }
           for (const gap of gaps) {
             for (const ep of [gap.from, gap.to]) {
@@ -84238,8 +85990,9 @@ const MarinduqueMapCanvasInner = ({
           ctx.textAlign = "center";
           ctx.fillText("B", dx, dy + 3.2);
           const shortLabel = dest.name.length > 26 ? `${dest.name.slice(0, 24)}…` : dest.name;
-          ctx.font = `700 10.5px ${MAP_FONT_FAMILY}`;
-          const tw = ctx.measureText(shortLabel).width;
+          const destFont = `700 10.5px ${MAP_FONT_FAMILY}`;
+          ctx.font = destFont;
+          const tw = measureTextCached(destFont, shortLabel);
           const bx = dx - tw / 2 - 7;
           const by = dy - 28;
           ctx.fillStyle = isDarkSurface ? "rgba(15,23,42,0.9)" : "rgba(255,255,255,0.95)";
@@ -84258,6 +86011,7 @@ const MarinduqueMapCanvasInner = ({
       if (showSavedPlaces && savedPlaces.length) {
         for (const pl of savedPlaces) {
           if (typeof pl.lat !== "number" || typeof pl.lng !== "number") continue;
+          if (!isInsideViewBounds(pl.lat, pl.lng)) continue;
           const [px, py] = toScreen(pl.lng, pl.lat);
           if (px < -30 || px > w + 30 || py < -30 || py > h + 30) continue;
           const low = (pl.label || "").toLowerCase();
@@ -84282,7 +86036,7 @@ const MarinduqueMapCanvasInner = ({
       if (showLiveShared) {
         const liveSessions = liveMonitorSessions.filter((s) => !s.isOwnSession && s.status !== "ended");
         const activeRemoteIds = /* @__PURE__ */ new Set();
-        const nowMs = Date.now();
+        const nowMs = frameNowMs;
         const metersPerPx = Math.max(0.05, 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, zoom));
         for (const s of liveSessions) {
           const rawLat = typeof s.rawLatitude === "number" ? s.rawLatitude : s.latitude;
@@ -84301,6 +86055,7 @@ const MarinduqueMapCanvasInner = ({
           }) : null;
           const plotLat = showRawUserMarker ? rawLat : (smoothedRemote == null ? void 0 : smoothedRemote.lat) ?? s.latitude;
           const plotLng = showRawUserMarker ? rawLng : (smoothedRemote == null ? void 0 : smoothedRemote.lng) ?? s.longitude;
+          if (!isInsideViewBounds(plotLat, plotLng)) continue;
           const [bx, by] = toScreen(plotLng, plotLat);
           if (bx < -40 || bx > w + 40 || by < -40 || by > h + 40) continue;
           const accInfo = calculateLocationAccuracy(s.accuracy);
@@ -84362,22 +86117,39 @@ const MarinduqueMapCanvasInner = ({
           }
           ctx.setLineDash([]);
         }
-        for (const seg of walkSegments) {
-          if (seg.length < 2) continue;
-          ctx.beginPath();
-          seg.forEach((pt2, idx) => {
-            const [tx, ty] = toScreen(pt2.lng, pt2.lat);
-            if (idx === 0) ctx.moveTo(tx, ty);
-            else ctx.lineTo(tx, ty);
-          });
-          ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.86)" : "rgba(255,255,255,0.9)";
-          ctx.lineWidth = 6;
-          ctx.stroke();
-          ctx.strokeStyle = "#0D9488";
-          ctx.lineWidth = 3.4;
-          ctx.setLineDash([7, 5]);
-          ctx.stroke();
-          ctx.setLineDash([]);
+        if (precomputedWalkTrailPolys) {
+          const walkMinStepPx = isMobileGesture ? 2.5 : 0;
+          for (const poly of precomputedWalkTrailPolys) {
+            const scratch = getScratch(poly.count);
+            const vertCount = projectDecimatedPolyline(
+              poly,
+              worldSize,
+              cx,
+              cy,
+              w,
+              h,
+              bearing,
+              tilt,
+              walkMinStepPx,
+              scratch,
+              30
+            );
+            if (vertCount < 2) continue;
+            ctx.beginPath();
+            ctx.moveTo(scratch[0], scratch[1]);
+            for (let i2 = 1; i2 < vertCount; i2++) {
+              ctx.lineTo(scratch[i2 * 2], scratch[i2 * 2 + 1]);
+            }
+            ctx.strokeStyle = isDarkSurface ? "rgba(15,23,42,0.86)" : "rgba(255,255,255,0.9)";
+            ctx.lineWidth = 6;
+            ctx.setLineDash([]);
+            ctx.stroke();
+            ctx.strokeStyle = "#0D9488";
+            ctx.lineWidth = 3.4;
+            ctx.setLineDash([7, 5]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
         }
         const startPt = (_d2 = walkSegments[0]) == null ? void 0 : _d2[0];
         if (startPt) {
@@ -84393,13 +86165,10 @@ const MarinduqueMapCanvasInner = ({
         ctx.restore();
       }
       if (selectedPlace && typeof selectedPlace.lat === "number" && typeof selectedPlace.lng === "number" && isFinite(selectedPlace.lat) && isFinite(selectedPlace.lng)) {
-        const matchedSettlement = settlements.find(
-          (st2) => st2.polygon && st2.polygon.length >= 3 && (st2.id === selectedPlace.id.replace(/^set_/, "") || Math.abs(st2.lat - selectedPlace.lat) < 25e-5 && Math.abs(st2.lng - selectedPlace.lng) < 25e-5)
-        );
-        if (matchedSettlement && matchedSettlement.polygon && matchedSettlement.polygon.length >= 3) {
+        if (selectedPlaceSettlement && selectedPlaceSettlement.polygon && selectedPlaceSettlement.polygon.length >= 3) {
           ctx.save();
           ctx.beginPath();
-          matchedSettlement.polygon.forEach(([pLa, pLo], idx) => {
+          selectedPlaceSettlement.polygon.forEach(([pLa, pLo], idx) => {
             const [sxP, syP] = toScreen(pLo, pLa);
             if (idx === 0) ctx.moveTo(sxP, syP);
             else ctx.lineTo(sxP, syP);
@@ -84465,10 +86234,10 @@ const MarinduqueMapCanvasInner = ({
           const rawTitle = (selectedPlace.name || "Pinned Location").trim();
           const titleLbl = rawTitle.length > 28 ? `${rawTitle.slice(0, 27)}…` : rawTitle;
           const coordLbl = `${selectedPlace.lat.toFixed(4)}° N, ${selectedPlace.lng.toFixed(4)}° E`;
-          ctx.font = `700 11px ${MAP_FONT_FAMILY}`;
-          const tw = ctx.measureText(titleLbl).width;
-          ctx.font = `600 9.2px ${MAP_FONT_FAMILY}`;
-          const cw = ctx.measureText(coordLbl).width;
+          const selTitleFont = `700 11px ${MAP_FONT_FAMILY}`;
+          const selCoordFont = `600 9.2px ${MAP_FONT_FAMILY}`;
+          const tw = measureTextCached(selTitleFont, titleLbl);
+          const cw = measureTextCached(selCoordFont, coordLbl);
           const boxW = Math.max(tw, cw) + 18;
           const boxH = 31;
           const boxX = Math.max(8, Math.min(w - boxW - 8, px - boxW / 2));
@@ -84513,6 +86282,7 @@ const MarinduqueMapCanvasInner = ({
         const baseHaloR = Math.max(24, Math.min(68, 22 + (zoom - 9.5) * 9));
         ctx.save();
         for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+          if (!isInsideViewBounds(def.lat, def.lng)) continue;
           const bundle = municipalityWeather[def.name];
           const cur = (bundle == null ? void 0 : bundle.current) ?? null;
           if (!cur && !hasIslandPagasaAlert) continue;
@@ -84635,8 +86405,9 @@ const MarinduqueMapCanvasInner = ({
           }
           if (parts.length > 0 && !isGestureActive) {
             const pillText = `${def.name} · ${parts.join(" · ")}`;
-            ctx.font = "700 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
-            const tw = ctx.measureText(pillText).width;
+            const wxPillFont = "700 10px 'Plus Jakarta Sans', -apple-system, sans-serif";
+            ctx.font = wxPillFont;
+            const tw = measureTextCached(wxPillFont, pillText);
             const pw = tw + 12;
             const ph = 19;
             const px = wx - pw / 2;
@@ -84793,7 +86564,7 @@ const MarinduqueMapCanvasInner = ({
           ctx.fill();
           ctx.restore();
         }
-        const ageSec = effectiveLastFixMs > 0 ? Math.max(0, Math.round((Date.now() - effectiveLastFixMs) / 1e3)) : 0;
+        const ageSec = effectiveLastFixMs > 0 ? Math.max(0, Math.round((frameNowMs - effectiveLastFixMs) / 1e3)) : 0;
         const compass = showHeadingCone ? formatCompassDirection(effectiveHeading) : null;
         let markerLabel = "";
         if (isPaused) {
@@ -84858,16 +86629,20 @@ const MarinduqueMapCanvasInner = ({
     mapLayers,
     mergedRoutes,
     precomputedRoutes,
+    precomputedMuniBoundaries,
+    muniBrgyCountMap,
+    precomputedEnvByLayer,
+    precomputedStreets,
+    selectedPlaceSettlement,
+    precomputedActiveTrailPolys,
+    precomputedWalkTrailPolys,
+    precomputedFarePins,
     stops,
     mergedPlaces,
     verifiedHubs,
     filteredBuildings,
     sanitizedBuildings,
-    municipalityBoundaries,
-    municipalities,
     settlements,
-    cellStreets,
-    envFeatures,
     activePlan,
     originPoint,
     destinationPoint,
@@ -84876,7 +86651,6 @@ const MarinduqueMapCanvasInner = ({
     selectedPlace,
     selectedFareRecordId,
     focusedFareZoneId,
-    activeFarePins,
     tricycleFareRecords,
     activeTricycleFareZones,
     selectedBuilding,
@@ -84923,7 +86697,9 @@ const MarinduqueMapCanvasInner = ({
     nightFactorOverride,
     effectiveReducedMotion,
     ambientLightNodes,
-    morningState
+    morningState,
+    solarPrefs,
+    solarMunicipalSamples
   ]);
   reactExports.useEffect(() => {
     const activeFactor = (prefs.mapStyle || "osm") === "night" ? nightPrefs.mode === "day" ? 0 : 1 : displayNightFactor;
@@ -84940,8 +86716,7 @@ const MarinduqueMapCanvasInner = ({
     const id = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       if (isUserInteracting() || inertiaRef.current.active) return;
-      const el = canvasRef.current;
-      if (!el || el.offsetWidth === 0 || el.offsetHeight === 0) return;
+      if (!isCanvasVisibleRef.current) return;
       if (!drawRafRef.current) {
         drawRafRef.current = requestAnimationFrame(() => {
           drawRafRef.current = null;
@@ -84966,7 +86741,15 @@ const MarinduqueMapCanvasInner = ({
   ]);
   const drawCanvasRef = reactExports.useRef(drawCanvas);
   drawCanvasRef.current = drawCanvas;
+  const prevDrawCanvasRef = reactExports.useRef(drawCanvas);
   reactExports.useEffect(() => {
+    const drawFnChanged = prevDrawCanvasRef.current !== drawCanvas;
+    prevDrawCanvasRef.current = drawCanvas;
+    const committed = lastCommittedCamRef.current;
+    const camMatchesCommitted = committed !== null && Math.abs(committed.lat - camera.lat) < 1e-7 && Math.abs(committed.lng - camera.lng) < 1e-7 && Math.abs(committed.zoom - camera.zoom) < 1e-4;
+    if (!drawFnChanged && camMatchesCommitted) {
+      return;
+    }
     if (!drawRafRef.current) {
       drawRafRef.current = requestAnimationFrame(() => {
         drawRafRef.current = null;
@@ -85013,6 +86796,7 @@ const MarinduqueMapCanvasInner = ({
     const fly = flyRef.current;
     const tiles = tileCacheRef.current;
     const remoteKalman = remoteKalmanRef.current;
+    const textCache = textWidthCacheRef.current;
     return () => {
       if (su.rafId) cancelAnimationFrame(su.rafId);
       if (anim.rafId) cancelAnimationFrame(anim.rafId);
@@ -85024,6 +86808,8 @@ const MarinduqueMapCanvasInner = ({
       tiles.forEach((img) => disposeTileImage(img));
       tiles.clear();
       remoteKalman.clear();
+      textCache.clear();
+      ctxRef.current = null;
       disposeSunriseSprites();
       inFlightTilesRef.current = 0;
     };
@@ -85581,7 +87367,7 @@ const MarinduqueMapCanvasInner = ({
         const now = performance.now();
         ts.panning = true;
         ts.dragActivated = false;
-        ts.didReleaseFollow = false;
+        ts.shouldReleaseFollowOnEnd = false;
         ts.pinching = false;
         ts.wasMultiTouch = false;
         ts.moved = 0;
@@ -85622,9 +87408,8 @@ const MarinduqueMapCanvasInner = ({
         ts.lastY2 = t2.clientY;
         ts.lastDist = dist;
         ts.lastAngleDeg = ang;
-        if (!ts.didReleaseFollow && (Math.hypot(dxMid, dyMid) > 2 || totalDistDelta > 6 || totalTwist > 4)) {
-          ts.didReleaseFollow = true;
-          setFollowRef.current(false);
+        if (!ts.shouldReleaseFollowOnEnd && followUserLocationRef.current && (Math.hypot(dxMid, dyMid) > 2 || totalDistDelta > 6 || totalTwist > 4)) {
+          ts.shouldReleaseFollowOnEnd = true;
         }
         const bothVerticalSameDir = dy1 * dy2 > 0 && Math.abs(dyMid) > Math.abs(dxMid) * 1.15;
         if (!ts.rotateLocked && !ts.tiltLocked) {
@@ -85683,9 +87468,8 @@ const MarinduqueMapCanvasInner = ({
           ts.lastX = t.clientX;
           ts.lastY = t.clientY;
           ts.velSamples = [{ x: t.clientX, y: t.clientY, ts: now }];
-          if (!ts.didReleaseFollow) {
-            ts.didReleaseFollow = true;
-            setFollowRef.current(false);
+          if (!ts.shouldReleaseFollowOnEnd && followUserLocationRef.current) {
+            ts.shouldReleaseFollowOnEnd = true;
           }
           if (initDx !== 0 || initDy !== 0) {
             camRef.current = panCameraByScreenDelta(
@@ -85740,15 +87524,19 @@ const MarinduqueMapCanvasInner = ({
         const tapX = ts.startX;
         const tapY = ts.startY;
         const releaseVel = e2.type === "touchend" && wasDragging && !wasPinch ? computeReleaseVelocity(ts.velSamples, now) : { vx: 0, vy: 0 };
+        const shouldReleaseFollow = ts.shouldReleaseFollowOnEnd;
         ts.panning = false;
         ts.dragActivated = false;
-        ts.didReleaseFollow = false;
+        ts.shouldReleaseFollowOnEnd = false;
         ts.pinching = false;
         ts.rotateLocked = false;
         ts.tiltLocked = false;
         ts.wasMultiTouch = false;
         ts.moved = 0;
         ts.velSamples = [];
+        if (shouldReleaseFollow) {
+          setFollowRef.current(false);
+        }
         if (wasRotate && Math.abs(camRef.current.bearing) <= MAP_CAMERA_LIMITS.rotateSnapNorthDeg) {
           animateOrientationTo(0, camRef.current.tilt, 180);
         }
@@ -86182,7 +87970,8 @@ const SmartRideLiveHud = () => {
     prefs,
     camera,
     setCamera,
-    setFollowUserLocation
+    setFollowUserLocation,
+    showToast
   } = useMoryon();
   const { user: authUser } = useAuth();
   const fil = prefs.language === "fil";
@@ -86280,8 +88069,14 @@ const SmartRideLiveHud = () => {
   const dirColor = (directionGuidance == null ? void 0 : directionGuidance.alignment) === "on_course" ? "#059669" : (directionGuidance == null ? void 0 : directionGuidance.alignment) === "moving_away" ? "#dc2626" : (directionGuidance == null ? void 0 : directionGuidance.alignment) === "stationary" ? "var(--ink-soft)" : "#d97706";
   const centerOnRide = () => {
     var _a3, _b2;
-    const targetLat = ((_a3 = s.displayLocation) == null ? void 0 : _a3.lat) ?? s.destination.lat;
-    const targetLng = ((_b2 = s.displayLocation) == null ? void 0 : _b2.lng) ?? s.destination.lng;
+    const targetLat = ((_a3 = s.displayLocation) == null ? void 0 : _a3.lat) ?? s.originLat;
+    const targetLng = ((_b2 = s.displayLocation) == null ? void 0 : _b2.lng) ?? s.originLng;
+    if (targetLat === null || targetLng === null) {
+      showToast(
+        fil ? "Kinukuha pa ang totoong GPS coordinate ng phone mo…" : "Waiting for your phone's real GPS coordinates…"
+      );
+      return;
+    }
     window.dispatchEvent(
       new CustomEvent("moryongo:flyto", {
         detail: { lat: targetLat, lng: targetLng, zoom: Math.max(camera.zoom, 15.4) }
@@ -86598,6 +88393,10 @@ const SmartRideLiveHud = () => {
               /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row-between", children: [
                 /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "label-xs", children: "TRIP CODE" }),
                 /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: s.tripCode })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row-between", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "label-xs", children: "START POINT (ORIGIN)" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: s.originLat !== null && s.originLng !== null ? formatCoordPair(s.originLat, s.originLng, 5) : "Locks on 1st real GPS…" })
               ] }),
               /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row-between", children: [
                 /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "label-xs", children: "PASSENGER GPS" }),
@@ -86926,6 +88725,383 @@ const RouteWeatherCard = ({ compact = false }) => {
     }
   );
 };
+const fmtWm2 = (v2) => v2 === null ? "—" : `${Math.round(v2)} W/m²`;
+const SolarVisionPanel = () => {
+  const { prefs, isOffline } = useMoryon();
+  const {
+    solarBundles,
+    solarGpsBundle,
+    solarPrefs,
+    solarLoading,
+    solarError,
+    solarLastSyncMs,
+    solarMunicipalSamples,
+    activeSolarSample,
+    solarUsingDeviceGps,
+    setSolarVisionEnabled,
+    setSolarVisionOpacity,
+    setSolarVisionTimeIso,
+    setSolarVisionAutoHideAtNight,
+    setSolarVisionFocusTarget,
+    refreshSolarVision
+  } = useWeather();
+  const fil = prefs.language === "fil";
+  const [expanded, setExpanded] = reactExports.useState(false);
+  const activeBundle = solarPrefs.focusTarget === "gps" && solarUsingDeviceGps ? solarGpsBundle ?? solarBundles[activeSolarSample.municipality] : solarBundles[solarPrefs.focusTarget !== "gps" ? solarPrefs.focusTarget : activeSolarSample.municipality];
+  const hourlyList = reactExports.useMemo(() => (activeBundle == null ? void 0 : activeBundle.hourly) ?? [], [activeBundle == null ? void 0 : activeBundle.hourly]);
+  const activeHourIndex = reactExports.useMemo(() => {
+    if (!hourlyList.length) return -1;
+    if (solarPrefs.selectedTimeIso) {
+      const idx = hourlyList.findIndex((h) => h.timeIso === solarPrefs.selectedTimeIso);
+      if (idx >= 0) return idx;
+    }
+    const targetMs = activeSolarSample.timestampMs;
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    for (let i2 = 0; i2 < hourlyList.length; i2++) {
+      const d = Math.abs(hourlyList[i2].timeMs - targetMs);
+      if (d < bestDiff) {
+        bestDiff = d;
+        bestIdx = i2;
+      }
+    }
+    return bestIdx;
+  }, [hourlyList, solarPrefs.selectedTimeIso, activeSolarSample.timestampMs]);
+  if (!solarPrefs.enabled) return null;
+  const condMeta = describeSolarCondition(activeSolarSample.condition, fil);
+  const overlayColor = getSolarIntensityOverlayColor({
+    ghiWm2: activeSolarSample.ghiWm2,
+    solarElevationDeg: activeSolarSample.position.solarElevationDeg,
+    condition: activeSolarSample.condition,
+    opacity: solarPrefs.opacity,
+    autoHideAtNight: solarPrefs.autoHideAtNight
+  });
+  const dataKindLabel = describeSolarDataKind(activeSolarSample.dataKind, fil);
+  const pos = activeSolarSample.position;
+  const activeLegendStop = SOLAR_INTENSITY_LEGEND.find((s) => s.tier === activeSolarSample.tier);
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+    "section",
+    {
+      className: `sv-panel${expanded ? " expanded" : ""}`,
+      "data-testid": "solar_vision_panel",
+      "data-map-dismissible": "true",
+      "aria-label": "MoryonGo SolarVision Layer Details",
+      children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-header-row", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs(
+            "button",
+            {
+              type: "button",
+              className: "sv-summary-trigger",
+              "aria-expanded": expanded,
+              "data-testid": "solar_vision_expand_btn",
+              onClick: () => setExpanded((v2) => !v2),
+              children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "span",
+                  {
+                    className: "sv-swatch-badge",
+                    style: {
+                      background: overlayColor.alpha > 0.01 ? `rgb(${overlayColor.r}, ${overlayColor.g}, ${overlayColor.b})` : activeSolarSample.condition === "night" ? "#334155" : "#94A3B8"
+                    },
+                    "aria-hidden": "true",
+                    children: condMeta.icon
+                  }
+                ),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-summary-copy", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-summary-top", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { className: "sv-title", children: "SolarVision" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-muni-name", children: activeSolarSample.municipality }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-dot", "aria-hidden": "true", children: "·" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-ghi-readout", "data-testid": "solar_vision_ghi_value", children: activeSolarSample.ghiWm2 !== null ? `${Math.round(activeSolarSample.ghiWm2)} W/m²` : solarLoading ? fil ? "Kumukuha…" : "Loading…" : fil ? "Walang Data" : "Unavailable" })
+                  ] }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-summary-sub", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: condMeta.label }),
+                    activeLegendStop && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "aria-hidden": "true", children: "·" }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: fil ? activeLegendStop.labelFil : activeLegendStop.labelEn })
+                    ] }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "aria-hidden": "true", children: "·" }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+                      "El ",
+                      pos.solarElevationDeg.toFixed(1),
+                      "° · Az ",
+                      Math.round(pos.solarAzimuthDeg),
+                      "° ",
+                      pos.solarAzimuthCompass
+                    ] }),
+                    solarPrefs.selectedTimeIso && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "aria-hidden": "true", children: "·" }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-timeline-pill", children: formatManilaHourTick(activeSolarSample.timestampMs) })
+                    ] })
+                  ] })
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-chevron", "aria-hidden": "true", children: expanded ? "▾" : "▴" })
+              ]
+            }
+          ),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              className: "sv-close-btn",
+              "aria-label": fil ? "Isara ang SolarVision" : "Turn off SolarVision layer",
+              title: fil ? "I-off ang SolarVision" : "Turn off SolarVision",
+              "data-testid": "solar_vision_close_btn",
+              onClick: () => setSolarVisionEnabled(false),
+              children: "✕"
+            }
+          )
+        ] }),
+        expanded && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-body", "data-testid": "solar_vision_expanded_body", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-muni-row", role: "tablist", "aria-label": "Select Marinduque municipality", children: [
+            MARINDUQUE_MUNICIPALITY_COORDS.map((m) => {
+              const s = solarMunicipalSamples[m.name];
+              const active = solarPrefs.focusTarget === m.name;
+              return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                "button",
+                {
+                  type: "button",
+                  role: "tab",
+                  "aria-selected": active,
+                  className: `sv-muni-chip${active ? " active" : ""}`,
+                  onClick: () => setSolarVisionFocusTarget(m.name),
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: m.name }),
+                    (s == null ? void 0 : s.ghiWm2) !== null && (s == null ? void 0 : s.ghiWm2) !== void 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-muni-wm2", children: Math.round(s.ghiWm2) })
+                  ]
+                },
+                m.name
+              );
+            }),
+            solarUsingDeviceGps && /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                role: "tab",
+                "aria-selected": solarPrefs.focusTarget === "gps",
+                className: `sv-muni-chip${solarPrefs.focusTarget === "gps" ? " active" : ""}`,
+                onClick: () => setSolarVisionFocusTarget("gps"),
+                children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "📍 My GPS" })
+              }
+            )
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-status-strip", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "sv-kind-tag", style: { borderColor: condMeta.badgeColor, color: condMeta.badgeColor }, children: [
+              condMeta.icon,
+              " ",
+              condMeta.label.toUpperCase()
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "sv-meta-text", children: [
+              dataKindLabel,
+              activeSolarSample.timestampIso ? ` · ${formatManilaTime(activeSolarSample.timestampMs, false)}` : ""
+            ] }),
+            activeSolarSample.isStale && activeSolarSample.isAvailable && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-stale-tag", children: "CACHED >30m" })
+          ] }),
+          (solarError || !activeSolarSample.isAvailable) && !solarLoading && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-error-banner", role: "status", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: solarError || (isOffline ? "Offline — solar irradiance data unavailable without cached measurements." : "Solar irradiance data currently unavailable for this coordinate.") }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                className: "sv-mini-btn",
+                onClick: () => void refreshSolarVision(true),
+                children: "Retry"
+              }
+            )
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-metrics-grid", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-metric-box", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-label", children: "GHI (Shortwave)" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-value", children: fmtWm2(activeSolarSample.ghiWm2) })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-metric-box", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-label", children: "Direct Horizontal" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-value", children: fmtWm2(activeSolarSample.directWm2) })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-metric-box", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-label", children: "Diffuse" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-value", children: fmtWm2(activeSolarSample.diffuseWm2) })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-metric-box", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-label", children: "DNI (Direct Normal)" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-value", children: fmtWm2(activeSolarSample.dniWm2) })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-metric-box", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-label", children: "Cloud Cover" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-value", children: activeSolarSample.cloudCoverPct !== null ? `${activeSolarSample.cloudCoverPct}%` : "—" })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-metric-box", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-label", children: "TOA Terrestrial" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-metric-value", children: fmtWm2(activeSolarSample.terrestrialWm2) })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-astro-box", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-astro-head", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+                "☀️ Solar Position (",
+                pos.timezone,
+                ")"
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-astro-source", children: pos.source === "open_meteo_daily" ? "Open-Meteo + NOAA" : "NOAA Astronomical" })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-astro-grid", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-astro-k", children: "Elevation" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("strong", { className: "sv-astro-v", children: [
+                  pos.solarElevationDeg.toFixed(1),
+                  "°"
+                ] })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-astro-k", children: "Azimuth" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("strong", { className: "sv-astro-v", children: [
+                  pos.solarAzimuthDeg.toFixed(1),
+                  "° ",
+                  pos.solarAzimuthCompass
+                ] })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-astro-k", children: "Sunrise" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { className: "sv-astro-v", children: pos.sunriseLabelPht })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-astro-k", children: "Sunset" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { className: "sv-astro-v", children: pos.sunsetLabelPht })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-astro-k", children: "Daylight" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { className: "sv-astro-v", children: pos.daylightDurationLabel })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-astro-k", children: "Remaining" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { className: "sv-astro-v", children: pos.remainingDaylightLabel })
+              ] })
+            ] })
+          ] }),
+          hourlyList.length > 2 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-timeline-box", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row-between", style: { gap: 6 }, children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "sv-astro-k", style: { fontWeight: 700 }, children: [
+                "⏱️ Hourly Solar Timeline (",
+                hourlyList.length,
+                "h)"
+              ] }),
+              solarPrefs.selectedTimeIso ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "button",
+                {
+                  type: "button",
+                  className: "sv-mini-btn active",
+                  "data-testid": "solar_vision_reset_now_btn",
+                  onClick: () => setSolarVisionTimeIso(null),
+                  children: "● Back to Current"
+                }
+              ) : /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sv-meta-text", children: "Live Model Window" })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "input",
+              {
+                type: "range",
+                "aria-label": "Scrub hourly solar radiation timeline",
+                "data-testid": "solar_vision_timeline_slider",
+                min: 0,
+                max: hourlyList.length - 1,
+                value: Math.max(0, activeHourIndex),
+                onChange: (e2) => {
+                  const pt2 = hourlyList[Number(e2.target.value)];
+                  if (pt2) setSolarVisionTimeIso(pt2.timeIso);
+                }
+              }
+            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row-between sv-meta-text", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: formatManilaTime(hourlyList[0].timeMs, true) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: activeHourIndex >= 0 ? `${formatManilaTime(hourlyList[activeHourIndex].timeMs, true)} (${describeSolarDataKind(
+                hourlyList[activeHourIndex].dataKind,
+                fil
+              )})` : "Current" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: formatManilaTime(hourlyList[hourlyList.length - 1].timeMs, true) })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-controls-row", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "sv-opacity-control", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "sv-astro-k", children: [
+                "Opacity (",
+                Math.round(solarPrefs.opacity * 100),
+                "%)"
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "input",
+                {
+                  type: "range",
+                  "aria-label": "SolarVision overlay opacity",
+                  "data-testid": "solar_vision_opacity_slider",
+                  min: 15,
+                  max: 85,
+                  value: Math.round(solarPrefs.opacity * 100),
+                  onChange: (e2) => setSolarVisionOpacity(Number(e2.target.value) / 100)
+                }
+              )
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "sv-night-toggle", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "input",
+                {
+                  type: "checkbox",
+                  checked: solarPrefs.autoHideAtNight,
+                  onChange: (e2) => setSolarVisionAutoHideAtNight(e2.target.checked)
+                }
+              ),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Auto-hide night" })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-legend-box", "aria-label": "Solar irradiance W/m² intensity legend", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "sv-legend-bar", children: SOLAR_INTENSITY_LEGEND.map((stop) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "div",
+              {
+                className: "sv-legend-seg",
+                style: { background: stop.hexColor },
+                title: `${stop.labelEn}: ${stop.rangeLabel}`
+              },
+              stop.tier
+            )) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-legend-labels", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "1 W/m² (Very Low)" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "400 (Moderate)" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "≥800 W/m² (Very High)" })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sv-provenance", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { children: "Source:" }),
+              " Open-Meteo Solar Radiation API (`shortwave_radiation`, ~9–11 km NWP grid cell",
+              " ",
+              activeSolarSample.gridLat.toFixed(3),
+              "°, ",
+              activeSolarSample.gridLng.toFixed(3),
+              "° — modeled regional flux, not street pyranometer)."
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row-between", style: { gap: 6, marginTop: 4 }, children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+                "Last updated:",
+                " ",
+                solarLastSyncMs ? `${formatManilaTime(solarLastSyncMs, false)} (${formatRelativeAge(solarLastSyncMs)})` : solarLoading ? "Fetching…" : "Pending"
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "button",
+                {
+                  type: "button",
+                  className: "sv-mini-btn",
+                  disabled: solarLoading,
+                  onClick: () => void refreshSolarVision(true),
+                  children: solarLoading ? "Syncing…" : "↻ Refresh"
+                }
+              )
+            ] })
+          ] })
+        ] })
+      ]
+    }
+  );
+};
 const RECENT_SEARCH_KEY = "moryongo.recentSearches.v1";
 function loadRecentSearches() {
   try {
@@ -87070,7 +89246,11 @@ const MapScreen = () => {
     setRadarFrameIndex,
     toggleRadarPlayback,
     pagasa,
-    unreadNotificationCount
+    unreadNotificationCount,
+    solarPrefs,
+    solarLoading,
+    activeSolarSample,
+    setSolarVisionEnabled
   } = useWeather();
   const {
     nightPrefs,
@@ -87251,6 +89431,16 @@ const MapScreen = () => {
       estimatedAccuracyM: smoothedLiveFix.estimatedAccuracyM
     };
   }, [smoothedLiveFix]);
+  const envFallbackCamera = reactExports.useMemo(
+    () => ({
+      lat: camera.lat,
+      lng: camera.lng,
+      zoom: camera.zoom,
+      bearing: mapPose.bearing,
+      tilt: mapPose.tilt
+    }),
+    [camera.lat, camera.lng, camera.zoom, mapPose.bearing, mapPose.tilt]
+  );
   reactExports.useEffect(() => {
     const onPose = (ev) => {
       const detail = ev.detail;
@@ -87641,7 +89831,10 @@ const MapScreen = () => {
     const ids = ["boac", "mogpog", "gasan", "santacruz", "balanacan", "torrijos", "buenavista"];
     return ids.map((id) => stops.find((s) => s.id === id)).filter((s) => !!s);
   }, [stops]);
-  const highlighted = highlightedRouteId ? mergedRoutes.find((r) => r.id === highlightedRouteId) || null : null;
+  const highlighted = reactExports.useMemo(
+    () => highlightedRouteId ? mergedRoutes.find((r) => r.id === highlightedRouteId) || null : null,
+    [highlightedRouteId, mergedRoutes]
+  );
   const launchSmartRideFromMapContext = reactExports.useCallback(() => {
     if (smartRideSession) {
       openSmartRideWizard();
@@ -87704,7 +89897,10 @@ const MapScreen = () => {
     openSmartRideWizard(initialDest, { routeId, vehicleType });
   }, [activePlan, destinationPoint, highlighted, openSmartRideWizard, smartRideSession]);
   const wxCur = (wxActiveBundle == null ? void 0 : wxActiveBundle.current) ?? null;
-  const wxAlertCount = pagasa.alerts.filter((a) => a.affectsMarinduque).length;
+  const wxAlertCount = reactExports.useMemo(
+    () => pagasa.alerts.filter((a) => a.affectsMarinduque).length,
+    [pagasa.alerts]
+  );
   const weatherStr = reactExports.useMemo(() => {
     const alertPrefix = wxAlertCount > 0 ? "⚠️ " : unreadNotificationCount > 0 ? "● " : "";
     const staleTag = wxFreshness === "stale" ? " (stale)" : "";
@@ -87720,8 +89916,14 @@ const MapScreen = () => {
   const layerTag = getMapBaseStyleDef(prefs.mapStyle).tag;
   const styleDef = getMapBaseStyleDef(prefs.mapStyle);
   const attrText = prefs.mapStyle === "satellite" && satelliteLabelsEnabled ? `${styleDef.attribution} · Labels © Esri` : styleDef.attribution;
-  const activeOptionalCount = MAP_LAYER_DEFS.filter((d) => d.optional && mapLayers[d.id]).length;
-  const replayedTrip = replayedTripId ? recordedGpsTrips.find((t) => t.id === replayedTripId) || trackingHistory.find((h) => h.sessionId === replayedTripId) || smartRideHistory.find((h) => h.sessionId === replayedTripId || h.id === replayedTripId) || rideLogs.find((l2) => l2.id === replayedTripId || l2.sourceRecordId === replayedTripId) || null : null;
+  const activeOptionalCount = reactExports.useMemo(
+    () => MAP_LAYER_DEFS.filter((d) => d.optional && mapLayers[d.id]).length + (solarPrefs.enabled ? 1 : 0),
+    [mapLayers, solarPrefs.enabled]
+  );
+  const replayedTrip = reactExports.useMemo(
+    () => replayedTripId ? recordedGpsTrips.find((t) => t.id === replayedTripId) || trackingHistory.find((h) => h.sessionId === replayedTripId) || smartRideHistory.find((h) => h.sessionId === replayedTripId || h.id === replayedTripId) || rideLogs.find((l2) => l2.id === replayedTripId || l2.sourceRecordId === replayedTripId) || null : null,
+    [replayedTripId, recordedGpsTrips, trackingHistory, smartRideHistory, rideLogs]
+  );
   reactExports.useEffect(() => {
     const onKeyDown = (e2) => {
       var _a2;
@@ -88844,13 +91046,7 @@ const MapScreen = () => {
         lightNodes: ambientLightNodes,
         nightLightsEnabled: envPreviewId === "night_lights" ? true : nightPrefs.lightingEnabled,
         liveCameraRef,
-        fallbackCamera: {
-          lat: camera.lat,
-          lng: camera.lng,
-          zoom: camera.zoom,
-          bearing: mapPose.bearing,
-          tilt: mapPose.tilt
-        }
+        fallbackCamera: envFallbackCamera
       }
     ),
     activeEnvPreviewItem && /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -89502,6 +91698,25 @@ const MapScreen = () => {
             ]
           }
         ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            className: `quick-pill${solarPrefs.enabled ? " selected" : ""}`,
+            type: "button",
+            "data-testid": "map_solar_vision_quick_pill",
+            style: {
+              borderColor: solarPrefs.enabled ? "#ea580c" : "rgba(245,158,11,0.48)",
+              background: solarPrefs.enabled ? "#ea580c" : "rgba(254,243,199,0.55)",
+              color: solarPrefs.enabled ? "#ffffff" : "#b45309",
+              fontWeight: 700
+            },
+            onClick: () => setSolarVisionEnabled(!solarPrefs.enabled),
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "☀️" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: solarPrefs.enabled ? solarLoading && activeSolarSample.ghiWm2 === null ? "SolarVision…" : activeSolarSample.ghiWm2 !== null ? `Solar ${Math.round(activeSolarSample.ghiWm2)} W/m²` : activeSolarSample.condition === "night" ? "Solar · Night" : "SolarVision On" : "SolarVision" })
+            ]
+          }
+        ),
         savedShortcuts.map((pl) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "button",
           {
@@ -89757,14 +91972,14 @@ const MapScreen = () => {
                 );
                 setFollowUserLocation(true);
               } else {
-                locateUserOnMap();
+                locateUserOnMap({ openSmartRide: false });
               }
               return;
             }
             if (liveMeter.status === "idle") {
               launchSmartRideFromMapContext();
             } else {
-              locateUserOnMap();
+              locateUserOnMap({ openSmartRide: false });
             }
           },
           children: "⏱"
@@ -89837,10 +92052,10 @@ const MapScreen = () => {
         {
           className: "gps-fab",
           type: "button",
-          title: userLiveTelemetry.watching ? "Live Walking GPS active (tap to center)" : "Track my live GPS",
+          title: userLiveTelemetry.watching ? "Live GPS active — open Smart Ride or center on GPS" : "Start Live GPS & open Smart Ride",
           "aria-label": "My location",
           style: userLiveTelemetry.watching ? followUserLocation ? { background: "#0d9488", color: "#ffffff", borderColor: "#0d9488" } : { borderColor: "#0d9488", color: "#0d9488" } : void 0,
-          onClick: locateUserOnMap,
+          onClick: () => locateUserOnMap({ openSmartRide: true }),
           children: /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { width: "21", height: "21", viewBox: "0 0 24 24", fill: "currentColor", children: /* @__PURE__ */ jsxRuntimeExports.jsx("path", { d: "M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z" }) })
         }
       ),
@@ -89872,7 +92087,7 @@ const MapScreen = () => {
               setFollowUserLocation(true);
               return;
             }
-            locateUserOnMap();
+            locateUserOnMap({ openSmartRide: true });
           },
           children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { width: "16", height: "16", viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": "true", children: /* @__PURE__ */ jsxRuntimeExports.jsx("path", { d: "M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z" }) }),
@@ -90346,9 +92561,20 @@ const MapScreen = () => {
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               "button",
               {
-                className: "outline-btn grow",
+                className: "crimson-btn grow",
                 type: "button",
-                style: { minHeight: 34 },
+                "data-testid": "walk_hud_smart_ride_btn",
+                style: { minHeight: 34, padding: "0 10px", fontSize: "0.78rem" },
+                onClick: launchSmartRideFromMapContext,
+                children: "🧭 Smart Ride"
+              }
+            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                className: "outline-btn",
+                type: "button",
+                style: { width: "auto", minHeight: 34, padding: "0 10px" },
                 onClick: () => {
                   if (smoothedLiveFix) {
                     flyToExact(
@@ -90359,7 +92585,7 @@ const MapScreen = () => {
                     setFollowUserLocation(true);
                     return;
                   }
-                  locateUserOnMap();
+                  locateUserOnMap({ openSmartRide: false });
                 },
                 children: followUserLocation ? "◎ Following" : "◎ Center"
               }
@@ -90369,7 +92595,7 @@ const MapScreen = () => {
               {
                 className: "outline-btn",
                 type: "button",
-                style: { width: "auto", minHeight: 34, padding: "0 12px" },
+                style: { width: "auto", minHeight: 34, padding: "0 10px" },
                 onClick: stopLocateWatch,
                 children: fil ? "Itigil" : "Stop GPS"
               }
@@ -90422,6 +92648,7 @@ const MapScreen = () => {
           }
         )
       ] }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(SolarVisionPanel, {}),
       weatherLayers.rainfallRadar && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wx-radar-bar", "data-testid": "map_radar_scrubber", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx(
           "button",
@@ -99402,6 +101629,12 @@ const WeatherAdminPanel = () => {
     deleteAdminAnnouncement,
     apiLogs,
     clearApiLogs,
+    solarBundles,
+    solarLoading,
+    solarError,
+    solarLastSyncMs,
+    refreshSolarVision,
+    clearSolarVisionCache,
     providerEndpoints
   } = useWeather();
   const [noticeTitle, setNoticeTitle] = reactExports.useState("");
@@ -99416,6 +101649,13 @@ const WeatherAdminPanel = () => {
   ).length;
   const marineCount = Object.keys(marineWeather).length;
   const histCount = Object.keys(historicalClimate).length;
+  const solarCount = MARINDUQUE_MUNICIPALITY_COORDS.filter(
+    (m) => {
+      var _a2;
+      return Boolean(solarBundles[m.name] && !((_a2 = solarBundles[m.name]) == null ? void 0 : _a2.error));
+    }
+  ).length;
+  const boacSolarGrid = solarBundles.Boac;
   const staleCount = MARINDUQUE_MUNICIPALITY_COORDS.filter(
     (m) => {
       var _a2;
@@ -99477,7 +101717,7 @@ const WeatherAdminPanel = () => {
         ] })
       ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "stack-8", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "label-xs", children: "PROVIDER CONNECTIVITY (8 VERIFIED SOURCES)" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "label-xs", children: "PROVIDER CONNECTIVITY (9 VERIFIED SOURCES)" }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wx-provider-row", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grow", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "title-sm", children: "Open-Meteo (Current Model + 7-Day Forecast)" }),
@@ -99489,6 +101729,44 @@ const WeatherAdminPanel = () => {
             ] })
           ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `status-pill ${isOffline ? "stale" : loadedCount === 6 && !municipalError ? "verified" : "draft"}`, children: isOffline ? "OFFLINE" : loadedCount === 6 && !municipalError ? "ONLINE" : "DEGRADED" })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wx-provider-row", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grow", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "title-sm", children: "Open-Meteo Solar Radiation API (SolarVision · 6 Towns)" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "label-xs", style: { color: "var(--ink-soft)", wordBreak: "break-all" }, children: providerEndpoints.openMeteoSolar }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "body-sm", children: [
+              solarCount,
+              "/6 NWP grids cached",
+              boacSolarGrid ? ` (Boac grid ${boacSolarGrid.gridLat.toFixed(3)}°, ${boacSolarGrid.gridLng.toFixed(3)}°)` : "",
+              " · ",
+              "Last sync: ",
+              solarLastSyncMs ? `${formatManilaTime(solarLastSyncMs)} (${formatRelativeAge(solarLastSyncMs)})` : "Lazy (loads when layer enabled)",
+              solarError ? ` · Error: ${solarError}` : ""
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "row", style: { gap: 6 }, children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                className: "outline-btn",
+                disabled: solarLoading,
+                style: { width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.74rem" },
+                onClick: () => void refreshSolarVision(true),
+                children: solarLoading ? "Syncing…" : "Test"
+              }
+            ),
+            solarCount > 0 && isAuthorized && /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                className: "outline-btn danger",
+                style: { width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.74rem" },
+                onClick: clearSolarVisionCache,
+                children: "Clear Cache"
+              }
+            )
+          ] })
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wx-provider-row", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grow", children: [
@@ -99818,6 +102096,7 @@ const LiveDashboardScreen = () => {
     liveMeter,
     smartRideSession,
     liveMonitorSessions,
+    userLiveTelemetry,
     monitorRole,
     setMonitorRole,
     trackingHistory,
@@ -99828,6 +102107,8 @@ const LiveDashboardScreen = () => {
     setReplayedTripId,
     setActiveModal,
     openSmartRideWizard,
+    locateUserOnMap,
+    navigateTab,
     focusGeoPointOnMap,
     updateRouteVerification,
     deleteAdminRoute,
@@ -100103,15 +102384,18 @@ const LiveDashboardScreen = () => {
             "data-testid": "dashboard_start_live_tracking_btn",
             style: { width: "auto", minHeight: 36, padding: "0 12px" },
             onClick: () => {
-              var _a2, _b2;
+              var _a2, _b2, _c2, _d2, _e2, _f2;
               if (!hasActiveLiveTracking) {
                 openSmartRideWizard();
               } else {
-                focusGeoPointOnMap(
-                  ((_a2 = smartRideSession == null ? void 0 : smartRideSession.displayLocation) == null ? void 0 : _a2.lat) ?? (selectedSession == null ? void 0 : selectedSession.latitude) ?? 13.4466,
-                  ((_b2 = smartRideSession == null ? void 0 : smartRideSession.displayLocation) == null ? void 0 : _b2.lng) ?? (selectedSession == null ? void 0 : selectedSession.longitude) ?? 121.8417,
-                  14.6
-                );
+                const focusLat = ((_a2 = smartRideSession == null ? void 0 : smartRideSession.displayLocation) == null ? void 0 : _a2.lat) ?? (selectedSession == null ? void 0 : selectedSession.latitude) ?? ((_b2 = liveMeter.displayLocation) == null ? void 0 : _b2.lat) ?? ((_c2 = userLiveTelemetry.displayLocation) == null ? void 0 : _c2.lat) ?? null;
+                const focusLng = ((_d2 = smartRideSession == null ? void 0 : smartRideSession.displayLocation) == null ? void 0 : _d2.lng) ?? (selectedSession == null ? void 0 : selectedSession.longitude) ?? ((_e2 = liveMeter.displayLocation) == null ? void 0 : _e2.lng) ?? ((_f2 = userLiveTelemetry.displayLocation) == null ? void 0 : _f2.lng) ?? null;
+                if (typeof focusLat === "number" && typeof focusLng === "number") {
+                  focusGeoPointOnMap(focusLat, focusLng, 15.2);
+                } else {
+                  navigateTab("map");
+                  locateUserOnMap({ openSmartRide: false });
+                }
               }
             },
             children: !hasActiveLiveTracking ? "Start Live Tracking" : "Open Full Map"
@@ -103969,7 +106253,7 @@ const NotificationsSection = () => {
   ] });
 };
 const DataTransparencySection = () => {
-  var _a2, _b2;
+  var _a2, _b2, _c2, _d2;
   const { isOffline, openSubScreen } = useMoryon();
   const {
     activeBundle,
@@ -103981,6 +106265,9 @@ const DataTransparencySection = () => {
     marineFetchedAtMs,
     airQuality,
     historicalClimate,
+    solarLastSyncMs,
+    solarBundles,
+    activeSolarSample,
     providerEndpoints
   } = useWeather();
   const nowMs = Date.now();
@@ -104033,6 +106320,21 @@ const DataTransparencySection = () => {
       coverage: "All 6 municipalities & 218 barangay coords (~9–11 km grid; not ground station sensors)."
     },
     {
+      name: "Open-Meteo Solar Radiation API (SolarVision)",
+      type: "Modeled Solar Irradiance (GHI/Direct/Diffuse/DNI/GTI in W/m²)",
+      endpoint: providerEndpoints.openMeteoSolar,
+      interval: "On-demand + 10 min auto-refresh when SolarVision enabled",
+      obsTime: activeSolarSample.timestampIso ? formatManilaTime(activeSolarSample.timestampIso, true) : "—",
+      lastSync: solarLastSyncMs ? `${formatManilaTime(solarLastSyncMs, true)} (${formatRelativeAge(solarLastSyncMs)})` : "Idle (enable SolarVision layer)",
+      status: computeDetailedFreshnessStatus(
+        solarLastSyncMs,
+        Boolean((_b2 = solarBundles.Boac) == null ? void 0 : _b2.current),
+        (_c2 = solarBundles.Boac) == null ? void 0 : _c2.isFromCache,
+        nowMs
+      ),
+      coverage: "6 Marinduque municipalities (~9–11 km NWP grid cell; past 24h + 48h forecast). Not a ground pyranometer."
+    },
+    {
       name: "RainViewer v2 API",
       type: "Observed Radar Mosaic",
       endpoint: providerEndpoints.rainViewer,
@@ -104057,7 +106359,7 @@ const DataTransparencySection = () => {
       type: "Official Government Warning Feed",
       endpoint: providerEndpoints.pagasaCap,
       interval: "10 min sync (native Android HTTPS bridge)",
-      obsTime: ((_b2 = pagasa.alerts[0]) == null ? void 0 : _b2.issuedAtMs) ? formatManilaTime(pagasa.alerts[0].issuedAtMs, true) : "—",
+      obsTime: ((_d2 = pagasa.alerts[0]) == null ? void 0 : _d2.issuedAtMs) ? formatManilaTime(pagasa.alerts[0].issuedAtMs, true) : "—",
       lastSync: pagasa.fetchedAtMs ? `${formatManilaTime(pagasa.fetchedAtMs, true)} (${formatRelativeAge(pagasa.fetchedAtMs)})` : pagasa.status,
       status: pgStatus,
       coverage: "Official Philippine public warnings. Web browsers block cross-origin XML (CORS); Android APK fetches natively."

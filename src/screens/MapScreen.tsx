@@ -5,6 +5,7 @@ import { MapErrorBoundary } from "../components/map/MapErrorBoundary";
 import { RouteNightLightingBadge } from "../components/night/RouteNightLightingBadge";
 import { SmartRideLiveHud } from "../components/smart-ride/SmartRideLiveHud";
 import { RouteWeatherCard } from "../components/weather/RouteWeatherCard";
+import { SolarVisionPanel } from "../components/weather/SolarVisionPanel";
 import {
   MAP_LAYER_DEFS,
   MUNI_CENTERS,
@@ -239,7 +240,11 @@ export const MapScreen: React.FC = () => {
     setRadarFrameIndex,
     toggleRadarPlayback,
     pagasa,
-    unreadNotificationCount
+    unreadNotificationCount,
+    solarPrefs,
+    solarLoading,
+    activeSolarSample,
+    setSolarVisionEnabled
   } = useWeather();
 
   const {
@@ -492,6 +497,17 @@ export const MapScreen: React.FC = () => {
       estimatedAccuracyM: smoothedLiveFix.estimatedAccuracyM
     };
   }, [smoothedLiveFix]);
+
+  const envFallbackCamera = useMemo(
+    () => ({
+      lat: camera.lat,
+      lng: camera.lng,
+      zoom: camera.zoom,
+      bearing: mapPose.bearing,
+      tilt: mapPose.tilt
+    }),
+    [camera.lat, camera.lng, camera.zoom, mapPose.bearing, mapPose.tilt]
+  );
 
   useEffect(() => {
     const onPose = (ev: Event) => {
@@ -988,9 +1004,13 @@ export const MapScreen: React.FC = () => {
     return ids.map((id) => stops.find((s) => s.id === id)).filter((s): s is NonNullable<typeof s> => !!s);
   }, [stops]);
 
-  const highlighted = highlightedRouteId
-    ? mergedRoutes.find((r) => r.id === highlightedRouteId) || null
-    : null;
+  const highlighted = useMemo(
+    () =>
+      highlightedRouteId
+        ? mergedRoutes.find((r) => r.id === highlightedRouteId) || null
+        : null,
+    [highlightedRouteId, mergedRoutes]
+  );
 
   const launchSmartRideFromMapContext = useCallback(() => {
     if (smartRideSession) {
@@ -1065,7 +1085,10 @@ export const MapScreen: React.FC = () => {
   }, [activePlan, destinationPoint, highlighted, openSmartRideWizard, smartRideSession]);
 
   const wxCur = wxActiveBundle?.current ?? null;
-  const wxAlertCount = pagasa.alerts.filter((a) => a.affectsMarinduque).length;
+  const wxAlertCount = useMemo(
+    () => pagasa.alerts.filter((a) => a.affectsMarinduque).length,
+    [pagasa.alerts]
+  );
   const weatherStr = useMemo(() => {
     const alertPrefix = wxAlertCount > 0 ? "⚠️ " : unreadNotificationCount > 0 ? "● " : "";
     const staleTag = wxFreshness === "stale" ? " (stale)" : "";
@@ -1084,15 +1107,24 @@ export const MapScreen: React.FC = () => {
     prefs.mapStyle === "satellite" && satelliteLabelsEnabled
       ? `${styleDef.attribution} · Labels © Esri`
       : styleDef.attribution;
-  const activeOptionalCount = MAP_LAYER_DEFS.filter((d) => d.optional && mapLayers[d.id]).length;
+  const activeOptionalCount = useMemo(
+    () =>
+      MAP_LAYER_DEFS.filter((d) => d.optional && mapLayers[d.id]).length +
+      (solarPrefs.enabled ? 1 : 0),
+    [mapLayers, solarPrefs.enabled]
+  );
 
-  const replayedTrip = replayedTripId
-    ? recordedGpsTrips.find((t) => t.id === replayedTripId) ||
-      trackingHistory.find((h) => h.sessionId === replayedTripId) ||
-      smartRideHistory.find((h) => h.sessionId === replayedTripId || h.id === replayedTripId) ||
-      rideLogs.find((l) => l.id === replayedTripId || l.sourceRecordId === replayedTripId) ||
-      null
-    : null;
+  const replayedTrip = useMemo(
+    () =>
+      replayedTripId
+        ? recordedGpsTrips.find((t) => t.id === replayedTripId) ||
+          trackingHistory.find((h) => h.sessionId === replayedTripId) ||
+          smartRideHistory.find((h) => h.sessionId === replayedTripId || h.id === replayedTripId) ||
+          rideLogs.find((l) => l.id === replayedTripId || l.sourceRecordId === replayedTripId) ||
+          null
+        : null,
+    [replayedTripId, recordedGpsTrips, trackingHistory, smartRideHistory, rideLogs]
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2187,13 +2219,7 @@ export const MapScreen: React.FC = () => {
           envPreviewId === "night_lights" ? true : nightPrefs.lightingEnabled
         }
         liveCameraRef={liveCameraRef}
-        fallbackCamera={{
-          lat: camera.lat,
-          lng: camera.lng,
-          zoom: camera.zoom,
-          bearing: mapPose.bearing,
-          tilt: mapPose.tilt
-        }}
+        fallbackCamera={envFallbackCamera}
       />
 
       {activeEnvPreviewItem && (
@@ -2938,6 +2964,31 @@ export const MapScreen: React.FC = () => {
                     : "Effects"}
               </span>
             </button>
+            <button
+              className={`quick-pill${solarPrefs.enabled ? " selected" : ""}`}
+              type="button"
+              data-testid="map_solar_vision_quick_pill"
+              style={{
+                borderColor: solarPrefs.enabled ? "#ea580c" : "rgba(245,158,11,0.48)",
+                background: solarPrefs.enabled ? "#ea580c" : "rgba(254,243,199,0.55)",
+                color: solarPrefs.enabled ? "#ffffff" : "#b45309",
+                fontWeight: 700
+              }}
+              onClick={() => setSolarVisionEnabled(!solarPrefs.enabled)}
+            >
+              <span>☀️</span>
+              <span>
+                {solarPrefs.enabled
+                  ? solarLoading && activeSolarSample.ghiWm2 === null
+                    ? "SolarVision…"
+                    : activeSolarSample.ghiWm2 !== null
+                      ? `Solar ${Math.round(activeSolarSample.ghiWm2)} W/m²`
+                      : activeSolarSample.condition === "night"
+                        ? "Solar · Night"
+                        : "SolarVision On"
+                  : "SolarVision"}
+              </span>
+            </button>
             {savedShortcuts.map((pl) => (
               <button
                 key={pl.id}
@@ -3204,14 +3255,14 @@ export const MapScreen: React.FC = () => {
                 );
                 setFollowUserLocation(true);
               } else {
-                locateUserOnMap();
+                locateUserOnMap({ openSmartRide: false });
               }
               return;
             }
             if (liveMeter.status === "idle") {
               launchSmartRideFromMapContext();
             } else {
-              locateUserOnMap();
+              locateUserOnMap({ openSmartRide: false });
             }
           }}
         >
@@ -3290,7 +3341,11 @@ export const MapScreen: React.FC = () => {
         <button
           className="gps-fab"
           type="button"
-          title={userLiveTelemetry.watching ? "Live Walking GPS active (tap to center)" : "Track my live GPS"}
+          title={
+            userLiveTelemetry.watching
+              ? "Live GPS active — open Smart Ride or center on GPS"
+              : "Start Live GPS & open Smart Ride"
+          }
           aria-label="My location"
           style={
             userLiveTelemetry.watching
@@ -3299,7 +3354,7 @@ export const MapScreen: React.FC = () => {
                 : { borderColor: "#0d9488", color: "#0d9488" }
               : undefined
           }
-          onClick={locateUserOnMap}
+          onClick={() => locateUserOnMap({ openSmartRide: true })}
         >
           <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor">
             <path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z" />
@@ -3335,7 +3390,7 @@ export const MapScreen: React.FC = () => {
                   setFollowUserLocation(true);
                   return;
                 }
-                locateUserOnMap();
+                locateUserOnMap({ openSmartRide: true });
               }}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -3904,9 +3959,18 @@ export const MapScreen: React.FC = () => {
 
                 <div className="row" style={{ gap: 6 }}>
                   <button
-                    className="outline-btn grow"
+                    className="crimson-btn grow"
                     type="button"
-                    style={{ minHeight: 34 }}
+                    data-testid="walk_hud_smart_ride_btn"
+                    style={{ minHeight: 34, padding: "0 10px", fontSize: "0.78rem" }}
+                    onClick={launchSmartRideFromMapContext}
+                  >
+                    🧭 Smart Ride
+                  </button>
+                  <button
+                    className="outline-btn"
+                    type="button"
+                    style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
                     onClick={() => {
                       if (smoothedLiveFix) {
                         flyToExact(
@@ -3917,7 +3981,7 @@ export const MapScreen: React.FC = () => {
                         setFollowUserLocation(true);
                         return;
                       }
-                      locateUserOnMap();
+                      locateUserOnMap({ openSmartRide: false });
                     }}
                   >
                     {followUserLocation ? "◎ Following" : "◎ Center"}
@@ -3925,7 +3989,7 @@ export const MapScreen: React.FC = () => {
                   <button
                     className="outline-btn"
                     type="button"
-                    style={{ width: "auto", minHeight: 34, padding: "0 12px" }}
+                    style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
                     onClick={stopLocateWatch}
                   >
                     {fil ? "Itigil" : "Stop GPS"}
@@ -3991,6 +4055,8 @@ export const MapScreen: React.FC = () => {
             </div>
           </div>
         )}
+
+        <SolarVisionPanel />
 
         {weatherLayers.rainfallRadar && (
           <div className="wx-radar-bar" data-testid="map_radar_scrubber">

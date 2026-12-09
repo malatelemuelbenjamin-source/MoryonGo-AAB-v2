@@ -735,6 +735,7 @@ export interface GpsFixEvaluation {
   isGap: boolean;
   gapSeconds: number;
   impliedSpeedMps: number | null;
+  refinedInitialFix?: boolean;
   nextState: GpsFilterState;
 }
 
@@ -800,6 +801,30 @@ export function evaluateGpsFix(
     };
   }
 
+  if (input.isMock === true) {
+    return {
+      accepted: false,
+      appendToPath: false,
+      updateMarker: false,
+      updateLastFixTimestamp: false,
+      status: "invalid",
+      warning: "Mock/simulated GPS location rejected — real device GPS required.",
+      accuracy: accInfo,
+      outsideOperatingArea: false,
+      raw: null,
+      display: prevState.lastDisplay,
+      pointSample: null,
+      distanceDeltaMeters: 0,
+      speedKmh: null,
+      speedSource: "unavailable",
+      heading: prevState.lastAcceptedPoint?.heading ?? null,
+      isGap: false,
+      gapSeconds: 0,
+      impliedSpeedMps: null,
+      nextState: prevState
+    };
+  }
+
   const deviceTs =
     typeof input.deviceTimestamp === "number" &&
     Number.isFinite(input.deviceTimestamp) &&
@@ -835,7 +860,7 @@ export function evaluateGpsFix(
     deviceTimestamp: deviceTs,
     receivedTimestamp: receivedTs,
     provider: (input.provider || "browser_geolocation").trim(),
-    isMock: input.isMock === true ? true : undefined
+    isMock: undefined
   };
 
   const areaCheck = checkMarinduqueOperatingArea(
@@ -849,9 +874,9 @@ export function evaluateGpsFix(
     ? "Location is outside the Marinduque operating area (raw coordinate preserved)."
     : null;
 
-  // Reject outdated cached OS readings
+  // Reject outdated cached OS readings even on the very first fix
   const ageMs = receivedTs - raw.deviceTimestamp;
-  if (ageMs > policy.maxOutdatedAgeMs && prevState.lastAcceptedRaw) {
+  if (ageMs > policy.maxOutdatedAgeMs) {
     return {
       accepted: false,
       appendToPath: false,
@@ -1194,6 +1219,20 @@ export function evaluateGpsFix(
     dtSec >= policy.gapTimeSeconds ||
     distM >= policy.gapDistanceMeters;
 
+  // Coarse-to-GNSS initial starting point refinement:
+  // If fix #1 was a coarse network/indoor lock (>35m) and an accurate GNSS lock (<=25m) arrives
+  // within the combined accuracy circle while stationary, upgrade the anchor directly without adding phantom distance.
+  const isRefinedInitialFix =
+    !prevState.forceGapOnNext &&
+    prevState.sequenceNumber <= 2 &&
+    prevAccM > 35 &&
+    effAccM <= 25 &&
+    effAccM <= prevAccM * 0.65 &&
+    distM <= prevAccM + effAccM &&
+    (raw.speed === null || raw.speed < 0.8);
+
+  const effectiveGap = isGap && !isRefinedInitialFix;
+
   // Stationary GPS drift suppression:
   // If displacement is smaller than movement floor AND well inside reported accuracy jitter while device speed is absent/tiny
   const dynamicDriftFloorM = Math.max(
@@ -1201,10 +1240,15 @@ export function evaluateGpsFix(
     Math.min(18, effAccM * policy.driftAccuracyFactor)
   );
   const deviceReportsStationary = raw.speed === null || raw.speed < 0.35;
+  const dopplerStationaryInsideUncertainty =
+    raw.speed !== null &&
+    raw.speed < 0.35 &&
+    distM <= Math.min(40, (prevAccM + effAccM) * 0.65);
   const isStationaryDrift =
-    !isGap &&
-    distM < dynamicDriftFloorM &&
-    (deviceReportsStationary || distM < policy.minMovementMeters);
+    !effectiveGap &&
+    !isRefinedInitialFix &&
+    ((distM < dynamicDriftFloorM && (deviceReportsStationary || distM < policy.minMovementMeters)) ||
+      dopplerStationaryInsideUncertainty);
 
   if (isStationaryDrift) {
     const speedKmh = raw.speed !== null ? Math.round(raw.speed * 3.6 * 10) / 10 : null;
@@ -1239,7 +1283,7 @@ export function evaluateGpsFix(
   // Presentation-only accuracy-weighted 1D Kalman smoothing (never mutates raw!)
   let display: DisplayGpsPosition;
   let nextVarianceM2 = effAccM * effAccM;
-  if (isGap || !prevState.lastDisplay) {
+  if (effectiveGap || isRefinedInitialFix || !prevState.lastDisplay) {
     display = {
       lat: raw.latitude,
       lng: raw.longitude,
@@ -1268,7 +1312,7 @@ export function evaluateGpsFix(
 
   // Heading: prefer valid device bearing; guard against Android's 0° default when Doppler speed is low/missing
   const derivedBearing =
-    !isGap && distM >= Math.max(2.0, effAccM * 0.25)
+    !effectiveGap && !isRefinedInitialFix && distM >= Math.max(2.0, effAccM * 0.25)
       ? calculateBearing(prevRaw.latitude, prevRaw.longitude, raw.latitude, raw.longitude)
       : null;
   const suspiciousZeroHardwareHeading =
@@ -1280,19 +1324,19 @@ export function evaluateGpsFix(
     raw.heading !== null && !suspiciousZeroHardwareHeading ? raw.heading : null;
   const heading = usableHardwareHeading ?? derivedBearing ?? prevState.lastAcceptedPoint.heading ?? null;
 
-  // Speed: prefer device GPS Doppler speed; else estimate only when reliable & not across a gap
+  // Speed: prefer device GPS Doppler speed; else estimate only when reliable & not across a gap or initial refinement
   let speedKmh: number | null = null;
   let speedSource: GpsSpeedSource = "unavailable";
   if (raw.speed !== null) {
     speedKmh = Math.round(raw.speed * 3.6 * 10) / 10;
     speedSource = "gps";
-  } else if (!isGap && dtSec >= 1.0 && distM >= Math.max(2.5, effAccM * 0.35) && !isLowConf) {
+  } else if (!effectiveGap && !isRefinedInitialFix && dtSec >= 1.0 && distM >= Math.max(2.5, effAccM * 0.35) && !isLowConf) {
     speedKmh = Math.round(impliedMps * 3.6 * 10) / 10;
     speedSource = "calculated";
   }
 
-  // Trusted distance increment: exclude unbridged tracking gaps and severe low-confidence noise
-  const distanceDeltaMeters = isGap ? 0 : distM;
+  // Trusted distance increment: exclude unbridged tracking gaps and coarse-to-GNSS initial lock refinements
+  const distanceDeltaMeters = effectiveGap || isRefinedInitialFix ? 0 : distM;
 
   const status: GpsQualityStatus = outsideOperatingArea
     ? "out_of_bounds"
@@ -1306,7 +1350,7 @@ export function evaluateGpsFix(
       ? raw.accuracy === null
         ? "GPS accuracy unavailable — sample marked low confidence."
         : `Low-confidence GPS fix (${accInfo.formattedMeters}) — distance/position may vary.`
-      : isGap
+      : effectiveGap
         ? `Tracking gap detected (${Math.round(dtSec)}s) — trail segmented without joining gap distance.`
         : null;
 
@@ -1325,8 +1369,8 @@ export function evaluateGpsFix(
     provider: raw.provider,
     seq,
     quality: status,
-    gapBefore: isGap || undefined,
-    gapSeconds: isGap ? Math.round(dtSec) : undefined,
+    gapBefore: effectiveGap || undefined,
+    gapSeconds: effectiveGap ? Math.round(dtSec) : undefined,
     lowConfidence: isLowConf || undefined,
     outsideArea: outsideOperatingArea || undefined
   };
@@ -1347,9 +1391,10 @@ export function evaluateGpsFix(
     speedKmh,
     speedSource,
     heading,
-    isGap,
-    gapSeconds: isGap ? Math.round(dtSec) : 0,
+    isGap: effectiveGap,
+    gapSeconds: effectiveGap ? Math.round(dtSec) : 0,
     impliedSpeedMps: impliedMps,
+    refinedInitialFix: isRefinedInitialFix || undefined,
     nextState: {
       lastAcceptedRaw: raw,
       lastAcceptedPoint: pointSample,

@@ -36,6 +36,12 @@ export const WeatherAdminPanel: React.FC = () => {
     deleteAdminAnnouncement,
     apiLogs,
     clearApiLogs,
+    solarBundles,
+    solarLoading,
+    solarError,
+    solarLastSyncMs,
+    refreshSolarVision,
+    clearSolarVisionCache,
     providerEndpoints
   } = useWeather();
 
@@ -49,6 +55,10 @@ export const WeatherAdminPanel: React.FC = () => {
   ).length;
   const marineCount = Object.keys(marineWeather).length;
   const histCount = Object.keys(historicalClimate).length;
+  const solarCount = MARINDUQUE_MUNICIPALITY_COORDS.filter(
+    (m) => Boolean(solarBundles[m.name] && !solarBundles[m.name]?.error)
+  ).length;
+  const boacSolarGrid = solarBundles.Boac;
   const staleCount = MARINDUQUE_MUNICIPALITY_COORDS.filter(
     (m) => computeWeatherFreshness(municipalityWeather[m.name]?.fetchedAtMs ?? null) === "stale"
   ).length;
@@ -112,7 +122,7 @@ export const WeatherAdminPanel: React.FC = () => {
         </div>
 
         <div className="stack-8">
-          <div className="label-xs">PROVIDER CONNECTIVITY (8 VERIFIED SOURCES)</div>
+          <div className="label-xs">PROVIDER CONNECTIVITY (9 VERIFIED SOURCES)</div>
           <div className="wx-provider-row">
             <div className="grow">
               <div className="title-sm">Open-Meteo (Current Model + 7-Day Forecast)</div>
@@ -127,6 +137,42 @@ export const WeatherAdminPanel: React.FC = () => {
             <span className={`status-pill ${isOffline ? "stale" : loadedCount === 6 && !municipalError ? "verified" : "draft"}`}>
               {isOffline ? "OFFLINE" : loadedCount === 6 && !municipalError ? "ONLINE" : "DEGRADED"}
             </span>
+          </div>
+
+          <div className="wx-provider-row">
+            <div className="grow">
+              <div className="title-sm">Open-Meteo Solar Radiation API (SolarVision · 6 Towns)</div>
+              <div className="label-xs" style={{ color: "var(--ink-soft)", wordBreak: "break-all" }}>
+                {providerEndpoints.openMeteoSolar}
+              </div>
+              <div className="body-sm">
+                {solarCount}/6 NWP grids cached
+                {boacSolarGrid ? ` (Boac grid ${boacSolarGrid.gridLat.toFixed(3)}°, ${boacSolarGrid.gridLng.toFixed(3)}°)` : ""}
+                {" · "}Last sync: {solarLastSyncMs ? `${formatManilaTime(solarLastSyncMs)} (${formatRelativeAge(solarLastSyncMs)})` : "Lazy (loads when layer enabled)"}
+                {solarError ? ` · Error: ${solarError}` : ""}
+              </div>
+            </div>
+            <div className="row" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="outline-btn"
+                disabled={solarLoading}
+                style={{ width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.74rem" }}
+                onClick={() => void refreshSolarVision(true)}
+              >
+                {solarLoading ? "Syncing…" : "Test"}
+              </button>
+              {solarCount > 0 && isAuthorized && (
+                <button
+                  type="button"
+                  className="outline-btn danger"
+                  style={{ width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.74rem" }}
+                  onClick={clearSolarVisionCache}
+                >
+                  Clear Cache
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="wx-provider-row">

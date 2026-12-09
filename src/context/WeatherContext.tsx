@@ -68,6 +68,19 @@ import type {
   WeatherNotificationPrefs,
   WeatherSelectionTarget
 } from "../types/weather";
+import {
+  DEFAULT_SOLAR_VISION_PREFS,
+  type SolarMunicipalityBundle,
+  type SolarResolvedSample,
+  type SolarVisionPrefs
+} from "../types/solarVision";
+import {
+  OPEN_METEO_SOLAR_BASE,
+  fetchAllSixMunicipalitiesSolar,
+  fetchPointSolar
+} from "../services/solarVisionService";
+import { resolveSolarSample } from "../services/solarVisionValidation";
+import { resolvePermissionSafeSolarCoords } from "../services/solarPositionEngine";
 import { readJson, writeJson } from "../utils/storage";
 import { useMoryon } from "./MoryonContext";
 
@@ -175,8 +188,25 @@ interface WeatherContextValue {
   deleteAdminAnnouncement: (id: string) => void;
   apiLogs: WeatherApiLogEntry[];
   clearApiLogs: () => void;
+  solarBundles: Partial<Record<MunicipalityName, SolarMunicipalityBundle>>;
+  solarGpsBundle: SolarMunicipalityBundle | null;
+  solarPrefs: SolarVisionPrefs;
+  solarLoading: boolean;
+  solarError: string | null;
+  solarLastSyncMs: number | null;
+  solarMunicipalSamples: Partial<Record<MunicipalityName, SolarResolvedSample>>;
+  activeSolarSample: SolarResolvedSample;
+  solarUsingDeviceGps: boolean;
+  setSolarVisionEnabled: (enabled: boolean) => void;
+  setSolarVisionOpacity: (opacity: number) => void;
+  setSolarVisionTimeIso: (timeIso: string | null) => void;
+  setSolarVisionAutoHideAtNight: (autoHide: boolean) => void;
+  setSolarVisionFocusTarget: (target: MunicipalityName | "gps") => void;
+  refreshSolarVision: (force?: boolean) => Promise<void>;
+  clearSolarVisionCache: () => void;
   providerEndpoints: {
     openMeteo: string;
+    openMeteoSolar: string;
     rainViewer: string;
     pagasaCap: string;
     marine: string;
@@ -193,6 +223,7 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const {
     isOffline,
     userLiveTelemetry,
+    gpsPermissionState,
     liveMeter,
     activePlan,
     originPoint,
@@ -369,6 +400,57 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
   >({});
   const [historicalLoading, setHistoricalLoading] = useState(false);
   const [historicalError, setHistoricalError] = useState<string | null>(null);
+
+  const initialSolarCache = useMemo(() => {
+    const raw = readJson<{
+      savedAtMs?: number;
+      municipalities?: Partial<Record<MunicipalityName, SolarMunicipalityBundle>>;
+    } | null>(STORAGE_KEYS.solarVisionCache, null);
+    if (!raw || typeof raw !== "object" || !raw.municipalities) return null;
+    const marked: Partial<Record<MunicipalityName, SolarMunicipalityBundle>> = {};
+    for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+      const b = raw.municipalities[def.name];
+      if (b && typeof b.fetchedAtMs === "number" && b.fetchedAtMs > 0) {
+        marked[def.name] = { ...b, isFromCache: true };
+      }
+    }
+    return marked;
+  }, []);
+
+  const [solarBundles, setSolarBundles] = useState<
+    Partial<Record<MunicipalityName, SolarMunicipalityBundle>>
+  >(() => initialSolarCache ?? {});
+  const solarBundlesRef = useRef(solarBundles);
+  useEffect(() => {
+    solarBundlesRef.current = solarBundles;
+  }, [solarBundles]);
+
+  const [solarGpsBundle, setSolarGpsBundle] = useState<SolarMunicipalityBundle | null>(null);
+  const [solarLoading, setSolarLoading] = useState(false);
+  const [solarError, setSolarError] = useState<string | null>(null);
+  const [solarLastSyncMs, setSolarLastSyncMs] = useState<number | null>(() => {
+    if (!initialSolarCache) return null;
+    const times = Object.values(initialSolarCache)
+      .map((b) => b?.fetchedAtMs ?? 0)
+      .filter((t) => t > 0);
+    return times.length ? Math.max(...times) : null;
+  });
+  const [solarPrefs, setSolarPrefs] = useState<SolarVisionPrefs>(() => {
+    const saved = readJson<Partial<SolarVisionPrefs> | null>(STORAGE_KEYS.solarVisionPrefs, null);
+    return {
+      ...DEFAULT_SOLAR_VISION_PREFS,
+      ...(saved || {}),
+      opacity:
+        typeof saved?.opacity === "number" && Number.isFinite(saved.opacity)
+          ? Math.max(0.15, Math.min(0.85, saved.opacity))
+          : DEFAULT_SOLAR_VISION_PREFS.opacity,
+      focusTarget:
+        saved?.focusTarget === "gps" || isValidMuniName(saved?.focusTarget)
+          ? saved.focusTarget
+          : DEFAULT_SOLAR_VISION_PREFS.focusTarget
+    };
+  });
+  const lastSolarGpsFetchRef = useRef<{ lat: number; lng: number; atMs: number } | null>(null);
 
   const [apiLogs, setApiLogs] = useState<WeatherApiLogEntry[]>([]);
   const [routeWeather, setRouteWeather] = useState<RouteWeatherReport | null>(null);
@@ -835,6 +917,230 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [activeGpsLat, activeGpsLng, activeGpsAreaLabel, appendLog]);
 
+  const refreshSolarVision = useCallback(
+    async (force = false) => {
+      if (isOfflineRef.current) {
+        setSolarError(
+          Object.keys(solarBundlesRef.current).length > 0
+            ? "Offline — displaying previously cached solar radiation data"
+            : "Offline — solar radiation data unavailable"
+        );
+        return;
+      }
+      const existingTimes = Object.values(solarBundlesRef.current)
+        .map((b) => b?.fetchedAtMs ?? 0)
+        .filter((t) => t > 0);
+      const newestMs = existingTimes.length ? Math.max(...existingTimes) : 0;
+      if (!force && newestMs > 0 && Date.now() - newestMs < WEATHER_CACHE_POLICY.openMeteoTtlMs) {
+        return;
+      }
+      setSolarLoading(true);
+      setSolarError(null);
+      const res = await fetchAllSixMunicipalitiesSolar(appendLog);
+      if (Object.keys(res.bundles).length > 0) {
+        setSolarBundles((prev) => {
+          const next = { ...prev, ...res.bundles };
+          writeJson(STORAGE_KEYS.solarVisionCache, {
+            savedAtMs: Date.now(),
+            municipalities: next
+          });
+          return next;
+        });
+        setSolarLastSyncMs(Date.now());
+        setSolarError(res.error);
+      } else {
+        setSolarError(res.error || "Solar irradiance data unavailable");
+      }
+      setSolarLoading(false);
+    },
+    [appendLog]
+  );
+
+  // Lazy load + 10-min auto-refresh while SolarVision layer is enabled and visible
+  useEffect(() => {
+    if (!solarPrefs.enabled) return;
+    void refreshSolarVision(false);
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (isOfflineRef.current) return;
+      void refreshSolarVision(false);
+    }, WEATHER_CACHE_POLICY.openMeteoTtlMs);
+    return () => window.clearInterval(id);
+  }, [solarPrefs.enabled, refreshSolarVision]);
+
+  // Permission-safe GPS point solar lookup ONLY when permission granted + real fix + enabled
+  const solarGpsCoords = useMemo(
+    () =>
+      resolvePermissionSafeSolarCoords({
+        gpsPermissionState,
+        userLat: activeGpsLat,
+        userLng: activeGpsLng,
+        fallbackLat: MARINDUQUE_MUNICIPALITY_COORDS[0].lat,
+        fallbackLng: MARINDUQUE_MUNICIPALITY_COORDS[0].lng
+      }),
+    [gpsPermissionState, activeGpsLat, activeGpsLng]
+  );
+
+  useEffect(() => {
+    if (!solarPrefs.enabled || !solarGpsCoords.usingDeviceGps) return;
+    if (isOfflineRef.current) return;
+    const prev = lastSolarGpsFetchRef.current;
+    const nowMs = Date.now();
+    if (
+      prev &&
+      haversineKm(prev.lat, prev.lng, solarGpsCoords.lat, solarGpsCoords.lng) < 1.2 &&
+      nowMs - prev.atMs < WEATHER_CACHE_POLICY.pointTtlMs
+    ) {
+      return;
+    }
+    lastSolarGpsFetchRef.current = { lat: solarGpsCoords.lat, lng: solarGpsCoords.lng, atMs: nowMs };
+    let cancelled = false;
+    void fetchPointSolar(
+      solarGpsCoords.lat,
+      solarGpsCoords.lng,
+      activeGpsAreaLabel || "My GPS Location",
+      appendLog
+    )
+      .then((bundle) => {
+        if (!cancelled) setSolarGpsBundle(bundle);
+      })
+      .catch(() => {
+        // Non-fatal: activeSolarSample cleanly falls back to nearest municipality NWP cell or unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    solarPrefs.enabled,
+    solarGpsCoords.usingDeviceGps,
+    solarGpsCoords.lat,
+    solarGpsCoords.lng,
+    activeGpsAreaLabel,
+    appendLog
+  ]);
+
+  const updateSolarPrefs = useCallback((patch: Partial<SolarVisionPrefs>) => {
+    setSolarPrefs((prev) => {
+      const next: SolarVisionPrefs = {
+        ...prev,
+        ...patch,
+        opacity:
+          typeof patch.opacity === "number"
+            ? Math.max(0.15, Math.min(0.85, patch.opacity))
+            : prev.opacity
+      };
+      writeJson(STORAGE_KEYS.solarVisionPrefs, next);
+      return next;
+    });
+  }, []);
+
+  const setSolarVisionEnabled = useCallback(
+    (enabled: boolean) => {
+      updateSolarPrefs({ enabled });
+    },
+    [updateSolarPrefs]
+  );
+
+  const setSolarVisionOpacity = useCallback(
+    (opacity: number) => {
+      updateSolarPrefs({ opacity });
+    },
+    [updateSolarPrefs]
+  );
+
+  const setSolarVisionTimeIso = useCallback(
+    (selectedTimeIso: string | null) => {
+      updateSolarPrefs({ selectedTimeIso });
+    },
+    [updateSolarPrefs]
+  );
+
+  const setSolarVisionAutoHideAtNight = useCallback(
+    (autoHideAtNight: boolean) => {
+      updateSolarPrefs({ autoHideAtNight });
+    },
+    [updateSolarPrefs]
+  );
+
+  const setSolarVisionFocusTarget = useCallback(
+    (focusTarget: MunicipalityName | "gps") => {
+      if (focusTarget === "gps" && !solarGpsCoords.usingDeviceGps) {
+        showToast("Grant location permission & start Live GPS to view device-position solar data");
+        return;
+      }
+      updateSolarPrefs({ focusTarget });
+    },
+    [solarGpsCoords.usingDeviceGps, updateSolarPrefs, showToast]
+  );
+
+  const clearSolarVisionCache = useCallback(() => {
+    setSolarBundles({});
+    setSolarGpsBundle(null);
+    setSolarLastSyncMs(null);
+    setSolarError(null);
+    lastSolarGpsFetchRef.current = null;
+    writeJson(STORAGE_KEYS.solarVisionCache, null);
+    showToast("Cleared cached SolarVision radiation data");
+  }, [showToast]);
+
+  const solarMunicipalSamples = useMemo(() => {
+    const nowMs = Date.now();
+    const out: Partial<Record<MunicipalityName, SolarResolvedSample>> = {};
+    for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+      out[def.name] = resolveSolarSample({
+        bundle: solarBundles[def.name],
+        weatherBundle: municipalityWeather[def.name],
+        selectedTimeIso: solarPrefs.selectedTimeIso,
+        nowMs,
+        fallbackCoord: { municipality: def.name, lat: def.lat, lng: def.lng }
+      });
+    }
+    return out;
+  }, [solarBundles, municipalityWeather, solarPrefs.selectedTimeIso]);
+
+  const activeSolarSample = useMemo<SolarResolvedSample>(() => {
+    const nowMs = Date.now();
+    if (solarPrefs.focusTarget === "gps" && solarGpsCoords.usingDeviceGps) {
+      const nearest = findNearestMunicipalityDef(solarGpsCoords.lat, solarGpsCoords.lng);
+      const bundle = solarGpsBundle ?? solarBundles[nearest.name];
+      return resolveSolarSample({
+        bundle,
+        weatherBundle: gpsPointWeather ?? municipalityWeather[nearest.name],
+        selectedTimeIso: solarPrefs.selectedTimeIso,
+        nowMs,
+        fallbackCoord: {
+          municipality: nearest.name,
+          lat: solarGpsCoords.lat,
+          lng: solarGpsCoords.lng
+        }
+      });
+    }
+    const targetMuni: MunicipalityName =
+      solarPrefs.focusTarget !== "gps" ? solarPrefs.focusTarget : selectedTarget.municipality;
+    return (
+      solarMunicipalSamples[targetMuni] ??
+      resolveSolarSample({
+        bundle: solarBundles.Boac,
+        weatherBundle: municipalityWeather.Boac,
+        selectedTimeIso: solarPrefs.selectedTimeIso,
+        nowMs,
+        fallbackCoord: { municipality: "Boac", lat: 13.4483, lng: 121.8418 }
+      })
+    );
+  }, [
+    solarPrefs.focusTarget,
+    solarPrefs.selectedTimeIso,
+    solarGpsCoords.usingDeviceGps,
+    solarGpsCoords.lat,
+    solarGpsCoords.lng,
+    solarGpsBundle,
+    solarBundles,
+    gpsPointWeather,
+    municipalityWeather,
+    selectedTarget.municipality,
+    solarMunicipalSamples
+  ]);
+
   // Weather-Aware Navigation: automatically compute route weather whenever activePlan changes
   useEffect(() => {
     if (!activePlan) {
@@ -1107,7 +1413,8 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setWeatherLayersState(next);
     writeJson(STORAGE_KEYS.weatherLayers, next);
     setRadar((prev) => ({ ...prev, playing: false }));
-  }, []);
+    updateSolarPrefs({ enabled: false });
+  }, [updateSolarPrefs]);
 
   const activeWeatherLayerCount = useMemo(
     () => Object.values(weatherLayers).filter(Boolean).length,
@@ -1275,8 +1582,25 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       deleteAdminAnnouncement,
       apiLogs,
       clearApiLogs,
+      solarBundles,
+      solarGpsBundle,
+      solarPrefs,
+      solarLoading,
+      solarError,
+      solarLastSyncMs,
+      solarMunicipalSamples,
+      activeSolarSample,
+      solarUsingDeviceGps: solarGpsCoords.usingDeviceGps,
+      setSolarVisionEnabled,
+      setSolarVisionOpacity,
+      setSolarVisionTimeIso,
+      setSolarVisionAutoHideAtNight,
+      setSolarVisionFocusTarget,
+      refreshSolarVision,
+      clearSolarVisionCache,
       providerEndpoints: {
         openMeteo: OPEN_METEO_ENDPOINT,
+        openMeteoSolar: OPEN_METEO_SOLAR_BASE,
         rainViewer: RAINVIEWER_ENDPOINT,
         pagasaCap: PAGASA_OFFICIAL_URLS.capFeed,
         marine: OPEN_METEO_MARINE_ENDPOINT,
@@ -1347,7 +1671,23 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addAdminAnnouncement,
       deleteAdminAnnouncement,
       apiLogs,
-      clearApiLogs
+      clearApiLogs,
+      solarBundles,
+      solarGpsBundle,
+      solarPrefs,
+      solarLoading,
+      solarError,
+      solarLastSyncMs,
+      solarMunicipalSamples,
+      activeSolarSample,
+      solarGpsCoords.usingDeviceGps,
+      setSolarVisionEnabled,
+      setSolarVisionOpacity,
+      setSolarVisionTimeIso,
+      setSolarVisionAutoHideAtNight,
+      setSolarVisionFocusTarget,
+      refreshSolarVision,
+      clearSolarVisionCache
     ]
   );
 

@@ -73,7 +73,8 @@ export const SmartRideLiveHud: React.FC = () => {
     prefs,
     camera,
     setCamera,
-    setFollowUserLocation
+    setFollowUserLocation,
+    showToast
   } = useMoryon();
   const { user: authUser } = useAuth();
   const fil = prefs.language === "fil";
@@ -177,8 +178,16 @@ export const SmartRideLiveHud: React.FC = () => {
           : "#d97706";
 
   const centerOnRide = () => {
-    const targetLat = s.displayLocation?.lat ?? s.destination.lat;
-    const targetLng = s.displayLocation?.lng ?? s.destination.lng;
+    const targetLat = s.displayLocation?.lat ?? s.originLat;
+    const targetLng = s.displayLocation?.lng ?? s.originLng;
+    if (targetLat === null || targetLng === null) {
+      showToast(
+        fil
+          ? "Kinukuha pa ang totoong GPS coordinate ng phone mo…"
+          : "Waiting for your phone's real GPS coordinates…"
+      );
+      return;
+    }
     window.dispatchEvent(
       new CustomEvent("moryongo:flyto", {
         detail: { lat: targetLat, lng: targetLng, zoom: Math.max(camera.zoom, 15.4) }
@@ -495,6 +504,14 @@ export const SmartRideLiveHud: React.FC = () => {
           <div className="row-between">
             <span className="label-xs">TRIP CODE</span>
             <strong>{s.tripCode}</strong>
+          </div>
+          <div className="row-between">
+            <span className="label-xs">START POINT (ORIGIN)</span>
+            <span>
+              {s.originLat !== null && s.originLng !== null
+                ? formatCoordPair(s.originLat, s.originLng, 5)
+                : "Locks on 1st real GPS…"}
+            </span>
           </div>
           <div className="row-between">
             <span className="label-xs">PASSENGER GPS</span>

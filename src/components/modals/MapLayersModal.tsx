@@ -21,8 +21,10 @@ import {
   describeMorningWeatherProfile
 } from "../../services/sunriseAtmosphereEngine";
 import { getActivePlottableFareRecords } from "../../services/tricycleFareMatrixService";
-import { formatManilaTime } from "../../services/weatherValidation";
+import { describeSolarCondition } from "../../services/solarVisionValidation";
+import { formatManilaTime, formatRelativeAge } from "../../services/weatherValidation";
 import type { MarinduquePlace } from "../../types/moryon";
+import { SOLAR_INTENSITY_LEGEND } from "../../types/solarVision";
 import type {
   NightVisionMode,
   SunriseAnimationIntensity,
@@ -96,7 +98,16 @@ export const MapLayersModal: React.FC = () => {
     setEnvPreviewId,
     envPreviewTour,
     setEnvPreviewTour,
-    stopEnvPreview
+    stopEnvPreview,
+    solarPrefs,
+    solarLoading,
+    solarError,
+    solarLastSyncMs,
+    activeSolarSample,
+    setSolarVisionEnabled,
+    setSolarVisionOpacity,
+    setSolarVisionAutoHideAtNight,
+    refreshSolarVision
   } = useWeather();
   const {
     nightPrefs,
@@ -898,7 +909,7 @@ export const MapLayersModal: React.FC = () => {
             </div>
             <div className="row" style={{ gap: 8 }}>
               <span className="body-sm">
-                {activeWeatherLayerCount}/{weatherLayerDefs.length} on
+                {activeWeatherLayerCount + (solarPrefs.enabled ? 1 : 0)}/{weatherLayerDefs.length + 1} on
               </span>
               <button
                 type="button"
@@ -912,6 +923,117 @@ export const MapLayersModal: React.FC = () => {
                 {fil ? "Dashboard" : "Dashboard ›"}
               </button>
             </div>
+          </div>
+
+          {/* MoryonGo SolarVision Layer Control Card */}
+          <div
+            className="moryon-card pad-12 stack-8"
+            data-testid="map_layers_solar_vision_card"
+            style={{
+              background: solarPrefs.enabled ? "rgba(254, 243, 199, 0.25)" : "var(--surface-2)",
+              borderColor: solarPrefs.enabled ? "rgba(245, 158, 11, 0.55)" : "var(--line)"
+            }}
+          >
+            <label
+              className={`layer-toggle-row ${solarPrefs.enabled ? "on" : ""}`}
+              data-testid="map_layers_solar_vision_toggle"
+              style={{ margin: 0, border: "none", padding: 0, background: "transparent" }}
+            >
+              <span className="layer-toggle-icon">☀️</span>
+              <div className="grow">
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <span className="title-sm">SolarVision</span>
+                  <span className="layer-count-pill" style={{ background: "rgba(249,115,22,0.14)", color: "#c2410c" }}>
+                    W/m² · {solarLoading ? "Syncing…" : activeSolarSample.ghiWm2 !== null ? `${Math.round(activeSolarSample.ghiWm2)} W/m²` : "6 Towns"}
+                  </span>
+                </div>
+                <div className="body-sm">
+                  {fil
+                    ? "Nakikitang distribusyon ng sikat ng araw (GHI W/m²) sa buong Marinduque"
+                    : "Geographic visualization of sunlight availability & solar irradiance (W/m²) across Marinduque"}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={solarPrefs.enabled}
+                onChange={(e) => setSolarVisionEnabled(e.target.checked)}
+              />
+            </label>
+
+            {solarPrefs.enabled && (
+              <div className="stack-6" style={{ borderTop: "1px solid var(--line)", paddingTop: 8 }}>
+                <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <label className="row" style={{ gap: 6, flex: 1, minWidth: 150 }}>
+                    <span className="label-xs">Opacity ({Math.round(solarPrefs.opacity * 100)}%)</span>
+                    <input
+                      type="range"
+                      min={15}
+                      max={85}
+                      value={Math.round(solarPrefs.opacity * 100)}
+                      style={{ flex: 1, accentColor: "#ea580c" }}
+                      onChange={(e) => setSolarVisionOpacity(Number(e.target.value) / 100)}
+                    />
+                  </label>
+                  <label className="row" style={{ gap: 5, fontSize: "0.72rem", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={solarPrefs.autoHideAtNight}
+                      onChange={(e) => setSolarVisionAutoHideAtNight(e.target.checked)}
+                    />
+                    <span>{fil ? "Itago sa gabi" : "Auto-hide night"}</span>
+                  </label>
+                </div>
+
+                <div className="sv-legend-box">
+                  <div className="sv-legend-bar">
+                    {SOLAR_INTENSITY_LEGEND.map((stop) => (
+                      <div
+                        key={stop.tier}
+                        className="sv-legend-seg"
+                        style={{ background: stop.hexColor }}
+                        title={`${stop.labelEn}: ${stop.rangeLabel}`}
+                      />
+                    ))}
+                  </div>
+                  <div className="sv-legend-labels">
+                    <span>1–199 W/m²</span>
+                    <span>400–599</span>
+                    <span>≥800 W/m²</span>
+                  </div>
+                </div>
+
+                <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                    {describeSolarCondition(activeSolarSample.condition, fil).icon}{" "}
+                    {describeSolarCondition(activeSolarSample.condition, fil).label} ·{" "}
+                    {solarLastSyncMs
+                      ? `${formatManilaTime(solarLastSyncMs, false)} (${formatRelativeAge(solarLastSyncMs)})`
+                      : solarLoading
+                        ? "Loading…"
+                        : "Pending"}
+                  </span>
+                  <button
+                    type="button"
+                    className="outline-btn"
+                    disabled={solarLoading}
+                    style={{ width: "auto", minHeight: 26, padding: "0 8px", fontSize: "0.68rem" }}
+                    onClick={() => void refreshSolarVision(true)}
+                  >
+                    {solarLoading ? "Syncing…" : "↻ Refresh"}
+                  </button>
+                </div>
+
+                {solarError && (
+                  <div className="label-xs" style={{ color: "#b91c1c" }}>
+                    {solarError}
+                  </div>
+                )}
+
+                <div className="label-xs" style={{ color: "var(--ink-soft)", lineHeight: 1.35 }}>
+                  Source: © Open-Meteo Solar Radiation API (`shortwave_radiation`, ~9–11 km NWP grid cell) &amp; NOAA Solar Position · Model estimate, not ground pyranometer telemetry.
+                </div>
+              </div>
+            )}
           </div>
 
           {weatherLayerDefs.map((def) => {

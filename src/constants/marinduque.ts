@@ -41,6 +41,8 @@ export const STORAGE_KEYS = {
   weatherAdminNotices: "moryongo.weatherAdminNotices.v1",
   weatherSelectedMuni: "moryongo.weatherSelectedMuni.v1",
   weatherAlertHistory: "moryongo.weatherAlertHistory.v1",
+  solarVisionCache: "moryongo.solarVisionCache.v1",
+  solarVisionPrefs: "moryongo.solarVisionPrefs.v1",
   nightVisionPrefs: "moryongo.nightVisionPrefs.v1",
   nightLightingRecords: "moryongo.nightLightingRecords.v1",
   nightLightingLogs: "moryongo.nightLightingLogs.v1",
