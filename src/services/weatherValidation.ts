@@ -333,7 +333,7 @@ export function parseOpenMeteoLocationResponse(
   const hourly: HourlyForecastPoint[] = [];
   const h = obj.hourly;
   if (h && Array.isArray(h.time)) {
-    const len = Math.min(h.time.length, 48);
+    const len = Math.min(h.time.length, 64);
     for (let i = 0; i < len; i++) {
       const timeIso = typeof h.time[i] === "string" ? (h.time[i] as string) : null;
       const timeMs = parseIsoTimeMs(timeIso);

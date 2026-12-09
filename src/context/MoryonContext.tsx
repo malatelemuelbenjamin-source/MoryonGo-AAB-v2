@@ -429,6 +429,8 @@ function parseUrlLocation(): { tab: MainTab; subScreen: SubScreen; fareZoneId?: 
   }
   if (p === "driver" || p === "driver-portal") return { tab: "more", subScreen: "driver_portal" };
   if (p === "dashboard" || p === "live-dashboard") return { tab: "more", subScreen: "live_dashboard" };
+  if (p === "weather" || p === "weather-dashboard") return { tab: "more", subScreen: "weather_dashboard" };
+  if (p === "heat-effects" || p === "heatvision") return { tab: "more", subScreen: "heat_effects_portal" };
   if (p === "offline" || p === "offline-maps") return { tab: "more", subScreen: "offline_maps" };
   if (p === "more/sani" || p === "sani") return { tab: "more", subScreen: "sani" };
   return { tab: "map", subScreen: null };
@@ -1799,6 +1801,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       tricycle_fare_matrix: "/tricycle-fare-matrix",
       driver_portal: "/driver",
       live_dashboard: "/dashboard",
+      weather_dashboard: "/weather",
+      heat_effects_portal: "/heat-effects",
       offline_maps: "/offline",
       sani: "/more/sani"
     };

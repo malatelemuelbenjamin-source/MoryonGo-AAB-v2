@@ -9,6 +9,7 @@ export type SubScreen =
   | "driver_portal"
   | "live_dashboard"
   | "weather_dashboard"
+  | "heat_effects_portal"
   | "offline_maps"
   | "ride_logs"
   | "sani"

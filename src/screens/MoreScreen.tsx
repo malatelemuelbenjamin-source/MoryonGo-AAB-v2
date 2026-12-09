@@ -40,7 +40,16 @@ export const MoreScreen: React.FC = () => {
     setActiveModal
   } = useMoryon();
   const { user: authUser, profile: authProfile, isSyncing, syncCloudData } = useAuth();
-  const { activeBundle, selectedTarget, pagasa, unreadNotificationCount } = useWeather();
+  const {
+    activeBundle,
+    selectedTarget,
+    pagasa,
+    unreadNotificationCount,
+    heatVisionPrefs,
+    activeHeatVisionSample,
+    weatherLayers,
+    envPreviewId
+  } = useWeather();
   const {
     nightPrefs,
     setNightMode,
@@ -714,6 +723,68 @@ export const MoreScreen: React.FC = () => {
               </div>
             </div>
             <span style={{ color: "#0369a1", fontSize: "1.2rem" }}>›</span>
+          </div>
+        </div>
+
+        <div
+          className="moryon-card clickable pad-14"
+          data-testid="more_heat_effects_portal_card"
+          style={{
+            border: "1.5px solid rgba(244,81,30,0.42)",
+            background:
+              "linear-gradient(135deg, rgba(244,81,30,0.07) 0%, rgba(2,132,199,0.06) 100%)"
+          }}
+          onClick={() => openSubScreen("heat_effects_portal")}
+        >
+          <div className="row">
+            <div
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: "50%",
+                background: "rgba(244,81,30,0.14)",
+                color: "#F4511E",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: "1.3rem",
+                flexShrink: 0
+              }}
+            >
+              🌡️
+            </div>
+            <div className="grow">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-md">
+                  {fil ? "HeatVision at Effects Portal" : "HeatVision & Effects Portal"}
+                </span>
+                {envPreviewId && <span className="hv-preview-pill">EFFECT PREVIEW</span>}
+                {heatVisionPrefs.enabled && activeHeatVisionSample.activeMetricC !== null ? (
+                  <span
+                    className="status-pill verified"
+                    style={{
+                      background: activeHeatVisionSample.levelDef
+                        ? `${activeHeatVisionSample.levelDef.hexColor}33`
+                        : undefined,
+                      color: "var(--ink)"
+                    }}
+                  >
+                    {activeHeatVisionSample.activeMetricC.toFixed(1)}°C{" "}
+                    {activeHeatVisionSample.levelDef
+                      ? `· L${activeHeatVisionSample.levelDef.level}`
+                      : ""}
+                  </span>
+                ) : weatherLayers.animatedEffects ? (
+                  <span className="status-pill verified">Effects Auto</span>
+                ) : null}
+              </div>
+              <div className="body-sm">
+                {fil
+                  ? "Organisadong studio para sa totoong 5-level HeatVision heatmap at 12 environmental effects."
+                  : "Dedicated studio for live Open-Meteo 5-level HeatVision thermal map & 12 environmental effects."}
+              </div>
+            </div>
+            <span style={{ color: "#F4511E", fontSize: "1.2rem" }}>›</span>
           </div>
         </div>
 

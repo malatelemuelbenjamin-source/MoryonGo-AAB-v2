@@ -8,7 +8,7 @@ import {
 } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
 import { useNightVision } from "../../context/NightVisionContext";
-import { useWeather } from "../../context/WeatherContext";
+import { useWeather, type EnvAnimationIntensity } from "../../context/WeatherContext";
 import { findBaselineBarangayCoord } from "../../data/marinduqueSettlements";
 import {
   ENV_ANIMATION_CATALOG,
@@ -99,6 +99,8 @@ export const MapLayersModal: React.FC = () => {
     envPreviewTour,
     setEnvPreviewTour,
     stopEnvPreview,
+    envIntensity,
+    setEnvIntensity,
     solarPrefs,
     solarLoading,
     solarError,
@@ -107,7 +109,17 @@ export const MapLayersModal: React.FC = () => {
     setSolarVisionEnabled,
     setSolarVisionOpacity,
     setSolarVisionAutoHideAtNight,
-    refreshSolarVision
+    refreshSolarVision,
+    heatVisionPrefs,
+    heatVisionThresholds,
+    activeHeatVisionSample,
+    heatVisionLoading,
+    heatVisionError,
+    heatVisionLastSyncMs,
+    setHeatVisionEnabled,
+    setHeatVisionOpacity,
+    setHeatVisionMeasurementMode,
+    refreshHeatVision
   } = useWeather();
   const {
     nightPrefs,
@@ -909,8 +921,20 @@ export const MapLayersModal: React.FC = () => {
             </div>
             <div className="row" style={{ gap: 8 }}>
               <span className="body-sm">
-                {activeWeatherLayerCount + (solarPrefs.enabled ? 1 : 0)}/{weatherLayerDefs.length + 1} on
+                {activeWeatherLayerCount + (solarPrefs.enabled ? 1 : 0) + (heatVisionPrefs.enabled ? 1 : 0)}/
+                {weatherLayerDefs.length + 2} on
               </span>
+              <button
+                type="button"
+                className="outline-btn"
+                style={{ width: "auto", minHeight: 28, padding: "0 9px", fontSize: "0.7rem" }}
+                onClick={() => {
+                  closeModal();
+                  openSubScreen("heat_effects_portal");
+                }}
+              >
+                🎛️ {fil ? "Portal" : "Portal ›"}
+              </button>
               <button
                 type="button"
                 className="outline-btn"
@@ -923,6 +947,162 @@ export const MapLayersModal: React.FC = () => {
                 {fil ? "Dashboard" : "Dashboard ›"}
               </button>
             </div>
+          </div>
+
+          {/* MoryonGo HeatVision Layer Control Card */}
+          <div
+            className="moryon-card pad-12 stack-8"
+            data-testid="map_layers_heat_vision_card"
+            style={{
+              background: heatVisionPrefs.enabled ? "rgba(254, 215, 170, 0.22)" : "var(--surface-2)",
+              borderColor: heatVisionPrefs.enabled ? "rgba(244, 81, 30, 0.55)" : "var(--line)"
+            }}
+          >
+            <label
+              className={`layer-toggle-row ${heatVisionPrefs.enabled ? "on" : ""}`}
+              data-testid="map_layers_heat_vision_toggle"
+              style={{ margin: 0, border: "none", padding: 0, background: "transparent" }}
+            >
+              <span className="layer-toggle-icon">🌡️</span>
+              <div className="grow">
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <span className="title-sm">HeatVision</span>
+                  <span
+                    className="layer-count-pill"
+                    style={{
+                      background: activeHeatVisionSample.levelDef
+                        ? `${activeHeatVisionSample.levelDef.hexColor}44`
+                        : "rgba(244,81,30,0.14)",
+                      color: "var(--ink)"
+                    }}
+                  >
+                    {heatVisionLoading && !activeHeatVisionSample.isAvailable
+                      ? "Syncing…"
+                      : activeHeatVisionSample.isAvailable && activeHeatVisionSample.activeMetricC !== null
+                        ? `${activeHeatVisionSample.activeMetricC.toFixed(1)}°C · ${
+                            activeHeatVisionSample.levelDef?.labelEn ?? "Active"
+                          }`
+                        : "Unavailable"}
+                  </span>
+                </div>
+                <div className="body-sm">
+                  {fil
+                    ? "Mapa ng tindi ng temperatura sa buong Marinduque gamit ang totoong datos ng panahon"
+                    : "Real-data-driven geographic temperature intensity heatmap across Marinduque"}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={heatVisionPrefs.enabled}
+                onChange={(e) => setHeatVisionEnabled(e.target.checked)}
+              />
+            </label>
+
+            {heatVisionPrefs.enabled && (
+              <div className="stack-6" style={{ borderTop: "1px solid var(--line)", paddingTop: 8 }}>
+                <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <label className="row" style={{ gap: 6, flex: 1, minWidth: 150 }}>
+                    <span className="label-xs">Opacity ({Math.round(heatVisionPrefs.opacity * 100)}%)</span>
+                    <input
+                      type="range"
+                      min={15}
+                      max={85}
+                      value={Math.round(heatVisionPrefs.opacity * 100)}
+                      style={{ flex: 1, accentColor: "#F4511E" }}
+                      onChange={(e) => setHeatVisionOpacity(Number(e.target.value) / 100)}
+                    />
+                  </label>
+                  <div className="row" style={{ gap: 4 }}>
+                    <button
+                      type="button"
+                      className={`sv-mini-btn${heatVisionPrefs.measurementMode === "air_temperature" ? " active" : ""}`}
+                      onClick={() => setHeatVisionMeasurementMode("air_temperature")}
+                    >
+                      Air °C
+                    </button>
+                    <button
+                      type="button"
+                      className={`sv-mini-btn${heatVisionPrefs.measurementMode === "heat_index" ? " active" : ""}`}
+                      onClick={() => setHeatVisionMeasurementMode("heat_index")}
+                    >
+                      Heat Index
+                    </button>
+                  </div>
+                </div>
+
+                <div className="sv-legend-box">
+                  <div className="sv-legend-bar">
+                    {heatVisionThresholds.levels.map((lvl) => (
+                      <div
+                        key={lvl.id}
+                        className="sv-legend-seg"
+                        style={{ background: lvl.hexColor }}
+                        title={`${lvl.labelEn}: ${lvl.rangeLabel}`}
+                      />
+                    ))}
+                  </div>
+                  <div className="hv-legend-chips">
+                    {heatVisionThresholds.levels.map((lvl) => (
+                      <span key={lvl.id} className="hv-legend-chip">
+                        <span className="hv-legend-dot" style={{ background: lvl.hexColor }} />
+                        <span>
+                          {fil ? lvl.labelFil : lvl.labelEn} ({lvl.rangeLabel})
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                    {activeHeatVisionSample.municipality}:{" "}
+                    {activeHeatVisionSample.airTempC !== null
+                      ? `${activeHeatVisionSample.airTempC.toFixed(1)}°C`
+                      : "Unavailable"}{" "}
+                    ·{" "}
+                    {heatVisionLastSyncMs
+                      ? `${formatManilaTime(heatVisionLastSyncMs, false)} (${formatRelativeAge(heatVisionLastSyncMs)})`
+                      : heatVisionLoading
+                        ? "Loading…"
+                        : "Pending"}
+                  </span>
+                  <div className="row" style={{ gap: 5 }}>
+                    <button
+                      type="button"
+                      className="outline-btn"
+                      data-testid="map_layers_heatvision_portal_btn"
+                      style={{ width: "auto", minHeight: 26, padding: "0 8px", fontSize: "0.68rem" }}
+                      onClick={() => {
+                        closeModal();
+                        openSubScreen("heat_effects_portal");
+                      }}
+                    >
+                      🎛️ {fil ? "HeatVision Portal ›" : "HeatVision Portal ›"}
+                    </button>
+                    <button
+                      type="button"
+                      className="outline-btn"
+                      disabled={heatVisionLoading}
+                      style={{ width: "auto", minHeight: 26, padding: "0 8px", fontSize: "0.68rem" }}
+                      onClick={() => void refreshHeatVision(true)}
+                    >
+                      {heatVisionLoading ? "Syncing…" : "↻ Refresh"}
+                    </button>
+                  </div>
+                </div>
+
+                {heatVisionError && (
+                  <div className="label-xs" style={{ color: "#b91c1c" }}>
+                    {heatVisionError}
+                  </div>
+                )}
+
+                <div className="label-xs" style={{ color: "var(--ink-soft)", lineHeight: 1.35 }}>
+                  Source: © Open-Meteo Forecast API (`temperature_2m`, `relative_humidity_2m`, `apparent_temperature`, ~9–11 km NWP model grid across 6 municipalities) ·{" "}
+                  {fil ? heatVisionThresholds.basisNoteFil : heatVisionThresholds.basisNoteEn}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* MoryonGo SolarVision Layer Control Card */}
@@ -1069,9 +1249,7 @@ export const MapLayersModal: React.FC = () => {
             <div className="row-between" style={{ gap: 6 }}>
               <div style={{ minWidth: 0 }}>
                 <div className="label-xs" style={{ color: "var(--primary)" }}>
-                  {fil
-                    ? "✨ 12 SMART ENVIRONMENTAL ANIMATIONS (AUTO + PREVIEW)"
-                    : "✨ 12 SMART ENVIRONMENTAL ANIMATIONS (AUTO + PREVIEW)"}
+                  ✨ 12 SMART ENVIRONMENTAL ANIMATIONS
                 </div>
                 <div className="body-sm" style={{ fontSize: "0.72rem" }}>
                   {envPreviewId
@@ -1086,11 +1264,35 @@ export const MapLayersModal: React.FC = () => {
               <button
                 type="button"
                 className="outline-btn"
-                style={{ width: "auto", minHeight: 26, padding: "0 8px", fontSize: "0.68rem", flexShrink: 0 }}
+                style={{ width: "auto", minHeight: 28, padding: "0 9px", fontSize: "0.7rem", flexShrink: 0 }}
                 onClick={() => setShowAllEnvRules((v) => !v)}
               >
-                {showAllEnvRules ? (fil ? "Itago" : "Hide") : (fil ? "Buksan" : "Show 12")}
+                {showAllEnvRules ? (fil ? "Itago" : "Hide") : (fil ? "Ipakita 12" : "Show 12")}
               </button>
+            </div>
+
+            <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+              <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+                {fil ? "Lakas ng Animation:" : "Visual Comfort:"}
+              </span>
+              <div className="effects-comfort-group" role="group" aria-label="Visual comfort level">
+                {(
+                  [
+                    ["gentle", fil ? "Banayad" : "Soft"],
+                    ["balanced", fil ? "Sakto" : "Balanced"],
+                    ["vivid", fil ? "Linaw" : "Vivid"]
+                  ] as readonly [EnvAnimationIntensity, string][]
+                ).map(([lvl, label]) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={`effects-comfort-btn${envIntensity === lvl ? " active" : ""}`}
+                    onClick={() => setEnvIntensity(lvl)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -1098,7 +1300,7 @@ export const MapLayersModal: React.FC = () => {
                 type="button"
                 className="crimson-btn"
                 data-testid="env_preview_tour_btn"
-                style={{ minHeight: 30, padding: "0 10px", fontSize: "0.72rem", flex: 1 }}
+                style={{ minHeight: 32, padding: "0 10px", fontSize: "0.72rem", flex: 1 }}
                 onClick={() => {
                   if (!weatherLayers.animatedEffects) setWeatherLayer("animatedEffects", true);
                   setEnvPreviewId(ENV_ANIMATION_CATALOG[0].id);
@@ -1112,9 +1314,7 @@ export const MapLayersModal: React.FC = () => {
                 }}
               >
                 {envPreviewTour
-                  ? fil
-                    ? "▶ Touring 12 Effects…"
-                    : "▶ Touring 12 Effects…"
+                  ? "▶ Touring 12 Effects…"
                   : fil
                     ? "▶ Auto Tour (Lahat ng 12)"
                     : "▶ Auto Tour All 12"}
@@ -1124,7 +1324,7 @@ export const MapLayersModal: React.FC = () => {
                   type="button"
                   className="outline-btn danger"
                   data-testid="env_preview_reset_btn"
-                  style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                  style={{ width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.72rem" }}
                   onClick={() => {
                     stopEnvPreview();
                     showToast(fil ? "Bumalik sa totoong Automatic mode" : "Returned to real Automatic mode");
@@ -1133,6 +1333,18 @@ export const MapLayersModal: React.FC = () => {
                   ✕ {fil ? "Balik Auto" : "Exit Preview"}
                 </button>
               )}
+              <button
+                type="button"
+                className="outline-btn"
+                data-testid="map_layers_effects_portal_btn"
+                style={{ width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.72rem" }}
+                onClick={() => {
+                  closeModal();
+                  openSubScreen("heat_effects_portal");
+                }}
+              >
+                🎛️ {fil ? "Effects Studio ›" : "Effects Studio ›"}
+              </button>
             </div>
 
             {showAllEnvRules && (
@@ -1141,7 +1353,7 @@ export const MapLayersModal: React.FC = () => {
                   display: "grid",
                   gridTemplateColumns: "1fr",
                   gap: 6,
-                  maxHeight: 290,
+                  maxHeight: 300,
                   overflowY: "auto",
                   paddingRight: 2
                 }}
@@ -1151,31 +1363,24 @@ export const MapLayersModal: React.FC = () => {
                   const isPreviewing = envPreviewId === item.id;
                   const isAutoOn = !isPreviewing && Boolean(desc?.active);
                   const isDisabled = !isPreviewing && desc?.status === "disabled";
-                  const badgeBg = isPreviewing
-                    ? "var(--primary)"
-                    : isAutoOn
-                      ? "#059669"
-                      : isDisabled
-                        ? "#9ca3af"
-                        : "var(--surface)";
-                  const badgeFg = isPreviewing || isAutoOn || isDisabled ? "#ffffff" : "var(--ink-soft)";
-                  const badgeText = isPreviewing
-                    ? "PREVIEW"
-                    : isAutoOn
-                      ? "AUTO ON"
-                      : isDisabled
-                        ? "OFF"
-                        : "STANDBY";
 
                   return (
                     <div
                       key={item.id}
                       data-testid={`env_anim_card_${item.id}`}
                       style={{
-                        borderRadius: 10,
-                        padding: "7px 9px",
-                        background: "var(--surface)",
-                        border: `1px solid ${isPreviewing ? "var(--primary)" : isAutoOn ? "rgba(5,150,105,0.45)" : "var(--line)"}`,
+                        borderRadius: 11,
+                        padding: "8px 10px",
+                        background: isPreviewing
+                          ? "color-mix(in srgb, var(--primary) 6%, var(--surface))"
+                          : "var(--surface)",
+                        border: `1px solid ${
+                          isPreviewing
+                            ? "var(--primary)"
+                            : isAutoOn
+                              ? "rgba(5,150,105,0.42)"
+                              : "var(--line)"
+                        }`,
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
@@ -1183,26 +1388,26 @@ export const MapLayersModal: React.FC = () => {
                       }}
                     >
                       <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="row" style={{ gap: 5, flexWrap: "wrap", alignItems: "center" }}>
-                          <span style={{ fontSize: "0.92rem" }}>{item.icon}</span>
-                          <span className="title-sm" style={{ fontSize: "0.76rem" }}>
+                        <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                          <span style={{ fontSize: "0.96rem" }}>{item.icon}</span>
+                          <span className="title-sm" style={{ fontSize: "0.77rem" }}>
                             {item.code}. {fil ? item.labelFil : item.labelEn}
                           </span>
                           <span
-                            style={{
-                              fontSize: "0.6rem",
-                              fontWeight: 800,
-                              padding: "1px 6px",
-                              borderRadius: 999,
-                              background: badgeBg,
-                              color: badgeFg,
-                              border: badgeBg === "var(--surface)" ? "1px solid var(--line)" : "none"
-                            }}
+                            className={`effect-state-label ${
+                              isPreviewing ? "preview" : isAutoOn ? "auto" : "standby"
+                            }`}
                           >
-                            {badgeText}
+                            {isPreviewing
+                              ? "● Preview"
+                              : isAutoOn
+                                ? "● Auto"
+                                : isDisabled
+                                  ? "Off"
+                                  : "Standby"}
                           </span>
                         </div>
-                        <div className="body-sm" style={{ fontSize: "0.68rem", marginTop: 2, lineHeight: 1.3 }}>
+                        <div className="body-sm" style={{ fontSize: "0.69rem", marginTop: 2, lineHeight: 1.32, color: "var(--ink-soft)" }}>
                           {fil ? item.autoRuleFil : item.autoRuleEn}
                         </div>
                       </div>
@@ -1212,9 +1417,9 @@ export const MapLayersModal: React.FC = () => {
                         data-testid={`env_preview_btn_${item.id}`}
                         style={{
                           width: "auto",
-                          minHeight: 28,
-                          padding: "0 9px",
-                          fontSize: "0.69rem",
+                          minHeight: 30,
+                          padding: "0 10px",
+                          fontSize: "0.7rem",
                           fontWeight: 700,
                           flexShrink: 0
                         }}

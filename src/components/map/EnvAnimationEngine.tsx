@@ -51,6 +51,8 @@ export interface EnvAnimationEngineProps {
   liveCameraRef?: React.RefObject<LiveMapCameraSnapshot | null>;
   /** Fallback camera pose used before liveCameraRef receives its first snapshot. */
   fallbackCamera?: { lat: number; lng: number; zoom: number; bearing?: number; tilt?: number };
+  /** Optional visual comfort multiplier (0.55 gentle .. 1.28 vivid, default 1.0). */
+  intensityScale?: number;
 }
 
 interface NavigatorBatteryLike {
@@ -147,6 +149,7 @@ interface FrameRenderContext {
   isLowEnd: boolean;
   isMobile: boolean;
   qualityScale: number;
+  intensityScale: number;
   showWindFlow: boolean;
   toScreen: (lng: number, lat: number) => [number, number];
   sprites: Partial<Record<SpriteTone, HTMLCanvasElement>>;
@@ -160,7 +163,9 @@ type SpriteTone =
   | "cloud_storm"
   | "cloud_shadow"
   | "mist"
-  | "lamp_glint";
+  | "lamp_glint"
+  | "sun_halo"
+  | "moon_halo";
 
 type AnimDiagKey =
   | "A_sunrise"
@@ -299,22 +304,95 @@ function createRadialSprite(
   return off;
 }
 
+function createCumulusSprite(
+  rgb: string,
+  highlightRgb: string,
+  coreAlpha: number,
+  midAlpha: number
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const w = 176;
+  const h = 104;
+  const off = document.createElement("canvas");
+  off.width = w;
+  off.height = h;
+  const octx = off.getContext("2d");
+  if (!octx) return null;
+
+  const lobes: Array<[number, number, number, boolean]> = [
+    [w * 0.24, h * 0.62, h * 0.28, false],
+    [w * 0.36, h * 0.50, h * 0.34, true],
+    [w * 0.52, h * 0.40, h * 0.42, true],
+    [w * 0.67, h * 0.50, h * 0.33, true],
+    [w * 0.77, h * 0.62, h * 0.26, false],
+    [w * 0.42, h * 0.64, h * 0.31, false],
+    [w * 0.60, h * 0.64, h * 0.30, false]
+  ];
+  for (const [lx, ly, r, useHighlight] of lobes) {
+    const tone = useHighlight ? highlightRgb : rgb;
+    const g = octx.createRadialGradient(lx, ly - r * 0.18, r * 0.06, lx, ly, r);
+    g.addColorStop(0, `rgba(${tone}, ${coreAlpha})`);
+    g.addColorStop(0.55, `rgba(${rgb}, ${midAlpha})`);
+    g.addColorStop(1, `rgba(${rgb}, 0)`);
+    octx.fillStyle = g;
+    octx.beginPath();
+    octx.arc(lx, ly, r, 0, Math.PI * 2);
+    octx.fill();
+  }
+  return off;
+}
+
+function createMistBankSprite(): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const w = 192;
+  const h = 80;
+  const off = document.createElement("canvas");
+  off.width = w;
+  off.height = h;
+  const octx = off.getContext("2d");
+  if (!octx) return null;
+  const bands: Array<[number, number, number]> = [
+    [w * 0.28, h * 0.54, h * 0.40],
+    [w * 0.48, h * 0.46, h * 0.46],
+    [w * 0.64, h * 0.52, h * 0.42],
+    [w * 0.76, h * 0.58, h * 0.34]
+  ];
+  for (const [bx, by, r] of bands) {
+    const g = octx.createRadialGradient(bx, by, r * 0.06, bx, by, r);
+    g.addColorStop(0, "rgba(241, 245, 249, 0.72)");
+    g.addColorStop(0.54, "rgba(226, 232, 240, 0.34)");
+    g.addColorStop(1, "rgba(226, 232, 240, 0)");
+    octx.fillStyle = g;
+    octx.beginPath();
+    octx.arc(bx, by, r, 0, Math.PI * 2);
+    octx.fill();
+  }
+  return off;
+}
+
 function buildSpriteBank(): Partial<Record<SpriteTone, HTMLCanvasElement>> {
   const bank: Partial<Record<SpriteTone, HTMLCanvasElement>> = {};
-  const specs: [SpriteTone, string, number, number][] = [
-    ["cloud_day", "255, 255, 255", 0.86, 0.44],
-    ["cloud_morning", "255, 224, 178", 0.84, 0.42],
-    ["cloud_sunset", "253, 178, 124", 0.82, 0.40],
-    ["cloud_night", "184, 208, 234", 0.68, 0.30],
-    ["cloud_storm", "58, 74, 102", 0.86, 0.46],
-    ["cloud_shadow", "15, 23, 42", 0.44, 0.18],
-    ["mist", "241, 245, 249", 0.78, 0.38],
-    ["lamp_glint", "255, 232, 168", 0.72, 0.22]
+  const cloudSpecs: [SpriteTone, string, string, number, number][] = [
+    ["cloud_day", "244, 248, 253", "255, 255, 255", 0.86, 0.42],
+    ["cloud_morning", "253, 208, 162", "255, 242, 218", 0.84, 0.40],
+    ["cloud_sunset", "244, 152, 114", "254, 214, 168", 0.82, 0.40],
+    ["cloud_night", "152, 184, 222", "198, 222, 248", 0.66, 0.30],
+    ["cloud_storm", "44, 58, 86", "78, 98, 132", 0.88, 0.46]
   ];
-  for (const [key, rgb, coreA, midA] of specs) {
-    const sp = createRadialSprite(rgb, coreA, midA);
+  for (const [key, rgb, hi, coreA, midA] of cloudSpecs) {
+    const sp = createCumulusSprite(rgb, hi, coreA, midA);
     if (sp) bank[key] = sp;
   }
+  const shadow = createRadialSprite("15, 23, 42", 0.42, 0.16);
+  if (shadow) bank.cloud_shadow = shadow;
+  const mist = createMistBankSprite();
+  if (mist) bank.mist = mist;
+  const glint = createRadialSprite("255, 226, 148", 0.84, 0.30);
+  if (glint) bank.lamp_glint = glint;
+  const sunHalo = createRadialSprite("255, 234, 162", 0.72, 0.24);
+  if (sunHalo) bank.sun_halo = sunHalo;
+  const moonHalo = createRadialSprite("214, 235, 255", 0.68, 0.22);
+  if (moonHalo) bank.moon_halo = moonHalo;
   return bank;
 }
 
@@ -342,16 +420,16 @@ function detectOverlayPerf(): {
   const isLowEnd = isMobile && (cores <= 4 || mem <= 4);
 
   if (isLowEnd) {
-    return { isMobile: true, isLowEnd: true, dprCap: 1.0, targetFps: 20, particleScale: 0.48 };
+    return { isMobile: true, isLowEnd: true, dprCap: 1.0, targetFps: 24, particleScale: 0.52 };
   }
   if (isMobile) {
-    return { isMobile: true, isLowEnd: false, dprCap: 1.0, targetFps: 28, particleScale: 0.68 };
+    return { isMobile: true, isLowEnd: false, dprCap: 1.15, targetFps: 38, particleScale: 0.74 };
   }
   return {
     isMobile: false,
     isLowEnd: false,
-    dprCap: Math.min(window.devicePixelRatio || 1, 1.35),
-    targetFps: 36,
+    dprCap: Math.min(window.devicePixelRatio || 1, 1.5),
+    targetFps: 60,
     particleScale: 1.0
   };
 }
@@ -520,9 +598,23 @@ function renderOceanWaves(
   sunsetActive: boolean,
   diag: AnimTypeDiag
 ): void {
-  const { ctx, width, height, tSec, cam, isInteracting, isNight, reducedMotion, batterySaver, isLowEnd, qualityScale, toScreen } = rc;
-  if (cam.zoom > 15.2) {
-    diag.blocker = `zoom_above_15.2 (${round3(cam.zoom)})`;
+  const {
+    ctx,
+    width,
+    height,
+    tSec,
+    cam,
+    isInteracting,
+    isNight,
+    reducedMotion,
+    batterySaver,
+    isLowEnd,
+    qualityScale,
+    intensityScale,
+    toScreen
+  } = rc;
+  if (cam.zoom > 17.5) {
+    diag.blocker = `zoom_above_17.5 (${round3(cam.zoom)})`;
     return;
   }
   if (isInteracting && isLowEnd) {
@@ -548,7 +640,7 @@ function renderOceanWaves(
   ctx.clip("evenodd");
 
   let waveDirDeg = 55;
-  let waveIntensity = 0.18;
+  let waveIntensity = 0.2;
   let waveCadence = 0.14;
   let hasMarine = false;
 
@@ -580,68 +672,102 @@ function renderOceanWaves(
   const perpY = tx;
 
   const waveRgb = isNight
-    ? "166, 214, 248"
+    ? "186, 226, 255"
     : sunsetActive
-      ? "254, 214, 168"
+      ? "254, 214, 172"
       : morning?.isActive
-        ? "254, 234, 196"
+        ? "254, 238, 200"
         : "255, 255, 255";
-  const baseAlpha = hasMarine
-    ? Math.min(0.40, 0.20 + waveIntensity * 0.22)
-    : isNight
-      ? 0.22
-      : 0.28;
+  const troughRgb = isNight ? "10, 28, 56" : "14, 116, 144";
+  const baseAlpha = Math.min(
+    0.52,
+    (hasMarine ? 0.26 + waveIntensity * 0.24 : isNight ? 0.26 : 0.32) * intensityScale
+  );
 
   const swellCount = Math.max(
-    18,
-    Math.round(SEEDS.swells.length * Math.min(1, qualityScale + 0.18))
+    24,
+    Math.round(SEEDS.swells.length * Math.min(1, qualityScale + 0.24))
   );
-  const zoomLenBoost = Math.max(0.82, Math.min(1.55, 0.88 + (cam.zoom - 10) * 0.15));
+  const zoomLenBoost = Math.max(0.86, Math.min(1.65, 0.92 + (cam.zoom - 10) * 0.16));
   ctx.lineCap = "round";
-  ctx.lineWidth = hasMarine ? 1.55 : 1.25;
 
   let swellsDrawn = 0;
   for (let i = 0; i < swellCount; i++) {
     const sw = SEEDS.swells[i];
     const [bx, by] = toScreen(sw.lng, sw.lat);
-    if (bx < -42 || bx > width + 42 || by < -42 || by > height + 42) continue;
+    if (bx < -44 || bx > width + 44 || by < -44 || by > height + 44) continue;
     const drift = reducedMotion
       ? 0
-      : Math.sin(tSec * (waveCadence * 4.6) * sw.speedScale + sw.phase) * 8.5;
+      : Math.sin(tSec * (waveCadence * 4.4) * sw.speedScale + sw.phase) * 10.5;
     const pulse = reducedMotion
-      ? 0.72
-      : 0.34 + 0.66 * (0.5 + 0.5 * Math.sin(tSec * (waveCadence * 5.0) + sw.phase * 1.7));
+      ? 0.74
+      : 0.28 + 0.72 * (0.5 + 0.5 * Math.sin(tSec * (waveCadence * 4.8) + sw.phase * 1.7));
     const sx = bx + tx * drift;
     const sy = by + ty * drift;
-    const halfLen = sw.lenPx * zoomLenBoost * (0.86 + waveIntensity * 0.32) * 0.5;
-    const ctrlBow = 2.6 + waveIntensity * 2.4;
+    const halfLen = sw.lenPx * zoomLenBoost * (0.9 + waveIntensity * 0.38) * 0.5;
+    const ctrlBow = 3.0 + waveIntensity * 3.0;
+    const lx = sx - perpX * halfLen;
+    const ly = sy - perpY * halfLen;
+    const rx = sx + perpX * halfLen;
+    const ry = sy + perpY * halfLen;
 
-    ctx.strokeStyle = `rgba(${waveRgb}, ${(baseAlpha * pulse).toFixed(3)})`;
+    // Subtle trailing water trough shadow
+    ctx.strokeStyle = `rgba(${troughRgb}, ${(baseAlpha * pulse * 0.36).toFixed(3)})`;
+    ctx.lineWidth = hasMarine ? 2.2 : 1.7;
     ctx.beginPath();
-    ctx.moveTo(sx - perpX * halfLen, sy - perpY * halfLen);
+    ctx.moveTo(sx - tx * 2.6 - perpX * halfLen * 0.88, sy - ty * 2.6 - perpY * halfLen * 0.88);
     ctx.quadraticCurveTo(
-      sx + tx * ctrlBow,
-      sy + ty * ctrlBow,
-      sx + perpX * halfLen,
-      sy + perpY * halfLen
+      sx - tx * 2.6 + tx * ctrlBow * 0.85,
+      sy - ty * 2.6 + ty * ctrlBow * 0.85,
+      sx - tx * 2.6 + perpX * halfLen * 0.88,
+      sy - ty * 2.6 + perpY * halfLen * 0.88
     );
     ctx.stroke();
+
+    // Silky tapered seafoam crest arc (fades smoothly at both ends)
+    const crestGrad = ctx.createLinearGradient(lx, ly, rx, ry);
+    const crestPeak = Math.min(0.65, baseAlpha * pulse);
+    crestGrad.addColorStop(0, `rgba(${waveRgb}, 0)`);
+    crestGrad.addColorStop(0.28, `rgba(${waveRgb}, ${(crestPeak * 0.82).toFixed(3)})`);
+    crestGrad.addColorStop(0.5, `rgba(${waveRgb}, ${crestPeak.toFixed(3)})`);
+    crestGrad.addColorStop(0.72, `rgba(${waveRgb}, ${(crestPeak * 0.82).toFixed(3)})`);
+    crestGrad.addColorStop(1, `rgba(${waveRgb}, 0)`);
+    ctx.strokeStyle = crestGrad;
+    ctx.lineWidth = hasMarine ? 1.8 : 1.4;
+    ctx.beginPath();
+    ctx.moveTo(lx, ly);
+    ctx.quadraticCurveTo(sx + tx * ctrlBow, sy + ty * ctrlBow, rx, ry);
+    ctx.stroke();
     swellsDrawn++;
+
+    // Gentle sunlit/moonlit water specular glint on alternating crests
+    if (!reducedMotion && !isLowEnd && i % 3 === 0 && pulse > 0.72) {
+      const glintA = Math.min(0.52, (pulse - 0.66) * 1.45 * intensityScale);
+      ctx.fillStyle = `rgba(${waveRgb}, ${glintA.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(sx + tx * ctrlBow * 0.52, sy + ty * ctrlBow * 0.52, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      swellsDrawn++;
+    }
   }
 
-  // Smooth pulsing shoreline surf echo along MARINDUQUE_COASTLINE
+  // Smooth rolling shoreline surf rings along MARINDUQUE_COASTLINE (visible at Portal & Map overview zooms)
   let surfRingsDrawn = 0;
   const subBlockers: string[] = [];
-  if (cam.zoom >= 9.8 && cam.zoom <= 14.2 && !batterySaver) {
-    for (let ringIdx = 0; ringIdx < 2; ringIdx++) {
+  if (cam.zoom >= 9.0 && cam.zoom <= 14.8 && !batterySaver) {
+    for (let ringIdx = 0; ringIdx < 3; ringIdx++) {
       const surfPhase = reducedMotion
-        ? 0.35 + ringIdx * 0.35
-        : (tSec * (waveCadence * 1.8) + ringIdx * 0.5) % 1;
-      const surfAlpha = (hasMarine ? 0.25 : 0.17) * Math.sin(surfPhase * Math.PI);
+        ? 0.25 + ringIdx * 0.3
+        : (tSec * (waveCadence * 1.75) + ringIdx * 0.333) % 1;
+      const surfAlpha =
+        (hasMarine ? 0.30 : 0.20) *
+        Math.sin(surfPhase * Math.PI) *
+        Math.min(1.18, intensityScale);
       if (surfAlpha <= 0.015) continue;
       ctx.strokeStyle = `rgba(${waveRgb}, ${surfAlpha.toFixed(3)})`;
-      ctx.lineWidth = 1.6 + surfPhase * 4.8;
-      ctx.setLineDash([12, 12]);
+      ctx.lineWidth = 1.4 + surfPhase * 6.5;
+      ctx.setLineDash([16, 9]);
+      ctx.lineDashOffset = reducedMotion ? 0 : -tSec * 11 * (ringIdx % 2 === 0 ? 1 : -0.65);
       ctx.beginPath();
       for (let i = 0; i < MARINDUQUE_COASTLINE.length; i++) {
         const [cxp, cyp] = toScreen(MARINDUQUE_COASTLINE[i][0], MARINDUQUE_COASTLINE[i][1]);
@@ -653,6 +779,7 @@ function renderOceanWaves(
       surfRingsDrawn++;
     }
     ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
   } else if (batterySaver) {
     subBlockers.push("surf_echo_skipped_battery_saver");
   } else {
@@ -676,7 +803,7 @@ function renderOceanWaves(
   };
 }
 
-/** Type H: Night Sky, Moonlight & Twinkling Stars (cleanly below top map bar). */
+/** Type H: Night Sky, Crescent Moon, Tri-Tone Starfield, Celestial Band & Peaceful Shooting Star. */
 function renderNightSky(
   rc: FrameRenderContext,
   smMoon: number,
@@ -700,62 +827,127 @@ function renderNightSky(
           : `alpha_below_threshold (moon=${round3(smMoon)}, stars=${round3(smStars)})`;
     return;
   }
-  const { ctx, width, height, tSec, reducedMotion, qualityScale } = rc;
+  const { ctx, width, height, tSec, reducedMotion, qualityScale, intensityScale, isLowEnd, sprites } = rc;
   let moonDraws = 0;
   let starDraws = 0;
 
-  if (smMoon > 0.02) {
-    const mx = width * 0.87;
-    const my = Math.max(102, Math.min(140, height * 0.18));
-    const mRad = Math.min(width, height) * 0.28;
-    const breathe = reducedMotion ? 1 : 0.93 + 0.07 * Math.sin(tSec * 0.42);
-    const mg = ctx.createRadialGradient(mx, my, 4, mx, my, mRad);
-    mg.addColorStop(0, `rgba(219, 238, 255, ${(Math.min(0.26, smMoon * 0.28) * breathe).toFixed(3)})`);
-    mg.addColorStop(0.4, `rgba(148, 197, 252, ${(Math.min(0.11, smMoon * 0.12) * breathe).toFixed(3)})`);
-    mg.addColorStop(1, "rgba(148, 197, 252, 0)");
-    ctx.fillStyle = mg;
-    ctx.fillRect(0, 0, width, height * 0.54);
-    moonDraws++;
+  // Delicate celestial night sky wash across upper sky
+  if (smStars > 0.22) {
+    const band = ctx.createLinearGradient(0, 0, width * 0.85, height * 0.48);
+    const bandA = Math.min(0.11, smStars * 0.10 * intensityScale);
+    band.addColorStop(0, "rgba(56, 102, 168, 0)");
+    band.addColorStop(0.5, `rgba(96, 148, 218, ${bandA.toFixed(3)})`);
+    band.addColorStop(1, "rgba(56, 102, 168, 0)");
+    ctx.fillStyle = band;
+    ctx.fillRect(0, 0, width, height * 0.52);
+  }
 
-    if (smMoon > 0.16) {
-      const discA = Math.min(0.42, smMoon * 0.46) * breathe;
-      const dg = ctx.createRadialGradient(mx, my, 1, mx, my, 12);
-      dg.addColorStop(0, `rgba(244, 249, 255, ${discA.toFixed(3)})`);
-      dg.addColorStop(0.55, `rgba(206, 232, 255, ${(discA * 0.36).toFixed(3)})`);
-      dg.addColorStop(1, "rgba(206, 232, 255, 0)");
+  if (smMoon > 0.02) {
+    const mx = width * 0.86;
+    const my = Math.max(72, Math.min(138, height * 0.19));
+    const mRad = Math.min(width, height) * 0.32;
+    const breathe = reducedMotion ? 1 : 0.94 + 0.06 * Math.sin(tSec * 0.55);
+    const haloSprite = sprites.moon_halo;
+    if (haloSprite) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.46, smMoon * 0.48 * breathe * intensityScale);
+      ctx.drawImage(haloSprite, mx - mRad, my - mRad, mRad * 2, mRad * 2);
+      ctx.restore();
+      moonDraws++;
+    } else {
+      const mg = ctx.createRadialGradient(mx, my, 4, mx, my, mRad);
+      mg.addColorStop(0, `rgba(219, 238, 255, ${(Math.min(0.30, smMoon * 0.32) * breathe).toFixed(3)})`);
+      mg.addColorStop(0.42, `rgba(148, 197, 252, ${(Math.min(0.14, smMoon * 0.14) * breathe).toFixed(3)})`);
+      mg.addColorStop(1, "rgba(148, 197, 252, 0)");
+      ctx.fillStyle = mg;
+      ctx.fillRect(0, 0, width, height * 0.56);
+      moonDraws++;
+    }
+
+    if (smMoon > 0.15) {
+      const discA = Math.min(0.80, smMoon * 0.76 * breathe * Math.min(1.15, intensityScale));
+      const moonR = Math.max(10, Math.min(15, Math.min(width, height) * 0.034));
+      const dg = ctx.createRadialGradient(mx - moonR * 0.22, my - moonR * 0.22, 1, mx, my, moonR * 1.55);
+      dg.addColorStop(0, `rgba(248, 252, 255, ${discA.toFixed(3)})`);
+      dg.addColorStop(0.62, `rgba(210, 234, 255, ${(discA * 0.72).toFixed(3)})`);
+      dg.addColorStop(1, "rgba(210, 234, 255, 0)");
       ctx.fillStyle = dg;
       ctx.beginPath();
-      ctx.arc(mx, my, 12, 0, Math.PI * 2);
+      ctx.arc(mx, my, moonR * 1.55, 0, Math.PI * 2);
       ctx.fill();
-      moonDraws++;
+
+      // Luminous crescent moon body with soft earthshine shadow limb
+      ctx.fillStyle = `rgba(246, 250, 255, ${Math.min(0.90, discA * 1.15).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, moonR * 0.78, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(14, 28, 52, ${(Math.min(0.56, discA * 0.68)).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(mx + moonR * 0.34, my - moonR * 0.20, moonR * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+      moonDraws += 2;
     }
   }
 
   if (smStars > 0.025) {
-    const starCount = Math.max(12, Math.round(SEEDS.stars.length * Math.min(1, qualityScale + 0.2)));
+    const starCount = Math.max(20, Math.round(SEEDS.stars.length * Math.min(1.2, qualityScale + 0.24)));
+    const starTones = ["240, 248, 255", "190, 224, 255", "254, 240, 210"];
     for (let i = 0; i < starCount; i++) {
-      const st = SEEDS.stars[i];
+      const st = SEEDS.stars[i % SEEDS.stars.length];
       const tw = reducedMotion
-        ? 0.6
-        : 0.30 + 0.70 * (0.5 + 0.5 * Math.sin(tSec * 1.45 + st.phase));
-      const a = Math.min(0.76, tw * smStars);
+        ? 0.68
+        : 0.22 + 0.78 * (0.5 + 0.5 * Math.sin(tSec * (1.15 + (i % 5) * 0.24) + st.phase));
+      const a = Math.min(0.88, tw * smStars * Math.min(1.2, intensityScale));
       if (a <= 0.025) continue;
       const sx = st.xFrac * width;
       const sy = st.yFrac * height;
-      ctx.fillStyle = `rgba(232, 245, 255, ${a.toFixed(3)})`;
+      const tone = starTones[i % starTones.length];
+      ctx.fillStyle = `rgba(${tone}, ${a.toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(sx, sy, st.r, 0, Math.PI * 2);
       ctx.fill();
       starDraws++;
-      if (i % 6 === 0 && a > 0.42) {
-        ctx.strokeStyle = `rgba(224, 242, 254, ${(a * 0.48).toFixed(3)})`;
-        ctx.lineWidth = 0.65;
-        const gl = st.r * 2.8;
+      if (i % 4 === 0 && a > 0.36) {
+        ctx.strokeStyle = `rgba(${tone}, ${(a * 0.56).toFixed(3)})`;
+        ctx.lineWidth = 0.75;
+        const gl = st.r * (2.8 + tw * 1.6);
         ctx.beginPath();
         ctx.moveTo(sx - gl, sy);
         ctx.lineTo(sx + gl, sy);
         ctx.moveTo(sx, sy - gl);
         ctx.lineTo(sx, sy + gl);
+        ctx.stroke();
+        starDraws++;
+      }
+    }
+
+    // Peaceful shooting star gliding softly across clear/partly-cloudy sky
+    if (!reducedMotion && !isLowEnd && smStars > 0.42) {
+      const cycleSec = 8.4;
+      const slot = Math.floor(tSec / cycleSec);
+      const localT = tSec - slot * cycleSec;
+      const streakDur = 1.05;
+      if (localT >= 0.35 && localT <= 0.35 + streakDur) {
+        const p = (localT - 0.35) / streakDur;
+        const fade = Math.sin(p * Math.PI);
+        const startX = width * (0.20 + seededUnit(slot * 19) * 0.48);
+        const startY = height * (0.08 + seededUnit(slot * 31) * 0.16);
+        const travel = Math.min(width, height) * 0.24;
+        const hx = startX + travel * p * 1.15;
+        const hy = startY + travel * p * 0.52;
+        const tailLen = 42;
+        const tx = hx - tailLen * 0.9;
+        const ty = hy - tailLen * 0.41;
+        const sg = ctx.createLinearGradient(tx, ty, hx, hy);
+        sg.addColorStop(0, "rgba(226, 242, 255, 0)");
+        sg.addColorStop(0.65, `rgba(186, 230, 253, ${(fade * 0.42 * smStars).toFixed(3)})`);
+        sg.addColorStop(1, `rgba(255, 252, 240, ${(fade * 0.82 * smStars).toFixed(3)})`);
+        ctx.strokeStyle = sg;
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(hx, hy);
         ctx.stroke();
         starDraws++;
       }
@@ -768,7 +960,7 @@ function renderNightSky(
   diag.metrics = { ...diag.metrics, moonDraws, starDraws };
 }
 
-/** Type A: Sunrise & Morning Atmosphere (eastern horizon, bearing-compensated). */
+/** Type A: Sunrise & Morning Atmosphere (eastern horizon, breathing rays + luminous dawn motes). */
 function renderSunriseAtmosphere(
   rc: FrameRenderContext,
   morning: MorningAtmosphereState | null,
@@ -788,38 +980,78 @@ function renderSunriseAtmosphere(
     diag.blocker = `alpha_below_threshold (${round3(smSunrise)})`;
     return;
   }
-  const { ctx, width, height, tSec, cam, reducedMotion, isLowEnd, isInteracting } = rc;
+  const { ctx, width, height, tSec, cam, reducedMotion, isLowEnd, isInteracting, intensityScale } = rc;
   const eastRad = (-cam.bearing * Math.PI) / 180;
   const elev = morning.sunElevationProgress;
-  const sx = width * (0.5 + Math.cos(eastRad) * (0.43 - elev * 0.08));
-  const sy = Math.max(92, height * (0.36 + Math.sin(eastRad) * 0.16 - elev * 0.16));
-  const rad = Math.min(width, height) * 0.46;
-  const peak = Math.min(0.32, smSunrise * 0.36);
+  const sx = width * (0.5 + Math.cos(eastRad) * (0.42 - elev * 0.08));
+  const sy = Math.max(78, height * (0.35 + Math.sin(eastRad) * 0.14 - elev * 0.14));
+  const rad = Math.min(width, height) * 0.56;
+  const peak = Math.min(0.38, smSunrise * 0.38 * intensityScale);
 
-  const g = ctx.createRadialGradient(sx, sy, 6, sx, sy, rad);
-  g.addColorStop(0, `rgba(255, 232, 168, ${peak.toFixed(3)})`);
-  g.addColorStop(0.42, `rgba(253, 186, 116, ${(peak * 0.48).toFixed(3)})`);
+  // Soft 4-stop dawn warmth wash
+  const g = ctx.createRadialGradient(sx, sy, 4, sx, sy, rad);
+  g.addColorStop(0, `rgba(255, 242, 192, ${peak.toFixed(3)})`);
+  g.addColorStop(0.28, `rgba(254, 206, 138, ${(peak * 0.72).toFixed(3)})`);
+  g.addColorStop(0.62, `rgba(251, 162, 130, ${(peak * 0.32).toFixed(3)})`);
   g.addColorStop(1, "rgba(251, 146, 60, 0)");
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, width, height * 0.78);
+  ctx.fillRect(0, 0, width, height * 0.86);
+
+  // Warm breathing solar core disc
+  const pulse = reducedMotion ? 1 : 0.94 + 0.06 * Math.sin(tSec * 0.9);
+  const coreG = ctx.createRadialGradient(sx, sy, 1, sx, sy, 24 * pulse);
+  coreG.addColorStop(0, `rgba(255, 250, 224, ${Math.min(0.60, peak * 1.5).toFixed(3)})`);
+  coreG.addColorStop(0.55, `rgba(254, 226, 152, ${(peak * 0.65).toFixed(3)})`);
+  coreG.addColorStop(1, "rgba(255, 232, 168, 0)");
+  ctx.fillStyle = coreG;
+  ctx.beginPath();
+  ctx.arc(sx, sy, 24 * pulse, 0, Math.PI * 2);
+  ctx.fill();
 
   let raysDrawn = 0;
   const subBlockers: string[] = [];
   if (morning.stage !== "pre_sunrise" && !isLowEnd && !isInteracting) {
     ctx.save();
     ctx.translate(sx, sy);
-    ctx.rotate(eastRad + Math.PI + (reducedMotion ? -0.18 : Math.sin(tSec * 0.16) * 0.06));
-    ctx.fillStyle = `rgba(254, 224, 152, ${Math.min(0.095, smSunrise * 0.11).toFixed(3)})`;
-    for (let i = 0; i < 4; i++) {
+    ctx.rotate(eastRad + Math.PI + (reducedMotion ? -0.18 : Math.sin(tSec * 0.22) * 0.08));
+    const baseRayAlpha = Math.min(0.15, smSunrise * 0.14 * intensityScale);
+    const rayLen = rad * 1.02;
+    for (let i = 0; i < 6; i++) {
+      const rayPulse = reducedMotion ? 1 : 0.8 + 0.2 * Math.sin(tSec * 0.8 + i * 1.3);
+      const ra = baseRayAlpha * rayPulse;
+      const rg = ctx.createLinearGradient(0, 0, rayLen, 0);
+      rg.addColorStop(0, `rgba(255, 236, 174, ${ra.toFixed(3)})`);
+      rg.addColorStop(0.55, `rgba(254, 215, 140, ${(ra * 0.42).toFixed(3)})`);
+      rg.addColorStop(1, "rgba(254, 215, 140, 0)");
+      ctx.fillStyle = rg;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, rad * 0.94, -0.07, 0.07);
+      ctx.arc(0, 0, rayLen, -0.058, 0.058);
       ctx.closePath();
       ctx.fill();
-      ctx.rotate(Math.PI / 6.0);
+      ctx.rotate(Math.PI / 8.2);
       raysDrawn++;
     }
     ctx.restore();
+
+    // Floating sunlit morning dust motes with gentle halos
+    if (!reducedMotion) {
+      for (let m = 0; m < 14; m++) {
+        const mxp = sx - rad * 0.72 * seededUnit(m * 17 + 3) + Math.sin(tSec * 0.5 + m * 1.1) * 16;
+        const myp = wrapUnit(seededUnit(m * 29 + 7) - tSec * 0.026) * height * 0.76;
+        const ma = Math.min(0.50, smSunrise * 0.42 * (0.45 + 0.55 * Math.sin(tSec * 1.35 + m * 2.1)) * intensityScale);
+        if (mxp < 0 || mxp > width || ma <= 0.03) continue;
+        ctx.fillStyle = `rgba(255, 246, 204, ${(ma * 0.34).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(mxp, myp, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(255, 250, 224, ${ma.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(mxp, myp, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+        raysDrawn++;
+      }
+    }
   } else if (morning.stage === "pre_sunrise") {
     subBlockers.push("rays_disabled_in_pre_sunrise");
   } else if (isLowEnd) {
@@ -829,13 +1061,13 @@ function renderSunriseAtmosphere(
   }
 
   diag.rendered = true;
-  diag.drawCount = 1 + raysDrawn;
+  diag.drawCount = 2 + raysDrawn;
   diag.blocker = null;
   if (subBlockers.length > 0) diag.subBlockers = subBlockers;
   diag.metrics = { ...diag.metrics, peak: round3(peak), raysDrawn };
 }
 
-/** Type G: Sunset & Golden Hour (western horizon, bearing-compensated). */
+/** Type G: Sunset & Golden Hour (western horizon, rich twilight wash, water shimmer & crepuscular rays). */
 function renderSunsetAtmosphere(
   rc: FrameRenderContext,
   env: CoordinatedEnvironmentState | null,
@@ -861,39 +1093,82 @@ function renderSunsetAtmosphere(
     diag.blocker = `alpha_below_threshold (${round3(smSunset)})`;
     return;
   }
-  const { ctx, width, height, tSec, cam, reducedMotion, isLowEnd, isInteracting } = rc;
+  const { ctx, width, height, tSec, cam, reducedMotion, isLowEnd, isInteracting, intensityScale } = rc;
   const westRad = ((180 - cam.bearing) * Math.PI) / 180;
   const desc = sunset.stage === "golden_hour" ? 0.25 : sunset.stage === "sunset" ? 0.48 : 0.62;
   const sx = width * (0.5 + Math.cos(westRad) * 0.42);
-  const sy = Math.max(96, height * (0.24 + desc * 0.22 + Math.sin(westRad) * 0.12));
-  const rad = Math.min(width, height) * 0.48;
-  const peak = Math.min(0.34, smSunset * 0.38);
+  const sy = Math.max(82, height * (0.24 + desc * 0.2 + Math.sin(westRad) * 0.1));
+  const rad = Math.min(width, height) * 0.56;
+  const peak = Math.min(0.40, smSunset * 0.40 * intensityScale);
 
-  const g = ctx.createRadialGradient(sx, sy, 6, sx, sy, rad);
-  g.addColorStop(0, `rgba(253, 178, 92, ${peak.toFixed(3)})`);
-  g.addColorStop(0.42, `rgba(234, 118, 68, ${(peak * 0.50).toFixed(3)})`);
-  g.addColorStop(0.75, `rgba(154, 68, 108, ${(peak * 0.20).toFixed(3)})`);
+  // Serene twilight overhead wash
+  const skyWash = ctx.createLinearGradient(0, 0, 0, height * 0.68);
+  skyWash.addColorStop(0, `rgba(104, 62, 134, ${Math.min(0.18, smSunset * 0.16 * intensityScale).toFixed(3)})`);
+  skyWash.addColorStop(1, "rgba(104, 62, 134, 0)");
+  ctx.fillStyle = skyWash;
+  ctx.fillRect(0, 0, width, height * 0.68);
+
+  const g = ctx.createRadialGradient(sx, sy, 4, sx, sy, rad);
+  g.addColorStop(0, `rgba(255, 208, 124, ${peak.toFixed(3)})`);
+  g.addColorStop(0.32, `rgba(244, 134, 86, ${(peak * 0.66).toFixed(3)})`);
+  g.addColorStop(0.66, `rgba(190, 84, 120, ${(peak * 0.32).toFixed(3)})`);
   g.addColorStop(1, "rgba(154, 68, 108, 0)");
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, width, height * 0.82);
+  ctx.fillRect(0, 0, width, height * 0.88);
+
+  // Warm sinking sun corona
+  const orbPulse = reducedMotion ? 1 : 0.94 + 0.06 * Math.sin(tSec * 0.8);
+  const orbG = ctx.createRadialGradient(sx, sy, 1, sx, sy, 22 * orbPulse);
+  orbG.addColorStop(0, `rgba(255, 232, 168, ${Math.min(0.58, peak * 1.45).toFixed(3)})`);
+  orbG.addColorStop(1, "rgba(253, 178, 92, 0)");
+  ctx.fillStyle = orbG;
+  ctx.beginPath();
+  ctx.arc(sx, sy, 22 * orbPulse, 0, Math.PI * 2);
+  ctx.fill();
 
   let raysDrawn = 0;
   const subBlockers: string[] = [];
   if (sunset.stage !== "dusk" && !isLowEnd && !isInteracting) {
     ctx.save();
     ctx.translate(sx, sy);
-    ctx.rotate(westRad + Math.PI + (reducedMotion ? 0.08 : Math.sin(tSec * 0.14) * 0.05));
-    ctx.fillStyle = `rgba(253, 192, 120, ${Math.min(0.09, smSunset * 0.105).toFixed(3)})`;
-    for (let i = 0; i < 4; i++) {
+    ctx.rotate(westRad + Math.PI + (reducedMotion ? 0.08 : Math.sin(tSec * 0.18) * 0.07));
+    const baseRayAlpha = Math.min(0.14, smSunset * 0.13 * intensityScale);
+    const rayLen = rad * 1.0;
+    for (let i = 0; i < 6; i++) {
+      const rayPulse = reducedMotion ? 1 : 0.8 + 0.2 * Math.sin(tSec * 0.75 + i * 1.4);
+      const ra = baseRayAlpha * rayPulse;
+      const rg = ctx.createLinearGradient(0, 0, rayLen, 0);
+      rg.addColorStop(0, `rgba(254, 206, 132, ${ra.toFixed(3)})`);
+      rg.addColorStop(0.55, `rgba(244, 146, 104, ${(ra * 0.40).toFixed(3)})`);
+      rg.addColorStop(1, "rgba(244, 146, 104, 0)");
+      ctx.fillStyle = rg;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, rad * 0.92, -0.068, 0.068);
+      ctx.arc(0, 0, rayLen, -0.056, 0.056);
       ctx.closePath();
       ctx.fill();
-      ctx.rotate(Math.PI / 6.2);
+      ctx.rotate(Math.PI / 8.5);
       raysDrawn++;
     }
     ctx.restore();
+
+    // Subtle golden sea-surface reflection ribbons west of the island
+    if (!reducedMotion) {
+      for (let r = 0; r < 6; r++) {
+        const rx = sx + 14 + r * 14 + Math.sin(tSec * 1.4 + r * 1.8) * 6;
+        const ry = sy + 26 + r * 16;
+        if (rx > width * 0.42 || ry > height * 0.84) continue;
+        const shimA = Math.min(0.32, peak * (0.4 + 0.45 * Math.sin(tSec * 2.1 + r * 1.3)));
+        ctx.strokeStyle = `rgba(254, 214, 146, ${shimA.toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(rx - 9, ry);
+        ctx.lineTo(rx + 9, ry);
+        ctx.stroke();
+        raysDrawn++;
+      }
+    }
   } else if (sunset.stage === "dusk") {
     subBlockers.push("rays_disabled_in_dusk");
   } else if (isLowEnd) {
@@ -903,13 +1178,13 @@ function renderSunsetAtmosphere(
   }
 
   diag.rendered = true;
-  diag.drawCount = 1 + raysDrawn;
+  diag.drawCount = 3 + raysDrawn;
   diag.blocker = null;
   if (subBlockers.length > 0) diag.subBlockers = subBlockers;
   diag.metrics = { ...diag.metrics, peak: round3(peak), raysDrawn };
 }
 
-/** Type B (Global beams): Sunny Daytime Solar Rays (suppressed during rain/dawn/dusk/night). */
+/** Type B (Global beams): Sunny Daytime Solar Rays (feathered gradient rays + warm sunlit motes). */
 function renderSunnyBeams(
   rc: FrameRenderContext,
   env: CoordinatedEnvironmentState | null,
@@ -936,42 +1211,58 @@ function renderSunnyBeams(
     diag.blocker = "no_sunny_municipalities";
     return;
   }
-  const { ctx, width, height, tSec, reducedMotion, isLowEnd, isInteracting } = rc;
+  const { ctx, width, height, tSec, reducedMotion, isLowEnd, isInteracting, intensityScale, sprites } = rc;
   const avgSun =
     env.sunnyMunicipalities.reduce(
       (acc, nm) => acc + (env.municipalities[nm]?.sunStrength ?? 0),
       0
     ) / Math.max(1, env.sunnyMunicipalities.length);
   const sunFrac = env.sunnyMunicipalities.length / 6;
-  const beamAlpha = Math.min(0.24, avgSun * (0.13 + sunFrac * 0.11));
+  const beamAlpha = Math.min(0.30, avgSun * (0.15 + sunFrac * 0.13) * intensityScale);
   if (beamAlpha <= 0.015) {
     diag.blocker = `beam_alpha_below_threshold (${round3(beamAlpha)})`;
     return;
   }
 
   const sx = width * 0.87;
-  const sy = Math.max(98, Math.min(132, height * 0.17));
-  const rad = Math.min(width, height) * 0.40;
-  const g = ctx.createRadialGradient(sx, sy, 5, sx, sy, rad);
-  g.addColorStop(0, `rgba(255, 232, 146, ${beamAlpha.toFixed(3)})`);
-  g.addColorStop(0.45, `rgba(255, 214, 108, ${(beamAlpha * 0.44).toFixed(3)})`);
-  g.addColorStop(1, "rgba(255, 214, 108, 0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, width, height * 0.62);
+  const sy = Math.max(76, Math.min(130, height * 0.17));
+  const rad = Math.min(width, height) * 0.46;
+  const sunSprite = sprites.sun_halo;
+  const pulse = reducedMotion ? 1 : 0.94 + 0.06 * Math.sin(tSec * 0.8);
+  if (sunSprite) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(0.46, beamAlpha * 1.6 * pulse);
+    ctx.drawImage(sunSprite, sx - rad, sy - rad, rad * 2, rad * 2);
+    ctx.restore();
+  } else {
+    const g = ctx.createRadialGradient(sx, sy, 5, sx, sy, rad);
+    g.addColorStop(0, `rgba(255, 236, 156, ${beamAlpha.toFixed(3)})`);
+    g.addColorStop(0.45, `rgba(255, 214, 108, ${(beamAlpha * 0.46).toFixed(3)})`);
+    g.addColorStop(1, "rgba(255, 214, 108, 0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, height * 0.64);
+  }
 
   let raysDrawn = 0;
   if (!isLowEnd && !isInteracting) {
     ctx.save();
     ctx.translate(sx, sy);
-    ctx.rotate(reducedMotion ? 0.22 : tSec * 0.045);
-    ctx.fillStyle = `rgba(255, 238, 178, ${(beamAlpha * 0.36).toFixed(3)})`;
-    for (let i = 0; i < 5; i++) {
+    ctx.rotate(reducedMotion ? 0.22 : tSec * 0.055);
+    const rayLen = rad * 1.02;
+    for (let i = 0; i < 7; i++) {
+      const rp = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(tSec * 0.9 + i * 1.1);
+      const ra = beamAlpha * 0.58 * rp;
+      const rg = ctx.createLinearGradient(0, 0, rayLen, 0);
+      rg.addColorStop(0, `rgba(255, 242, 184, ${ra.toFixed(3)})`);
+      rg.addColorStop(0.55, `rgba(255, 224, 134, ${(ra * 0.42).toFixed(3)})`);
+      rg.addColorStop(1, "rgba(255, 224, 134, 0)");
+      ctx.fillStyle = rg;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, rad * 0.94, -0.07, 0.07);
+      ctx.arc(0, 0, rayLen, -0.055, 0.055);
       ctx.closePath();
       ctx.fill();
-      ctx.rotate((Math.PI * 2) / 5);
+      ctx.rotate((Math.PI * 2) / 7);
       raysDrawn++;
     }
     ctx.restore();
@@ -991,7 +1282,7 @@ function renderSunnyBeams(
   };
 }
 
-/** Type L: Smart Night Lights delicate twinkle accent on real nodes (paired with base map glow). */
+/** Type L: Smart Night Lights warm streetlamp halos, wet-road golden reflections & port beacons. */
 function renderSmartNightLightGlints(
   rc: FrameRenderContext,
   env: CoordinatedEnvironmentState | null,
@@ -1013,16 +1304,8 @@ function renderSmartNightLightGlints(
     diag.blocker = "missing_environment_prop";
     return;
   }
-  if (env.effectiveNightFactor < 0.25) {
-    diag.blocker = `night_factor_below_0.25 (${round3(env.effectiveNightFactor)})`;
-    return;
-  }
-  if (rc.isInteracting) {
-    diag.blocker = "skipped_while_interacting";
-    return;
-  }
-  if (rc.isLowEnd) {
-    diag.blocker = "skipped_on_low_end_device";
+  if (env.effectiveNightFactor < 0.04) {
+    diag.blocker = `night_factor_below_0.04 (${round3(env.effectiveNightFactor)})`;
     return;
   }
   if (nodes.length === 0) {
@@ -1035,9 +1318,9 @@ function renderSmartNightLightGlints(
     return;
   }
 
-  const { ctx, width, height, tSec, reducedMotion, cam, toScreen } = rc;
-  const maxNodes = cam.zoom >= 13 ? 28 : cam.zoom >= 11.5 ? 18 : 12;
-  const nf = Math.min(1, (env.effectiveNightFactor - 0.2) / 0.8);
+  const { ctx, width, height, tSec, reducedMotion, cam, toScreen, isInteracting, isLowEnd, intensityScale } = rc;
+  const maxNodes = isLowEnd || isInteracting ? 12 : cam.zoom >= 13 ? 38 : cam.zoom >= 11.5 ? 26 : 20;
+  const nf = Math.min(1, Math.max(0.18, env.effectiveNightFactor));
   let drawn = 0;
   let skippedZoom = 0;
   let skippedCategory = 0;
@@ -1046,14 +1329,15 @@ function renderSmartNightLightGlints(
 
   for (let i = 0; i < nodes.length && drawn < maxNodes; i++) {
     const n = nodes[i];
-    if (cam.zoom < n.minZoom) {
-      skippedZoom++;
+    const isVerified = n.classification === "verified";
+    const isPort = n.category === "coastal_port";
+    const isMajorHub = n.category === "urban_center" || isPort;
+    if (!isVerified && !isMajorHub) {
+      skippedCategory++;
       continue;
     }
-    // Keep accent focused on verified lamps & major hubs so the map stays clean and uncluttered
-    const isVerified = n.classification === "verified";
-    if (!isVerified && n.category !== "urban_center" && n.category !== "coastal_port") {
-      skippedCategory++;
+    if (!isMajorHub && cam.zoom < Math.min(n.minZoom, 10.6)) {
+      skippedZoom++;
       continue;
     }
     const [sx, sy] = toScreen(n.lng, n.lat);
@@ -1063,18 +1347,47 @@ function renderSmartNightLightGlints(
     }
     const isWet = env.rainyMunicipalities.includes(n.municipality);
     const pulse = reducedMotion
-      ? 0.72
-      : 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(tSec * 1.35 + i * 1.97));
-    const baseR = isVerified ? 11 : 17;
-    const r = baseR * (isWet ? 1.24 : 1.0);
-    const alpha = Math.min(0.22, (isWet ? 0.18 : 0.11) * nf * pulse);
-    if (alpha <= 0.015) {
+      ? 0.78
+      : 0.56 + 0.44 * (0.5 + 0.5 * Math.sin(tSec * (isPort ? 2.1 : 1.55) + i * 1.97));
+    const baseR = isVerified ? 14 : 21;
+    const r = baseR * (isWet ? 1.32 : 1.0);
+    const alpha = Math.min(0.42, (isWet ? 0.32 : 0.22) * nf * pulse * intensityScale);
+    if (alpha <= 0.012) {
       skippedAlpha++;
       continue;
     }
 
     ctx.globalAlpha = alpha;
     ctx.drawImage(glint, sx - r, sy - r, r * 2, r * 2);
+
+    // Warm filament core dot
+    ctx.globalAlpha = Math.min(0.80, alpha * 1.95);
+    ctx.fillStyle = isPort ? "rgb(224, 244, 255)" : "rgb(255, 240, 186)";
+    ctx.beginPath();
+    ctx.arc(sx, sy, isVerified ? 1.9 : 2.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Gentle expanding coastal port beacon ring
+    if (isPort && !reducedMotion && !isLowEnd) {
+      const ringPhase = wrapUnit(tSec * 0.45 + i * 0.25);
+      ctx.globalAlpha = Math.min(0.32, (1 - ringPhase) * 0.35 * nf * intensityScale);
+      ctx.strokeStyle = "rgb(186, 230, 253)";
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 4 + ringPhase * 13, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Wet-road golden reflection puddle oval beneath streetlamp during rain/wet nights
+    if (isWet && !isLowEnd) {
+      const shimmer = reducedMotion ? 1 : 0.76 + 0.24 * Math.sin(tSec * 2.8 + i * 1.3);
+      ctx.globalAlpha = Math.min(0.30, alpha * 0.76 * shimmer);
+      ctx.fillStyle = "rgb(253, 212, 122)";
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 5.4, r * 0.48, 2.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     pushUnique(diag.municipalities, n.municipality);
     drawn++;
   }
@@ -1125,6 +1438,7 @@ function renderLocalizedTownEffects(
     isLowEnd,
     isMobile,
     qualityScale,
+    intensityScale,
     showWindFlow,
     toScreen,
     sprites
@@ -1138,10 +1452,9 @@ function renderLocalizedTownEffects(
   const wUy = Math.sin(blowRad);
 
   // Coexistence harmony: softly trim overlapping cloud/wind opacity during active rain/storm
-  // so multiple layers blend cleanly instead of looking crowded.
   const activeRainOrStorm = sm.rain > 0.08 || sm.storm > 0.08;
-  const cloudHarmony = activeRainOrStorm ? 0.72 : 1.0;
-  const windHarmony = activeRainOrStorm && !showWindFlow ? 0.62 : 1.0;
+  const cloudHarmony = activeRainOrStorm ? 0.74 : 1.0;
+  const windHarmony = activeRainOrStorm && !showWindFlow ? 0.65 : 1.0;
 
   ctx.save();
   ctx.beginPath();
@@ -1154,9 +1467,9 @@ function renderLocalizedTownEffects(
   }
   ctx.clip();
 
-  // B (localized). Warm sunlit wash + gentle rising heat-haze shimmer
+  // B (localized). Warm sunlit wash + gentle feathered thermal shimmer ribbons & rising warm motes
   if (sm.sun > 0.04 && !isNight && !morning?.isActive && !env?.sunset.isActive) {
-    ctx.fillStyle = `rgba(254, 238, 168, ${(sm.sun * 0.065).toFixed(3)})`;
+    ctx.fillStyle = `rgba(254, 238, 168, ${Math.min(0.11, sm.sun * 0.075 * intensityScale).toFixed(3)})`;
     ctx.fillRect(boxX, boxY, boxW, boxH);
     typeDiags.B_sunny.rendered = true;
     typeDiags.B_sunny.drawCount += 1;
@@ -1165,20 +1478,43 @@ function renderLocalizedTownEffects(
   }
   if (sm.heat > 0.04) {
     if (!reducedMotion && !isLowEnd && !isInteracting && !batterySaver) {
-      const hazeCount = Math.min(6, Math.max(2, Math.round((boxH / 48) * qualityScale)));
-      ctx.strokeStyle = `rgba(255, 240, 188, ${Math.min(0.24, sm.heat * 0.22).toFixed(3)})`;
-      ctx.lineWidth = 1.35;
+      const hazeCount = Math.min(7, Math.max(3, Math.round((boxH / 42) * qualityScale)));
+      const hazeA = Math.min(0.28, sm.heat * 0.24 * intensityScale);
+      const grad = ctx.createLinearGradient(boxX, 0, boxX + boxW, 0);
+      grad.addColorStop(0, "rgba(255, 240, 186, 0)");
+      grad.addColorStop(0.22, `rgba(255, 236, 174, ${hazeA.toFixed(3)})`);
+      grad.addColorStop(0.5, `rgba(254, 215, 136, ${(hazeA * 1.15).toFixed(3)})`);
+      grad.addColorStop(0.78, `rgba(255, 236, 174, ${hazeA.toFixed(3)})`);
+      grad.addColorStop(1, "rgba(255, 240, 186, 0)");
+      ctx.strokeStyle = grad;
+      ctx.lineCap = "round";
+      ctx.lineWidth = 2.0;
       for (let i = 0; i < hazeCount; i++) {
-        const hy = boxY + ((i + 0.5) / hazeCount) * boxH + Math.sin(tSec * 1.6 + i * 1.9) * 3;
+        const lift = wrapUnit(tSec * 0.06 + i * 0.19);
+        const hy = boxY + (0.14 + lift * 0.72) * boxH;
+        const fadeEnv = Math.sin(lift * Math.PI);
+        ctx.globalAlpha = fadeEnv;
         ctx.beginPath();
-        const segs = 7;
+        const segs = 10;
         for (let s = 0; s <= segs; s++) {
           const hx = boxX + (s / segs) * boxW;
-          const dy = Math.sin(tSec * 3.2 + s * 1.3 + i * 2.1) * 2.0;
+          const dy = Math.sin(tSec * 3.0 + s * 1.15 + i * 1.8) * 2.2;
           if (s === 0) ctx.moveTo(hx, hy + dy);
           else ctx.lineTo(hx, hy + dy);
         }
         ctx.stroke();
+        typeDiags.B_sunny.drawCount += 1;
+      }
+      ctx.globalAlpha = 1;
+      // Subtle rising warm air glints
+      for (let k = 0; k < 4; k++) {
+        const kx = boxX + (0.18 + seededUnit(k * 23 + m.lat) * 0.64) * boxW;
+        const kyFrac = wrapUnit(seededUnit(k * 41) - tSec * 0.08);
+        const ky = boxY + kyFrac * boxH;
+        ctx.fillStyle = `rgba(255, 245, 204, ${(Math.sin(kyFrac * Math.PI) * hazeA * 1.3).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(kx, ky, 1.5, 0, Math.PI * 2);
+        ctx.fill();
         typeDiags.B_sunny.drawCount += 1;
       }
       typeDiags.B_sunny.rendered = true;
@@ -1199,17 +1535,17 @@ function renderLocalizedTownEffects(
     }
   }
 
-  // C/D atmospheric veil (subtle cool overcast tone inside raining/storm towns)
+  // C/D atmospheric veil (soft cool overcast tone inside raining/storm towns)
   if (sm.storm > 0.02) {
-    ctx.fillStyle = `rgba(15, 23, 42, ${(sm.storm * 0.19).toFixed(3)})`;
+    ctx.fillStyle = `rgba(15, 23, 42, ${Math.min(0.24, sm.storm * 0.20 * intensityScale).toFixed(3)})`;
     ctx.fillRect(boxX, boxY, boxW, boxH);
     typeDiags.D_thunderstorm.rendered = true;
     typeDiags.D_thunderstorm.drawCount += 1;
     typeDiags.D_thunderstorm.blocker = null;
     pushUnique(typeDiags.D_thunderstorm.municipalities, m.municipality);
   } else if (sm.rain > 0.02) {
-    const dampA = Math.min(0.11, sm.rain * (isNight ? 0.10 : 0.11));
-    ctx.fillStyle = `rgba(28, 48, 76, ${dampA.toFixed(3)})`;
+    const dampA = Math.min(0.14, sm.rain * (isNight ? 0.11 : 0.12) * intensityScale);
+    ctx.fillStyle = `rgba(28, 52, 84, ${dampA.toFixed(3)})`;
     ctx.fillRect(boxX, boxY, boxW, boxH);
     typeDiags.C_rainfall.rendered = true;
     typeDiags.C_rainfall.drawCount += 1;
@@ -1217,7 +1553,7 @@ function renderLocalizedTownEffects(
     pushUnique(typeDiags.C_rainfall.municipalities, m.municipality);
   }
 
-  // E. Moving Clouds + Subtle Offset Daytime Ground Shadows
+  // E. Multi-Layer Moving Clouds + Soft Ground Shadows
   if (sm.cloud > 0.03) {
     const cloudTone: SpriteTone =
       sm.storm > 0.25 || m.rainTier === "heavy"
@@ -1232,10 +1568,10 @@ function renderLocalizedTownEffects(
     const cloudSprite = sprites[cloudTone];
     const shadowSprite = m.cloudShadowStrength > 0.03 ? sprites.cloud_shadow : undefined;
     const cCount = Math.max(
-      2,
-      Math.min(SEEDS.clouds.length, Math.round((2.5 + sm.cloud * 3.2) * (isLowEnd ? 0.65 : 1)))
+      3,
+      Math.min(SEEDS.clouds.length, Math.round((3 + sm.cloud * 3.0) * (isLowEnd ? 0.65 : 1)))
     );
-    const driftSpeed = 0.022 + Math.min(windSpd, 48) * 0.0012;
+    const driftSpeed = 0.024 + Math.min(windSpd, 48) * 0.0012;
     let townCloudDraws = 0;
 
     for (let i = 0; i < cCount; i++) {
@@ -1244,28 +1580,29 @@ function renderLocalizedTownEffects(
       const v = wrapUnit(cs.v + wUy * tSec * driftSpeed * cs.speedScale * 0.65);
       const cxp = boxX + (u * 1.24 - 0.12) * boxW;
       const cyp = boxY + (v * 1.16 - 0.08) * boxH;
-      const rx = Math.max(32, Math.min(138, boxW * cs.rxScale));
+      const rx = Math.max(36, Math.min(148, boxW * cs.rxScale));
       const ry = rx * cs.ryRatio;
 
       if (shadowSprite && !isInteracting && !isLowEnd) {
-        ctx.globalAlpha = Math.min(0.16, m.cloudShadowStrength * cs.alphaScale * 0.26);
+        ctx.globalAlpha = Math.min(0.20, m.cloudShadowStrength * cs.alphaScale * 0.28 * intensityScale);
         ctx.drawImage(
           shadowSprite,
-          cxp - rx * 0.9 + shadowDirX,
-          cyp - ry * 0.84 + shadowDirY,
-          rx * 1.8,
-          ry * 1.68
+          cxp - rx * 0.92 + shadowDirX,
+          cyp - ry * 0.86 + shadowDirY,
+          rx * 1.84,
+          ry * 1.72
         );
         townCloudDraws++;
       }
       if (cloudSprite) {
         const toneScale =
-          cloudTone === "cloud_storm" ? 0.30 : cloudTone === "cloud_night" ? 0.20 : 0.26;
-        const cAlpha = Math.min(0.28, sm.cloud * cs.alphaScale * toneScale * cloudHarmony);
+          cloudTone === "cloud_storm" ? 0.34 : cloudTone === "cloud_night" ? 0.24 : 0.30;
+        const cAlpha = Math.min(0.36, sm.cloud * cs.alphaScale * toneScale * cloudHarmony * intensityScale);
         ctx.globalAlpha = cAlpha;
         ctx.drawImage(cloudSprite, cxp - rx, cyp - ry, rx * 2, ry * 2);
-        ctx.globalAlpha = cAlpha * 0.65;
-        ctx.drawImage(cloudSprite, cxp - rx * 0.42, cyp - ry * 0.88, rx * 1.24, ry * 1.3);
+        // Secondary sunlit/high cumulus turret offset for parallax depth
+        ctx.globalAlpha = cAlpha * 0.68;
+        ctx.drawImage(cloudSprite, cxp - rx * 0.44, cyp - ry * 0.92, rx * 1.32, ry * 1.36);
         townCloudDraws += 2;
       }
     }
@@ -1286,21 +1623,24 @@ function renderLocalizedTownEffects(
     }
   }
 
-  // F. Localized Fog & Mist (strictly WMO fog or visibility <= 5,000 m)
+  // F. Localized Fog & Mist (breathing dual-current highland & valley mist banks)
   if (sm.fog > 0.025) {
-    ctx.fillStyle = `rgba(226, 232, 240, ${(sm.fog * 0.19).toFixed(3)})`;
+    ctx.fillStyle = `rgba(226, 232, 240, ${Math.min(0.24, sm.fog * 0.21 * intensityScale).toFixed(3)})`;
     ctx.fillRect(boxX, boxY, boxW, boxH);
     let townFogDraws = 1;
     const mistSprite = sprites.mist;
     if (mistSprite) {
-      const mCount = isLowEnd ? 2 : 4;
+      const mCount = isLowEnd ? 3 : 5;
       for (let i = 0; i < mCount; i++) {
-        const u = wrapUnit(0.24 * i + tSec * 0.018 * (i % 2 === 0 ? 1 : -0.6));
-        const mxp = boxX + (u * 1.2 - 0.1) * boxW;
-        const myp = boxY + ((i + 0.5) / mCount) * boxH;
-        const rx = Math.max(48, boxW * 0.46);
-        const ry = Math.max(18, rx * 0.28);
-        ctx.globalAlpha = Math.min(0.34, sm.fog * 0.36);
+        const dir = i % 2 === 0 ? 1 : -0.68;
+        const u = wrapUnit(0.21 * i + tSec * 0.017 * dir);
+        const mxp = boxX + (u * 1.24 - 0.12) * boxW;
+        const myp =
+          boxY + ((i + 0.5) / mCount) * boxH + (reducedMotion ? 0 : Math.sin(tSec * 0.6 + i * 1.4) * 4);
+        const rx = Math.max(52, boxW * 0.50);
+        const ry = Math.max(20, rx * 0.30);
+        const swell = reducedMotion ? 1 : 0.82 + 0.18 * Math.sin(tSec * 0.85 + i * 2.1);
+        ctx.globalAlpha = Math.min(0.42, sm.fog * 0.40 * swell * intensityScale);
         ctx.drawImage(mistSprite, mxp - rx, myp - ry, rx * 2, ry * 2);
         townFogDraws++;
       }
@@ -1315,15 +1655,14 @@ function renderLocalizedTownEffects(
     pushUnique(typeDiags.F_fog.municipalities, m.municipality);
   }
 
-  // J. Localized Wind Flow Streamlines (synced with cloud direction)
+  // J. Localized Wind Flow Ribbons (tapered aerodynamic S-curves + breeze motes)
   if (sm.wind > 0.03) {
-    const wCount = Math.max(4, Math.round((4 + sm.wind * 7) * Math.max(0.6, qualityScale)));
-    const areaScale = Math.min(1.15, Math.max(0.58, Math.hypot(boxW, boxH) / 235));
-    const finalWCount = Math.max(3, Math.round(wCount * areaScale));
-    const pxSpeed = Math.max(24, windSpd * 2.7);
-    const windRgb = isNight ? "186, 230, 253" : "12, 118, 168";
+    const wCount = Math.max(5, Math.round((5 + sm.wind * 8) * Math.max(0.65, qualityScale)));
+    const areaScale = Math.min(1.2, Math.max(0.6, Math.hypot(boxW, boxH) / 225));
+    const finalWCount = Math.max(4, Math.round(wCount * areaScale));
+    const pxSpeed = Math.max(26, windSpd * 2.9);
+    const windRgb = isNight ? "186, 230, 253" : "14, 116, 168";
     ctx.lineCap = "round";
-    ctx.lineWidth = showWindFlow ? 1.35 : 1.05;
     let townWindDraws = 0;
 
     for (let i = 0; i < finalWCount; i++) {
@@ -1332,28 +1671,61 @@ function renderLocalizedTownEffects(
       const v = wrapUnit(ws.v + (wUy * pxSpeed * ws.speedScale * tSec) / Math.max(90, boxH));
       const sx = boxX + u * boxW;
       const sy = boxY + v * boxH;
-      const len = ws.len * (0.76 + sm.wind * 0.48);
+      const len = ws.len * (0.95 + sm.wind * 0.62);
       const ex = sx + wUx * len;
       const ey = sy + wUy * len;
+      const perpX = -wUy;
+      const perpY = wUx;
+      const waveAmp = reducedMotion ? 3.2 : 4.8 * Math.sin(tSec * 2.5 + ws.phase);
+      const c1x = sx + wUx * len * 0.34 + perpX * waveAmp;
+      const c1y = sy + wUy * len * 0.34 + perpY * waveAmp;
+      const c2x = sx + wUx * len * 0.68 - perpX * waveAmp * 0.72;
+      const c2y = sy + wUy * len * 0.68 - perpY * waveAmp * 0.72;
       const pulse = reducedMotion
-        ? 0.72
-        : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(tSec * 2.1 + ws.phase));
-      const alpha =
-        Math.min(
-          showWindFlow ? 0.44 : 0.26,
-          Math.max(0.16, sm.wind) * pulse * (showWindFlow ? 0.48 : 0.34)
-        ) * windHarmony;
+        ? 0.74
+        : 0.34 + 0.66 * (0.5 + 0.5 * Math.sin(tSec * 2.2 + ws.phase));
+      const alpha = Math.min(
+        showWindFlow ? 0.54 : 0.36,
+        Math.max(0.20, sm.wind) * pulse * (showWindFlow ? 0.56 : 0.42) * windHarmony * intensityScale
+      );
       if (alpha <= 0.02) continue;
 
-      ctx.strokeStyle = `rgba(${windRgb}, ${alpha.toFixed(3)})`;
+      const wg = ctx.createLinearGradient(sx, sy, ex, ey);
+      wg.addColorStop(0, `rgba(${windRgb}, 0)`);
+      wg.addColorStop(0.45, `rgba(${windRgb}, ${(alpha * 0.80).toFixed(3)})`);
+      wg.addColorStop(1, `rgba(${windRgb}, ${alpha.toFixed(3)})`);
+      ctx.strokeStyle = wg;
+      ctx.lineWidth = showWindFlow ? 1.65 : 1.25;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.lineTo(ex, ey);
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, ex, ey);
       ctx.stroke();
       townWindDraws++;
 
-      if ((showWindFlow || windSpd >= 11) && !isInteracting && i % 2 === 0) {
-        const head = 3.6;
+      // Flowing breeze pollen/leaf mote riding smoothly along the exact cubic Bezier curve
+      if (!reducedMotion && !isLowEnd) {
+        const bt = wrapUnit(tSec * 0.52 * ws.speedScale + ws.phase);
+        const omt = 1 - bt;
+        const bx =
+          omt * omt * omt * sx +
+          3 * omt * omt * bt * c1x +
+          3 * omt * bt * bt * c2x +
+          bt * bt * bt * ex;
+        const by =
+          omt * omt * omt * sy +
+          3 * omt * omt * bt * c1y +
+          3 * omt * bt * bt * c2y +
+          bt * bt * bt * ey;
+        ctx.fillStyle = `rgba(${windRgb}, ${(Math.sin(bt * Math.PI) * alpha * 1.45).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(bx, by, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if ((showWindFlow || windSpd >= 12) && !isInteracting && i % 2 === 0) {
+        const head = 4.4;
+        ctx.strokeStyle = `rgba(${windRgb}, ${(alpha * 0.92).toFixed(3)})`;
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(ex, ey);
         ctx.lineTo(ex - head * Math.cos(blowRad - 0.55), ey - head * Math.sin(blowRad - 0.55));
@@ -1380,75 +1752,96 @@ function renderLocalizedTownEffects(
     }
   }
 
-  // C. Localized Rainfall (crisp diagonal drops + subtle wet-surface micro-ripples)
+  // C. Localized Rainfall (tapered silky gradient drops + double-ring splash echoes)
   if (sm.rain > 0.025) {
-    const areaFrac = Math.min(1.3, Math.max(0.42, (boxW * boxH) / (210 * 210)));
-    const tierMul = m.rainTier === "heavy" ? 1.0 : m.rainTier === "moderate" ? 0.68 : 0.42;
+    const areaFrac = Math.min(1.35, Math.max(0.45, (boxW * boxH) / (200 * 200)));
+    const tierMul = m.rainTier === "heavy" ? 1.0 : m.rainTier === "moderate" ? 0.74 : 0.48;
     const dropCount = Math.max(
-      16,
+      20,
       Math.min(
         SEEDS.rain.length,
-        Math.round(SEEDS.rain.length * tierMul * areaFrac * Math.max(0.58, qualityScale))
+        Math.round(SEEDS.rain.length * tierMul * areaFrac * Math.max(0.65, qualityScale))
       )
     );
     const baseSlant = wUx * Math.max(6, Math.min(windSpd, 40)) * 0.011;
     const slantX = Math.max(-0.38, Math.min(0.38, Math.abs(baseSlant) < 0.11 ? -0.15 : baseSlant));
-    const speedPx = m.rainTier === "heavy" ? 395 : m.rainTier === "moderate" ? 295 : 205;
-    const lenPx = m.rainTier === "heavy" ? 18 : m.rainTier === "moderate" ? 13.5 : 10.0;
-    const dropRgb = isNight ? "210, 238, 255" : "54, 126, 192";
+    const speedPx = m.rainTier === "heavy" ? 415 : m.rainTier === "moderate" ? 310 : 220;
+    const lenPx = m.rainTier === "heavy" ? 20 : m.rainTier === "moderate" ? 15 : 11;
+    const dropRgb = isNight ? "214, 240, 255" : "42, 118, 192";
     const fadeFactor = Math.min(1, sm.rain / Math.max(0.28, m.rainStrength || 0.38));
-    const peakA =
-      (m.rainTier === "heavy" ? 0.72 : m.rainTier === "moderate" ? 0.58 : 0.46) * fadeFactor;
+    const peakA = Math.min(
+      0.84,
+      (m.rainTier === "heavy" ? 0.76 : m.rainTier === "moderate" ? 0.62 : 0.50) * fadeFactor * intensityScale
+    );
 
     ctx.lineCap = "round";
     const stride = isInteracting && isMobile ? 2 : 1;
     let townRainDrops = 0;
     for (let i = 0; i < dropCount; i += stride) {
       const rs = SEEDS.rain[i];
-      const fallT = tSec * speedPx * rs.speedBase;
+      const stratum = i % 3;
+      const stratumSpeed = stratum === 0 ? 0.7 : stratum === 1 ? 0.88 : 1.04;
+      const fallT = tSec * speedPx * rs.speedBase * stratumSpeed;
       const dy = wrapUnit(rs.v + fallT / Math.max(95, boxH));
       const dx = wrapUnit(rs.u + (fallT * slantX) / Math.max(95, boxW));
       const px = boxX + dx * boxW;
       const py = boxY + dy * boxH;
-      const l = lenPx * rs.lenBase;
-      ctx.strokeStyle = `rgba(${dropRgb}, ${(peakA * rs.alphaBase).toFixed(3)})`;
+      const l = lenPx * rs.lenBase * (stratum === 0 ? 0.74 : 1.0);
+      const ex = px + l * slantX;
+      const ey = py + l;
+      const dropA = peakA * rs.alphaBase * (stratum === 0 ? 0.45 : stratum === 1 ? 0.76 : 1.0);
+      const dg = ctx.createLinearGradient(px, py, ex, ey);
+      dg.addColorStop(0, `rgba(${dropRgb}, 0)`);
+      dg.addColorStop(1, `rgba(${dropRgb}, ${dropA.toFixed(3)})`);
+      ctx.strokeStyle = dg;
       ctx.lineWidth =
-        (m.rainTier === "heavy" ? 1.55 : m.rainTier === "moderate" ? 1.25 : 1.05) * rs.widthBase;
+        (m.rainTier === "heavy" ? 1.6 : m.rainTier === "moderate" ? 1.3 : 1.08) *
+        rs.widthBase *
+        (stratum === 0 ? 0.78 : 1.0);
       ctx.beginPath();
       ctx.moveTo(px, py);
-      ctx.lineTo(px + l * slantX, py + l);
+      ctx.lineTo(ex, ey);
       ctx.stroke();
       townRainDrops++;
     }
 
     let townRipples = 0;
-    if (cam.zoom >= 10.4 && !reducedMotion && !isLowEnd && !isInteracting && !batterySaver) {
+    if (cam.zoom >= 9.2 && !reducedMotion && !isLowEnd && !isInteracting && !batterySaver) {
       const ripCount = Math.min(
         SEEDS.ripples.length,
         Math.max(
-          3,
+          5,
           Math.round(
-            (m.rainTier === "heavy" ? 10 : m.rainTier === "moderate" ? 6 : 4) *
-              Math.max(0.6, qualityScale)
+            (m.rainTier === "heavy" ? 14 : m.rainTier === "moderate" ? 9 : 6) *
+              Math.max(0.68, qualityScale)
           )
         )
       );
-      ctx.lineWidth = 0.85;
+      ctx.lineWidth = 0.95;
       for (let i = 0; i < ripCount; i++) {
         const rp = SEEDS.ripples[i];
         const life = wrapUnit(rp.phase + tSec / rp.period);
-        const r = 1.6 + life * (m.rainTier === "heavy" ? 7.5 : 5.4);
-        const a = (1 - life) * peakA * 0.40;
+        const rxp = boxX + rp.u * boxW;
+        const ryp = boxY + rp.v * boxH;
+        const r = 1.8 + life * (m.rainTier === "heavy" ? 8.6 : 6.2);
+        const a = (1 - life) * peakA * 0.46;
         if (a <= 0.02) continue;
         ctx.strokeStyle = `rgba(${dropRgb}, ${a.toFixed(3)})`;
         ctx.beginPath();
-        ctx.ellipse(boxX + rp.u * boxW, boxY + rp.v * boxH, r, r * 0.62, 0, 0, Math.PI * 2);
+        ctx.ellipse(rxp, ryp, r, r * 0.58, 0, 0, Math.PI * 2);
         ctx.stroke();
+        if (life > 0.25) {
+          const r2 = r * 0.56;
+          ctx.strokeStyle = `rgba(${dropRgb}, ${(a * 0.50).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(rxp, ryp, r2, r2 * 0.58, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         townRipples++;
       }
-    } else if (cam.zoom < 10.4) {
+    } else if (cam.zoom < 9.2) {
       typeDiags.C_rainfall.subBlockers = typeDiags.C_rainfall.subBlockers ?? [];
-      pushUnique(typeDiags.C_rainfall.subBlockers, `ripples_zoom_below_10.4 (${round3(cam.zoom)})`);
+      pushUnique(typeDiags.C_rainfall.subBlockers, `ripples_zoom_below_9.2 (${round3(cam.zoom)})`);
     }
 
     typeDiags.C_rainfall.rendered = true;
@@ -1462,36 +1855,84 @@ function renderLocalizedTownEffects(
     };
   }
 
-  // D. Controlled, Non-Strobing Localized Lightning (strictly >= 5.0s cooldown, peak <= 0.22)
+  // D. Controlled, Non-Strobing Localized Lightning (soft intra-cloud glow + organic forked channel, >= 4.8s cooldown)
   if (m.thunderstormActive && sm.storm > 0.25 && !reducedMotion) {
+    // Gentle atmospheric distant intra-cloud luminescence wave (zero harsh strobe)
+    const sheetPulse = Math.max(0, Math.sin(tSec * 1.15 + m.lat * 7.3) - 0.45) * 0.11 * sm.storm * intensityScale;
+    if (sheetPulse > 0.01 && !isLowEnd) {
+      const shg = ctx.createRadialGradient(
+        boxX + boxW * 0.46,
+        boxY + boxH * 0.34,
+        4,
+        boxX + boxW * 0.46,
+        boxY + boxH * 0.34,
+        Math.max(50, boxW * 0.6)
+      );
+      shg.addColorStop(0, `rgba(186, 206, 255, ${sheetPulse.toFixed(3)})`);
+      shg.addColorStop(1, "rgba(186, 206, 255, 0)");
+      ctx.fillStyle = shg;
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      typeDiags.D_thunderstorm.drawCount += 1;
+    }
+
     if (nowMs >= sm.nextBoltMs) {
-      sm.boltAlpha = 0.22;
+      sm.boltAlpha = Math.min(0.24, 0.22 * intensityScale);
       sm.boltSeed += 1;
-      sm.boltU = 0.28 + seededUnit(sm.boltSeed * 23) * 0.44;
-      sm.boltV = 0.20 + seededUnit(sm.boltSeed * 41) * 0.32;
-      sm.nextBoltMs = nowMs + 5000 + seededUnit(sm.boltSeed * 59) * 4400;
+      sm.boltU = 0.26 + seededUnit(sm.boltSeed * 23) * 0.48;
+      sm.boltV = 0.18 + seededUnit(sm.boltSeed * 41) * 0.34;
+      sm.nextBoltMs = nowMs + 4800 + seededUnit(sm.boltSeed * 59) * 4000;
     }
     if (sm.boltAlpha > 0.006) {
       const bx = boxX + sm.boltU * boxW;
       const by = boxY + sm.boltV * boxH;
-      const brad = Math.max(62, Math.min(boxW, boxH) * 0.78);
+      const brad = Math.max(72, Math.min(boxW, boxH) * 0.88);
       const lg = ctx.createRadialGradient(bx, by, 4, bx, by, brad);
-      lg.addColorStop(0, `rgba(224, 242, 254, ${sm.boltAlpha.toFixed(3)})`);
-      lg.addColorStop(1, "rgba(224, 242, 254, 0)");
+      lg.addColorStop(0, `rgba(224, 238, 255, ${sm.boltAlpha.toFixed(3)})`);
+      lg.addColorStop(0.45, `rgba(165, 180, 252, ${(sm.boltAlpha * 0.42).toFixed(3)})`);
+      lg.addColorStop(1, "rgba(165, 180, 252, 0)");
       ctx.fillStyle = lg;
       ctx.fillRect(boxX, boxY, boxW, boxH);
       typeDiags.D_thunderstorm.drawCount += 1;
 
-      if (sm.boltAlpha > 0.09) {
-        ctx.strokeStyle = `rgba(254, 249, 195, ${Math.min(0.82, sm.boltAlpha * 3.1).toFixed(3)})`;
-        ctx.lineWidth = 1.75;
+      if (sm.boltAlpha > 0.068) {
+        const j1 = (seededUnit(sm.boltSeed * 13) - 0.5) * 18;
+        const j2 = (seededUnit(sm.boltSeed * 29) - 0.5) * 16;
+        const j3 = (seededUnit(sm.boltSeed * 47) - 0.5) * 20;
+        const topY = Math.max(boxY + 4, by - 44);
+        const p1x = bx + j1 * 0.7;
+        const p1y = by - 22;
+        const p2x = bx + j2;
+        const p2y = by - 4;
+        const p3x = bx + j3 * 0.8;
+        const p3y = by + 24;
+
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = `rgba(165, 212, 255, ${Math.min(0.48, sm.boltAlpha * 2.0).toFixed(3)})`;
+        ctx.lineWidth = 5.0;
         ctx.beginPath();
-        ctx.moveTo(bx, Math.max(boxY + 4, by - 34));
-        ctx.lineTo(bx - 6, by - 14);
-        ctx.lineTo(bx + 4, by - 2);
-        ctx.lineTo(bx - 5, by + 18);
+        ctx.moveTo(bx, topY);
+        ctx.lineTo(p1x, p1y);
+        ctx.lineTo(p2x, p2y);
+        ctx.lineTo(p3x, p3y);
         ctx.stroke();
-        typeDiags.D_thunderstorm.drawCount += 1;
+
+        ctx.strokeStyle = `rgba(254, 250, 216, ${Math.min(0.90, sm.boltAlpha * 3.5).toFixed(3)})`;
+        ctx.lineWidth = 1.7;
+        ctx.beginPath();
+        ctx.moveTo(bx, topY);
+        ctx.lineTo(p1x, p1y);
+        ctx.lineTo(p2x, p2y);
+        ctx.lineTo(p3x, p3y);
+        ctx.moveTo(p1x, p1y);
+        ctx.lineTo(p1x - 13, p1y + 13);
+        ctx.moveTo(p2x, p2y);
+        ctx.lineTo(p2x + 14, p2y + 14);
+        ctx.lineTo(p2x + 19, p2y + 22);
+        ctx.stroke();
+        ctx.restore();
+        typeDiags.D_thunderstorm.drawCount += 2;
       }
       typeDiags.D_thunderstorm.rendered = true;
       typeDiags.D_thunderstorm.blocker = null;
@@ -1517,37 +1958,73 @@ function renderLocalizedTownEffects(
     sm.boltAlpha = 0;
   }
 
-  // K. Post-Rain Rainbow (delicate translucent pastel arc strictly after confirmed rain + clearing)
+  // K. Post-Rain Rainbow (continuous radial spectral gradient bow + outer Alexander's bow + mist glints)
   if (sm.rainbow > 0.03 && !isNight) {
     const [mcx, mcy] = toScreen(m.lng, m.lat);
-    const arcR = Math.max(30, Math.min(114, Math.min(boxW, boxH) * 0.42));
-    const bands: [string, number][] = [
-      ["239, 108, 102", 0],
-      ["249, 168, 88", 2.5],
-      ["250, 218, 104", 5.0],
-      ["106, 206, 144", 7.5],
-      ["98, 186, 242", 10.0],
-      ["158, 134, 236", 12.5]
-    ];
-    const shimmer = reducedMotion ? 1 : 0.92 + 0.08 * Math.sin(tSec * 0.75);
-    const baseA = Math.min(0.24, sm.rainbow * 0.28 * shimmer);
-    ctx.fillStyle = `rgba(255, 249, 226, ${(baseA * 0.22).toFixed(3)})`;
+    const arcR = Math.max(38, Math.min(132, Math.min(boxW, boxH) * 0.48));
+    const bowCy = mcy + arcR * 0.16;
+    const shimmer = reducedMotion ? 1 : 0.92 + 0.08 * Math.sin(tSec * 0.85);
+    const baseA = Math.min(0.36, sm.rainbow * 0.34 * shimmer * intensityScale);
+    ctx.fillStyle = `rgba(255, 249, 226, ${(baseA * 0.24).toFixed(3)})`;
     ctx.fillRect(boxX, boxY, boxW, boxH);
 
+    // Smooth radial spectral band arc instead of hard stepped stripes
+    const innerR = Math.max(12, arcR - 16);
+    const outerR = arcR + 2;
+    const rGrad = ctx.createRadialGradient(mcx, bowCy, innerR, mcx, bowCy, outerR);
+    rGrad.addColorStop(0.0, "rgba(174, 128, 232, 0)");
+    rGrad.addColorStop(0.16, `rgba(174, 128, 232, ${(baseA * 0.76).toFixed(3)})`);
+    rGrad.addColorStop(0.30, `rgba(112, 146, 238, ${(baseA * 0.86).toFixed(3)})`);
+    rGrad.addColorStop(0.45, `rgba(88, 192, 244, ${(baseA * 0.90).toFixed(3)})`);
+    rGrad.addColorStop(0.58, `rgba(102, 212, 144, ${(baseA * 0.92).toFixed(3)})`);
+    rGrad.addColorStop(0.72, `rgba(250, 214, 98, ${(baseA * 0.95).toFixed(3)})`);
+    rGrad.addColorStop(0.84, `rgba(249, 162, 82, ${(baseA * 0.92).toFixed(3)})`);
+    rGrad.addColorStop(0.94, `rgba(239, 108, 102, ${(baseA * 0.88).toFixed(3)})`);
+    rGrad.addColorStop(1.0, "rgba(239, 108, 102, 0)");
+
     ctx.lineCap = "round";
-    ctx.lineWidth = 2.5;
-    let bandsDrawn = 0;
-    for (const [rgb, inset] of bands) {
-      const r = arcR - inset;
-      if (r <= 10) continue;
-      ctx.strokeStyle = `rgba(${rgb}, ${baseA.toFixed(3)})`;
+    ctx.strokeStyle = rGrad;
+    ctx.lineWidth = Math.max(10, outerR - innerR);
+    ctx.beginPath();
+    ctx.arc(mcx, bowCy, (innerR + outerR) * 0.5, Math.PI * 1.11, Math.PI * 1.89);
+    ctx.stroke();
+
+    let bandsDrawn = 2;
+    // Delicate outer secondary Alexander's bow
+    if (arcR > 42) {
+      const secIn = arcR + 7;
+      const secOut = arcR + 17;
+      const sGrad = ctx.createRadialGradient(mcx, bowCy, secIn, mcx, bowCy, secOut);
+      sGrad.addColorStop(0, "rgba(239, 108, 102, 0)");
+      sGrad.addColorStop(0.25, `rgba(249, 162, 82, ${(baseA * 0.30).toFixed(3)})`);
+      sGrad.addColorStop(0.55, `rgba(102, 206, 142, ${(baseA * 0.28).toFixed(3)})`);
+      sGrad.addColorStop(0.82, `rgba(142, 148, 236, ${(baseA * 0.26).toFixed(3)})`);
+      sGrad.addColorStop(1, "rgba(174, 128, 232, 0)");
+      ctx.strokeStyle = sGrad;
+      ctx.lineWidth = secOut - secIn;
       ctx.beginPath();
-      ctx.arc(mcx, mcy + arcR * 0.18, r, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.arc(mcx, bowCy, (secIn + secOut) * 0.5, Math.PI * 1.14, Math.PI * 1.86);
       ctx.stroke();
       bandsDrawn++;
     }
+
+    // Gentle sunlit post-rain mist diamond sparkles
+    if (!reducedMotion && !isLowEnd) {
+      for (let sp = 0; sp < 7; sp++) {
+        const ang = Math.PI * (1.16 + seededUnit(sp * 37) * 0.68);
+        const rr = arcR * (0.64 + seededUnit(sp * 53) * 0.42);
+        const sx = mcx + Math.cos(ang) * rr;
+        const sy = bowCy + Math.sin(ang) * rr;
+        const sa = baseA * (0.55 + 0.65 * Math.sin(tSec * 2.2 + sp * 1.7));
+        ctx.fillStyle = `rgba(255, 250, 224, ${Math.min(0.65, sa).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.45, 0, Math.PI * 2);
+        ctx.fill();
+        bandsDrawn++;
+      }
+    }
     typeDiags.K_rainbow.rendered = true;
-    typeDiags.K_rainbow.drawCount += 1 + bandsDrawn;
+    typeDiags.K_rainbow.drawCount += bandsDrawn;
     typeDiags.K_rainbow.blocker = null;
     pushUnique(typeDiags.K_rainbow.municipalities, m.municipality);
   } else if (sm.rainbow > 0.03 && isNight) {
@@ -1592,7 +2069,8 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
     lightNodes = [],
     nightLightsEnabled = true,
     liveCameraRef,
-    fallbackCamera
+    fallbackCamera,
+    intensityScale = 1.0
   }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const envRef = useRef<CoordinatedEnvironmentState | null>(environment);
@@ -1618,6 +2096,9 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
 
     const fallbackCamRef = useRef(fallbackCamera);
     fallbackCamRef.current = fallbackCamera;
+
+    const intensityScaleRef = useRef<number>(Math.max(0.55, Math.min(1.28, intensityScale)));
+    intensityScaleRef.current = Math.max(0.55, Math.min(1.28, intensityScale));
 
     const drawStaticRef = useRef<(() => void) | null>(null);
 
@@ -1674,10 +2155,10 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
     const envDiurnalStage = environment?.diurnalStage ?? null;
     const legacyCategory = current?.category ?? null;
 
-    // Log render-gate blockers even when canvas returns `null` (shouldRender === false)
+    // Track render-gate state transitions via console.debug (avoids console warning spam on normal tab navigation)
     useEffect(() => {
       if (shouldRender) {
-        console.info(`${LOG_PREFIX} Render gate OPEN`, {
+        console.debug(`${LOG_PREFIX} Render gate OPEN`, {
           enabled,
           visible,
           hasEnvironment,
@@ -1696,7 +2177,7 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
       if (!hasEnvironment && (!legacyCategory || legacyCategory === "unavailable")) {
         gateBlockers.push("missing_environment_and_legacy_weather_unavailable");
       }
-      console.warn(`${LOG_PREFIX} Render gate BLOCKED (RAF loop will NOT run)`, {
+      console.debug(`${LOG_PREFIX} Render gate standby`, {
         gateBlockers,
         enabled,
         visible,
@@ -2022,11 +2503,12 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           L_night_lights: { code: "L", coordinatorActive: isCoordActive("night_lights"), rendered: false, drawCount: 0, municipalities: [], blocker: null }
         };
 
-        // Smooth global atmospheric alphas
-        smSunrise = expLerp(smSunrise, morning?.isActive ? morning.sunGlowAlpha : 0, dtSec, 2.0);
-        smSunset = expLerp(smSunset, sunsetActive ? env?.sunset.sunGlowAlpha ?? 0 : 0, dtSec, 2.0);
-        smStars = expLerp(smStars, env?.nightSky.starAlpha ?? 0, dtSec, 1.8);
-        smMoon = expLerp(smMoon, env?.nightSky.moonAlpha ?? 0, dtSec, 1.8);
+        // Smooth global atmospheric alphas (silky ~400ms transition without abrupt pops)
+        const effDt = frameMode === "static_reduced_motion" ? 1.0 : Math.min(0.1, Math.max(dtSec, 0.024));
+        smSunrise = expLerp(smSunrise, morning?.isActive ? morning.sunGlowAlpha : 0, effDt, 4.2);
+        smSunset = expLerp(smSunset, sunsetActive ? env?.sunset.sunGlowAlpha ?? 0 : 0, effDt, 4.2);
+        smStars = expLerp(smStars, env?.nightSky.starAlpha ?? 0, effDt, 3.8);
+        smMoon = expLerp(smMoon, env?.nightSky.moonAlpha ?? 0, effDt, 3.8);
 
         const rc: FrameRenderContext = {
           ctx,
@@ -2043,6 +2525,7 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           isLowEnd: perf.isLowEnd,
           isMobile: perf.isMobile,
           qualityScale,
+          intensityScale: intensityScaleRef.current,
           showWindFlow: showWindRef.current,
           toScreen,
           sprites
@@ -2077,21 +2560,21 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
             forecastOnlyRainTowns.push(m.municipality);
           }
           const sm = smoothed[m.municipality];
-          sm.rain = expLerp(sm.rain, m.rainActive ? m.rainStrength : 0, dtSec, 2.2);
-          sm.storm = expLerp(sm.storm, m.thunderstormActive ? m.stormStrength : 0, dtSec, 2.0);
-          sm.fog = expLerp(sm.fog, m.fogActive ? m.fogStrength : 0, dtSec, 1.8);
-          sm.cloud = expLerp(sm.cloud, m.cloudsActive ? m.cloudDensity : 0, dtSec, 1.6);
-          sm.sun = expLerp(sm.sun, m.sunnyActive ? m.sunStrength : 0, dtSec, 1.8);
-          sm.heat = expLerp(sm.heat, m.heatHazeActive ? m.heatHazeStrength : 0, dtSec, 1.8);
+          sm.rain = expLerp(sm.rain, m.rainActive ? m.rainStrength : 0, effDt, 2.6);
+          sm.storm = expLerp(sm.storm, m.thunderstormActive ? m.stormStrength : 0, effDt, 2.6);
+          sm.fog = expLerp(sm.fog, m.fogActive ? m.fogStrength : 0, effDt, 2.2);
+          sm.cloud = expLerp(sm.cloud, m.cloudsActive ? m.cloudDensity : 0, effDt, 2.2);
+          sm.sun = expLerp(sm.sun, m.sunnyActive ? m.sunStrength : 0, effDt, 2.4);
+          sm.heat = expLerp(sm.heat, m.heatHazeActive ? m.heatHazeStrength : 0, effDt, 2.2);
           sm.wind = expLerp(
             sm.wind,
             m.windActive || (showWindRef.current && m.hasLiveSupportedWeather)
               ? Math.max(m.windStrength, showWindRef.current ? 0.30 : 0)
               : 0,
-            dtSec,
-            2.2
+            effDt,
+            2.6
           );
-          sm.rainbow = expLerp(sm.rainbow, m.rainbowActive ? m.rainbowStrength : 0, dtSec, 1.5);
+          sm.rainbow = expLerp(sm.rainbow, m.rainbowActive ? m.rainbowStrength : 0, effDt, 2.2);
 
           const hasOsm = Boolean(boundaryMapRef.current[m.municipality]?.length);
           boundarySource[m.municipality] = hasOsm ? "osm_closed" : "voronoi_fallback";
@@ -2317,10 +2800,14 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           typeDetails: report.types
         };
 
-        if (report.coordinatorActiveButNotRendered.length > 0 || report.renderedTypes.length === 0) {
-          console.warn(header, payload);
+        if (isVerboseLoggingEnabled()) {
+          if (report.coordinatorActiveButNotRendered.length > 0 || report.renderedTypes.length === 0) {
+            console.warn(header, payload);
+          } else {
+            console.debug(header, payload);
+          }
         } else {
-          console.info(header, payload);
+          console.debug(header, payload);
         }
       };
 
@@ -2447,8 +2934,9 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
           effectiveFps = Math.min(16, effectiveFps);
         }
         const intervalMs = 1000 / effectiveFps;
+        const jitterTol = effectiveFps >= 55 ? 2.5 : 0.8;
         const elapsed = nowMs - lastDrawMs;
-        if (elapsed >= intervalMs) {
+        if (elapsed >= intervalMs - jitterTol) {
           const dtSec = Math.min(0.1, elapsed * 0.001);
           lastDrawMs = nowMs;
           runLoggedDraw(nowMs, dtSec, effectiveFps);
@@ -2515,6 +3003,7 @@ export const EnvAnimationEngine: React.FC<EnvAnimationEngineProps> = React.memo(
       municipalityBoundaries,
       lightNodes,
       nightLightsEnabled,
+      intensityScale,
       fallbackCamera?.lat,
       fallbackCamera?.lng,
       fallbackCamera?.zoom,

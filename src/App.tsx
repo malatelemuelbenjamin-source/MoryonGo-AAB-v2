@@ -12,6 +12,7 @@ import { RoutesScreen } from "./screens/RoutesScreen";
 import { SavedScreen } from "./screens/SavedScreen";
 import { DriverPortalScreen } from "./screens/sub/DriverPortalScreen";
 import { FareGuideScreen } from "./screens/sub/FareGuideScreen";
+import { HeatEffectsPortalScreen } from "./screens/sub/HeatEffectsPortalScreen";
 import { LiveDashboardScreen } from "./screens/sub/LiveDashboardScreen";
 import { OfflineMapsScreen } from "./screens/sub/OfflineMapsScreen";
 import { RideLogsScreen } from "./screens/sub/RideLogsScreen";
@@ -29,7 +30,10 @@ const AppShellContent: React.FC = () => {
 
   const isSub = !!subScreen;
   const isMap = !isSub && tab === "map";
-  const isDash = subScreen === "live_dashboard" || subScreen === "weather_dashboard";
+  const isDash =
+    subScreen === "live_dashboard" ||
+    subScreen === "weather_dashboard" ||
+    subScreen === "heat_effects_portal";
   const hideNav = isSub || (isMap && isMapFullscreen);
 
   const shellClass = `app-shell${isMap ? " map-wide" : ""}${isDash ? " dashboard-wide" : ""}`;
@@ -57,6 +61,7 @@ const AppShellContent: React.FC = () => {
     if (subScreen === "driver_portal") return <DriverPortalScreen />;
     if (subScreen === "live_dashboard") return <LiveDashboardScreen />;
     if (subScreen === "weather_dashboard") return <WeatherDashboardScreen />;
+    if (subScreen === "heat_effects_portal") return <HeatEffectsPortalScreen />;
     if (subScreen === "offline_maps") return <OfflineMapsScreen />;
     if (subScreen === "ride_logs") return <RideLogsScreen />;
     if (subScreen === "sani") return <SaniScreen />;

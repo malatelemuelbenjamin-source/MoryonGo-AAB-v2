@@ -6,6 +6,7 @@ import { RouteNightLightingBadge } from "../components/night/RouteNightLightingB
 import { SmartRideLiveHud } from "../components/smart-ride/SmartRideLiveHud";
 import { RouteWeatherCard } from "../components/weather/RouteWeatherCard";
 import { SolarVisionPanel } from "../components/weather/SolarVisionPanel";
+import { HeatVisionPanel } from "../components/weather/HeatVisionPanel";
 import {
   MAP_LAYER_DEFS,
   MUNI_CENTERS,
@@ -18,7 +19,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { useMoryon } from "../context/MoryonContext";
 import { useNightVision } from "../context/NightVisionContext";
-import { useWeather } from "../context/WeatherContext";
+import { useWeather, type EnvAnimationIntensity } from "../context/WeatherContext";
 import { buildBilingualNavStep, formatShareableTripSteps, latestDriverFare } from "../engines/tripPlanner";
 import {
   ENV_ANIMATION_CATALOG,
@@ -235,6 +236,10 @@ export const MapScreen: React.FC = () => {
     envPreviewTour,
     setEnvPreviewTour,
     stopEnvPreview,
+    envIntensity,
+    setEnvIntensity,
+    envIntensityScale,
+    envTourSpeed,
     radar,
     activeRadarFrame,
     setRadarFrameIndex,
@@ -244,7 +249,11 @@ export const MapScreen: React.FC = () => {
     solarPrefs,
     solarLoading,
     activeSolarSample,
-    setSolarVisionEnabled
+    setSolarVisionEnabled,
+    heatVisionPrefs,
+    heatVisionLoading,
+    activeHeatVisionSample,
+    setHeatVisionEnabled
   } = useWeather();
 
   const {
@@ -280,16 +289,7 @@ export const MapScreen: React.FC = () => {
     );
   }, [municipalityWeather]);
 
-  // Auto Tour cycling across all 12 environmental animation previews (every 4.5s)
-  useEffect(() => {
-    if (!envPreviewTour || !envPreviewId) return;
-    const id = window.setInterval(() => {
-      const idx = ENV_ANIMATION_CATALOG.findIndex((item) => item.id === envPreviewId);
-      const next = ENV_ANIMATION_CATALOG[(idx + 1) % ENV_ANIMATION_CATALOG.length];
-      setEnvPreviewId(next.id);
-    }, 4500);
-    return () => window.clearInterval(id);
-  }, [envPreviewTour, envPreviewId, setEnvPreviewId]);
+  // Auto-Tour timer lives centrally in WeatherContext to prevent duplicate intervals.
 
   // Allow Escape key to exit any active environmental animation preview cleanly
   useEffect(() => {
@@ -1110,8 +1110,9 @@ export const MapScreen: React.FC = () => {
   const activeOptionalCount = useMemo(
     () =>
       MAP_LAYER_DEFS.filter((d) => d.optional && mapLayers[d.id]).length +
-      (solarPrefs.enabled ? 1 : 0),
-    [mapLayers, solarPrefs.enabled]
+      (solarPrefs.enabled ? 1 : 0) +
+      (heatVisionPrefs.enabled ? 1 : 0),
+    [mapLayers, solarPrefs.enabled, heatVisionPrefs.enabled]
   );
 
   const replayedTrip = useMemo(
@@ -2220,109 +2221,135 @@ export const MapScreen: React.FC = () => {
         }
         liveCameraRef={liveCameraRef}
         fallbackCamera={envFallbackCamera}
+        intensityScale={envIntensityScale}
       />
 
       {activeEnvPreviewItem && (
         <div
           data-testid="env_preview_floating_bar"
           data-map-dismissible="true"
-          style={{
-            position: "absolute",
-            left: "50%",
-            bottom: isMapFullscreen ? 14 : 74,
-            transform: "translateX(-50%)",
-            zIndex: 42,
-            width: "min(94vw, 410px)",
-            borderRadius: 14,
-            padding: "8px 10px",
-            background: "var(--surface)",
-            border: "1.5px solid var(--primary)",
-            boxShadow: "0 10px 26px rgba(15, 23, 42, 0.24)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 6
-          }}
+          className="env-map-preview-bar"
+          style={{ bottom: isMapFullscreen ? 14 : 74 }}
         >
-          <div className="row-between" style={{ gap: 6 }}>
-            <div className="row" style={{ gap: 6, minWidth: 0 }}>
-              <span
-                style={{
-                  fontSize: "0.62rem",
-                  fontWeight: 800,
-                  padding: "2px 6px",
-                  borderRadius: 999,
-                  background: "var(--primary)",
-                  color: "#ffffff",
-                  flexShrink: 0
-                }}
-              >
-                PREVIEW {activeEnvPreviewItem.code}/L
-              </span>
-              <span
-                className="title-sm"
-                style={{
-                  fontSize: "0.78rem",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis"
-                }}
-              >
-                {activeEnvPreviewItem.icon}{" "}
-                {fil ? activeEnvPreviewItem.labelFil : activeEnvPreviewItem.labelEn}
-              </span>
+          {envPreviewTour && (
+            <div className="effects-tour-track" aria-hidden="true">
+              <div
+                key={`${activeEnvPreviewItem.id}-${envTourSpeed}`}
+                className={`effects-tour-fill tour-${envTourSpeed}`}
+              />
             </div>
-            <button
-              type="button"
-              className="card-close-btn"
-              data-testid="env_preview_exit_btn"
-              aria-label="Exit animation preview"
-              title={fil ? "Isara ang preview (Balik sa Auto)" : "Exit preview (Return to Auto)"}
-              onClick={stopEnvPreview}
-            >
-              ✕
-            </button>
+          )}
+          <div className="row-between" style={{ gap: 8 }}>
+            <div className="row" style={{ gap: 7, minWidth: 0 }}>
+              <span style={{ fontSize: "1.05rem", flexShrink: 0 }} aria-hidden="true">
+                {activeEnvPreviewItem.icon}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div
+                  className="title-sm"
+                  style={{
+                    fontSize: "0.82rem",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis"
+                  }}
+                >
+                  {activeEnvPreviewItem.code}.{" "}
+                  {fil ? activeEnvPreviewItem.labelFil : activeEnvPreviewItem.labelEn}
+                </div>
+                <div
+                  className="label-xs"
+                  style={{
+                    color: "var(--ink-soft)",
+                    fontVariantNumeric: "tabular-nums"
+                  }}
+                >
+                  {fil ? "Preview" : "Sample Preview"} ·{" "}
+                  {String(
+                    Math.max(
+                      1,
+                      ENV_ANIMATION_CATALOG.findIndex((c) => c.id === activeEnvPreviewItem.id) + 1
+                    )
+                  ).padStart(2, "0")}
+                  /12
+                </div>
+              </div>
+            </div>
+            <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+              <div className="effects-comfort-group" role="group" aria-label="Effect comfort level">
+                {(
+                  [
+                    ["gentle", fil ? "Banayad" : "Soft"],
+                    ["balanced", fil ? "Sakto" : "Mid"],
+                    ["vivid", fil ? "Linaw" : "Vivid"]
+                  ] as readonly [EnvAnimationIntensity, string][]
+                ).map(([lvl, label]) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={`effects-comfort-btn${envIntensity === lvl ? " active" : ""}`}
+                    style={{ minHeight: 24, padding: "0 7px", fontSize: "0.66rem" }}
+                    onClick={() => setEnvIntensity(lvl)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="card-close-btn"
+                data-testid="env_preview_exit_btn"
+                aria-label="Exit animation preview"
+                title={fil ? "Isara ang preview (Balik sa Auto)" : "Exit preview (Return to Auto)"}
+                onClick={stopEnvPreview}
+              >
+                ✕
+              </button>
+            </div>
           </div>
-          <div className="body-sm" style={{ fontSize: "0.68rem", lineHeight: 1.28 }}>
+          <div className="body-sm" style={{ fontSize: "0.71rem", lineHeight: 1.32, color: "var(--ink-soft)" }}>
             {fil ? activeEnvPreviewItem.autoRuleFil : activeEnvPreviewItem.autoRuleEn}
           </div>
           <div className="row" style={{ gap: 5 }}>
             <button
               type="button"
               className="outline-btn"
-              style={{ width: "auto", minHeight: 28, padding: "0 9px", fontSize: "0.72rem" }}
+              style={{ width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.72rem" }}
               onClick={() => stepEnvPreview(-1)}
             >
               ‹ {fil ? "Bago" : "Prev"}
             </button>
             <button
               type="button"
+              className={envPreviewTour ? "crimson-btn grow" : "outline-btn grow"}
+              style={{ minHeight: 32, padding: "0 10px", fontSize: "0.72rem" }}
+              onClick={() => setEnvPreviewTour(!envPreviewTour)}
+            >
+              {envPreviewTour ? "⏸ Pause Tour" : "▶ Auto Tour"}
+            </button>
+            <button
+              type="button"
               className="outline-btn"
-              style={{ width: "auto", minHeight: 28, padding: "0 9px", fontSize: "0.72rem" }}
+              style={{ width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.72rem" }}
               onClick={() => stepEnvPreview(1)}
             >
               {fil ? "Sunod" : "Next"} ›
             </button>
             <button
               type="button"
-              className={envPreviewTour ? "crimson-btn grow" : "outline-btn grow"}
-              style={{ minHeight: 28, padding: "0 8px", fontSize: "0.71rem" }}
-              onClick={() => setEnvPreviewTour(!envPreviewTour)}
+              className="outline-btn"
+              style={{ width: "auto", minHeight: 32, padding: "0 9px", fontSize: "0.72rem" }}
+              onClick={() => openSubScreen("heat_effects_portal")}
             >
-              {envPreviewTour
-                ? fil
-                  ? "⏸ Pause Tour"
-                  : "⏸ Pause Tour"
-                : fil
-                  ? "▶ Auto Tour"
-                  : "▶ Auto Tour"}
+              🎛️ {fil ? "Studio" : "Studio"}
             </button>
             <button
               type="button"
               className="outline-btn danger"
-              style={{ width: "auto", minHeight: 28, padding: "0 9px", fontSize: "0.71rem" }}
+              style={{ width: "auto", minHeight: 32, padding: "0 9px", fontSize: "0.72rem" }}
               onClick={stopEnvPreview}
             >
-              {fil ? "Auto Mode" : "Exit"}
+              {fil ? "Auto" : "Exit"}
             </button>
           </div>
         </div>
@@ -2987,6 +3014,37 @@ export const MapScreen: React.FC = () => {
                         ? "Solar · Night"
                         : "SolarVision On"
                   : "SolarVision"}
+              </span>
+            </button>
+            <button
+              className={`quick-pill${heatVisionPrefs.enabled ? " selected" : ""}`}
+              type="button"
+              data-testid="map_heat_vision_quick_pill"
+              style={{
+                borderColor: heatVisionPrefs.enabled
+                  ? activeHeatVisionSample.levelDef?.hexColor || "#F4511E"
+                  : "rgba(244,81,30,0.45)",
+                background: heatVisionPrefs.enabled
+                  ? activeHeatVisionSample.levelDef?.hexColor || "#F4511E"
+                  : "rgba(255,237,213,0.65)",
+                color: heatVisionPrefs.enabled
+                  ? activeHeatVisionSample.levelDef && activeHeatVisionSample.levelDef.level <= 2
+                    ? "#0F172A"
+                    : "#FFFFFF"
+                  : "#B91C1C",
+                fontWeight: 700
+              }}
+              onClick={() => setHeatVisionEnabled(!heatVisionPrefs.enabled)}
+            >
+              <span>🌡️</span>
+              <span>
+                {heatVisionPrefs.enabled
+                  ? heatVisionLoading && !activeHeatVisionSample.isAvailable
+                    ? "HeatVision…"
+                    : activeHeatVisionSample.isAvailable && activeHeatVisionSample.activeMetricC !== null
+                      ? `Heat ${activeHeatVisionSample.activeMetricC.toFixed(1)}°C`
+                      : "HeatVision On"
+                  : "HeatVision"}
               </span>
             </button>
             {savedShortcuts.map((pl) => (
@@ -4057,6 +4115,7 @@ export const MapScreen: React.FC = () => {
         )}
 
         <SolarVisionPanel />
+        <HeatVisionPanel />
 
         {weatherLayers.rainfallRadar && (
           <div className="wx-radar-bar" data-testid="map_radar_scrubber">

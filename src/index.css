@@ -5035,3 +5035,688 @@ button, input, select, textarea { font-family: inherit; }
 [data-theme="dark"] .sv-mini-btn.active {
   color: #fdba74;
 }
+
+.hv-legend-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+}
+
+.hv-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.62rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.hv-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  flex-shrink: 0;
+}
+
+.hv-preview-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: #f4511e;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.hv-preview-banner {
+  border-radius: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(244, 81, 30, 0.36);
+  background: rgba(244, 81, 30, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+[data-theme="dark"] .hv-preview-banner {
+  background: rgba(244, 81, 30, 0.14);
+  border-color: rgba(251, 146, 60, 0.4);
+}
+
+/* ==========================================================================
+   HEATVISION & EFFECTS PORTAL STUDIO
+   ========================================================================== */
+
+.portal-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .portal-studio-grid {
+    grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr);
+  }
+}
+
+.portal-preview-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(260px, 42vw, 370px);
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1.5px solid var(--line);
+  background: #d3e5ec;
+  box-shadow: var(--shadow-sm);
+}
+
+[data-theme="dark"] .portal-preview-stage {
+  background: #0d1b2d;
+}
+
+.portal-stage-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 6;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.portal-muni-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 680px) {
+  .portal-muni-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.portal-muni-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 11px;
+  border-radius: 13px;
+  border: 1.5px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.12s ease;
+}
+
+.portal-muni-tile:hover {
+  border-color: rgba(244, 81, 30, 0.55);
+}
+
+.portal-muni-tile.active {
+  border-color: #f4511e;
+  background: color-mix(in srgb, #f4511e 10%, var(--surface));
+  box-shadow: 0 3px 10px rgba(244, 81, 30, 0.14);
+}
+
+.portal-effects-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+  gap: 8px;
+}
+
+/* ==========================================================================
+   12 EFFECTS STUDIO & COMFORTABLE PREVIEW EXPERIENCE
+   ========================================================================== */
+
+.portal-scroll-inner {
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+  padding: clamp(10px, 2vw, 18px) clamp(10px, 2.5vw, 20px) 32px;
+  min-width: 0;
+}
+
+.portal-telemetry-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.portal-telemetry-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.portal-telemetry-item.is-strong {
+  font-weight: 700;
+}
+
+.portal-telemetry-item.is-warn {
+  color: #b45309;
+  font-weight: 700;
+}
+
+[data-theme="dark"] .portal-telemetry-item.is-warn {
+  color: #fbbf24;
+}
+
+.portal-telemetry-sep {
+  opacity: 0.45;
+  user-select: none;
+}
+
+@keyframes effectsTourSweep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes effectsCaptionIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.effects-caption-swap {
+  animation: effectsCaptionIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
+}
+
+.effects-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .effects-studio-grid {
+    grid-template-columns: minmax(0, 1.24fr) minmax(340px, 0.96fr);
+    gap: 16px;
+  }
+  .effects-sticky-stage {
+    position: sticky;
+    top: 12px;
+  }
+}
+
+.effects-stage-frame {
+  position: relative;
+  width: 100%;
+  height: clamp(255px, 44vw, 395px);
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #8ecae6;
+  transition: height 240ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease;
+}
+
+.effects-stage-frame.expanded {
+  height: clamp(340px, 56vw, 525px);
+}
+
+[data-theme="dark"] .effects-stage-frame {
+  background: #0c1a2e;
+}
+
+.effects-expand-btn {
+  width: auto !important;
+  min-height: 34px;
+  padding: 0 10px !important;
+  font-size: 0.72rem !important;
+}
+
+.effects-expand-btn.active {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+}
+
+.effects-stage-hud {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 6;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.effects-stage-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.64);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.effects-tour-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.22);
+  z-index: 7;
+  pointer-events: none;
+}
+
+.effects-tour-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #38bdf8, #fbbf24);
+  animation: effectsTourSweep 4.8s linear forwards;
+  will-change: transform;
+}
+
+.effects-tour-fill.tour-brisk {
+  animation-duration: 3.2s;
+}
+
+.effects-tour-fill.tour-relaxed {
+  animation-duration: 7s;
+}
+
+/* 12-Step Interactive Scrubber Rail */
+.effects-scrubber-rail {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+}
+
+@media (min-width: 640px) {
+  .effects-scrubber-rail {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 4px;
+  }
+}
+
+.effects-scrubber-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-height: 44px;
+  padding: 4px 2px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms ease,
+    background 150ms ease,
+    color 150ms ease;
+}
+
+.effects-scrubber-btn:hover {
+  border-color: color-mix(in srgb, var(--primary) 50%, var(--line));
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+
+.effects-scrubber-btn:active {
+  transform: scale(0.96);
+}
+
+.effects-scrubber-btn.is-previewing {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 11%, var(--surface));
+  color: var(--primary);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 20%, transparent);
+}
+
+.effects-scrubber-btn.is-auto-on {
+  border-color: rgba(5, 150, 105, 0.45);
+  color: var(--ink);
+}
+
+.effects-scrubber-icon {
+  font-size: 0.92rem;
+  line-height: 1.05;
+}
+
+.effects-scrubber-code {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.effects-scrubber-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #10b981;
+}
+
+/* Transport Dock & Tuning Controls */
+.effects-controls-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.effects-transport-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.effects-transport-btn {
+  width: auto !important;
+  min-height: 36px;
+  padding: 0 11px !important;
+  font-size: 0.74rem !important;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 150ms ease,
+    border-color 150ms ease;
+}
+
+.effects-transport-btn:active {
+  transform: scale(0.97);
+}
+
+.effects-tour-primary {
+  flex: 1 1 132px;
+}
+
+.effects-tuning-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.effects-tuning-item {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.effects-kbd-hint {
+  font-size: 0.68rem;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  .effects-kbd-hint {
+    display: none;
+  }
+}
+
+.effects-segmented {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.effects-segmented::-webkit-scrollbar {
+  display: none;
+}
+
+.effects-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.14s ease;
+}
+
+.effects-seg-btn:hover {
+  color: var(--ink);
+}
+
+.effects-seg-btn:active {
+  transform: scale(0.97);
+}
+
+.effects-seg-btn.active {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.effects-comfort-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+
+.effects-comfort-btn {
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 0.71rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.effects-comfort-btn:active {
+  transform: scale(0.96);
+}
+
+.effects-comfort-btn.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.effects-inspector-row {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+@media (min-width: 540px) {
+  .effects-inspector-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.effect-studio-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.16s ease;
+}
+
+.effect-studio-card:hover {
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--line));
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.effect-studio-card.is-previewing {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+}
+
+.effect-studio-card.is-auto-on {
+  border-color: rgba(5, 150, 105, 0.42);
+}
+
+.effect-state-label {
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.effect-state-label.preview {
+  color: var(--primary);
+}
+
+.effect-state-label.auto {
+  color: #047857;
+}
+
+[data-theme="dark"] .effect-state-label.auto {
+  color: #34d399;
+}
+
+.effect-state-label.standby {
+  color: var(--ink-soft);
+}
+
+.env-map-preview-bar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 42;
+  width: min(94vw, 430px);
+  border-radius: 15px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow: hidden;
+}
+
+.env-map-preview-bar .effects-tour-track {
+  top: 0;
+  bottom: auto;
+  background: color-mix(in srgb, var(--line) 65%, transparent);
+}
+
+@media (max-width: 640px) {
+  .effects-seg-btn,
+  .effects-transport-btn,
+  .effects-expand-btn,
+  .effects-comfort-btn,
+  .effect-studio-card .outline-btn,
+  .effect-studio-card .crimson-btn {
+    min-height: 44px;
+  }
+  .effects-transport-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .effects-tour-primary {
+    grid-column: span 2;
+  }
+  .effects-tuning-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .effects-tuning-item {
+    justify-content: space-between;
+  }
+  .portal-effects-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .effects-tour-fill,
+  .effects-caption-swap {
+    animation: none;
+  }
+  .effects-tour-fill {
+    transform: scaleX(1);
+  }
+  .effects-stage-frame,
+  .effects-scrubber-btn,
+  .effect-studio-card,
+  .effects-transport-btn {
+    transition: none;
+  }
+}
+
+
+
+

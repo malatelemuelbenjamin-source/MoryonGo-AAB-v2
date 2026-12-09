@@ -8,7 +8,10 @@ import React, {
   useState
 } from "react";
 import { STORAGE_KEYS } from "../constants/marinduque";
-import type { EnvironmentalAnimationId } from "../services/environmentalAnimationEngine";
+import {
+  ENV_ANIMATION_CATALOG,
+  type EnvironmentalAnimationId
+} from "../services/environmentalAnimationEngine";
 import {
   OPEN_METEO_ENDPOINT,
   RAINVIEWER_ENDPOINT,
@@ -81,6 +84,19 @@ import {
 } from "../services/solarVisionService";
 import { resolveSolarSample } from "../services/solarVisionValidation";
 import { resolvePermissionSafeSolarCoords } from "../services/solarPositionEngine";
+import {
+  DEFAULT_HEAT_VISION_PREFS,
+  type HeatVisionMeasurementMode,
+  type HeatVisionPrefs,
+  type HeatVisionResolvedSample,
+  type HeatVisionTappedPoint,
+  type HeatVisionThresholdsConfig
+} from "../types/heatVision";
+import {
+  getHeatVisionThresholdsForMode,
+  interpolateHeatVisionAtCoordinate,
+  resolveHeatVisionSample
+} from "../services/heatVisionEngine";
 import { readJson, writeJson } from "../utils/storage";
 import { useMoryon } from "./MoryonContext";
 
@@ -95,6 +111,24 @@ const DEFAULT_WEATHER_LAYERS: WeatherLayerState = {
   windSpeed: false,
   weatherAlerts: true
 };
+
+export type EnvAnimationIntensity = "gentle" | "balanced" | "vivid";
+export type EnvTourSpeed = "brisk" | "normal" | "relaxed";
+const ENV_PREVIEW_TOUR_INTERVAL_MS = 4800;
+const ENV_INTENSITY_STORAGE_KEY = "moryongo.envIntensity.v1";
+const ENV_TOUR_SPEED_STORAGE_KEY = "moryongo.envTourSpeed.v1";
+
+function resolveEnvIntensityScale(level: EnvAnimationIntensity): number {
+  if (level === "gentle") return 0.72;
+  if (level === "vivid") return 1.22;
+  return 1.0;
+}
+
+function resolveEnvTourDurationMs(speed: EnvTourSpeed): number {
+  if (speed === "brisk") return 3200;
+  if (speed === "relaxed") return 7000;
+  return ENV_PREVIEW_TOUR_INTERVAL_MS;
+}
 
 const DEFAULT_WEATHER_NOTIF_PREFS: WeatherNotificationPrefs = {
   enabled: true,
@@ -175,6 +209,12 @@ interface WeatherContextValue {
   envPreviewTour: boolean;
   setEnvPreviewTour: (running: boolean) => void;
   stopEnvPreview: () => void;
+  envIntensity: EnvAnimationIntensity;
+  setEnvIntensity: (level: EnvAnimationIntensity) => void;
+  envIntensityScale: number;
+  envTourSpeed: EnvTourSpeed;
+  setEnvTourSpeed: (speed: EnvTourSpeed) => void;
+  envTourDurationMs: number;
   routeWeather: RouteWeatherReport | null;
   refreshAllWeather: (manual?: boolean) => Promise<void>;
   notifPrefs: WeatherNotificationPrefs;
@@ -204,6 +244,28 @@ interface WeatherContextValue {
   setSolarVisionFocusTarget: (target: MunicipalityName | "gps") => void;
   refreshSolarVision: (force?: boolean) => Promise<void>;
   clearSolarVisionCache: () => void;
+  heatVisionPrefs: HeatVisionPrefs;
+  heatVisionThresholds: HeatVisionThresholdsConfig;
+  heatVisionMunicipalSamples: Partial<Record<MunicipalityName, HeatVisionResolvedSample>>;
+  activeHeatVisionSample: HeatVisionResolvedSample;
+  heatVisionTappedPoint: HeatVisionTappedPoint | null;
+  heatVisionUsingDeviceGps: boolean;
+  heatVisionLoading: boolean;
+  heatVisionError: string | null;
+  heatVisionLastSyncMs: number | null;
+  setHeatVisionEnabled: (enabled: boolean) => void;
+  setHeatVisionOpacity: (opacity: number) => void;
+  setHeatVisionTimeIso: (timeIso: string | null) => void;
+  setHeatVisionMeasurementMode: (mode: HeatVisionMeasurementMode) => void;
+  setHeatVisionFocusTarget: (target: MunicipalityName | "gps" | "tapped") => void;
+  inspectHeatVisionAtPoint: (
+    lat: number,
+    lng: number,
+    label: string,
+    municipality?: MunicipalityName
+  ) => void;
+  clearHeatVisionTappedPoint: () => void;
+  refreshHeatVision: (force?: boolean) => Promise<void>;
   providerEndpoints: {
     openMeteo: string;
     openMeteoSolar: string;
@@ -236,6 +298,27 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [envPreviewId, setEnvPreviewIdState] = useState<EnvironmentalAnimationId | null>(null);
   const [envPreviewTour, setEnvPreviewTour] = useState(false);
+  const [envIntensity, setEnvIntensityState] = useState<EnvAnimationIntensity>(() => {
+    const saved = readJson<string | null>(ENV_INTENSITY_STORAGE_KEY, null);
+    return saved === "gentle" || saved === "vivid" ? saved : "balanced";
+  });
+  const [envTourSpeed, setEnvTourSpeedState] = useState<EnvTourSpeed>(() => {
+    const saved = readJson<string | null>(ENV_TOUR_SPEED_STORAGE_KEY, null);
+    return saved === "brisk" || saved === "relaxed" ? saved : "normal";
+  });
+
+  const setEnvIntensity = useCallback((level: EnvAnimationIntensity) => {
+    setEnvIntensityState(level);
+    writeJson(ENV_INTENSITY_STORAGE_KEY, level);
+  }, []);
+
+  const setEnvTourSpeed = useCallback((speed: EnvTourSpeed) => {
+    setEnvTourSpeedState(speed);
+    writeJson(ENV_TOUR_SPEED_STORAGE_KEY, speed);
+  }, []);
+
+  const envIntensityScale = useMemo(() => resolveEnvIntensityScale(envIntensity), [envIntensity]);
+  const envTourDurationMs = useMemo(() => resolveEnvTourDurationMs(envTourSpeed), [envTourSpeed]);
 
   const setEnvPreviewId = useCallback((id: EnvironmentalAnimationId | null) => {
     setEnvPreviewIdState(id);
@@ -248,6 +331,20 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setEnvPreviewTour(false);
     setEnvPreviewIdState(null);
   }, []);
+
+  // Single authoritative Auto-Tour interval (avoids double-stepping when MapScreen stays mounted)
+  useEffect(() => {
+    if (!envPreviewTour || !envPreviewId) return;
+    const id = window.setInterval(() => {
+      setEnvPreviewIdState((prev) => {
+        if (!prev) return prev;
+        const idx = ENV_ANIMATION_CATALOG.findIndex((item) => item.id === prev);
+        const nextIdx = (Math.max(0, idx) + 1) % ENV_ANIMATION_CATALOG.length;
+        return ENV_ANIMATION_CATALOG[nextIdx].id;
+      });
+    }, envTourDurationMs);
+    return () => window.clearInterval(id);
+  }, [envPreviewTour, envPreviewId, envTourDurationMs]);
 
   // Hydrate validated persisted cache immediately (honestly flagged `isFromCache: true`)
   const initialCache = useMemo(() => {
@@ -451,6 +548,28 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   });
   const lastSolarGpsFetchRef = useRef<{ lat: number; lng: number; atMs: number } | null>(null);
+
+  const [heatVisionPrefs, setHeatVisionPrefs] = useState<HeatVisionPrefs>(() => {
+    const saved = readJson<Partial<HeatVisionPrefs> | null>(STORAGE_KEYS.heatVisionPrefs, null);
+    return {
+      ...DEFAULT_HEAT_VISION_PREFS,
+      ...(saved || {}),
+      // Never restore an expired scrubbed timestamp across cold sessions
+      selectedTimeIso: null,
+      opacity:
+        typeof saved?.opacity === "number" && Number.isFinite(saved.opacity)
+          ? Math.max(0.15, Math.min(0.85, saved.opacity))
+          : DEFAULT_HEAT_VISION_PREFS.opacity,
+      measurementMode:
+        saved?.measurementMode === "heat_index" ? "heat_index" : "air_temperature",
+      focusTarget:
+        saved?.focusTarget === "gps" || isValidMuniName(saved?.focusTarget)
+          ? saved.focusTarget
+          : DEFAULT_HEAT_VISION_PREFS.focusTarget
+    };
+  });
+  const [heatVisionTappedPoint, setHeatVisionTappedPoint] =
+    useState<HeatVisionTappedPoint | null>(null);
 
   const [apiLogs, setApiLogs] = useState<WeatherApiLogEntry[]>([]);
   const [routeWeather, setRouteWeather] = useState<RouteWeatherReport | null>(null);
@@ -1141,6 +1260,207 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     solarMunicipalSamples
   ]);
 
+  // Share existing Open-Meteo 6-municipality dataset when HeatVision is turned on (zero duplicate calls)
+  useEffect(() => {
+    if (!heatVisionPrefs.enabled) return;
+    const hasAllSix = MARINDUQUE_MUNICIPALITY_COORDS.every((m) =>
+      Boolean(municipalityWeatherRef.current[m.name])
+    );
+    const cacheAge = lastMunicipalSyncMs ? Date.now() - lastMunicipalSyncMs : Infinity;
+    if (!hasAllSix || cacheAge >= WEATHER_CACHE_POLICY.openMeteoTtlMs) {
+      void refreshAllWeather(false);
+    }
+  }, [heatVisionPrefs.enabled, lastMunicipalSyncMs, refreshAllWeather]);
+
+  const updateHeatVisionPrefs = useCallback((patch: Partial<HeatVisionPrefs>) => {
+    setHeatVisionPrefs((prev) => {
+      const next: HeatVisionPrefs = {
+        ...prev,
+        ...patch,
+        opacity:
+          typeof patch.opacity === "number"
+            ? Math.max(0.15, Math.min(0.85, patch.opacity))
+            : prev.opacity
+      };
+      // Never persist transient "tapped" focus or scrubbed timestamp across cold sessions
+      const toPersist: HeatVisionPrefs = {
+        ...next,
+        selectedTimeIso: null,
+        focusTarget:
+          next.focusTarget === "tapped"
+            ? DEFAULT_HEAT_VISION_PREFS.focusTarget
+            : next.focusTarget
+      };
+      writeJson(STORAGE_KEYS.heatVisionPrefs, toPersist);
+      return next;
+    });
+  }, []);
+
+  const setHeatVisionEnabled = useCallback(
+    (enabled: boolean) => {
+      updateHeatVisionPrefs({ enabled });
+    },
+    [updateHeatVisionPrefs]
+  );
+
+  const setHeatVisionOpacity = useCallback(
+    (opacity: number) => {
+      updateHeatVisionPrefs({ opacity });
+    },
+    [updateHeatVisionPrefs]
+  );
+
+  const setHeatVisionTimeIso = useCallback(
+    (selectedTimeIso: string | null) => {
+      updateHeatVisionPrefs({ selectedTimeIso });
+    },
+    [updateHeatVisionPrefs]
+  );
+
+  const setHeatVisionMeasurementMode = useCallback(
+    (measurementMode: HeatVisionMeasurementMode) => {
+      updateHeatVisionPrefs({ measurementMode });
+    },
+    [updateHeatVisionPrefs]
+  );
+
+  const setHeatVisionFocusTarget = useCallback(
+    (focusTarget: MunicipalityName | "gps" | "tapped") => {
+      if (focusTarget === "gps" && !solarGpsCoords.usingDeviceGps) {
+        showToast("Grant location permission & start Live GPS to view device-position temperature");
+        return;
+      }
+      if (focusTarget === "tapped" && !heatVisionTappedPoint) {
+        showToast("Tap anywhere on Marinduque map while HeatVision is active to inspect a location");
+        return;
+      }
+      updateHeatVisionPrefs({ focusTarget });
+    },
+    [solarGpsCoords.usingDeviceGps, heatVisionTappedPoint, updateHeatVisionPrefs, showToast]
+  );
+
+  const inspectHeatVisionAtPoint = useCallback(
+    (lat: number, lng: number, label: string, municipality?: MunicipalityName) => {
+      const check = validateWeatherCoord(lat, lng);
+      if (!check.valid || check.lat === null || check.lng === null) return;
+      const resolvedMuni = municipality ?? findNearestMunicipalityDef(check.lat, check.lng).name;
+      setHeatVisionTappedPoint({
+        lat: check.lat,
+        lng: check.lng,
+        label: label || `${resolvedMuni}, Marinduque`,
+        municipality: resolvedMuni,
+        tappedAtMs: Date.now()
+      });
+      updateHeatVisionPrefs({ focusTarget: "tapped" });
+    },
+    [updateHeatVisionPrefs]
+  );
+
+  const clearHeatVisionTappedPoint = useCallback(() => {
+    setHeatVisionTappedPoint(null);
+    setHeatVisionPrefs((prev) => {
+      if (prev.focusTarget !== "tapped") return prev;
+      const fallback = selectedTarget.municipality;
+      const next: HeatVisionPrefs = { ...prev, focusTarget: fallback };
+      writeJson(STORAGE_KEYS.heatVisionPrefs, next);
+      return next;
+    });
+  }, [selectedTarget.municipality]);
+
+  const refreshHeatVision = useCallback(
+    async (force = false) => {
+      await refreshAllWeather(force);
+    },
+    [refreshAllWeather]
+  );
+
+  const heatVisionThresholds = useMemo(
+    () => getHeatVisionThresholdsForMode(heatVisionPrefs.measurementMode),
+    [heatVisionPrefs.measurementMode]
+  );
+
+  const heatVisionMunicipalSamples = useMemo(() => {
+    const nowMs = Date.now();
+    const out: Partial<Record<MunicipalityName, HeatVisionResolvedSample>> = {};
+    for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
+      out[def.name] = resolveHeatVisionSample({
+        bundle: municipalityWeather[def.name],
+        selectedTimeIso: heatVisionPrefs.selectedTimeIso,
+        nowMs,
+        thresholds: heatVisionThresholds,
+        measurementMode: heatVisionPrefs.measurementMode,
+        fallbackCoord: { municipality: def.name, lat: def.lat, lng: def.lng }
+      });
+    }
+    return out;
+  }, [
+    municipalityWeather,
+    heatVisionPrefs.selectedTimeIso,
+    heatVisionPrefs.measurementMode,
+    heatVisionThresholds
+  ]);
+
+  const activeHeatVisionSample = useMemo<HeatVisionResolvedSample>(() => {
+    const nowMs = Date.now();
+    if (heatVisionPrefs.focusTarget === "tapped" && heatVisionTappedPoint) {
+      return interpolateHeatVisionAtCoordinate({
+        lat: heatVisionTappedPoint.lat,
+        lng: heatVisionTappedPoint.lng,
+        municipalSamples: heatVisionMunicipalSamples,
+        nowMs,
+        thresholds: heatVisionThresholds,
+        measurementMode: heatVisionPrefs.measurementMode,
+        locationLabel: heatVisionTappedPoint.label,
+        municipality: heatVisionTappedPoint.municipality
+      });
+    }
+    if (heatVisionPrefs.focusTarget === "gps" && solarGpsCoords.usingDeviceGps) {
+      const nearest = findNearestMunicipalityDef(solarGpsCoords.lat, solarGpsCoords.lng);
+      const gpsBundle = gpsPointWeather ?? municipalityWeather[nearest.name];
+      return resolveHeatVisionSample({
+        bundle: gpsBundle,
+        selectedTimeIso: heatVisionPrefs.selectedTimeIso,
+        nowMs,
+        thresholds: heatVisionThresholds,
+        measurementMode: heatVisionPrefs.measurementMode,
+        fallbackCoord: {
+          municipality: nearest.name,
+          label: activeGpsAreaLabel || `Near ${nearest.name}`,
+          lat: solarGpsCoords.lat,
+          lng: solarGpsCoords.lng
+        }
+      });
+    }
+    const targetMuni: MunicipalityName = isValidMuniName(heatVisionPrefs.focusTarget)
+      ? heatVisionPrefs.focusTarget
+      : selectedTarget.municipality;
+    return (
+      heatVisionMunicipalSamples[targetMuni] ??
+      resolveHeatVisionSample({
+        bundle: municipalityWeather.Boac,
+        selectedTimeIso: heatVisionPrefs.selectedTimeIso,
+        nowMs,
+        thresholds: heatVisionThresholds,
+        measurementMode: heatVisionPrefs.measurementMode,
+        fallbackCoord: { municipality: "Boac", lat: 13.4483, lng: 121.8418 }
+      })
+    );
+  }, [
+    heatVisionPrefs.focusTarget,
+    heatVisionPrefs.selectedTimeIso,
+    heatVisionPrefs.measurementMode,
+    heatVisionTappedPoint,
+    heatVisionMunicipalSamples,
+    heatVisionThresholds,
+    solarGpsCoords.usingDeviceGps,
+    solarGpsCoords.lat,
+    solarGpsCoords.lng,
+    gpsPointWeather,
+    municipalityWeather,
+    activeGpsAreaLabel,
+    selectedTarget.municipality
+  ]);
+
   // Weather-Aware Navigation: automatically compute route weather whenever activePlan changes
   useEffect(() => {
     if (!activePlan) {
@@ -1569,6 +1889,12 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       envPreviewTour,
       setEnvPreviewTour,
       stopEnvPreview,
+      envIntensity,
+      setEnvIntensity,
+      envIntensityScale,
+      envTourSpeed,
+      setEnvTourSpeed,
+      envTourDurationMs,
       routeWeather,
       refreshAllWeather,
       notifPrefs,
@@ -1598,6 +1924,23 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setSolarVisionFocusTarget,
       refreshSolarVision,
       clearSolarVisionCache,
+      heatVisionPrefs,
+      heatVisionThresholds,
+      heatVisionMunicipalSamples,
+      activeHeatVisionSample,
+      heatVisionTappedPoint,
+      heatVisionUsingDeviceGps: solarGpsCoords.usingDeviceGps,
+      heatVisionLoading: isLoadingMunicipalities,
+      heatVisionError: municipalError,
+      heatVisionLastSyncMs: lastMunicipalSyncMs,
+      setHeatVisionEnabled,
+      setHeatVisionOpacity,
+      setHeatVisionTimeIso,
+      setHeatVisionMeasurementMode,
+      setHeatVisionFocusTarget,
+      inspectHeatVisionAtPoint,
+      clearHeatVisionTappedPoint,
+      refreshHeatVision,
       providerEndpoints: {
         openMeteo: OPEN_METEO_ENDPOINT,
         openMeteoSolar: OPEN_METEO_SOLAR_BASE,
@@ -1659,6 +2002,12 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       envPreviewTour,
       setEnvPreviewTour,
       stopEnvPreview,
+      envIntensity,
+      setEnvIntensity,
+      envIntensityScale,
+      envTourSpeed,
+      setEnvTourSpeed,
+      envTourDurationMs,
       routeWeather,
       refreshAllWeather,
       notifPrefs,
@@ -1687,7 +2036,20 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setSolarVisionAutoHideAtNight,
       setSolarVisionFocusTarget,
       refreshSolarVision,
-      clearSolarVisionCache
+      clearSolarVisionCache,
+      heatVisionPrefs,
+      heatVisionThresholds,
+      heatVisionMunicipalSamples,
+      activeHeatVisionSample,
+      heatVisionTappedPoint,
+      setHeatVisionEnabled,
+      setHeatVisionOpacity,
+      setHeatVisionTimeIso,
+      setHeatVisionMeasurementMode,
+      setHeatVisionFocusTarget,
+      inspectHeatVisionAtPoint,
+      clearHeatVisionTappedPoint,
+      refreshHeatVision
     ]
   );
 

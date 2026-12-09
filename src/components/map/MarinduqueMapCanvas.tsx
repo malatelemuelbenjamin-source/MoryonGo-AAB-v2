@@ -28,6 +28,12 @@ import {
   drawSunriseBaseAtmosphere
 } from "../../utils/sunriseAtmosphereRenderer";
 import { drawSolarVisionOverlay } from "../../utils/solarVisionRenderer";
+import {
+  disposeHeatVisionCache,
+  drawHeatVisionOverlay,
+  drawHeatVisionTappedMarker
+} from "../../utils/heatVisionRenderer";
+import type { MunicipalityName } from "../../types/weather";
 import type {
   MarinduquePlace,
   OsmBuilding,
@@ -40,16 +46,20 @@ import {
   clusterStopsForZoom,
   deriveLiveSessionState,
   distPointToSegPx,
+  isWithinMarinduqueBounds,
   latToWorldY,
   lngToWorldX,
   pointInScreenPoly,
-  sanitizeBuildingPrivacy
+  sanitizeBuildingPrivacy,
+  worldXToLng,
+  worldYToLat
 } from "../../utils/geoMath";
 import type { PlaceCluster, StopCluster } from "../../utils/geoMath";
 import {
   calculateDistance,
   calculateLocationAccuracy,
   formatCompassDirection,
+  resolveMarinduqueAreaContext,
   segmentJourneyPath,
   validateCoordinate
 } from "../../utils/gpsEngine";
@@ -72,6 +82,7 @@ import {
   pruneLruCache,
   recordVelocitySample,
   resolveMapPerfProfile,
+  screenOffsetToWorldDelta,
   shortestAngleDelta,
   shouldRetryFailedTile,
   stepInertiaVelocity,
@@ -288,7 +299,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     pagasa,
     activeBundle,
     solarPrefs,
-    solarMunicipalSamples
+    solarMunicipalSamples,
+    heatVisionPrefs,
+    heatVisionThresholds,
+    heatVisionMunicipalSamples,
+    activeHeatVisionSample,
+    heatVisionTappedPoint,
+    inspectHeatVisionAtPoint
   } = useWeather();
   const {
     nightPrefs,
@@ -1724,6 +1741,22 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       isMobileGesture,
       solarPrefs,
       solarSamples: solarMunicipalSamples
+    });
+
+    drawHeatVisionOverlay({
+      ctx,
+      w,
+      h,
+      cx,
+      cy,
+      zoom,
+      bearing,
+      tilt,
+      worldSize,
+      isDarkSurface,
+      heatVisionPrefs,
+      heatVisionSamples: heatVisionMunicipalSamples,
+      heatVisionThresholds
     });
 
     const layers = mapLayers || defaultMapLayersState();
@@ -4091,6 +4124,20 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       ctx.restore();
     }
 
+    drawHeatVisionTappedMarker({
+      ctx,
+      w,
+      h,
+      cx,
+      cy,
+      zoom,
+      bearing,
+      tilt,
+      heatVisionPrefs,
+      tappedPoint: heatVisionTappedPoint,
+      activeSample: activeHeatVisionSample
+    });
+
     stopHitsRef.current = stopHits;
     clusterHitsRef.current = clusterHits;
     placeHitsRef.current = placeHits;
@@ -4187,7 +4234,12 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     ambientLightNodes,
     morningState,
     solarPrefs,
-    solarMunicipalSamples
+    solarMunicipalSamples,
+    heatVisionPrefs,
+    heatVisionMunicipalSamples,
+    heatVisionThresholds,
+    heatVisionTappedPoint,
+    activeHeatVisionSample
   ]);
 
   // Gentle, visibility- & gesture-paused ambient night glow breathing timer (zero GPU churn on mobile)
@@ -4331,6 +4383,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       textCache.clear();
       ctxRef.current = null;
       disposeSunriseSprites();
+      disposeHeatVisionCache();
       inFlightTilesRef.current = 0;
     };
   }, [disposeTileImage]);
@@ -4513,10 +4566,41 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         setSelectedFareRecordId(null);
         setSelectedBuilding(null);
         setHighlightedRouteId(bestRoute.id);
+        return;
+      }
+
+      // 7. HeatVision tap-to-inspect anywhere inside Marinduque when HeatVision layer is active
+      if (heatVisionPrefs.enabled) {
+        const c = camRef.current;
+        const { w, h } = sizeRef.current;
+        const [dwX, dwY] = screenOffsetToWorldDelta(tx - w * 0.5, ty - h * 0.5, c.bearing, c.tilt);
+        const tapLng = worldXToLng(lngToWorldX(c.lng, c.zoom) + dwX, c.zoom);
+        const tapLat = worldYToLat(latToWorldY(c.lat, c.zoom) + dwY, c.zoom);
+        if (isWithinMarinduqueBounds(tapLat, tapLng)) {
+          const area = resolveMarinduqueAreaContext({
+            lat: tapLat,
+            lng: tapLng,
+            accuracyMeters: null,
+            municipalityBoundaries,
+            settlements
+          });
+          if (!area.outsideOperatingArea) {
+            const muniName = (area.municipality || "Boac") as MunicipalityName;
+            const resolvedLabel = area.barangay
+              ? `Brgy. ${area.barangay}, ${muniName}`
+              : area.municipality
+                ? `${muniName}, Marinduque`
+                : area.label;
+            inspectHeatVisionAtPoint(tapLat, tapLng, resolvedLabel, muniName);
+          }
+        }
       }
     },
     [
+      heatVisionPrefs.enabled,
+      inspectHeatVisionAtPoint,
       is3DMode,
+      municipalityBoundaries,
       setActiveModal,
       setCamera,
       setFollowUserLocation,
@@ -4525,6 +4609,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       setSelectedFareRecordId,
       setSelectedPlace,
       setSelectedStop,
+      settlements,
       showToast
     ]
   );

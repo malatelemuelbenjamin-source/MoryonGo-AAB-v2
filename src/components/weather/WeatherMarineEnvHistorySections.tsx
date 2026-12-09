@@ -316,14 +316,18 @@ export const MarineWeatherSection: React.FC = () => {
 };
 
 export const UvHeatEnvSection: React.FC = () => {
-  const { prefs, isOffline } = useMoryon();
+  const { prefs, isOffline, focusGeoPointOnMap } = useMoryon();
   const {
     selectedTarget,
     activeBundle,
     airQuality,
     airQualityLoading,
     airQualityError,
-    loadAirQualityForTarget
+    loadAirQualityForTarget,
+    heatVisionPrefs,
+    heatVisionMunicipalSamples,
+    setHeatVisionEnabled,
+    setHeatVisionFocusTarget
   } = useWeather();
 
   const fil = prefs.language === "fil";
@@ -422,6 +426,25 @@ export const UvHeatEnvSection: React.FC = () => {
             Air temp: {cur?.temperatureC !== null && cur?.temperatureC !== undefined ? `${cur.temperatureC.toFixed(1)}°C` : "—"} ·
             Feels-like: {cur?.apparentTemperatureC !== null && cur?.apparentTemperatureC !== undefined ? `${cur.apparentTemperatureC.toFixed(1)}°C` : "—"} ·
             Humidity: {cur?.humidityPct !== null && cur?.humidityPct !== undefined ? `${cur.humidityPct}%` : "—"}
+          </div>
+          <div className="row-between" style={{ marginTop: 8, gap: 6, flexWrap: "wrap" }}>
+            <span className="label-xs" style={{ color: "var(--ink-soft)" }}>
+              HeatVision Air Tier:{" "}
+              <strong>
+                {heatVisionMunicipalSamples[selectedTarget.municipality]?.levelDef?.labelEn ?? "Unavailable"}
+              </strong>
+            </span>
+            <button
+              type="button"
+              className="sv-mini-btn active"
+              onClick={() => {
+                setHeatVisionFocusTarget(selectedTarget.municipality);
+                setHeatVisionEnabled(true);
+                focusGeoPointOnMap(selectedTarget.lat, selectedTarget.lng, 10.8);
+              }}
+            >
+              {heatVisionPrefs.enabled ? "View HeatVision on Map ›" : "Enable HeatVision Heatmap ›"}
+            </button>
           </div>
         </div>
 

@@ -63,7 +63,7 @@ const DAILY_FIELDS = [
   "wind_direction_10m_dominant"
 ].join(",");
 
-function buildOpenMeteoUrl(lats: number[], lngs: number[]): string {
+export function buildOpenMeteoUrl(lats: number[], lngs: number[]): string {
   const latStr = lats.map((v) => v.toFixed(4)).join(",");
   const lngStr = lngs.map((v) => v.toFixed(4)).join(",");
   return (
@@ -74,6 +74,7 @@ function buildOpenMeteoUrl(lats: number[], lngs: number[]): string {
     `&daily=${DAILY_FIELDS}` +
     `&timezone=${encodeURIComponent("Asia/Manila")}` +
     `&forecast_days=7` +
+    `&past_hours=12` +
     `&forecast_hours=36`
   );
 }

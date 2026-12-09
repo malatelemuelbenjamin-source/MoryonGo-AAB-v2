@@ -108,7 +108,12 @@ export const WeatherDashboardScreen: React.FC = () => {
     refreshAllWeather,
     unreadNotificationCount,
     markAllNotificationsRead,
-    adminAnnouncements
+    adminAnnouncements,
+    heatVisionPrefs,
+    heatVisionThresholds,
+    activeHeatVisionSample,
+    setHeatVisionEnabled,
+    setHeatVisionFocusTarget
   } = useWeather();
 
   const fil = prefs.language === "fil";
@@ -850,6 +855,79 @@ export const WeatherDashboardScreen: React.FC = () => {
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            {/* MoryonGo HeatVision Quick Portal Card */}
+            <div className="moryon-card pad-14 stack-8" data-testid="weather_portal_heatvision_card">
+              <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                <div>
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="title-md">🌡️ HeatVision Temperature Map</span>
+                    {activeHeatVisionSample.levelDef && (
+                      <span
+                        className="layer-count-pill"
+                        style={{
+                          background: `${activeHeatVisionSample.levelDef.hexColor}55`,
+                          color: "var(--ink)"
+                        }}
+                      >
+                        {activeHeatVisionSample.activeMetricC?.toFixed(1)}°C ·{" "}
+                        {fil
+                          ? activeHeatVisionSample.levelDef.labelFil
+                          : activeHeatVisionSample.levelDef.labelEn}
+                      </span>
+                    )}
+                  </div>
+                  <div className="body-sm">
+                    {fil
+                      ? "Gamit ang parehong datos ng Open-Meteo sa 6 na bayan nang walang dobleng pagtawag sa API."
+                      : "5-level geographic temperature intensity layer sharing this portal's Open-Meteo feed."}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className={`sv-mini-btn${heatVisionPrefs.enabled ? " active" : ""}`}
+                    onClick={() => setHeatVisionEnabled(!heatVisionPrefs.enabled)}
+                  >
+                    {heatVisionPrefs.enabled ? "Layer On" : "Turn On"}
+                  </button>
+                  <button
+                    type="button"
+                    className="outline-btn"
+                    style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.74rem" }}
+                    onClick={() => openSubScreen("heat_effects_portal")}
+                  >
+                    🎛️ {fil ? "HeatVision Portal ›" : "HeatVision Portal ›"}
+                  </button>
+                  <button
+                    type="button"
+                    className="outline-btn"
+                    style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.74rem" }}
+                    onClick={() => {
+                      setHeatVisionFocusTarget(selectedTarget.municipality);
+                      setHeatVisionEnabled(true);
+                      focusGeoPointOnMap(
+                        selectedTarget.lat,
+                        selectedTarget.lng,
+                        10.8
+                      );
+                    }}
+                  >
+                    Open on Map ›
+                  </button>
+                </div>
+              </div>
+              <div className="hv-legend-chips">
+                {heatVisionThresholds.levels.map((lvl) => (
+                  <span key={lvl.id} className="hv-legend-chip">
+                    <span className="hv-legend-dot" style={{ background: lvl.hexColor }} />
+                    <span>
+                      {fil ? lvl.labelFil : lvl.labelEn} ({lvl.rangeLabel})
+                    </span>
+                  </span>
+                ))}
               </div>
             </div>
 
