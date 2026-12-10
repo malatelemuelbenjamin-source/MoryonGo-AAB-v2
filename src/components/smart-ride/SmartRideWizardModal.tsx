@@ -703,7 +703,7 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
   }, [isDistanceDependent, previewDistanceKm, farePreview]);
 
   const handleConfirmBoarding = (confirmedVehicle: SmartRideVehicleType) => {
-    if (!user || !destination) return;
+    if ((!user && !isBundledAndroidWebView()) || !destination) return;
     if (confirmedVehicle !== vehicleType) {
       setBoardingNote(
         `Vehicle mismatch: You selected ${vehicleType === "jeepney" ? "Jeepney" : "Tricycle"} in Step 2. Go Back to switch vehicle or tap the matching confirmation.`
