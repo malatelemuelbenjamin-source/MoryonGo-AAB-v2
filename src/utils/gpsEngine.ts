@@ -1243,7 +1243,7 @@ export function evaluateGpsFix(
   const dopplerStationaryInsideUncertainty =
     raw.speed !== null &&
     raw.speed < 0.35 &&
-    distM <= Math.min(40, (prevAccM + effAccM) * 0.65);
+    distM <= Math.min(14, Math.max(4, (prevAccM + effAccM) * 0.32));
   const isStationaryDrift =
     !effectiveGap &&
     !isRefinedInitialFix &&

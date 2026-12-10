@@ -13,6 +13,7 @@ import {
   calculateLocationAccuracy,
   formatCompassDirection
 } from "../../utils/gpsEngine";
+import { isBundledAndroidWebView } from "../../utils/platform";
 
 function compassArrowFor(dir: string | null): string {
   switch (dir) {
@@ -85,12 +86,15 @@ export const SmartRideLiveHud: React.FC = () => {
     null
   );
 
-  if (!authUser) return null;
+  const isAndroidApk = isBundledAndroidWebView();
+  if (!authUser && !isAndroidApk) return null;
 
   if (
     !smartRideSession &&
     pendingSmartRideCheckpoint &&
-    pendingSmartRideCheckpoint.ownerUid === authUser.uid
+    (authUser
+      ? pendingSmartRideCheckpoint.ownerUid === authUser.uid
+      : isAndroidApk && !pendingSmartRideCheckpoint.ownerUid)
   ) {
     const ck = pendingSmartRideCheckpoint.session;
     return (

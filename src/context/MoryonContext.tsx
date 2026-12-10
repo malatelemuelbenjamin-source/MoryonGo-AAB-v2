@@ -3855,7 +3855,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (nativeBridge?.startForegroundWatch) {
       try {
         nativeWatchModeRef.current = "walk";
-        nativeBridge.startForegroundWatch(1000, 0);
+        nativeBridge.startForegroundWatch(600, 0);
       } catch {
         nativeWatchModeRef.current = "none";
       }
@@ -3958,7 +3958,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         curTel.permissionState !== "denied" &&
         nativeWatchModeRef.current !== "walk" &&
         !walkPollInFlightRef.current &&
-        (curTel.lastFixMs === 0 || nowT - curTel.lastFixMs >= 2500)
+        (curTel.lastFixMs === 0 || nowT - curTel.lastFixMs >= 1500)
       ) {
         walkPollInFlightRef.current = true;
         navigator.geolocation.getCurrentPosition(
@@ -3997,7 +3997,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         userLiveTelemetryRef.current = next;
         return next;
       });
-    }, 2000);
+    }, 1500);
   }, [processWalkGpsInput, setFollowUserLocation, stopNativeWatchIfMode, showToast]);
 
   const locateUserOnMap = useCallback(

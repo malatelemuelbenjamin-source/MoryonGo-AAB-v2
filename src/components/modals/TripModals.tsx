@@ -144,7 +144,7 @@ export const RouteCompareModal: React.FC = () => {
         subtitle="Ranked strictly from verified Marinduque routes & operator fares"
         onClose={closeModal}
       />
-      <div className="stack-8" style={{ maxHeight: "46dvh", overflowY: "auto" }}>
+      <div className="stack-10" style={{ maxHeight: "60vh", overflowY: "auto" }}>
         {tripOptions.map((opt, idx) => {
           const p = opt.plan;
           const fareTxt = !p.hasUnverifiedFare && p.totalFare != null ? formatPeso(p.totalFare) : "Ask driver";
@@ -157,7 +157,7 @@ export const RouteCompareModal: React.FC = () => {
           return (
             <div
               key={`${opt.tag}-${idx}`}
-              className="moryon-card pad-10 stack-6"
+              className="moryon-card pad-14 stack-8"
               style={{
                 cursor: "pointer",
                 border: idx === selectedOptionIndex ? "2px solid var(--primary)" : "1px solid var(--line)"

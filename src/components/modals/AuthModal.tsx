@@ -17,6 +17,9 @@ const DISCOUNT_OPTIONS: readonly {
   { id: "pwd", labelEn: "PWD (20%)", labelFil: "PWD (20%)" }
 ];
 
+const HOSTED_WEB_APP_URL =
+  "https://ais-pre-2ko2bd4amfredkcsvmbryy-981582999054.asia-southeast1.run.app";
+
 export const AuthModal: React.FC = () => {
   const { prefs, savedPlaces, rideLogs, closeModal } = useMoryon();
   const {
@@ -46,6 +49,10 @@ export const AuthModal: React.FC = () => {
         return true;
       }
     })();
+  const externalBrowserUrl =
+    isAndroidApk || typeof window === "undefined"
+      ? HOSTED_WEB_APP_URL
+      : window.location.href;
   const [displayName, setDisplayName] = useState(profile?.displayName ?? user?.displayName ?? "");
   const [discountType, setDiscountType] = useState<CommuterDiscountType>(
     profile?.discountType ?? (prefs.fareType === "discounted" ? "student" : "regular")
@@ -119,17 +126,23 @@ export const AuthModal: React.FC = () => {
                 ✕
               </button>
             </div>
-            {authErrorCode === "auth/popup-blocked" && (
+            {(authErrorCode === "auth/popup-blocked" ||
+              authErrorCode === "auth/unauthorized-domain" ||
+              isAndroidApk) && (
               <div className="stack-8" style={{ width: "100%", fontSize: "0.73rem" }}>
                 <div>
-                  {fil
-                    ? "I-click ang pop-up icon sa address bar ng browser at piliin ang Always allow pop-ups, o buksan ang app sa bagong tab."
-                    : "Click the pop-up blocked icon in your browser's address bar and choose Always allow pop-ups, or open the app in a full tab."}
+                  {isAndroidApk
+                    ? fil
+                      ? "Hindi pinapayagan ng Google ang OAuth popup sa loob ng built-in APK WebView. Pindutin ang button sa ibaba para mag-sign in sa Chrome/browser."
+                      : "Google blocks sign-in popups inside embedded APK WebViews. Tap below to sign in using your phone's browser."
+                    : fil
+                      ? "I-click ang pop-up icon sa address bar ng browser at piliin ang Always allow pop-ups, o buksan ang app sa bagong tab."
+                      : "Click the pop-up blocked icon in your browser's address bar and choose Always allow pop-ups, or open the app in a full tab."}
                 </div>
-                {isEmbeddedIframe && typeof window !== "undefined" && (
+                {(isEmbeddedIframe || isAndroidApk) && (
                   <a
-                    href={window.location.href}
-                    target="_blank"
+                    href={externalBrowserUrl}
+                    target={isAndroidApk ? undefined : "_blank"}
                     rel="noopener noreferrer"
                     className="outline-btn"
                     style={{
@@ -140,7 +153,13 @@ export const AuthModal: React.FC = () => {
                       justifyContent: "center"
                     }}
                   >
-                    {fil ? "↗ Buksan sa Bagong Tab para Mag-sign in" : "↗ Open App in New Tab to Sign In"}
+                    {isAndroidApk
+                      ? fil
+                        ? "↗ Buksan sa Browser para Mag-sign in"
+                        : "↗ Open in Browser to Sign In"
+                      : fil
+                        ? "↗ Buksan sa Bagong Tab para Mag-sign in"
+                        : "↗ Open App in New Tab to Sign In"}
                   </a>
                 )}
               </div>
@@ -201,102 +220,97 @@ export const AuthModal: React.FC = () => {
                 <span>🧾 {rideLogs.length} ride logs ready</span>
               </div>
 
-              {isAndroidApk ? (
-                <div
-                  className="moryon-card pad-10"
+              <div className="stack-8">
+                <button
+                  type="button"
+                  data-testid="auth_google_signin_btn"
+                  disabled={isSigningIn}
+                  onClick={() => void signInWithGoogle()}
                   style={{
-                    background: "var(--surface)",
-                    borderColor: "var(--line)",
-                    fontSize: "0.78rem",
-                    textAlign: "left"
+                    minHeight: 44,
+                    width: "100%",
+                    borderRadius: 12,
+                    border: "1px solid var(--line)",
+                    background: "#ffffff",
+                    color: "#1f2937",
+                    fontWeight: 700,
+                    fontSize: "0.9rem",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 10,
+                    cursor: isSigningIn ? "wait" : "pointer",
+                    boxShadow: "0 1px 3px rgba(0,0,0,0.08)"
                   }}
                 >
-                  {fil
-                    ? "Naka-Android APK ka ngayon: gumagana na agad dito sa device ang Live GPS, Smart Ride, Saved Places, at Ride Logs nang walang sign-in error. Para sa Google Cloud Sync across devices, buksan ang MoryonGo sa Chrome/browser."
-                    : "Android APK offline mode: Live GPS, Smart Ride, Saved Places, and Ride Logs work directly on your device without errors. For cross-device Google Cloud Sync, open MoryonGo in a mobile browser."}
-                </div>
-              ) : (
-                <div className="stack-8">
-                  <button
-                    type="button"
-                    data-testid="auth_google_signin_btn"
-                    disabled={isSigningIn}
-                    onClick={() => void signInWithGoogle()}
+                  <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+                    <path
+                      fill="#EA4335"
+                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                    />
+                    <path
+                      fill="#4285F4"
+                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.0 24.0 0 0 0 0 21.56l7.98-6.19z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                    />
+                  </svg>
+                  <span>
+                    {isSigningIn
+                      ? fil
+                        ? "Nag-sa-sign in…"
+                        : "Signing in…"
+                      : fil
+                        ? "Magpatuloy gamit ang Google"
+                        : "Continue with Google"}
+                  </span>
+                </button>
+                {isAndroidApk && (
+                  <a
+                    href={HOSTED_WEB_APP_URL}
+                    rel="noopener noreferrer"
+                    className="body-sm"
                     style={{
-                      minHeight: 44,
-                      width: "100%",
-                      borderRadius: 12,
-                      border: "1px solid var(--line)",
-                      background: "#ffffff",
-                      color: "#1f2937",
-                      fontWeight: 700,
-                      fontSize: "0.9rem",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 10,
-                      cursor: isSigningIn ? "wait" : "pointer",
-                      boxShadow: "0 1px 3px rgba(0,0,0,0.08)"
+                      fontSize: "0.74rem",
+                      color: "var(--primary)",
+                      textDecoration: "underline",
+                      display: "inline-block"
                     }}
                   >
-                    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                      <path
-                        fill="#EA4335"
-                        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                      />
-                      <path
-                        fill="#4285F4"
-                        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.0 24.0 0 0 0 0 21.56l7.98-6.19z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                      />
-                    </svg>
-                    <span>
-                      {isSigningIn
-                        ? fil
-                          ? "Nag-sa-sign in…"
-                          : "Signing in…"
-                        : fil
-                          ? "Magpatuloy gamit ang Google"
-                          : "Continue with Google"}
-                    </span>
-                  </button>
-                  {isEmbeddedIframe && typeof window !== "undefined" && (
-                    <a
-                      href={window.location.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="body-sm"
-                      style={{
-                        fontSize: "0.72rem",
-                        color: "var(--primary)",
-                        textDecoration: "underline",
-                        display: "inline-block"
-                      }}
-                    >
-                      {fil
-                        ? "Na-block ang popup sa preview? Buksan sa bagong tab para mag-sign in ↗"
-                        : "Popup blocked in preview? Open in a new tab to sign in ↗"}
-                    </a>
-                  )}
-                </div>
-              )}
+                    {fil
+                      ? "↗ Buksan sa Chrome/Browser kung hindi nagbukas ang Google popup"
+                      : "↗ Open in Chrome/Browser for full Google Cloud Sync"}
+                  </a>
+                )}
+                {!isAndroidApk && isEmbeddedIframe && typeof window !== "undefined" && (
+                  <a
+                    href={window.location.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="body-sm"
+                    style={{
+                      fontSize: "0.72rem",
+                      color: "var(--primary)",
+                      textDecoration: "underline",
+                      display: "inline-block"
+                    }}
+                  >
+                    {fil
+                      ? "Na-block ang popup sa preview? Buksan sa bagong tab para mag-sign in ↗"
+                      : "Popup blocked in preview? Open in a new tab to sign in ↗"}
+                  </a>
+                )}
+              </div>
             </div>
 
             <button type="button" className="outline-btn" onClick={handleClose}>
-              {isAndroidApk
-                ? fil
-                  ? "Bumalik sa App"
-                  : "Continue on Device"
-                : fil
-                  ? "Kanselahin (Ituloy bilang Guest)"
-                  : "Cancel (Continue as Guest)"}
+              {fil ? "Kanselahin (Ituloy bilang Guest)" : "Cancel (Continue as Guest)"}
             </button>
           </div>
         ) : (
