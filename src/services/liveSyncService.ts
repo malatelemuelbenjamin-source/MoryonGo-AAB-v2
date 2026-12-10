@@ -39,9 +39,10 @@ function readSharedMap(): Record<string, SyncedLiveSessionEnvelope> {
       if (!v || !v.record || !v.session) continue;
       if (now - (v.updatedAtMs || 0) > MAX_SHARED_AGE_MS) continue;
       if (!validateCoordinate(v.record.latitude, v.record.longitude).valid) continue;
-      if (!v.session.sharingEnabled || v.session.allowedAudience === "private_only") continue;
+      if (!v.session.sharingEnabled || v.session.allowedAudience !== "community_live") continue;
       cleaned[k] = v;
     }
+    if (Object.keys(cleaned).length !== Object.keys(parsed).length) writeSharedMap(cleaned);
     return cleaned;
   } catch {
     return {};
@@ -111,15 +112,14 @@ function getChannel(): BroadcastChannel | null {
 }
 
 /**
- * Publishes a validated, explicitly consenting live session update to real-time listeners
- * across desktop/mobile browser tabs. Private sessions are NEVER broadcast and are immediately
- * removed if sharing was turned off.
+ * Publishes explicitly public community sessions to same-origin browser tabs.
+ * Monitor-only sessions cannot be protected by a browser channel and must not be published.
  */
 export function publishLiveSessionUpdate(
   record: LogicalLocationRecord,
   session: Omit<LiveMonitorSession, "isOwnSession">
 ): boolean {
-  if (!session.sharingEnabled || session.allowedAudience === "private_only") {
+  if (!session.sharingEnabled || session.allowedAudience !== "community_live") {
     removeLiveSessionUpdate(session.sessionId);
     return false;
   }
@@ -217,7 +217,7 @@ export function subscribeRemoteSharedSessions(
     }
     if (data.type === "upsert" && data.envelope) {
       const env = data.envelope;
-      if (!env.session.sharingEnabled || env.session.allowedAudience === "private_only") {
+      if (!env.session?.sharingEnabled || env.session.allowedAudience !== "community_live" || !env.record || !validateCoordinate(env.record.latitude, env.record.longitude).valid) {
         cache.delete(data.sessionId);
       } else {
         const prev = cache.get(data.sessionId);

@@ -3758,9 +3758,15 @@ export const MapScreen: React.FC = () => {
                       borderColor: liveMeter.shareBeacon ? "#0d9488" : "var(--line)",
                       color: liveMeter.shareBeacon ? "#0d9488" : "var(--ink)"
                     }}
-                    onClick={() => toggleLiveSharing(!liveMeter.shareBeacon)}
+                    onClick={() => {
+                      if (liveMeter.shareBeacon) {
+                        toggleLiveSharing(false);
+                      } else if (window.confirm("Share your live GPS location with other tabs of this app on this device? This is not restricted to authorized monitors.")) {
+                        toggleLiveSharing(true);
+                      }
+                    }}
                   >
-                    {liveMeter.shareBeacon ? "🚫 Stop Sharing" : "📡 Share Location"}
+                    {liveMeter.shareBeacon ? "Stop Sharing" : "Share with browser tabs"}
                   </button>
                   <button
                     className="outline-btn"
