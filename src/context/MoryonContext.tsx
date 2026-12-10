@@ -98,6 +98,7 @@ import {
   computeJourneyStats,
   createInitialGpsFilterState,
   evaluateGpsFix,
+  hasFreshLiveGpsFix,
   resolveMarinduqueAreaContext,
   thinJourneyPointsPreservingGaps
 } from "../utils/gpsEngine";
@@ -4986,22 +4987,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: msg };
       }
 
-      const origLat =
-        typeof cfg.originLat === "number"
-          ? cfg.originLat
-          : userLiveTelemetryRef.current.hasRealFix
-            ? userLiveTelemetryRef.current.rawLocation?.latitude ??
-              userLiveTelemetryRef.current.displayLocation?.lat ??
-              null
-            : null;
-      const origLng =
-        typeof cfg.originLng === "number"
-          ? cfg.originLng
-          : userLiveTelemetryRef.current.hasRealFix
-            ? userLiveTelemetryRef.current.rawLocation?.longitude ??
-              userLiveTelemetryRef.current.displayLocation?.lng ??
-              null
-            : null;
+      const liveTel = userLiveTelemetryRef.current;
+      const seedNowMs = Date.now();
+      const hasFreshOrigin = hasFreshLiveGpsFix(liveTel, seedNowMs);
+      const origLat = hasFreshOrigin ? liveTel.rawLocation!.latitude : null;
+      const origLng = hasFreshOrigin ? liveTel.rawLocation!.longitude : null;
 
       let initialSession = createSmartRideSession({
         vehicleType: cfg.vehicleType,
@@ -5020,21 +5010,16 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         originLat: origLat,
         originLng: origLng,
         destination: cfg.destination,
-        estimatedRouteDistanceKm: cfg.estimatedRouteDistanceKm,
+        estimatedRouteDistanceKm:
+          origLat !== null && cfg.originLat === origLat && cfg.originLng === origLng
+            ? cfg.estimatedRouteDistanceKm
+            : null,
         rules: smartFareRulesRef.current,
         tricycleFareZones: tricycleFareZonesRef.current,
         tricycleFareRecords: tricycleFareRecordsRef.current
       });
 
-      const liveTel = userLiveTelemetryRef.current;
-      const seedNowMs = Date.now();
-      if (
-        liveTel.hasRealFix &&
-        liveTel.rawLocation &&
-        !liveTel.rawLocation.isMock &&
-        seedNowMs - liveTel.lastFixMs <= 25_000 &&
-        seedNowMs - liveTel.rawLocation.deviceTimestamp <= 25_000
-      ) {
+      if (hasFreshOrigin && liveTel.rawLocation) {
         const seeded = applySmartRideGpsFix({
           session: initialSession,
           filterState: createInitialGpsFilterState(),

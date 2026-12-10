@@ -16,6 +16,7 @@ import {
   evaluateGpsFix,
   formatCompassDirection,
   formatGpsStatusHeadline,
+  hasFreshLiveGpsFix,
   normalizeCoordinate,
   pointInGeoJsonRing,
   pointInLatLngPolygon,
@@ -51,6 +52,28 @@ const BRGY_TEST_POLY_LATLNG = [
   [13.455, 121.85],
   [13.455, 121.835]
 ];
+
+describe("Fresh GPS handoff", () => {
+  const now = 1_000_000;
+  const live = {
+    watching: true, hasRealFix: true, stale: false, lastFixMs: now - 1000,
+    permissionState: "granted", gpsProviderEnabled: true,
+    rawLocation: { latitude: 13.44661, longitude: 121.84173, deviceTimestamp: now - 1000 }
+  };
+
+  it("accepts only a current, valid device fix for ride origin", () => {
+    assert.equal(hasFreshLiveGpsFix(live, now), true);
+    assert.equal(hasFreshLiveGpsFix({ ...live, watching: false }, now), false);
+    assert.equal(hasFreshLiveGpsFix({ ...live, stale: true }, now), false);
+    assert.equal(hasFreshLiveGpsFix({ ...live, permissionState: "denied" }, now), false);
+    assert.equal(hasFreshLiveGpsFix({ ...live, gpsProviderEnabled: false }, now), false);
+    assert.equal(hasFreshLiveGpsFix({ ...live, lastFixMs: now - 26_000 }, now), false);
+    assert.equal(hasFreshLiveGpsFix({ ...live, rawLocation: { ...live.rawLocation, deviceTimestamp: now - 26_000 } }, now), false);
+    assert.equal(hasFreshLiveGpsFix({ ...live, rawLocation: { ...live.rawLocation, deviceTimestamp: now + 1 } }, now), false);
+    assert.equal(hasFreshLiveGpsFix({ ...live, rawLocation: { ...live.rawLocation, isMock: true } }, now), false);
+    assert.equal(hasFreshLiveGpsFix({ ...live, rawLocation: { ...live.rawLocation, latitude: 0, longitude: 0 } }, now), false);
+  });
+});
 
 describe("TEST A — Coordinate Validation & WGS84 EPSG:4326 Standard", () => {
   it("validates latitude and longitude numeric ranges", () => {
@@ -683,7 +706,7 @@ describe("TEST D — Geodesic Distance, Bearing, Gap Segmentation, Thinning & Sp
     assert.equal(closeBoac.confidence, "centroid_nearest");
     assert.equal(closeBoac.municipality, "Boac");
     assert.equal(closeBoac.barangay, "San Miguel (Pob.)");
-    assert.equal(closeBoac.label, "Brgy. San Miguel (Pob.), Boac");
+    assert.equal(closeBoac.label, "Near Brgy. San Miguel (Pob.), Boac");
 
     const nearBalanacan = resolveMarinduqueAreaContext({
       lat: 13.5385,
