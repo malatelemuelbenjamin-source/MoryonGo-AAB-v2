@@ -25,7 +25,7 @@ import {
   updateDoc,
   writeBatch
 } from "firebase/firestore";
-import { OperationType, auth, db, googleProvider, handleFirestoreError } from "../firebase";
+import { OperationType, app, auth, db, googleProvider, handleFirestoreError } from "../firebase";
 import { useMoryon } from "./MoryonContext";
 import type { SavedPlace, TransportMode } from "../types/moryon";
 import type { RideLogFareStatus, RideLogSource } from "../types/rideLog";
@@ -152,9 +152,11 @@ function friendlyAuthError(err: unknown, fil: boolean): string {
       : "Network unavailable. Connect to the internet and try again.";
   }
   if (code === "auth/unauthorized-domain") {
+    const host = typeof window !== "undefined" ? window.location.hostname : "";
+    const pid = app.options.projectId || "";
     return fil
-      ? "Hindi pa awtorisado ang domain na ito sa Firebase Auth."
-      : "This domain is not yet authorized in Firebase Authentication settings.";
+      ? `Hindi pa awtorisado ang domain na ito (${host}) sa Firebase Auth (${pid}).`
+      : `Domain "${host}" is not yet authorized in Firebase Authentication settings (${pid}).`;
   }
   if (code === "resource-exhausted") {
     return fil

@@ -38,6 +38,9 @@ npm run lint          # Runs ESLint on src/
 
 The Android wrapper (`app/`) bundles the built web app from `app/src/main/assets/www/`.
 
-- **GitHub Actions**: Pushing to `main` (or running the `Build MoryonGo Android APK` workflow manually) automatically builds and uploads `MoryonGo-v2.5.apk` ready for download.
-- **Local / Android Studio**: Run `npm run build:android` then `./gradlew assembleRelease` (outputs to `app/build/outputs/apk/release/`). To sign with your own release keystore, provide `keystore.properties` or `MORYONGO_KEYSTORE_*` environment variables.
+- **Direct Phone Download (GitHub Releases):** Once synced to `main`, GitHub Actions automatically builds and publishes `MoryonGo-v2.5.apk` to Releases so anyone can download it directly on their cellphone without signing into GitHub:
+  - Latest Release page: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest`
+  - Direct APK download: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest/download/MoryonGo-v2.5.apk`
+- **GitHub Actions:** Pushing to `main` (or running the `Build MoryonGo Android APK` workflow manually) automatically builds, uploads the workflow artifact, and updates the public `MoryonGo-v2.5.apk` release asset.
+- **Local / Android Studio:** Run `npm run build:android` then `./gradlew assembleRelease` (outputs to `app/build/outputs/apk/release/`). To sign with your own release keystore, provide `keystore.properties` or `MORYONGO_KEYSTORE_*` environment variables.
 
