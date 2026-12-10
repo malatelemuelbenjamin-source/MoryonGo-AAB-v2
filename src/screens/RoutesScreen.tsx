@@ -13,7 +13,8 @@ export const RoutesScreen: React.FC = () => {
     fareReports,
     savedRouteIds,
     toggleSaveRoute,
-    userLocation,
+    userLiveTelemetry,
+    locateUserOnMap,
     originPoint,
     prefs,
     setHighlightedRouteId,
@@ -36,6 +37,10 @@ export const RoutesScreen: React.FC = () => {
   const [expandedRouteId, setExpandedRouteId] = useState<string | null>(null);
   const [dirBack, setDirBack] = useState<Record<string, boolean>>({});
 
+  const hasRealGps = userLiveTelemetry.hasRealFix && userLiveTelemetry.displayLocation !== null;
+  const refLat = hasRealGps ? userLiveTelemetry.displayLocation!.lat : MUNI_CENTERS[0][1];
+  const refLng = hasRealGps ? userLiveTelemetry.displayLocation!.lng : MUNI_CENTERS[0][2];
+
   const proxMap = useMemo(() => {
     const map = new Map<string, { stop: (typeof stops)[number] | null; km: number }>();
     for (const r of mergedRoutes) {
@@ -44,7 +49,7 @@ export const RoutesScreen: React.FC = () => {
       for (const sid of r.stopIds || []) {
         const st = stops.find((s) => s.id === sid);
         if (!st) continue;
-        const d = haversineKm(userLocation.lat, userLocation.lng, st.lat, st.lng) * 1.24;
+        const d = haversineKm(refLat, refLng, st.lat, st.lng);
         if (d < bestKm) {
           bestKm = d;
           bestStop = st;
@@ -53,7 +58,7 @@ export const RoutesScreen: React.FC = () => {
       map.set(r.id, { stop: bestStop, km: bestKm });
     }
     return map;
-  }, [mergedRoutes, stops, userLocation.lat, userLocation.lng]);
+  }, [mergedRoutes, stops, refLat, refLng]);
 
   const q = search.trim().toLowerCase();
 
@@ -83,7 +88,7 @@ export const RoutesScreen: React.FC = () => {
         (r.origin || "").toLowerCase().includes(q) ||
         (r.destination || "").toLowerCase().includes(q);
       if (!matchQ) return false;
-      if (routeFilter === "near_you") return (proxMap.get(r.id)?.km ?? Infinity) <= 6.0;
+      if (routeFilter === "near_you") return hasRealGps && (proxMap.get(r.id)?.km ?? Infinity) <= 6.0;
       if (routeFilter === "observed") return !!latestDriverFare(fareReports, r.id, "all");
       if (routeFilter === "saved") return savedRouteIds.includes(r.id);
       return true;
@@ -94,7 +99,7 @@ export const RoutesScreen: React.FC = () => {
         ? a.name.localeCompare(b.name)
         : (proxMap.get(a.id)?.km ?? Infinity) - (proxMap.get(b.id)?.km ?? Infinity)
     );
-  }, [mergedRoutes, modeFilter, q, routeFilter, routeSort, proxMap, fareReports, savedRouteIds]);
+  }, [mergedRoutes, modeFilter, q, routeFilter, routeSort, proxMap, fareReports, savedRouteIds, hasRealGps]);
 
   if (viewMode === "terminals") {
     return (
@@ -159,10 +164,14 @@ export const RoutesScreen: React.FC = () => {
               <p className="body-sm">Try clearing your search or selecting All municipalities.</p>
             </div>
           ) : (
-            filteredTerminals.map((t) => {
-              const km = haversineKm(userLocation.lat, userLocation.lng, t.lat, t.lng) * 1.24;
+            filteredTerminals.map((t, idx) => {
+              const km = haversineKm(refLat, refLng, t.lat, t.lng);
               return (
-                <div key={t.id} className="moryon-card pad-14 stack-10">
+                <div
+                  key={t.id}
+                  className="moryon-card pad-14 stack-10 route-card-animated"
+                  style={{ "--card-i": Math.min(idx, 10) } as React.CSSProperties}
+                >
                   <div className="row-between">
                     <div className="row" style={{ gap: 6 }}>
                       <span className={`mode-badge ${t.mode}`}>{modeLabel(t.mode)}</span>
@@ -170,7 +179,9 @@ export const RoutesScreen: React.FC = () => {
                         {statusLabel(t.verificationStatus || "verified")}
                       </span>
                     </div>
-                    <span className="body-sm">{km.toFixed(1)} km away</span>
+                    <span className="body-sm">
+                      {km.toFixed(1)} km {hasRealGps ? "away (direct)" : "from Boac ref"}
+                    </span>
                   </div>
                   <div>
                     <div className="title-md">{t.name}</div>
@@ -287,7 +298,24 @@ export const RoutesScreen: React.FC = () => {
       </header>
 
       <div className="scroll-body">
-        {filteredRoutes.length === 0 ? (
+        {routeFilter === "near_you" && !hasRealGps ? (
+          <div className="moryon-card pad-14 stack-8" style={{ textAlign: "center", padding: 24 }}>
+            <div className="title-sm">Live GPS required for routes near you</div>
+            <p className="body-sm">
+              Enable your phone&apos;s real GPS location so MoryonGo can measure true distance from your actual position (never guessed).
+            </p>
+            <div>
+              <button
+                type="button"
+                className="crimson-btn"
+                style={{ width: "auto", padding: "0 16px" }}
+                onClick={() => locateUserOnMap({ openSmartRide: false })}
+              >
+                📡 Start Live GPS
+              </button>
+            </div>
+          </div>
+        ) : filteredRoutes.length === 0 ? (
           <div className="moryon-card pad-14" style={{ textAlign: "center", padding: 24 }}>
             <div className="title-sm">No routes found for this filter</div>
             <p className="body-sm">
@@ -295,7 +323,7 @@ export const RoutesScreen: React.FC = () => {
             </p>
           </div>
         ) : (
-          filteredRoutes.map((r) => {
+          filteredRoutes.map((r, idx) => {
             const saved = savedRouteIds.includes(r.id);
             const expanded = expandedRouteId === r.id;
             const fare = latestDriverFare(fareReports, r.id, "all");
@@ -307,7 +335,11 @@ export const RoutesScreen: React.FC = () => {
             const displayStops = isBack ? [...orderedStops].reverse() : orderedStops;
 
             return (
-              <div key={r.id} className="moryon-card pad-14 stack-10">
+              <div
+                key={r.id}
+                className="moryon-card pad-14 stack-10 route-card-animated"
+                style={{ "--card-i": Math.min(idx, 10) } as React.CSSProperties}
+              >
                 <div className="row-between">
                   <div className="row" style={{ gap: 6 }}>
                     <span className="route-pill" style={{ background: r.color || "#B3122C" }}>
@@ -334,8 +366,10 @@ export const RoutesScreen: React.FC = () => {
                 >
                   <div className="title-md">{r.name}</div>
                   {prox && prox.stop && Number.isFinite(prox.km) && (
-                    <div className="body-sm" style={{ color: "var(--leaf)", fontWeight: 700 }}>
-                      Nearest boarding: {prox.stop.name} · {prox.km.toFixed(1)} km from you
+                    <div className="body-sm" style={{ color: hasRealGps ? "var(--leaf)" : "var(--ink-soft)", fontWeight: 700 }}>
+                      {hasRealGps
+                        ? `Nearest boarding: ${prox.stop.name} · ${prox.km.toFixed(1)} km from you (direct)`
+                        : `Boarding stop: ${prox.stop.name} · ${prox.km.toFixed(1)} km from Boac ref (GPS off)`}
                     </div>
                   )}
                   <div className="body-sm">
@@ -390,16 +424,17 @@ export const RoutesScreen: React.FC = () => {
                   </div>
                 </div>
 
-                {expanded && (
-                  <>
-                    <div className="h-divider" />
-                    <div className="stack-8">
+                <div className={`route-stops-collapse${expanded ? " open" : ""}`} aria-hidden={!expanded}>
+                  <div className="route-stops-collapse-inner">
+                    <div className="stack-8" style={{ paddingTop: 2 }}>
+                      <div className="h-divider" />
                       <div className="row-between">
                         <div className="label-xs">STOPS ALONG CORRIDOR</div>
                         <div className="row" style={{ gap: 6 }}>
                           <button
                             className={`filter-chip${!isBack ? " active" : ""}`}
                             type="button"
+                            tabIndex={expanded ? 0 : -1}
                             style={{ minHeight: 28, padding: "0 10px", fontSize: "0.74rem" }}
                             onClick={() => setDirBack((d) => ({ ...d, [r.id]: false }))}
                           >
@@ -408,6 +443,7 @@ export const RoutesScreen: React.FC = () => {
                           <button
                             className={`filter-chip${isBack ? " active" : ""}`}
                             type="button"
+                            tabIndex={expanded ? 0 : -1}
                             style={{ minHeight: 28, padding: "0 10px", fontSize: "0.74rem" }}
                             onClick={() => setDirBack((d) => ({ ...d, [r.id]: true }))}
                           >
@@ -416,7 +452,7 @@ export const RoutesScreen: React.FC = () => {
                         </div>
                       </div>
                       {displayStops.map((st, i) => {
-                        const isNear = prox && prox.stop && prox.stop.id === st.id;
+                        const isNear = hasRealGps && prox && prox.stop && prox.stop.id === st.id;
                         return (
                           <div
                             key={`${st.id}-${i}`}
@@ -438,6 +474,7 @@ export const RoutesScreen: React.FC = () => {
                       <button
                         className="outline-btn"
                         type="button"
+                        tabIndex={expanded ? 0 : -1}
                         style={{ minHeight: 38 }}
                         onClick={() =>
                           shareTextOrCopy(
@@ -449,8 +486,8 @@ export const RoutesScreen: React.FC = () => {
                         ↗ Share route &amp; stops
                       </button>
                     </div>
-                  </>
-                )}
+                  </div>
+                </div>
               </div>
             );
           })

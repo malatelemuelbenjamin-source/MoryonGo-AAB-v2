@@ -113,6 +113,7 @@ import {
 import type { GpsPermissionState } from "../types/moryon";
 import { readJson, writeJson } from "../utils/storage";
 import { resolveMapPerfProfile } from "../utils/mapCameraMath";
+import { isBundledAndroidWebView } from "../utils/platform";
 import type {
   TricycleFareAuditEntry,
   TricycleFareMutationResult,
@@ -613,7 +614,7 @@ interface MoryonContextValue {
 
   // Saved Items & Recents
   savedPlaces: SavedPlace[];
-  addSavedPlace: (place: Omit<SavedPlace, "id">) => void;
+  addSavedPlace: (place: Omit<SavedPlace, "id">, options?: { id?: string; silent?: boolean }) => void;
   deleteSavedPlace: (id: string) => void;
   savedRouteIds: string[];
   toggleSaveRoute: (routeId: string) => void;
@@ -711,7 +712,7 @@ interface MoryonContextValue {
 
   // Ride Logs (Local Storage Trip, Route & Historical Fare Persistence)
   rideLogs: RideLogEntry[];
-  addRideLog: (input: RideLogInput) => RideLogEntry;
+  addRideLog: (input: RideLogInput, options?: { silent?: boolean }) => RideLogEntry;
   logPlannedTrip: (plan: TripPlan, opts?: { notes?: string; farePaidPhp?: number | null }) => RideLogEntry;
   updateRideLogNotes: (id: string, notes: string, fareOverridePhp?: number | null) => void;
   deleteRideLog: (id: string) => void;
@@ -1005,6 +1006,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const lastMeterTickAtRef = useRef<number>(Date.now());
   const pendingPostAuthActionRef = useRef<
     | null
+    | { type: "live_gps_only" }
     | { type: "live_gps_smart_ride" }
     | {
         type: "smart_ride_wizard";
@@ -2484,6 +2486,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (
       featureLabel: string,
       pendingAction?:
+        | { type: "live_gps_only" }
         | { type: "live_gps_smart_ride" }
         | {
             type: "smart_ride_wizard";
@@ -2491,7 +2494,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             options?: { routeId?: string | null; vehicleType?: SmartRideVehicleType };
           }
     ): boolean => {
-      if (auth.currentUser) return true;
+      if (auth.currentUser || isBundledAndroidWebView()) return true;
       pendingPostAuthActionRef.current = pendingAction ?? null;
       const msg =
         prefs.language === "fil"
@@ -4003,7 +4006,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (
         !requireSignedInForTracking(
           wantSmartRide ? "Live GPS & Smart Ride" : "Live GPS Tracking",
-          wantSmartRide ? { type: "live_gps_smart_ride" } : undefined
+          wantSmartRide ? { type: "live_gps_smart_ride" } : { type: "live_gps_only" }
         )
       ) {
         return;
@@ -4169,17 +4172,26 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Saved Places / Routes / Trips
   const addSavedPlace = useCallback(
-    (place: Omit<SavedPlace, "id">) => {
+    (place: Omit<SavedPlace, "id">, options?: { id?: string; silent?: boolean }) => {
+      const nextId =
+        options?.id && options.id.trim().length > 0
+          ? options.id.trim()
+          : `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       setSavedPlaces((prev) => {
+        if (options?.id && prev.some((p) => p.id === nextId)) {
+          return prev;
+        }
         const filtered =
           place.label === "Home" || place.label === "Work"
             ? prev.filter((p) => p.label.toLowerCase() !== place.label.toLowerCase())
             : prev;
-        const next = [{ ...place, id: "sp_" + Date.now() }, ...filtered];
+        const next = [{ ...place, id: nextId }, ...filtered];
         writeJson(STORAGE_KEYS.savedPlaces, next);
         return next;
       });
-      showToast(`Saved ${place.label}`);
+      if (!options?.silent) {
+        showToast(`Saved ${place.label}`);
+      }
     },
     [showToast]
   );
@@ -4915,22 +4927,32 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [requireSignedInForTracking, setFollowUserLocation, showToast, startWalkGpsWatchInternal]
   );
 
-  // Resume pending Live GPS + Smart Ride trigger seamlessly right after Sign-In completes
+  // Resume pending Live GPS + Smart Ride trigger (or close auth modal cleanly) right after Sign-In completes
+  const wasSignedInForModalRef = useRef<boolean>(Boolean(auth.currentUser));
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (fbUser) => {
+      const wasSignedIn = wasSignedInForModalRef.current;
+      wasSignedInForModalRef.current = Boolean(fbUser);
       if (!fbUser) return;
       const pending = pendingPostAuthActionRef.current;
-      if (!pending) return;
-      pendingPostAuthActionRef.current = null;
-      setActiveModal((cur) => (cur?.type === "auth" ? null : cur));
-      window.setTimeout(() => {
-        if (!auth.currentUser) return;
-        if (pending.type === "live_gps_smart_ride") {
-          locateUserOnMap({ openSmartRide: true });
-        } else if (pending.type === "smart_ride_wizard") {
-          openSmartRideWizard(pending.initialDestination, pending.options);
-        }
-      }, 60);
+      if (pending) {
+        pendingPostAuthActionRef.current = null;
+        setActiveModal((cur) => (cur?.type === "auth" ? null : cur));
+        window.setTimeout(() => {
+          if (!auth.currentUser) return;
+          if (pending.type === "live_gps_only") {
+            locateUserOnMap({ openSmartRide: false });
+          } else if (pending.type === "live_gps_smart_ride") {
+            locateUserOnMap({ openSmartRide: true });
+          } else if (pending.type === "smart_ride_wizard") {
+            openSmartRideWizard(pending.initialDestination, pending.options);
+          }
+        }, 60);
+        return;
+      }
+      if (!wasSignedIn) {
+        setActiveModal((cur) => (cur?.type === "auth" ? null : cur));
+      }
     });
     return () => unsub();
   }, [locateUserOnMap, openSmartRideWizard]);
@@ -5130,10 +5152,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const addRideLog = useCallback(
-    (input: RideLogInput): RideLogEntry => {
+    (input: RideLogInput, options?: { silent?: boolean }): RideLogEntry => {
       const entry = buildRideLogFromInput(input);
-      setRideLogs((prev) => writeRideLogsToStorage([entry, ...prev], STORAGE_KEYS.rideLogs));
-      showToast("Saved to Ride Logs");
+      setRideLogs((prev) => {
+        if (prev.some((item) => item.id === entry.id)) return prev;
+        return writeRideLogsToStorage([entry, ...prev], STORAGE_KEYS.rideLogs);
+      });
+      if (!options?.silent) {
+        showToast("Saved to Ride Logs");
+      }
       return entry;
     },
     [showToast]

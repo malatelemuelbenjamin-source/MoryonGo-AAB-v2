@@ -1202,8 +1202,17 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast("Cleared cached SolarVision radiation data");
   }, [showToast]);
 
+  const [solarNowBucket, setSolarNowBucket] = useState<number>(() => Math.floor(Date.now() / 60_000));
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setSolarNowBucket(Math.floor(Date.now() / 60_000));
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const solarMunicipalSamples = useMemo(() => {
-    const nowMs = Date.now();
+    const nowMs = solarNowBucket * 60_000;
     const out: Partial<Record<MunicipalityName, SolarResolvedSample>> = {};
     for (const def of MARINDUQUE_MUNICIPALITY_COORDS) {
       out[def.name] = resolveSolarSample({
@@ -1215,10 +1224,10 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
     }
     return out;
-  }, [solarBundles, municipalityWeather, solarPrefs.selectedTimeIso]);
+  }, [solarBundles, municipalityWeather, solarPrefs.selectedTimeIso, solarNowBucket]);
 
   const activeSolarSample = useMemo<SolarResolvedSample>(() => {
-    const nowMs = Date.now();
+    const nowMs = solarNowBucket * 60_000;
     if (solarPrefs.focusTarget === "gps" && solarGpsCoords.usingDeviceGps) {
       const nearest = findNearestMunicipalityDef(solarGpsCoords.lat, solarGpsCoords.lng);
       const bundle = solarGpsBundle ?? solarBundles[nearest.name];
@@ -1247,6 +1256,7 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })
     );
   }, [
+    solarNowBucket,
     solarPrefs.focusTarget,
     solarPrefs.selectedTimeIso,
     solarGpsCoords.usingDeviceGps,

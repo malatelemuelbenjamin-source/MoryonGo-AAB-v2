@@ -60,6 +60,7 @@ export interface RideLogEntry {
 }
 
 export interface RideLogInput {
+  id?: string;
   source?: RideLogSource;
   sourceRecordId?: string | null;
   tripCode?: string | null;

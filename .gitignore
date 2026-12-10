@@ -5,3 +5,8 @@ dist
 .env
 .env.*
 !.env.example
+keystore.properties
+*.keystore
+*.jks
+app/build/
+

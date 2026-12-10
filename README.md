@@ -28,7 +28,16 @@ MoryonGo is a commuter navigation web application built for Marinduque across al
 
 ```bash
 npm install
-npm run dev     # Starts Vite dev server on http://0.0.0.0:3000
-npm run build   # Type-checks with tsc -b and builds with Vite
-npm run lint    # Runs ESLint on src/
+npm run dev           # Starts Vite dev server on http://0.0.0.0:3000
+npm run build         # Type-checks with tsc -b and builds with Vite
+npm run build:android # Builds web assets and syncs them into app/src/main/assets/www/
+npm run lint          # Runs ESLint on src/
 ```
+
+## Android APK Build & Distribution
+
+The Android wrapper (`app/`) bundles the built web app from `app/src/main/assets/www/`.
+
+- **GitHub Actions**: Pushing to `main` (or running the `Build MoryonGo Android APK` workflow manually) automatically builds and uploads `MoryonGo-v2.5.apk` ready for download.
+- **Local / Android Studio**: Run `npm run build:android` then `./gradlew assembleRelease` (outputs to `app/build/outputs/apk/release/`). To sign with your own release keystore, provide `keystore.properties` or `MORYONGO_KEYSTORE_*` environment variables.
+

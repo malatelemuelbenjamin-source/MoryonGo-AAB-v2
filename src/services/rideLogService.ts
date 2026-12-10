@@ -239,8 +239,11 @@ export function buildRideLogFromInput(input: RideLogInput): RideLogEntry {
       ? nearestMunicipalityName(input.destinationLat, input.destinationLng)
       : "Boac");
 
+  const customId =
+    typeof input.id === "string" && input.id.trim().length > 0 ? input.id.trim() : null;
+
   return {
-    id: `rlog_${endedAtMs}_${Math.random().toString(36).slice(2, 6)}`,
+    id: customId ?? `rlog_${endedAtMs}_${Math.random().toString(36).slice(2, 6)}`,
     source: input.source || "manual",
     sourceRecordId: input.sourceRecordId ?? null,
     tripCode: input.tripCode ?? `RL-${String(endedAtMs).slice(-4)}`,

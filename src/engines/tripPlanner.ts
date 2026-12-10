@@ -13,7 +13,7 @@ import type {
   TripOption,
   TripPlan
 } from "../types/moryon";
-import { applyFareType, formatPeso, haversineKm, roadApproxKm } from "../utils/geoMath";
+import { applyFareType, formatPeso, haversineKm } from "../utils/geoMath";
 
 export function nearestStops(
   point: { lat: number; lng: number },
@@ -21,7 +21,7 @@ export function nearestStops(
   limit = 6
 ): { stop: StopData; km: number }[] {
   return stops
-    .map((s) => ({ stop: s, km: roadApproxKm(point.lat, point.lng, s.lat, s.lng) }))
+    .map((s) => ({ stop: s, km: haversineKm(point.lat, point.lng, s.lat, s.lng) }))
     .sort((a, b) => a.km - b.km)
     .slice(0, limit);
 }
@@ -94,7 +94,7 @@ function computeRouteSegmentKm(
   }
   const polyKm = polylineLengthKm(segCoords);
   if (polyKm >= 0.4) return Math.round(polyKm * 100) / 100;
-  return Math.max(0.8, haversineKm(fromStop.lat, fromStop.lng, toStop.lat, toStop.lng) * 1.28);
+  return Math.round(Math.max(0.1, haversineKm(fromStop.lat, fromStop.lng, toStop.lat, toStop.lng)) * 100) / 100;
 }
 
 export function computeTripOptions(params: {

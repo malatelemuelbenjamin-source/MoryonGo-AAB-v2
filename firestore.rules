@@ -21,7 +21,8 @@ service cloud.firestore {
     function isAdmin() {
       return isVerified() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'lemuelbenjamin.malate@gmail.com'
+        (request.auth.token.email is string &&
+          request.auth.token.email.lower() == 'lemuelbenjamin.malate@gmail.com')
       );
     }
 
@@ -249,7 +250,8 @@ service cloud.firestore {
         isOwner(userId) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().role == 'commuter' &&
-        incoming().email == request.auth.token.email &&
+        request.auth.token.email is string &&
+        incoming().email.lower() == request.auth.token.email.lower() &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 

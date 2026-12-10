@@ -123,15 +123,13 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
     hasLiveGpsSource ? "live_gps" : "route_choice"
   );
   const [manualDistanceKm, setManualDistanceKm] = useState<string>(() =>
-    String(
-      smartRideSession
-        ? (smartRideSession.distanceMeters / 1000).toFixed(2)
-        : activePlan?.totalDistanceKm
-          ? activePlan.totalDistanceKm.toFixed(2)
-          : initialRouteObj?.distanceKm
-            ? initialRouteObj.distanceKm.toFixed(2)
-            : "4.0"
-    )
+    smartRideSession
+      ? (smartRideSession.distanceMeters / 1000).toFixed(2)
+      : activePlan?.totalDistanceKm
+        ? activePlan.totalDistanceKm.toFixed(2)
+        : initialRouteObj?.distanceKm
+          ? initialRouteObj.distanceKm.toFixed(2)
+          : ""
   );
 
   const selectedRouteObj = useMemo(() => {
@@ -282,12 +280,76 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
     manualDistanceKm
   ]);
 
+  const originCoord = useMemo<{
+    name: string;
+    lat: number | null;
+    lng: number | null;
+  }>(() => {
+    if (smartRideSession) {
+      return {
+        name: smartRideSession.originLabel,
+        lat: smartRideSession.originLat,
+        lng: smartRideSession.originLng
+      };
+    }
+    if (userLiveTelemetry.hasRealFix) {
+      const gpsLat =
+        userLiveTelemetry.rawLocation?.latitude ??
+        userLiveTelemetry.displayLocation?.lat ??
+        null;
+      const gpsLng =
+        userLiveTelemetry.rawLocation?.longitude ??
+        userLiveTelemetry.displayLocation?.lng ??
+        null;
+      return {
+        name: userLiveTelemetry.areaContext?.label || "Live Phone GPS",
+        lat: gpsLat,
+        lng: gpsLng
+      };
+    }
+    if (routeChoice === ACTIVE_PLAN_ROUTE_VALUE && activePlan) {
+      const firstCoord = activePlan.geometry?.[0];
+      return {
+        name: activePlan.fromName,
+        lat: originPoint.name === activePlan.fromName ? originPoint.lat : firstCoord ? firstCoord[1] : null,
+        lng: originPoint.name === activePlan.fromName ? originPoint.lng : firstCoord ? firstCoord[0] : null
+      };
+    }
+    if (selectedRouteObj) {
+      const startStopId = (selectedRouteObj.stopIds || [])[0];
+      const startStop = startStopId ? stops.find((s) => s.id === startStopId) : null;
+      const firstCoord = selectedRouteObj.coords?.[0];
+      return {
+        name: startStop?.name || selectedRouteObj.origin || selectedRouteObj.name,
+        lat: startStop?.lat ?? (firstCoord ? firstCoord[1] : null),
+        lng: startStop?.lng ?? (firstCoord ? firstCoord[0] : null)
+      };
+    }
+    return {
+      name: distanceSource === "manual" ? `${effectiveMunicipality} Manual Entry` : "Awaiting Live GPS",
+      lat: null,
+      lng: null
+    };
+  }, [
+    smartRideSession,
+    userLiveTelemetry.hasRealFix,
+    userLiveTelemetry.rawLocation?.latitude,
+    userLiveTelemetry.rawLocation?.longitude,
+    userLiveTelemetry.displayLocation?.lat,
+    userLiveTelemetry.displayLocation?.lng,
+    userLiveTelemetry.areaContext?.label,
+    routeChoice,
+    activePlan,
+    originPoint.name,
+    originPoint.lat,
+    originPoint.lng,
+    selectedRouteObj,
+    stops,
+    distanceSource,
+    effectiveMunicipality
+  ]);
+
   const fareEstimate = useMemo(() => {
-    const originName =
-      smartRideSession?.originLabel ||
-      (routeChoice === ACTIVE_PLAN_ROUTE_VALUE && activePlan
-        ? activePlan.fromName
-        : originPoint.name);
     const destName =
       targetCoord?.name ||
       selectedRouteObj?.destination ||
@@ -303,18 +365,10 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
       passengerCount,
       routeId: vehicleType === "jeepney" ? selectedRouteObj?.id || null : null,
       selectedStageId: vehicleType === "jeepney" ? selectedStageId || null : null,
-      originName,
+      originName: originCoord.name,
       destinationName: destName,
-      originLat: userLiveTelemetry.hasRealFix
-        ? userLiveTelemetry.rawLocation?.latitude ?? userLiveTelemetry.displayLocation?.lat ?? null
-        : distanceSource === "live_gps"
-          ? null
-          : originPoint.lat,
-      originLng: userLiveTelemetry.hasRealFix
-        ? userLiveTelemetry.rawLocation?.longitude ?? userLiveTelemetry.displayLocation?.lng ?? null
-        : distanceSource === "live_gps"
-          ? null
-          : originPoint.lng,
+      originLat: originCoord.lat,
+      originLng: originCoord.lng,
       destinationLat: targetCoord?.lat ?? null,
       destinationLng: targetCoord?.lng ?? null,
       destinationFareRecordId:
@@ -327,12 +381,9 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
       isEstimated: true
     });
   }, [
-    smartRideSession?.originLabel,
-    routeChoice,
-    activePlan,
-    originPoint.name,
-    originPoint.lat,
-    originPoint.lng,
+    originCoord.name,
+    originCoord.lat,
+    originCoord.lng,
     targetCoord,
     selectedRouteObj,
     effectiveMunicipality,
@@ -342,12 +393,6 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
     tricycleTripType,
     passengerCount,
     selectedStageId,
-    userLiveTelemetry.hasRealFix,
-    userLiveTelemetry.rawLocation?.latitude,
-    userLiveTelemetry.rawLocation?.longitude,
-    userLiveTelemetry.displayLocation?.lat,
-    userLiveTelemetry.displayLocation?.lng,
-    distanceSource,
     selectedTrikeRecordId,
     selectedTrikeZoneId,
     smartFareRules,
@@ -399,11 +444,7 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
   };
 
   const handleSaveEstimateToRideLogs = () => {
-    const originName =
-      smartRideSession?.originLabel ||
-      (routeChoice === ACTIVE_PLAN_ROUTE_VALUE && activePlan
-        ? activePlan.fromName
-        : originPoint.name);
+    const originName = originCoord.name;
     const destName =
       targetCoord?.name ||
       selectedRouteObj?.destination ||
@@ -422,16 +463,8 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
       tricycleTripType: vehicleType === "tricycle" ? tricycleTripType : undefined,
       passengerCount: vehicleType === "tricycle" ? passengerCount : 1,
       originName,
-      originLat: userLiveTelemetry.hasRealFix
-        ? userLiveTelemetry.rawLocation?.latitude ?? userLiveTelemetry.displayLocation?.lat ?? null
-        : distanceSource === "live_gps"
-          ? null
-          : originPoint.lat,
-      originLng: userLiveTelemetry.hasRealFix
-        ? userLiveTelemetry.rawLocation?.longitude ?? userLiveTelemetry.displayLocation?.lng ?? null
-        : distanceSource === "live_gps"
-          ? null
-          : originPoint.lng,
+      originLat: originCoord.lat,
+      originLng: originCoord.lng,
       destinationName: destName,
       destinationMunicipality: effectiveMunicipality,
       destinationLat: targetCoord?.lat ?? null,
@@ -728,6 +761,7 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
                 step="0.1"
                 min="0"
                 max="150"
+                placeholder="Enter km (e.g. 3.5)"
                 data-testid="fare_calc_manual_km_input"
                 className="field-input grow"
                 value={manualDistanceKm}

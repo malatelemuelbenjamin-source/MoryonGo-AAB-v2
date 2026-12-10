@@ -108,7 +108,7 @@ export const PlacesDirectoryModal: React.FC = () => {
         </div>
 
         {filtered.length === 0 ? (
-          <div className="moryon-card pad-14 stack-8" style={{ background: "var(--surface-2)" }}>
+          <div className="moryon-card pad-10 stack-6" style={{ background: "var(--surface-2)" }}>
             <div className="title-sm">
               {fil ? "Walang nahanap na naka-verify o OSM na lugar" : "No mapped places match this filter yet"}
             </div>
@@ -148,6 +148,16 @@ export const PlacesDirectoryModal: React.FC = () => {
             );
           })
         )}
+      </div>
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        <button
+          type="button"
+          className="outline-btn"
+          style={{ width: "auto", minHeight: 38, padding: "0 16px" }}
+          onClick={closeModal}
+        >
+          {fil ? "Isara" : "Close"}
+        </button>
       </div>
     </ModalSheet>
   );
@@ -196,9 +206,19 @@ export const PlaceCorrectionModal: React.FC<{ place: MarinduquePlace }> = ({ pla
             onChange={(e) => setNotes(e.target.value)}
           />
         </label>
-        <button className="crimson-btn" type="submit" style={{ minHeight: 44 }}>
-          Submit for Admin Review
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button
+            type="button"
+            className="outline-btn"
+            style={{ width: "auto", minHeight: 40, padding: "0 14px" }}
+            onClick={closeModal}
+          >
+            {fil ? "Kanselahin" : "Cancel"}
+          </button>
+          <button className="crimson-btn grow" type="submit" style={{ minHeight: 40 }}>
+            Submit for Admin Review
+          </button>
+        </div>
       </form>
     </ModalSheet>
   );
@@ -303,9 +323,19 @@ export const AdminAddPlaceModal: React.FC = () => {
         <div className="body-sm">
           Strict privacy: only add public places, government offices, or commercial establishments — never private residences.
         </div>
-        <button className="crimson-btn" type="submit" style={{ minHeight: 44 }}>
-          Save Verified Place
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button
+            type="button"
+            className="outline-btn"
+            style={{ width: "auto", minHeight: 40, padding: "0 14px" }}
+            onClick={closeModal}
+          >
+            Cancel
+          </button>
+          <button className="crimson-btn grow" type="submit" style={{ minHeight: 40 }}>
+            Save Verified Place
+          </button>
+        </div>
       </form>
     </ModalSheet>
   );

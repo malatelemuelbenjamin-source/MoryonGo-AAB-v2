@@ -34,37 +34,41 @@ export const SaniScreen: React.FC = () => {
           <React.Fragment key={m.id}>
             <div className={`bubble ${m.fromUser ? "user" : "bot"}`}>
               <div style={{ whiteSpace: "pre-line" }}>{m.text}</div>
-              {m.plan ? (
-                <button
-                  className="outline-btn"
-                  type="button"
-                  style={{
-                    marginTop: 8,
-                    minHeight: 38,
-                    borderColor: "var(--leaf)",
-                    color: "var(--leaf)",
-                    background: "var(--leaf-soft)"
-                  }}
-                  onClick={() => {
-                    if (!m.plan) return;
-                    const p: TripPlan = m.plan;
-                    const firstCoord = p.geometry?.[0];
-                    const lastCoord = p.geometry?.[p.geometry.length - 1];
-                    const fromStop = stops.find((s) => s.name === p.fromName);
-                    const toStop = stops.find((s) => s.name === p.toName);
-                    const fromPt: GeoPoint = fromStop
-                      ? { name: fromStop.name, lat: fromStop.lat, lng: fromStop.lng }
-                      : { name: p.fromName, lat: firstCoord ? firstCoord[1] : 13.4466, lng: firstCoord ? firstCoord[0] : 121.8417 };
-                    const toPt: GeoPoint = toStop
-                      ? { name: toStop.name, lat: toStop.lat, lng: toStop.lng }
-                      : { name: p.toName, lat: lastCoord ? lastCoord[1] : 13.4748, lng: lastCoord ? lastCoord[0] : 121.8606 };
-                    planAndFocusTrip(fromPt, toPt);
-                  }}
-                >
-                  Show this route on Map (
-                  {m.plan.totalFare ? formatPeso(m.plan.totalFare) : "Ask driver"})
-                </button>
-              ) : null}
+              {m.plan ? (() => {
+                const p: TripPlan = m.plan;
+                const firstCoord = p.geometry?.[0];
+                const lastCoord = p.geometry?.[p.geometry.length - 1];
+                const fromStop = stops.find((s) => s.name === p.fromName);
+                const toStop = stops.find((s) => s.name === p.toName);
+                const fromPt: GeoPoint | null = fromStop
+                  ? { name: fromStop.name, lat: fromStop.lat, lng: fromStop.lng }
+                  : firstCoord
+                    ? { name: p.fromName, lat: firstCoord[1], lng: firstCoord[0] }
+                    : null;
+                const toPt: GeoPoint | null = toStop
+                  ? { name: toStop.name, lat: toStop.lat, lng: toStop.lng }
+                  : lastCoord
+                    ? { name: p.toName, lat: lastCoord[1], lng: lastCoord[0] }
+                    : null;
+                if (!fromPt || !toPt) return null;
+                return (
+                  <button
+                    className="outline-btn"
+                    type="button"
+                    style={{
+                      marginTop: 8,
+                      minHeight: 38,
+                      borderColor: "var(--leaf)",
+                      color: "var(--leaf)",
+                      background: "var(--leaf-soft)"
+                    }}
+                    onClick={() => planAndFocusTrip(fromPt, toPt)}
+                  >
+                    Show this route on Map (
+                    {p.totalFare ? formatPeso(p.totalFare) : "Ask driver"})
+                  </button>
+                );
+              })() : null}
             </div>
             {!m.fromUser && m.suggestions && m.suggestions.length > 0 ? (
               <div className="chip-scroll">
@@ -304,12 +308,12 @@ const INFO_PAGES: Record<InfoTopic, { title: string; sub: string; sections: [str
     sub: "How MoryonGo handles your data",
     sections: [
       [
-        "Location permission",
-        "Location access is optional and only used when you tap My Location to center the map and find nearby Jeepney stops."
+        "Live GPS & Smart Ride",
+        "Device GPS is read only when you activate Live GPS Tracking or Smart Ride Tracking after signing in, and never uses simulated coordinates."
       ],
       [
-        "Driver-published fares only",
-        "MoryonGo displays only official fares published by registered Jeepney and Tricycle drivers and never fabricates estimates."
+        "Approved fares & weather layers",
+        "MoryonGo displays only official fares published by authorized operators/authorities and real Open-Meteo, PAGASA, RainViewer, and Himawari solar/weather datasets."
       ]
     ]
   },

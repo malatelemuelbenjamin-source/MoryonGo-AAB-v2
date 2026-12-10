@@ -27,7 +27,10 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({ onClose, children, maxWi
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-sheet" style={maxWidth ? { maxWidth } : undefined}>
+      <div
+        className="modal-sheet"
+        style={maxWidth ? { maxWidth: `min(${maxWidth}px, 95vw)` } : undefined}
+      >
         <div className="modal-handle-wrap" aria-hidden="true">
           <span className="modal-handle" />
         </div>
@@ -47,8 +50,12 @@ interface ModalHeaderProps {
 export const ModalHeader: React.FC<ModalHeaderProps> = ({ title, subtitle, onClose, extra }) => (
   <div className="modal-header-sticky row-between">
     <div className="grow" style={{ minWidth: 0 }}>
-      <h2 className="title-md" style={{ lineHeight: 1.2 }}>{title}</h2>
-      {subtitle ? <p className="body-sm" style={{ marginTop: 1 }}>{subtitle}</p> : null}
+      <h2 className="title-md" style={{ lineHeight: 1.2, fontSize: "0.96rem" }}>{title}</h2>
+      {subtitle ? (
+        <p className="body-sm" style={{ marginTop: 1, fontSize: "0.74rem", lineHeight: 1.3 }}>
+          {subtitle}
+        </p>
+      ) : null}
     </div>
     <div className="row" style={{ gap: 6, flexShrink: 0 }}>
       {extra}

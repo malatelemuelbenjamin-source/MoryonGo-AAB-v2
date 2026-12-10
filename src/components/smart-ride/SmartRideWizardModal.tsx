@@ -38,6 +38,7 @@ import {
   searchAllMarinduque
 } from "../../utils/geoMath";
 import { resolveMarinduqueAreaContext } from "../../utils/gpsEngine";
+import { isBundledAndroidWebView } from "../../utils/platform";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
 
 interface SmartRideWizardModalProps {
@@ -721,8 +722,8 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
 
   const parsedSearchCoord = useMemo(() => parseCoordinateQuery(destQuery), [destQuery]);
 
-  // STRICT SIGN-IN GATE
-  if (!user) {
+  // STRICT SIGN-IN GATE (web browsers; offline Android APK runs per-device without WebView OAuth popup)
+  if (!user && !isBundledAndroidWebView()) {
     return (
       <ModalSheet onClose={closeModal} maxWidth={440}>
         <ModalHeader
@@ -1957,8 +1958,10 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
             }}
           >
             <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-              TRIP SUMMARY · SIGNED IN AS{" "}
-              {(profile?.displayName || user.email || "USER").toUpperCase()}
+              TRIP SUMMARY ·{" "}
+              {user
+                ? `SIGNED IN AS ${(profile?.displayName || user?.email || "USER").toUpperCase()}`
+                : "DEVICE GPS MODE"}
             </div>
             <div className="row-between" style={{ gap: 8 }}>
               <span style={{ color: "var(--ink-soft)" }}>Start (Phone GPS)</span>

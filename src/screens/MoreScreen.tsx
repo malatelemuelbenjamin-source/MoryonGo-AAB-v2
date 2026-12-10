@@ -168,7 +168,7 @@ export const MoreScreen: React.FC = () => {
                 style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
               >
                 {authUser
-                  ? authUser.email
+                  ? authProfile?.email || authUser.email || ""
                   : driverProfile
                     ? `Registered ${modeLabel(driverProfile.vehicleType)} Operator · #${driverProfile.bodyNumber}`
                     : fil

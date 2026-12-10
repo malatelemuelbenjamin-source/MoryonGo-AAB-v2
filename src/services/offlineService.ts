@@ -82,13 +82,15 @@ export async function downloadOfflineRegion(params: {
 
   const coords = computeRegionTileCoords(def);
   offlineDownloadAbort[regionId] = false;
-  let done = prevStatus?.status === "paused" ? prevStatus.downloadedTiles || 0 : 0;
+  const resumeStartIdx = prevStatus?.status === "paused" ? Math.min(coords.length, prevStatus.downloadedTiles || 0) : 0;
+  let downloadedCount = prevStatus?.status === "paused" ? prevStatus.downloadedTiles || 0 : 0;
   let bytes = prevStatus?.status === "paused" ? prevStatus.bytes || 0 : 0;
+  let failedCount = 0;
 
   onProgress({
     status: "downloading",
     totalTiles: coords.length,
-    downloadedTiles: done,
+    downloadedTiles: downloadedCount,
     bytes,
     updatedAtMs: Date.now()
   });
@@ -102,12 +104,12 @@ export async function downloadOfflineRegion(params: {
     // ignore Cache API error
   }
 
-  for (let i = done; i < coords.length; i++) {
+  for (let i = resumeStartIdx; i < coords.length; i++) {
     if (offlineDownloadAbort[regionId]) {
       onProgress({
         status: "paused",
         totalTiles: coords.length,
-        downloadedTiles: i,
+        downloadedTiles: downloadedCount,
         bytes,
         updatedAtMs: Date.now()
       });
@@ -120,25 +122,33 @@ export async function downloadOfflineRegion(params: {
       if (res && res.ok) {
         const clone = res.clone();
         const blob = await res.blob();
-        bytes += blob.size || 14000;
+        if (blob.size > 0) {
+          bytes += blob.size;
+        }
         if (cache) await cache.put(url, clone);
+        downloadedCount += 1;
+      } else {
+        failedCount += 1;
       }
     } catch {
-      bytes += 12000;
+      failedCount += 1;
     }
-    done = i + 1;
-    if (done % 6 === 0 || done === coords.length) {
+    const processed = i + 1;
+    if (processed % 6 === 0 || processed === coords.length) {
+      const completedAll = processed === coords.length && failedCount === 0 && downloadedCount > 0;
       onProgress({
-        status: done === coords.length ? "downloaded" : "downloading",
+        status: completedAll ? "downloaded" : processed === coords.length ? "paused" : "downloading",
         totalTiles: coords.length,
-        downloadedTiles: done,
+        downloadedTiles: downloadedCount,
         bytes,
         updatedAtMs: Date.now()
       });
     }
     await new Promise((r) => setTimeout(r, 25));
   }
-  onComplete(def.nameEn);
+  if (downloadedCount > 0 && failedCount === 0) {
+    onComplete(def.nameEn);
+  }
 }
 
 export function abortOfflineRegionDownload(regionId: string): void {

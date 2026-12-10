@@ -267,7 +267,7 @@ export const SmartRideLiveHud: React.FC = () => {
         borderColor: s.arrival.insideGeofence ? "#059669" : "var(--primary)"
       }}
     >
-      <div className="row-between" style={{ gap: 4 }}>
+      <div className="card-sticky-head row-between" style={{ gap: 4 }}>
         <div className="row" style={{ gap: 4, flexWrap: "wrap", minWidth: 0 }}>
           <span className={`status-pill ${meta.pillClass}`}>{meta.label}</span>
           <span className={`mode-badge ${s.vehicleType}`}>

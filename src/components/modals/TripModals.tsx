@@ -92,17 +92,25 @@ export const TripPlannerModal: React.FC = () => {
           </select>
         </div>
 
-        <div className="row">
+        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           <button
             className="outline-btn"
             type="button"
-            style={{ width: "auto", padding: "0 14px" }}
+            style={{ width: "auto", padding: "0 12px" }}
+            onClick={closeModal}
+          >
+            Cancel
+          </button>
+          <button
+            className="outline-btn"
+            type="button"
+            style={{ width: "auto", padding: "0 12px" }}
             onClick={() => startMapPinPicker("destination")}
           >
             📍 Pick on map
           </button>
           <button
-            className="crimson-btn"
+            className="crimson-btn grow"
             type="button"
             onClick={() => {
               const s1 = stops.find((s) => s.id === origId);
@@ -136,7 +144,7 @@ export const RouteCompareModal: React.FC = () => {
         subtitle="Ranked strictly from verified Marinduque routes & operator fares"
         onClose={closeModal}
       />
-      <div className="stack-10" style={{ maxHeight: "60vh", overflowY: "auto" }}>
+      <div className="stack-8" style={{ maxHeight: "46dvh", overflowY: "auto" }}>
         {tripOptions.map((opt, idx) => {
           const p = opt.plan;
           const fareTxt = !p.hasUnverifiedFare && p.totalFare != null ? formatPeso(p.totalFare) : "Ask driver";
@@ -149,7 +157,7 @@ export const RouteCompareModal: React.FC = () => {
           return (
             <div
               key={`${opt.tag}-${idx}`}
-              className="moryon-card pad-14 stack-8"
+              className="moryon-card pad-10 stack-6"
               style={{
                 cursor: "pointer",
                 border: idx === selectedOptionIndex ? "2px solid var(--primary)" : "1px solid var(--line)"
@@ -178,6 +186,16 @@ export const RouteCompareModal: React.FC = () => {
             </div>
           );
         })}
+      </div>
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        <button
+          type="button"
+          className="outline-btn"
+          style={{ width: "auto", minHeight: 38, padding: "0 16px" }}
+          onClick={closeModal}
+        >
+          Close
+        </button>
       </div>
     </ModalSheet>
   );
@@ -275,12 +293,20 @@ export const MultiStopModal: React.FC = () => {
         ))}
       </div>
 
-      <div className="row" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        <button
+          className="outline-btn"
+          type="button"
+          style={{ width: "auto", minHeight: 38, padding: "0 12px" }}
+          onClick={closeModal}
+        >
+          Close
+        </button>
         {waypoints.length < 5 && (
           <button
             className="outline-btn"
             type="button"
-            style={{ minHeight: 40 }}
+            style={{ minHeight: 38 }}
             onClick={() => {
               const nextStop = stops.find((s) => !waypoints.some((w) => w.name === s.name)) || stops[0];
               if (!nextStop) return;
@@ -299,9 +325,9 @@ export const MultiStopModal: React.FC = () => {
           </button>
         )}
         <button
-          className="crimson-btn"
+          className="crimson-btn grow"
           type="button"
-          style={{ minHeight: 40 }}
+          style={{ minHeight: 38 }}
           onClick={() => runMultiStopJourney(waypoints)}
         >
           Plan Multi-Stop
@@ -311,7 +337,7 @@ export const MultiStopModal: React.FC = () => {
       {multiStopPlan && (
         <>
           <div className="h-divider" />
-          <div className="stack-8">
+          <div className="stack-6">
             <div className="row-between">
               <strong style={{ color: "var(--primary)" }}>
                 {Math.round(multiStopPlan.totalMinutes)} min · {multiStopPlan.totalDistanceKm.toFixed(1)} km
@@ -323,7 +349,7 @@ export const MultiStopModal: React.FC = () => {
               </strong>
             </div>
             {multiStopPlan.segments.map((sg, i) => (
-              <div key={`${sg.fromName}-${sg.toName}-${i}`} className="moryon-card pad-12">
+              <div key={`${sg.fromName}-${sg.toName}-${i}`} className="moryon-card pad-10">
                 <div className="title-sm">
                   Leg {i + 1}: {sg.fromName} → {sg.toName}
                 </div>
@@ -344,12 +370,40 @@ export const MultiStopModal: React.FC = () => {
 };
 
 export const NearbyModal: React.FC = () => {
-  const { userLocation, stops, setSelectedStop, setCamera, setFollowUserLocation, closeModal } = useMoryon();
-  const near = nearestStops(userLocation, stops, 6);
+  const {
+    userLocation,
+    userLiveTelemetry,
+    locateUserOnMap,
+    stops,
+    setSelectedStop,
+    setCamera,
+    setFollowUserLocation,
+    closeModal
+  } = useMoryon();
+  const hasRealGps = userLiveTelemetry.hasRealFix && userLiveTelemetry.displayLocation !== null;
+  const originCoord = hasRealGps
+    ? { lat: userLiveTelemetry.displayLocation!.lat, lng: userLiveTelemetry.displayLocation!.lng }
+    : { lat: userLocation.lat, lng: userLocation.lng };
+  const near = nearestStops(originCoord, stops, 6);
 
   return (
     <ModalSheet onClose={closeModal}>
-      <ModalHeader title="Nearby stops" onClose={closeModal} />
+      <ModalHeader title={hasRealGps ? "Stops near your GPS" : "Stops near Boac center"} onClose={closeModal} />
+      {!hasRealGps && (
+        <div className="gps-warning-box" style={{ marginBottom: 8 }}>
+          <div className="grow">
+            Live GPS is off — showing direct distances from Boac reference point.
+          </div>
+          <button
+            type="button"
+            className="outline-btn"
+            style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+            onClick={() => locateUserOnMap({ openSmartRide: false })}
+          >
+            📡 Use Live GPS
+          </button>
+        </div>
+      )}
       <div className="stack-8">
         {near.map(({ stop, km }) => (
           <div
@@ -370,6 +424,16 @@ export const NearbyModal: React.FC = () => {
             <span className="ask-chip">{km.toFixed(1)} km</span>
           </div>
         ))}
+      </div>
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        <button
+          type="button"
+          className="outline-btn"
+          style={{ width: "auto", minHeight: 38, padding: "0 16px" }}
+          onClick={closeModal}
+        >
+          Close
+        </button>
       </div>
     </ModalSheet>
   );
@@ -440,12 +504,12 @@ export const WeatherModal: React.FC = () => {
           </button>
         </div>
 
-        <div className="moryon-card pad-14 row" style={{ gap: 12 }}>
+        <div className="moryon-card pad-10 row" style={{ gap: 10 }}>
           <div
             style={{
-              width: 56,
-              height: 56,
-              borderRadius: 16,
+              width: 48,
+              height: 48,
+              borderRadius: 14,
               background:
                 cur?.category === "thunderstorm"
                   ? "linear-gradient(135deg,#1E293B,#334155)"
@@ -463,7 +527,7 @@ export const WeatherModal: React.FC = () => {
             <AnimatedWeatherIcon
               category={cur?.category ?? "unavailable"}
               isDay={cur?.isDay ?? true}
-              size={44}
+              size={38}
             />
           </div>
           <div className="grow">
@@ -498,7 +562,7 @@ export const WeatherModal: React.FC = () => {
         </div>
 
         {marinduqueAlerts.length > 0 ? (
-          <div className="moryon-card pad-12" style={{ background: "rgba(179,18,44,0.1)", border: "1px solid rgba(179,18,44,0.35)" }}>
+          <div className="moryon-card pad-10" style={{ background: "rgba(179,18,44,0.1)", border: "1px solid rgba(179,18,44,0.35)" }}>
             <div className="row-between">
               <span className="title-sm" style={{ color: "var(--primary)" }}>
                 ⚠️ DOST-PAGASA Official Advisory ({marinduqueAlerts.length})
@@ -511,7 +575,7 @@ export const WeatherModal: React.FC = () => {
           </div>
         ) : (
           <div
-            className="moryon-card pad-12"
+            className="moryon-card pad-10"
             style={{ background: isRainy ? "var(--primary-soft)" : "var(--leaf-soft)" }}
           >
             <div className="row-between">
@@ -556,7 +620,7 @@ export const WeatherModal: React.FC = () => {
           <button
             type="button"
             className={`filter-chip${weatherLayers.animatedEffects ? " active" : ""}`}
-            style={{ flex: 1, justifyContent: "center", minHeight: 36 }}
+            style={{ flex: 1, justifyContent: "center", minHeight: 34 }}
             onClick={() => setWeatherLayer("animatedEffects", !weatherLayers.animatedEffects)}
           >
             ✨ {weatherLayers.animatedEffects ? "Anim: ON" : "Anim: OFF"}
@@ -564,7 +628,7 @@ export const WeatherModal: React.FC = () => {
           <button
             type="button"
             className={`filter-chip${weatherLayers.rainfallRadar ? " active" : ""}`}
-            style={{ flex: 1, justifyContent: "center", minHeight: 36 }}
+            style={{ flex: 1, justifyContent: "center", minHeight: 34 }}
             onClick={() => setWeatherLayer("rainfallRadar", !weatherLayers.rainfallRadar)}
           >
             📡 {weatherLayers.rainfallRadar ? "Radar: ON" : "Radar: OFF"}
@@ -572,7 +636,7 @@ export const WeatherModal: React.FC = () => {
           <button
             type="button"
             className="outline-btn"
-            style={{ width: "auto", minHeight: 36, padding: "0 12px" }}
+            style={{ width: "auto", minHeight: 34, padding: "0 12px" }}
             disabled={isLoadingMunicipalities}
             onClick={() => void refreshAllWeather(true)}
           >
@@ -580,18 +644,28 @@ export const WeatherModal: React.FC = () => {
           </button>
         </div>
 
-        <button
-          type="button"
-          className="crimson-btn"
-          data-testid="open_full_weather_dashboard_btn"
-          onClick={() => {
-            closeModal();
-            openSubScreen("weather_dashboard");
-          }}
-        >
-          {fil ? "Buksan ang Buong Weather Dashboard" : "Open Full Weather Dashboard"}
-          {unreadNotificationCount > 0 ? ` (${unreadNotificationCount})` : ""}
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button
+            type="button"
+            className="outline-btn"
+            style={{ width: "auto", minHeight: 38, padding: "0 14px" }}
+            onClick={closeModal}
+          >
+            {fil ? "Isara" : "Close"}
+          </button>
+          <button
+            type="button"
+            className="crimson-btn grow"
+            data-testid="open_full_weather_dashboard_btn"
+            onClick={() => {
+              closeModal();
+              openSubScreen("weather_dashboard");
+            }}
+          >
+            {fil ? "Buong Weather Dashboard" : "Full Weather Dashboard"}
+            {unreadNotificationCount > 0 ? ` (${unreadNotificationCount})` : ""}
+          </button>
+        </div>
       </div>
     </ModalSheet>
   );
@@ -739,11 +813,19 @@ export const RouteDetailsModal: React.FC<{ routeId: string }> = ({ routeId }) =>
           </div>
         </div>
       )}
-      <div className="row" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
         <button
           className="outline-btn"
           type="button"
-          style={{ width: "auto", padding: "0 14px", borderColor: "var(--primary)", color: "var(--primary)" }}
+          style={{ width: "auto", padding: "0 12px" }}
+          onClick={closeModal}
+        >
+          Close
+        </button>
+        <button
+          className="outline-btn"
+          type="button"
+          style={{ width: "auto", padding: "0 12px", borderColor: "var(--primary)", color: "var(--primary)" }}
           onClick={() => {
             const lastCoord =
               route.coords && route.coords.length > 0
@@ -885,6 +967,14 @@ export const PlaceDetailsModal: React.FC<{ place: MarinduquePlace }> = ({ place 
           onClick={() => setActiveModal({ type: "place_correction", place })}
         >
           ⚑
+        </button>
+        <button
+          className="outline-btn"
+          type="button"
+          style={{ width: "auto", padding: "0 12px" }}
+          onClick={closeModal}
+        >
+          Close
         </button>
       </div>
     </ModalSheet>

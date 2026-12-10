@@ -1,2 +1,6 @@
 # Add project specific ProGuard rules here.
--keepattributes *Annotation*
+-keepattributes *Annotation*,JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+

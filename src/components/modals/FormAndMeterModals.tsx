@@ -1,199 +1,9 @@
 import React, { useState } from "react";
 import { MUNI_CENTERS, VERIFICATION_STATUSES, isAllowedMode } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
-import type { AllowedAudience, CommunityPost, TransportMode, VerificationStatus } from "../../types/moryon";
+import type { CommunityPost, TransportMode, VerificationStatus } from "../../types/moryon";
+import { isWithinMarinduqueBounds } from "../../utils/geoMath";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
-
-export const LiveMeterSetupModal: React.FC = () => {
-  const {
-    liveMeter,
-    trackingPrefs,
-    destinationPoint,
-    activePlan,
-    prefs,
-    startLiveMeter,
-    closeModal
-  } = useMoryon();
-
-  const savedAudience = trackingPrefs?.allowedAudience || "private_only";
-  const defaultShare = liveMeter.shareBeacon || savedAudience !== "private_only";
-
-  const [mode, setMode] = useState<TransportMode>(liveMeter.mode || "jeepney");
-  const [baseFare, setBaseFare] = useState(String(liveMeter.baseFare ?? 13));
-  const [baseKm, setBaseKm] = useState(String(liveMeter.baseKm ?? 4));
-  const [perKmRate, setPerKmRate] = useState(String(liveMeter.perKmRate ?? 1.8));
-  const [originLabel, setOriginLabel] = useState(liveMeter.originLabel || "Current GPS");
-  const [destinationLabel, setDestinationLabel] = useState(
-    liveMeter.destinationLabel || destinationPoint?.name || activePlan?.toName || ""
-  );
-  const [fareType, setFareType] = useState<"regular" | "discounted">(prefs.fareType);
-  const [audience, setAudience] = useState<AllowedAudience>(defaultShare ? savedAudience : "private_only");
-  const [recordPath, setRecordPath] = useState(trackingPrefs.recordJourneyPath !== false);
-  const [consent, setConsent] = useState(false);
-
-  const handleModeChange = (nextMode: TransportMode) => {
-    setMode(nextMode);
-    if (nextMode === "tricycle") {
-      setBaseFare("15");
-      setBaseKm("2");
-      setPerKmRate("5");
-    } else if (nextMode === "ferry") {
-      setBaseFare("0");
-      setBaseKm("0");
-      setPerKmRate("0");
-    } else {
-      setBaseFare("13");
-      setBaseKm("4");
-      setPerKmRate("1.8");
-    }
-  };
-
-  return (
-    <ModalSheet onClose={closeModal}>
-      <ModalHeader title="Start Live GPS Tracking & Fare Meter" onClose={closeModal} />
-      <div className="moryon-card pad-12 stack-8" style={{ background: "var(--surface-2)" }}>
-        <div className="label-xs" style={{ color: "var(--primary)" }}>
-          🔒 LOCATION PRIVACY &amp; CONSENT DISCLOSURE
-        </div>
-        <p className="body-sm">
-          MoryonGo collects your real device GPS coordinates, timestamps, and optional accuracy/speed/heading only while an active session is running. Never simulated. You can pause, stop sharing, or end tracking at any time. Journey history expires after 30 days and can be deleted anytime.
-        </p>
-        <p className="body-sm" style={{ fontSize: "0.74rem" }}>
-          <strong>Browser Notice:</strong> Web browsers track GPS while this tab stays open in the foreground.
-        </p>
-      </div>
-
-      <form
-        className="stack-10"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!consent) return;
-          closeModal();
-          startLiveMeter({
-            mode,
-            baseFare: Number(baseFare) || 0,
-            baseKm: Number(baseKm) || 0,
-            perKmRate: Number(perKmRate) || 0,
-            originLabel,
-            destinationLabel,
-            fareType,
-            shareBeacon: audience !== "private_only",
-            allowedAudience: audience,
-            recordJourneyPath: recordPath
-          });
-        }}
-      >
-        <div>
-          <div className="label-xs" style={{ marginBottom: 4 }}>
-            TRANSPORT MODE (MARINDUQUE)
-          </div>
-          <select
-            className="field-select"
-            value={mode}
-            onChange={(e) => handleModeChange(e.target.value as TransportMode)}
-          >
-            <option value="jeepney">Jeepney (Default ₱13 base / 4 km + ₱1.80/km)</option>
-            <option value="tricycle">Tricycle (Default ₱15 base / 2 km + ₱5.00/km)</option>
-            <option value="ferry">Ferry (Custom port rate)</option>
-          </select>
-        </div>
-
-        <div className="row" style={{ gap: 8 }}>
-          <input
-            className="field-input"
-            type="number"
-            step="0.5"
-            min="0"
-            value={baseFare}
-            onChange={(e) => setBaseFare(e.target.value)}
-            placeholder="Base fare ₱"
-          />
-          <input
-            className="field-input"
-            type="number"
-            step="0.5"
-            min="0"
-            value={baseKm}
-            onChange={(e) => setBaseKm(e.target.value)}
-            placeholder="Base km"
-          />
-          <input
-            className="field-input"
-            type="number"
-            step="0.1"
-            min="0"
-            value={perKmRate}
-            onChange={(e) => setPerKmRate(e.target.value)}
-            placeholder="Per km ₱"
-          />
-        </div>
-
-        <div className="row" style={{ gap: 8 }}>
-          <input
-            className="field-input"
-            value={originLabel}
-            onChange={(e) => setOriginLabel(e.target.value)}
-            placeholder="Origin label"
-          />
-          <input
-            className="field-input"
-            value={destinationLabel}
-            onChange={(e) => setDestinationLabel(e.target.value)}
-            placeholder="Destination (optional)"
-          />
-        </div>
-
-        <select
-          className="field-select"
-          value={fareType}
-          onChange={(e) => setFareType(e.target.value as "regular" | "discounted")}
-        >
-          <option value="regular">Regular Fare</option>
-          <option value="discounted">Student / Senior / PWD (20% Off)</option>
-        </select>
-
-        <div>
-          <div className="label-xs" style={{ marginBottom: 4 }}>
-            WHO CAN SEE MY LIVE LOCATION?
-          </div>
-          <select
-            className="field-select"
-            value={audience}
-            onChange={(e) => setAudience(e.target.value as AllowedAudience)}
-          >
-            <option value="private_only">Private Only (Not shared — personal fare meter &amp; map)</option>
-            <option value="authorized_monitors">Authorized Monitors (MoryonGo Dashboard monitors only)</option>
-            <option value="community_live">Community Live (Opt-in Live GPS Locations layer)</option>
-          </select>
-        </div>
-
-        <label className="row" style={{ gap: 8, cursor: "pointer" }}>
-          <input type="checkbox" checked={recordPath} onChange={(e) => setRecordPath(e.target.checked)} />
-          <span className="body-sm">Save sampled GPS trail to private 30-day Journey History</span>
-        </label>
-
-        <label
-          className="row"
-          style={{ gap: 8, cursor: "pointer", padding: 8, border: "1px solid var(--line)", borderRadius: 12 }}
-        >
-          <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} required />
-          <span className="body-sm">
-            <strong>Explicit Consent:</strong> I consent to real-time foreground GPS tracking and my selected sharing visibility during this active journey.
-          </span>
-        </label>
-
-        <div className="row" style={{ gap: 8 }}>
-          <button className="outline-btn" type="button" style={{ width: "38%" }} onClick={closeModal}>
-            Cancel
-          </button>
-          <button className="crimson-btn grow" type="submit" disabled={!consent}>
-            Start Live Tracking
-          </button>
-        </div>
-      </form>
-    </ModalSheet>
-  );
-};
 
 export const NewPostModal: React.FC = () => {
   const { addCommunityPost, closeModal } = useMoryon();
@@ -249,9 +59,14 @@ export const NewPostModal: React.FC = () => {
           value={authorName}
           onChange={(e) => setAuthorName(e.target.value)}
         />
-        <button className="crimson-btn" type="submit">
-          Post update
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="outline-btn" type="button" onClick={closeModal}>
+            Cancel
+          </button>
+          <button className="crimson-btn grow" type="submit">
+            Post update
+          </button>
+        </div>
       </form>
     </ModalSheet>
   );
@@ -298,9 +113,14 @@ export const AddPlaceModal: React.FC<{
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        <button className="crimson-btn" type="submit">
-          Save place
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="outline-btn" type="button" onClick={closeModal}>
+            Cancel
+          </button>
+          <button className="crimson-btn grow" type="submit">
+            Save place
+          </button>
+        </div>
       </form>
     </ModalSheet>
   );
@@ -560,9 +380,14 @@ export const FarePublishModal: React.FC<{ kind: "route" | "barangay" }> = ({ kin
           value={note}
           onChange={(e) => setNote(e.target.value)}
         />
-        <button className="crimson-btn" type="submit">
-          Publish official fare
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="outline-btn" type="button" onClick={closeModal}>
+            Cancel
+          </button>
+          <button className="crimson-btn grow" type="submit">
+            Publish official fare
+          </button>
+        </div>
       </form>
     </ModalSheet>
   );
@@ -680,22 +505,30 @@ export const AdminAddRouteModal: React.FC = () => {
             </option>
           ))}
         </select>
-        <button className="crimson-btn" type="submit">
-          Save Route
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="outline-btn" type="button" onClick={closeModal}>
+            Cancel
+          </button>
+          <button className="crimson-btn grow" type="submit">
+            Save Route
+          </button>
+        </div>
       </form>
     </ModalSheet>
   );
 };
 
 export const AdminAddTerminalModal: React.FC = () => {
-  const { addAdminTerminal, closeModal } = useMoryon();
+  const { addAdminTerminal, camera, userLiveTelemetry, showToast, closeModal } = useMoryon();
   const [mode, setMode] = useState<TransportMode>("jeepney");
   const [name, setName] = useState("");
   const [muni, setMuni] = useState(MUNI_CENTERS[0][0]);
   const [barangay, setBarangay] = useState("");
+  const [latInput, setLatInput] = useState("");
+  const [lngInput, setLngInput] = useState("");
   const [hours, setHours] = useState("");
   const [status, setStatus] = useState<VerificationStatus>("pending_verification");
+  const [coordError, setCoordError] = useState<string | null>(null);
 
   return (
     <ModalSheet onClose={closeModal}>
@@ -705,7 +538,20 @@ export const AdminAddTerminalModal: React.FC = () => {
         onSubmit={(e) => {
           e.preventDefault();
           if (!isAllowedMode(mode)) return;
-          const center = MUNI_CENTERS.find(([m]) => m === muni) || MUNI_CENTERS[0];
+          const parsedLat = Number(latInput);
+          const parsedLng = Number(lngInput);
+          if (
+            !latInput.trim() ||
+            !lngInput.trim() ||
+            !Number.isFinite(parsedLat) ||
+            !Number.isFinite(parsedLng) ||
+            !isWithinMarinduqueBounds(parsedLat, parsedLng)
+          ) {
+            setCoordError(
+              "Enter exact verified WGS84 coordinates within Marinduque (13.10°–13.62° N, 121.75°–122.22° E)."
+            );
+            return;
+          }
           addAdminTerminal({
             name: name.trim(),
             municipality: muni,
@@ -713,8 +559,8 @@ export const AdminAddTerminalModal: React.FC = () => {
             mode,
             terminalType:
               mode === "ferry" ? "ferry_port" : mode === "tricycle" ? "tricycle_toda" : "jeepney_terminal",
-            lat: center[1],
-            lng: center[2],
+            lat: parsedLat,
+            lng: parsedLng,
             operatingHours: hours.trim(),
             verificationStatus: status
           });
@@ -750,6 +596,68 @@ export const AdminAddTerminalModal: React.FC = () => {
           value={barangay}
           onChange={(e) => setBarangay(e.target.value)}
         />
+        <div className="stack-6">
+          <div className="row" style={{ gap: 8 }}>
+            <input
+              className="field-input grow"
+              type="number"
+              step="any"
+              required
+              placeholder="Latitude (e.g. 13.4483)"
+              value={latInput}
+              onChange={(e) => {
+                setLatInput(e.target.value);
+                setCoordError(null);
+              }}
+            />
+            <input
+              className="field-input grow"
+              type="number"
+              step="any"
+              required
+              placeholder="Longitude (e.g. 121.8418)"
+              value={lngInput}
+              onChange={(e) => {
+                setLngInput(e.target.value);
+                setCoordError(null);
+              }}
+            />
+          </div>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="outline-btn"
+              style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+              onClick={() => {
+                setLatInput(camera.lat.toFixed(6));
+                setLngInput(camera.lng.toFixed(6));
+                setCoordError(null);
+              }}
+            >
+              🗺️ Use Map Center
+            </button>
+            {userLiveTelemetry.hasRealFix && userLiveTelemetry.displayLocation && (
+              <button
+                type="button"
+                className="outline-btn"
+                style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                onClick={() => {
+                  const fix = userLiveTelemetry.displayLocation;
+                  if (!fix) {
+                    showToast("No live GPS fix available yet");
+                    return;
+                  }
+                  setLatInput(fix.lat.toFixed(6));
+                  setLngInput(fix.lng.toFixed(6));
+                  setCoordError(null);
+                }}
+              >
+                📡 Use Live GPS
+              </button>
+            )}
+          </div>
+          {coordError && <div className="gps-warning-box danger">{coordError}</div>}
+        </div>
         <input
           className="field-input"
           placeholder="Verified Hours (leave blank if unverified)"
@@ -767,9 +675,14 @@ export const AdminAddTerminalModal: React.FC = () => {
             </option>
           ))}
         </select>
-        <button className="crimson-btn" type="submit">
-          Save Terminal
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="outline-btn" type="button" onClick={closeModal}>
+            Cancel
+          </button>
+          <button className="crimson-btn grow" type="submit">
+            Save Terminal
+          </button>
+        </div>
       </form>
     </ModalSheet>
   );

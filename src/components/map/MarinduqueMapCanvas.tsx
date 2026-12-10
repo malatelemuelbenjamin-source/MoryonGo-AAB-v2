@@ -279,7 +279,6 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     trackingHistory,
     smartRideHistory,
     rideLogs,
-    userLocation,
     userLiveTelemetry,
     is3DMode,
     isMapFullscreen,
@@ -1797,11 +1796,12 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const f = item.feature;
         if (!f.coords || !f.coords.length) continue;
         if (f.isPoint) {
+          if (zoom < 11.8) continue;
           if (!isInsideViewBounds(f.coords[0][1], f.coords[0][0])) continue;
           const [px, py] = toScreen(f.coords[0][0], f.coords[0][1]);
           if (px < -20 || px > w + 20 || py < -20 || py > h + 20) continue;
           ctx.beginPath();
-          ctx.arc(px, py, 3.4, 0, Math.PI * 2);
+          ctx.arc(px, py, 3.2, 0, Math.PI * 2);
           ctx.fillStyle = strokeCol;
           ctx.fill();
           ctx.save();
@@ -2450,7 +2450,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const stopHits: HitStop[] = [];
     const clusterHits: HitCluster[] = [];
     const zoomBucket = Math.round(zoom * 4);
-    const stopCacheKey = `${zoomBucket}|${showStopsLayer ? 1 : 0}|${showRoutesLayer ? 1 : 0}|${selectedStop?.id || ""}`;
+    const stopCacheKey = `${zoomBucket}|${showStopsLayer ? 1 : 0}|${showRoutesLayer ? 1 : 0}|${showPortsTerminals ? 1 : 0}|${selectedStop?.id || ""}`;
     let singles: StopData[];
     let clusters: StopCluster[];
     if (
@@ -2466,7 +2466,21 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           s.kind === "terminal" ||
           s.kind === "port" ||
           ["boac", "gasan", "santacruz", "torrijos", "buenavista", "mogpog"].includes(s.id);
-        return showStopsLayer || isSel || (isMajor && showRoutesLayer);
+        if (isSel) return true;
+        // Avoid stacking redundant teal stop circles directly under P/J/T hub badges
+        if (
+          showPortsTerminals &&
+          verifiedHubs.some(
+            (hub) =>
+              Math.abs(hub.lat - s.lat) < 0.0012 && Math.abs(hub.lng - s.lng) < 0.0012
+          )
+        ) {
+          return false;
+        }
+        if (zoom < 11.6) {
+          return isMajor && (showStopsLayer || showRoutesLayer);
+        }
+        return showStopsLayer || (isMajor && showRoutesLayer);
       });
       const res = showStopsLayer
         ? clusterStopsForZoom(visibleStops, zoom, selectedStop?.id)
@@ -2482,15 +2496,11 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
       ctx.save();
       ctx.beginPath();
-      ctx.arc(x, y, 9.5, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(15,118,110,0.16)";
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(x, y, 7.2, 0, Math.PI * 2);
+      ctx.arc(x, y, 7.6, 0, Math.PI * 2);
       ctx.fillStyle = MAP_ACCENTS.transitPrimary;
       ctx.fill();
       ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
       ctx.font = `700 8px ${MAP_FONT_FAMILY}`;
       ctx.fillStyle = "#FFFFFF";
@@ -2510,7 +2520,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         ["boac", "gasan", "santacruz", "torrijos", "buenavista", "mogpog"].includes(s.id);
       const [x, y] = toScreen(s.lng, s.lat);
       if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
-      const rad = isSel ? 6.2 : isMajor ? 4.3 : 3.1;
+      const rad = isSel ? 6.2 : isMajor ? 4.2 : 3.0;
       ctx.beginPath();
       ctx.arc(x, y, rad, 0, Math.PI * 2);
       ctx.fillStyle = isSel
@@ -2523,7 +2533,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       ctx.lineWidth = 1.3;
       ctx.stroke();
 
-      if (isSel || isMajor || zoom >= 11.7) {
+      if (isSel || isMajor || zoom >= 12.1) {
         const lbl = s.name.replace(" Town Center", "");
         const labelStyle = isSel ? mapTheme.tier1 : mapTheme.tier1Muted;
         const tw = measureTextCached(labelStyle.font, lbl);
@@ -2534,7 +2544,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
             { left: x + 6, top: y - 8, right: x + 10 + tw, bottom: y + 6 },
             w,
             h,
-            6
+            8
           );
         if (canDraw) {
           if (isSel) {
@@ -2611,6 +2621,10 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         }
       }
 
+      const isOverviewCrowdedMode = !isZoneFocused && zoom < 12.1;
+      const overviewDotSpacingSq = 22 * 22;
+      const drawnOverviewFarePts: Array<[number, number]> = [];
+
       const drawSingleFarePin = (item: (typeof precomputedFarePins)[number], isSel: boolean) => {
         const pLat = item.lat;
         const pLng = item.lng;
@@ -2628,6 +2642,17 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const [fx, fy] = toScreen(pLng, pLat);
         if (fx < -110 || fx > w + 110 || fy < -70 || fy > h + 70) return;
 
+        if (!isSel && isOverviewCrowdedMode) {
+          for (let k = 0; k < drawnOverviewFarePts.length; k++) {
+            const dx = fx - drawnOverviewFarePts[k][0];
+            const dy = fy - drawnOverviewFarePts[k][1];
+            if (dx * dx + dy * dy < overviewDotSpacingSq) {
+              return;
+            }
+          }
+          drawnOverviewFarePts.push([fx, fy]);
+        }
+
         if (isSel) {
           ctx.beginPath();
           ctx.arc(fx, fy, 15, 0, Math.PI * 2);
@@ -2638,13 +2663,13 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ctx.stroke();
         }
 
-        const pinRadius = isSel ? 7.2 : isZoneFocused || zoom >= 12.0 ? 5.2 : 3.9;
+        const pinRadius = isSel ? 7.2 : isZoneFocused || zoom >= 12.0 ? 5.0 : 3.8;
         ctx.beginPath();
         ctx.arc(fx, fy, pinRadius, 0, Math.PI * 2);
         ctx.fillStyle = isSel ? MAP_ACCENTS.selected : MAP_ACCENTS.transitPrimary;
         ctx.fill();
         ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = zoom >= 11.4 || isZoneFocused || isSel ? 1.8 : 1.2;
+        ctx.lineWidth = zoom >= 11.4 || isZoneFocused || isSel ? 1.7 : 1.2;
         ctx.stroke();
 
         const cleanName = isSel
@@ -2699,7 +2724,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
             canvasLabelBoxes.push(chosenBox);
             break;
           }
-          if (tryPlaceCanvasRect(canvasLabelBoxes, cand, w, h, 4)) {
+          if (tryPlaceCanvasRect(canvasLabelBoxes, cand, w, h, isOverviewCrowdedMode ? 9 : 6)) {
             chosenBox = cand;
             break;
           }
@@ -2742,8 +2767,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           }
 
           fareHits.push({ pin: item.pin, x: fx, y: fy, boxX, boxY, boxW, boxH });
-        } else {
-          // Fallback compact price chip (e.g., ₱32) so fares stay readable directly on the map
+        } else if (!isOverviewCrowdedMode) {
+          // Fallback compact price chip (e.g., ₱32) shown once zoomed into town or focused on a zone
           ctx.font = fareRegFont;
           const miniW = Math.round(measureTextCached(fareRegFont, item.miniTxt) + 9);
           const miniH = 16;
@@ -2756,7 +2781,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           let miniBox: LabelRect | null = null;
           for (const [mx0, my0] of miniCands) {
             const mc: LabelRect = { left: mx0, top: my0, right: mx0 + miniW, bottom: my0 + miniH };
-            if (tryPlaceCanvasRect(canvasLabelBoxes, mc, w, h, 2)) {
+            if (tryPlaceCanvasRect(canvasLabelBoxes, mc, w, h, 4)) {
               miniBox = mc;
               break;
             }
@@ -2785,6 +2810,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           } else {
             fareHits.push({ pin: item.pin, x: fx, y: fy, boxX: fx - 10, boxY: fy - 10, boxW: 20, boxH: 20 });
           }
+        } else {
+          fareHits.push({ pin: item.pin, x: fx, y: fy, boxX: fx - 10, boxY: fy - 10, boxW: 20, boxH: 20 });
         }
       };
 
@@ -2801,14 +2828,14 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       ctx.restore();
     }
 
-    // Places & Establishments (zOrder 42-52) — memoized by quantized zoom & active categories
+    // Places & Establishments (zOrder 42-52) — progressive zoom disclosure keeps overview calm & readable
     const placeHits: HitPlace[] = [];
     const placeClusterHits: HitPlaceCluster[] = [];
     const activeCatList = MAP_LAYER_DEFS.filter((d) => d.categoryKey && layers[d.id]).map(
       (d) => d.categoryKey as string
     );
-    if (activeCatList.length > 0 || selectedPlace) {
-      const placeCacheKey = `${zoomBucket}|${activeCatList.join(",")}|${selectedPlace?.id || ""}`;
+    if ((activeCatList.length > 0 && zoom >= 12.0) || selectedPlace) {
+      const placeCacheKey = `${zoomBucket}|${zoom >= 12.0 ? activeCatList.join(",") : "sel_only"}|${selectedPlace?.id || ""}`;
       let pSingles: MarinduquePlace[];
       let pClusters: PlaceCluster[];
       if (
@@ -2821,6 +2848,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         const activePlaceCats = new Set(activeCatList);
         const visiblePlaces = mergedPlaces.filter((p) => {
           if (selectedPlace && selectedPlace.id === p.id) return true;
+          if (zoom < 12.0) return false;
           return activePlaceCats.has(p.category);
         });
         const res = clusterPlacesForZoom(visiblePlaces, zoom, selectedPlace?.id);
@@ -2839,17 +2867,11 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
         if (x < -30 || x > w + 30 || y < -30 || y > h + 30) continue;
         ctx.save();
         ctx.beginPath();
-        ctx.arc(x, y, 9.2, 0, Math.PI * 2);
-        ctx.fillStyle = cl.color || MAP_ACCENTS.transitActive;
-        ctx.globalAlpha = 0.16;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.beginPath();
-        ctx.arc(x, y, 6.8, 0, Math.PI * 2);
+        ctx.arc(x, y, 7.4, 0, Math.PI * 2);
         ctx.fillStyle = cl.color || MAP_ACCENTS.transitActive;
         ctx.fill();
         ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.font = `700 8px ${MAP_FONT_FAMILY}`;
         ctx.fillStyle = "#FFFFFF";
@@ -2886,7 +2908,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
               { left: x + 7, top: y - 7, right: x + 11 + tw, bottom: y + 6 },
               w,
               h,
-              6
+              8
             )
           ) {
             drawCartoHaloText(ctx, lbl, x + 8, y + 3.2, mapTheme.tier2, "left");
@@ -3842,7 +3864,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           const py = wy + 12;
           ctx.fillStyle = badgeBg;
           ctx.beginPath();
-          ctx.roundRect(px, py, pw, ph, 999);
+          ctx.roundRect(px, py, pw, ph, 8);
           ctx.fill();
           ctx.strokeStyle = badgeBorder;
           ctx.lineWidth = 1;
@@ -3882,7 +3904,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
           ? { lat: meterDisplayLocation.lat, lng: meterDisplayLocation.lng }
           : !isMeterLive && userLiveTelemetry.displayLocation
             ? { lat: userLiveTelemetry.displayLocation.lat, lng: userLiveTelemetry.displayLocation.lng }
-            : userLocation;
+            : null;
 
     if (!hasRealUserFix) {
       smoothUserRef.current.lat = null;
@@ -4203,7 +4225,6 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     walkTrailSegmented,
     smartRideSession,
     liveMonitorSessions,
-    userLocation,
     userLiveTelemetry,
     userDisplayOverride,
     showRawUserMarker,

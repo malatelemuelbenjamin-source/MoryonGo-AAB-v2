@@ -17,7 +17,7 @@ export const RideLogsPanel: React.FC = () => {
     rideLogs,
     mergedRoutes,
     prefs,
-    originPoint,
+    userLiveTelemetry,
     addRideLog,
     updateRideLogNotes,
     deleteRideLog,
@@ -45,15 +45,19 @@ export const RideLogsPanel: React.FC = () => {
   const [editFareInput, setEditFareInput] = useState<string>("");
   const [editNotesInput, setEditNotesInput] = useState<string>("");
 
-  // Manual "Log Ride" form state
+  // Manual "Log Ride" form state (never pre-populated with fake distances, durations, or fares)
   const [formVehicle, setFormVehicle] = useState<TransportMode>("jeepney");
   const [formRouteId, setFormRouteId] = useState<string>("");
-  const [formOrigin, setFormOrigin] = useState<string>(originPoint.name || "Boac Town Center");
+  const [formOrigin, setFormOrigin] = useState<string>(
+    () => (userLiveTelemetry.hasRealFix && userLiveTelemetry.areaContext?.label ? userLiveTelemetry.areaContext.label : "")
+  );
   const [formDestination, setFormDestination] = useState<string>("");
-  const [formMuni, setFormMuni] = useState<string>("Boac");
-  const [formDistanceKm, setFormDistanceKm] = useState<string>("4.0");
-  const [formDurationMin, setFormDurationMin] = useState<string>("15");
-  const [formFarePhp, setFormFarePhp] = useState<string>("15");
+  const [formMuni, setFormMuni] = useState<string>(
+    () => (userLiveTelemetry.hasRealFix && userLiveTelemetry.areaContext?.municipality ? userLiveTelemetry.areaContext.municipality : "Boac")
+  );
+  const [formDistanceKm, setFormDistanceKm] = useState<string>("");
+  const [formDurationMin, setFormDurationMin] = useState<string>("");
+  const [formFarePhp, setFormFarePhp] = useState<string>("");
   const [formPassengerType, setFormPassengerType] = useState<"regular" | "discounted">(
     prefs.fareType === "discounted" ? "discounted" : "regular"
   );
@@ -390,6 +394,7 @@ export const RideLogsPanel: React.FC = () => {
                 type="number"
                 step="0.1"
                 min="0"
+                placeholder="Optional"
                 value={formDistanceKm}
                 onChange={(e) => setFormDistanceKm(e.target.value)}
               />
@@ -404,6 +409,7 @@ export const RideLogsPanel: React.FC = () => {
                 type="number"
                 step="1"
                 min="0"
+                placeholder="Optional"
                 value={formDurationMin}
                 onChange={(e) => setFormDurationMin(e.target.value)}
               />
@@ -419,6 +425,7 @@ export const RideLogsPanel: React.FC = () => {
                 type="number"
                 step="0.5"
                 min="0"
+                placeholder="Optional"
                 value={formFarePhp}
                 onChange={(e) => setFormFarePhp(e.target.value)}
               />

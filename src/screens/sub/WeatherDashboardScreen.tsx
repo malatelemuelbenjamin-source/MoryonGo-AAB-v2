@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { SubHeader } from "../../components/SubHeader";
 import { AnimatedWeatherIcon } from "../../components/weather/AnimatedWeatherIcon";
 import { RouteWeatherCard } from "../../components/weather/RouteWeatherCard";
@@ -124,7 +124,12 @@ export const WeatherDashboardScreen: React.FC = () => {
     (userLiveTelemetry.watching && userLiveTelemetry.hasRealFix);
 
   const cur = activeBundle?.current ?? null;
-  const nowMs = Date.now();
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const detailedFreshness = useMemo(
     () =>
@@ -213,7 +218,7 @@ export const WeatherDashboardScreen: React.FC = () => {
         title={fil ? "Sentro ng Panahon" : "Weather Intelligence Center"}
         subtitle={
           fil
-            ? "Marinduque · Open-Meteo, RainViewer, Himawari-9 & PAGASA"
+            ? "Totoong datos sa Marinduque · Open-Meteo, RainViewer, Himawari-9 at PAGASA"
             : "Marinduque · Open-Meteo, RainViewer, Himawari-9 & PAGASA"
         }
         onBack={goBackFromSub}

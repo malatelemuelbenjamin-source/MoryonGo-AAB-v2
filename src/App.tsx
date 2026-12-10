@@ -1,5 +1,6 @@
 import React from "react";
 import { BottomNav } from "./components/BottomNav";
+import { useTransitionSlot } from "./components/SmoothPresence";
 import { ModalHost } from "./components/modals/ModalHost";
 import { AuthProvider } from "./context/AuthContext";
 import { MoryonProvider, useMoryon } from "./context/MoryonContext";
@@ -46,9 +47,11 @@ const AppShellContent: React.FC = () => {
   }`;
 
   const [hasMountedMap, setHasMountedMap] = React.useState(isMap);
+  const [mapEnterSeq, setMapEnterSeq] = React.useState(0);
   React.useEffect(() => {
     if (isMap) {
       if (!hasMountedMap) setHasMountedMap(true);
+      setMapEnterSeq((s) => s + 1);
       window.requestAnimationFrame(() => {
         window.dispatchEvent(new CustomEvent("moryongo:map-visible"));
       });
@@ -76,6 +79,10 @@ const AppShellContent: React.FC = () => {
     return null;
   };
 
+  const activeNonMapKey = isMap ? null : subScreen ? `sub:${subScreen}` : `tab:${tab}`;
+  const nonMapContent = !isMap ? renderNonMapContent() : null;
+  const screenSlot = useTransitionSlot(activeNonMapKey, nonMapContent, 175);
+
   return (
     <div className={shellClass}>
       <main className={mainClass}>
@@ -88,14 +95,27 @@ const AppShellContent: React.FC = () => {
         ) : null}
         {hasMountedMap ? (
           <div
-            className="map-keepalive-host"
+            className={`map-keepalive-host${isMap && mapEnterSeq > 1 ? " is-entering" : ""}`}
             style={isMap ? undefined : { display: "none" }}
             aria-hidden={!isMap}
           >
             <MapScreen />
           </div>
         ) : null}
-        {!isMap ? renderNonMapContent() : null}
+        {screenSlot.exitingKey && screenSlot.exitingNode ? (
+          <div
+            key={`exit:${screenSlot.exitingKey}:${screenSlot.exitingSeq}`}
+            className={`app-screen-panel is-exiting${isMap ? " over-map" : ""}`}
+            aria-hidden="true"
+          >
+            {screenSlot.exitingNode}
+          </div>
+        ) : null}
+        {!isMap && screenSlot.currentKey && screenSlot.currentNode ? (
+          <div key={`enter:${screenSlot.currentKey}`} className="app-screen-panel is-entering">
+            {screenSlot.currentNode}
+          </div>
+        ) : null}
       </main>
 
       <BottomNav hidden={hideNav} />

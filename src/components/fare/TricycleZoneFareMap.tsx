@@ -1588,6 +1588,16 @@ export const TricycleZoneFareMap: React.FC<TricycleZoneFareMapProps> = ({
                 );
               })}
             </div>
+            <div className="row" style={{ justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                className="outline-btn"
+                style={{ width: "auto", minHeight: 30, padding: "0 12px", fontSize: "0.72rem" }}
+                onClick={() => setShowPendingDrawer(false)}
+              >
+                Close
+              </button>
+            </div>
           </div>
         ) : null}
 

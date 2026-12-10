@@ -28,7 +28,7 @@ import {
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from "../firebase";
 import { useMoryon } from "./MoryonContext";
 import type { SavedPlace, TransportMode } from "../types/moryon";
-import type { RideLogFareStatus, RideLogSource } from "../types/rideLog";
+import type { RideLogEntry, RideLogFareStatus, RideLogSource } from "../types/rideLog";
 import type { MunicipalityName } from "../types/weather";
 
 export type CommuterDiscountType = "regular" | "student" | "senior" | "pwd";
@@ -195,87 +195,119 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const didInitialSyncUidRef = useRef<string | null>(null);
+  const inFlightProfileRef = useRef<{
+    uid: string;
+    promise: Promise<MoryonUserProfile | null>;
+  } | null>(null);
+  const inFlightSyncRef = useRef<Promise<CloudSyncSummary | null> | null>(null);
 
   const ensureUserProfile = useCallback(
     async (fbUser: User): Promise<MoryonUserProfile | null> => {
-      if (!fbUser.uid || !fbUser.email) return null;
+      if (!fbUser.uid || !fbUser.email || !fbUser.emailVerified) return null;
+      if (inFlightProfileRef.current && inFlightProfileRef.current.uid === fbUser.uid) {
+        return inFlightProfileRef.current.promise;
+      }
+
       const path = `users/${fbUser.uid}`;
       const userRef = doc(db, "users", fbUser.uid);
 
-      try {
-        const snap = await getDoc(userRef);
-        if (snap.exists()) {
-          const data = snap.data();
-          const loaded: MoryonUserProfile = {
-            uid: fbUser.uid,
-            displayName: sanitizeText(
-              String(data.displayName ?? fbUser.displayName ?? "Marinduque Commuter"),
-              100,
-              "Marinduque Commuter"
-            ),
-            email: fbUser.email,
-            photoURL: sanitizeHttpsUrl(
-              typeof data.photoURL === "string" ? data.photoURL : fbUser.photoURL
-            ),
-            role: normalizeRole(data.role),
-            discountType: normalizeDiscount(data.discountType),
-            homeMunicipality: normalizeMunicipality(data.homeMunicipality),
-            language: data.language === "fil" ? "fil" : "en"
-          };
-          setProfile(loaded);
-          // Sync fareType preference gently with profile discountType
-          const targetFareType = loaded.discountType === "regular" ? "regular" : "discounted";
-          if (prefsRef.current.fareType !== targetFareType) {
-            updatePrefs({ fareType: targetFareType });
-          }
-          return loaded;
+      const loadProfileFromSnap = (data: Record<string, unknown>): MoryonUserProfile => {
+        const loaded: MoryonUserProfile = {
+          uid: fbUser.uid,
+          displayName: sanitizeText(
+            String(data.displayName ?? fbUser.displayName ?? "Marinduque Commuter"),
+            100,
+            "Marinduque Commuter"
+          ),
+          email: fbUser.email!,
+          photoURL: sanitizeHttpsUrl(
+            typeof data.photoURL === "string" ? data.photoURL : fbUser.photoURL
+          ),
+          role: normalizeRole(data.role),
+          discountType: normalizeDiscount(data.discountType),
+          homeMunicipality: normalizeMunicipality(data.homeMunicipality),
+          language: data.language === "fil" ? "fil" : "en"
+        };
+        setProfile(loaded);
+        const targetFareType = loaded.discountType === "regular" ? "regular" : "discounted";
+        if (prefsRef.current.fareType !== targetFareType) {
+          updatePrefs({ fareType: targetFareType });
         }
+        return loaded;
+      };
 
-        // First-time sign-in: create strict commuter profile locked to role = "commuter"
-        const defaultDiscount: CommuterDiscountType =
-          prefsRef.current.fareType === "discounted" ? "student" : "regular";
-        const defaultName = sanitizeText(
-          fbUser.displayName || fbUser.email.split("@")[0] || "Marinduque Commuter",
-          100,
-          "Marinduque Commuter"
-        );
-        const safePhoto = sanitizeHttpsUrl(fbUser.photoURL);
-        const lang: "en" | "fil" = prefsRef.current.language === "fil" ? "fil" : "en";
-
+      const runProfileLoad = async (): Promise<MoryonUserProfile | null> => {
         try {
-          await setDoc(userRef, {
+          const snap = await getDoc(userRef);
+          if (snap.exists()) {
+            return loadProfileFromSnap(snap.data());
+          }
+
+          // First-time sign-in: create strict commuter profile locked to role = "commuter"
+          const defaultDiscount: CommuterDiscountType =
+            prefsRef.current.fareType === "discounted" ? "student" : "regular";
+          const defaultName = sanitizeText(
+            fbUser.displayName || fbUser.email!.split("@")[0] || "Marinduque Commuter",
+            100,
+            "Marinduque Commuter"
+          );
+          const safePhoto = sanitizeHttpsUrl(fbUser.photoURL);
+          const lang: "en" | "fil" = prefsRef.current.language === "fil" ? "fil" : "en";
+
+          try {
+            await setDoc(userRef, {
+              uid: fbUser.uid,
+              displayName: defaultName,
+              email: fbUser.email!,
+              photoURL: safePhoto,
+              role: "commuter",
+              discountType: defaultDiscount,
+              homeMunicipality: "Boac",
+              language: lang,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            });
+          } catch (writeErr) {
+            // If another concurrent session created the profile just ahead of us, load it instead of failing
+            try {
+              const retrySnap = await getDoc(userRef);
+              if (retrySnap.exists()) {
+                return loadProfileFromSnap(retrySnap.data());
+              }
+            } catch {
+              // Fall through to structured Firestore error reporting below
+            }
+            handleFirestoreError(writeErr, OperationType.CREATE, path);
+          }
+
+          const created: MoryonUserProfile = {
             uid: fbUser.uid,
             displayName: defaultName,
-            email: fbUser.email,
+            email: fbUser.email!,
             photoURL: safePhoto,
             role: "commuter",
             discountType: defaultDiscount,
             homeMunicipality: "Boac",
-            language: lang,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp()
-          });
-        } catch (writeErr) {
-          handleFirestoreError(writeErr, OperationType.CREATE, path);
+            language: lang
+          };
+          setProfile(created);
+          return created;
+        } catch (readErr) {
+          if (readErr instanceof Error && readErr.message.startsWith("{")) {
+            throw readErr;
+          }
+          handleFirestoreError(readErr, OperationType.GET, path);
         }
+      };
 
-        const created: MoryonUserProfile = {
-          uid: fbUser.uid,
-          displayName: defaultName,
-          email: fbUser.email,
-          photoURL: safePhoto,
-          role: "commuter",
-          discountType: defaultDiscount,
-          homeMunicipality: "Boac",
-          language: lang
-        };
-        setProfile(created);
-        return created;
-      } catch (readErr) {
-        if (readErr instanceof Error && readErr.message.startsWith("{")) {
-          throw readErr;
+      const promise = runProfileLoad();
+      inFlightProfileRef.current = { uid: fbUser.uid, promise };
+      try {
+        return await promise;
+      } finally {
+        if (inFlightProfileRef.current?.promise === promise) {
+          inFlightProfileRef.current = null;
         }
-        handleFirestoreError(readErr, OperationType.GET, path);
       }
     },
     [updatePrefs]
@@ -285,11 +317,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (silent = false): Promise<CloudSyncSummary | null> => {
       const currentUser = auth.currentUser;
       if (!currentUser || !currentUser.emailVerified) return null;
+      if (inFlightSyncRef.current) return inFlightSyncRef.current;
 
-      setIsSyncing(true);
-      setAuthError(null);
-      try {
-        await ensureUserProfile(currentUser);
+      const runSync = async (): Promise<CloudSyncSummary | null> => {
+        setIsSyncing(true);
+        setAuthError(null);
+        try {
+          await ensureUserProfile(currentUser);
 
         const uid = currentUser.uid;
         const placesColPath = `users/${uid}/savedPlaces`;
@@ -496,8 +530,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAuthError(msg);
         if (!silent) showToast(msg);
         return null;
+        } finally {
+          setIsSyncing(false);
+        }
+      };
+
+      const syncPromise = runSync();
+      inFlightSyncRef.current = syncPromise;
+      try {
+        return await syncPromise;
       } finally {
-        setIsSyncing(false);
+        if (inFlightSyncRef.current === syncPromise) {
+          inFlightSyncRef.current = null;
+        }
       }
     },
     [ensureUserProfile, addSavedPlace, addRideLog, showToast, fil]
