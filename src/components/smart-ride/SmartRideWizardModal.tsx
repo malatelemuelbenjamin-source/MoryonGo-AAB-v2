@@ -74,7 +74,17 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
   initialRouteId = null,
   initialVehicleType
 }) => {
-  const { user, profile, isSigningIn, authError, signInWithGoogle, clearAuthError } = useAuth();
+  const { user, profile, isSigningIn, authError, authErrorCode, signInWithGoogle, clearAuthError } =
+    useAuth();
+  const isEmbeddedIframe =
+    typeof window !== "undefined" &&
+    (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
   const {
     closeModal,
     prefs,
@@ -751,16 +761,38 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
           </div>
 
           {authError && (
-            <div className="gps-warning-box danger">
-              <div className="grow">{authError}</div>
-              <button
-                type="button"
-                className="outline-btn"
-                style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.7rem" }}
-                onClick={clearAuthError}
-              >
-                ✕
-              </button>
+            <div
+              className="gps-warning-box danger"
+              style={{ flexDirection: "column", alignItems: "flex-start", gap: 8 }}
+            >
+              <div className="row" style={{ width: "100%", alignItems: "center", gap: 8 }}>
+                <div className="grow">{authError}</div>
+                <button
+                  type="button"
+                  className="outline-btn"
+                  style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.7rem" }}
+                  onClick={clearAuthError}
+                >
+                  ✕
+                </button>
+              </div>
+              {authErrorCode === "auth/popup-blocked" && isEmbeddedIframe && typeof window !== "undefined" && (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="outline-btn"
+                  style={{
+                    minHeight: 34,
+                    textDecoration: "none",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center"
+                  }}
+                >
+                  ↗ Open App in New Tab to Sign In
+                </a>
+              )}
             </div>
           )}
 
@@ -780,6 +812,22 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
               {isSigningIn ? "Signing in…" : "Continue with Google"}
             </button>
           </div>
+          {isEmbeddedIframe && typeof window !== "undefined" && (
+            <a
+              href={window.location.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="body-sm"
+              style={{
+                fontSize: "0.72rem",
+                color: "var(--primary)",
+                textDecoration: "underline",
+                display: "inline-block"
+              }}
+            >
+              Popup blocked in preview? Open in a new tab to sign in ↗
+            </a>
+          )}
         </div>
       </ModalSheet>
     );
