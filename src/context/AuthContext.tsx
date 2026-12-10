@@ -60,6 +60,7 @@ interface AuthContextValue {
   isSigningIn: boolean;
   isSyncing: boolean;
   authError: string | null;
+  authErrorCode: string | null;
   lastSync: CloudSyncSummary | null;
   signInWithGoogle: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
@@ -185,6 +186,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
   const [lastSync, setLastSync] = useState<CloudSyncSummary | null>(null);
 
   // Refs avoid re-triggering auth listener when local arrays change
@@ -571,6 +573,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setIsSigningIn(true);
     setAuthError(null);
+    setAuthErrorCode(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       if (cred.user) {
@@ -586,6 +589,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return false;
     } catch (err) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code ?? "")
+          : null;
+      setAuthErrorCode(code);
       setAuthError(friendlyAuthError(err, fil));
       return false;
     } finally {
@@ -672,7 +680,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [profile, updatePrefs, showToast, fil]
   );
 
-  const clearAuthError = useCallback(() => setAuthError(null), []);
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+    setAuthErrorCode(null);
+  }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -682,6 +693,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isSigningIn,
       isSyncing,
       authError,
+      authErrorCode,
       lastSync,
       signInWithGoogle,
       signOutUser,
@@ -696,6 +708,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isSigningIn,
       isSyncing,
       authError,
+      authErrorCode,
       lastSync,
       signInWithGoogle,
       signOutUser,

@@ -26,6 +26,7 @@ export const AuthModal: React.FC = () => {
     isSigningIn,
     isSyncing,
     authError,
+    authErrorCode,
     lastSync,
     signInWithGoogle,
     signOutUser,
@@ -36,6 +37,15 @@ export const AuthModal: React.FC = () => {
 
   const fil = prefs.language === "fil";
   const isAndroidApk = isBundledAndroidWebView();
+  const isEmbeddedIframe =
+    typeof window !== "undefined" &&
+    (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
   const [displayName, setDisplayName] = useState(profile?.displayName ?? user?.displayName ?? "");
   const [discountType, setDiscountType] = useState<CommuterDiscountType>(
     profile?.discountType ?? (prefs.fareType === "discounted" ? "student" : "regular")
@@ -96,17 +106,45 @@ export const AuthModal: React.FC = () => {
           <div
             className="gps-warning-box danger"
             role="alert"
-            style={{ fontSize: "0.78rem", alignItems: "center" }}
+            style={{ fontSize: "0.78rem", alignItems: "flex-start", flexDirection: "column", gap: 8 }}
           >
-            <span className="grow">{authError}</span>
-            <button
-              type="button"
-              className="card-close-btn"
-              aria-label="Dismiss error"
-              onClick={clearAuthError}
-            >
-              ✕
-            </button>
+            <div className="row" style={{ width: "100%", alignItems: "center", gap: 8 }}>
+              <span className="grow">{authError}</span>
+              <button
+                type="button"
+                className="card-close-btn"
+                aria-label="Dismiss error"
+                onClick={clearAuthError}
+              >
+                ✕
+              </button>
+            </div>
+            {authErrorCode === "auth/popup-blocked" && (
+              <div className="stack-8" style={{ width: "100%", fontSize: "0.73rem" }}>
+                <div>
+                  {fil
+                    ? "I-click ang pop-up icon sa address bar ng browser at piliin ang Always allow pop-ups, o buksan ang app sa bagong tab."
+                    : "Click the pop-up blocked icon in your browser's address bar and choose Always allow pop-ups, or open the app in a full tab."}
+                </div>
+                {isEmbeddedIframe && typeof window !== "undefined" && (
+                  <a
+                    href={window.location.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="outline-btn"
+                    style={{
+                      minHeight: 34,
+                      textDecoration: "none",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center"
+                    }}
+                  >
+                    {fil ? "↗ Buksan sa Bagong Tab para Mag-sign in" : "↗ Open App in New Tab to Sign In"}
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         )}
 
