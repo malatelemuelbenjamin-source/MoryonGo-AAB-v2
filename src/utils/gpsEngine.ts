@@ -261,6 +261,23 @@ export function validateCoordinate(
   };
 }
 
+export function hasFreshLiveGpsFix(
+  telemetry: Pick<import("../types/moryon").UserLiveTelemetry, "watching" | "hasRealFix" | "stale" | "lastFixMs" | "rawLocation" | "permissionState" | "gpsProviderEnabled">,
+  nowMs = Date.now(),
+  maxAgeMs = 25_000
+): boolean {
+  const raw = telemetry.rawLocation;
+  return Boolean(
+    telemetry.watching && telemetry.hasRealFix && !telemetry.stale &&
+    telemetry.permissionState !== "denied" && telemetry.gpsProviderEnabled !== false &&
+    raw && !raw.isMock && validateCoordinate(raw.latitude, raw.longitude).valid &&
+    Number.isFinite(telemetry.lastFixMs) && telemetry.lastFixMs > 0 &&
+    Number.isFinite(raw.deviceTimestamp) && raw.deviceTimestamp > 0 &&
+    nowMs - telemetry.lastFixMs >= 0 && nowMs - telemetry.lastFixMs <= maxAgeMs &&
+    nowMs - raw.deviceTimestamp >= 0 && nowMs - raw.deviceTimestamp <= maxAgeMs
+  );
+}
+
 export function normalizeCoordinate(
   lat: unknown,
   lng: unknown,
@@ -619,14 +636,9 @@ export function resolveMarinduqueAreaContext(params: {
         label: `Near ${resolvedMuni}, Marinduque (±${Math.round(accUnc)} m)`
       };
     }
-    const isCloseAccurate = chosen.distM <= 450 && accUnc > 0 && accUnc <= 35;
     const label = resolvedMuni
-      ? isCloseAccurate
-        ? `Brgy. ${chosen.st.name}, ${resolvedMuni}`
-        : `Near Brgy. ${chosen.st.name}, ${resolvedMuni}`
-      : isCloseAccurate
-        ? `Brgy. ${chosen.st.name}`
-        : `Near Brgy. ${chosen.st.name}`;
+      ? `Near Brgy. ${chosen.st.name}, ${resolvedMuni}`
+      : `Near Brgy. ${chosen.st.name}`;
     return {
       municipality: resolvedMuni,
       barangay: chosen.st.name,

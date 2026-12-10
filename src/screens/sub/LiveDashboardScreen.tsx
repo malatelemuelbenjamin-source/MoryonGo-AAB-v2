@@ -60,8 +60,6 @@ export const LiveDashboardScreen: React.FC = () => {
     smartRideSession,
     liveMonitorSessions,
     userLiveTelemetry,
-    monitorRole,
-    setMonitorRole,
     trackingHistory,
     recordedGpsTrips,
     purgeExpiredTrackingHistory,
@@ -112,7 +110,6 @@ export const LiveDashboardScreen: React.FC = () => {
     return () => window.clearInterval(id);
   }, []);
 
-  const isMonitor = monitorRole === "authorized_monitor";
   const q = search.trim().toLowerCase();
 
   const filteredLiveSessions = useMemo(() => {
@@ -143,11 +140,10 @@ export const LiveDashboardScreen: React.FC = () => {
   const selectedSession = useMemo(() => {
     return (
       filteredLiveSessions.find((s) => s.sessionId === selectedSessionId) ||
-      liveMonitorSessions.find((s) => s.sessionId === selectedSessionId) ||
       filteredLiveSessions[0] ||
       null
     );
-  }, [filteredLiveSessions, liveMonitorSessions, selectedSessionId]);
+  }, [filteredLiveSessions, selectedSessionId]);
 
   const filteredRoutes = useMemo(() => {
     return mergedRoutes.filter((r) => {
@@ -304,9 +300,11 @@ export const LiveDashboardScreen: React.FC = () => {
 
       // Gap-aware active GPS trail (Smart Ride or legacy Live Meter)
       const activeTrailPoints =
-        smartRideSession && smartRideSession.points.length >= 2
+        smartRideSession && filteredLiveSessions.some((s) => s.sessionId === smartRideSession.sessionId)
           ? smartRideSession.points
-          : liveMeter.points;
+          : filteredLiveSessions.some((s) => s.sessionId === liveMeter.sessionId)
+            ? liveMeter.points
+            : [];
       if (activeTrailPoints.length >= 2) {
         const { segments, gaps } = segmentJourneyPath(activeTrailPoints);
         ctx.save();
@@ -343,7 +341,7 @@ export const LiveDashboardScreen: React.FC = () => {
 
       // Deduplicated live sessions (strictly validated WGS84 coords)
       const drawNow = Date.now();
-      for (const s of liveMonitorSessions) {
+      for (const s of filteredLiveSessions) {
         if (!validateCoordinate(s.latitude, s.longitude).valid) continue;
         const st = deriveCanonicalSessionState(s, drawNow);
         const accInfo = calculateLocationAccuracy(s.accuracy);
@@ -396,7 +394,7 @@ export const LiveDashboardScreen: React.FC = () => {
 
     const raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [routes, liveMeter.points, smartRideSession, liveMonitorSessions, selectedSession, prefs.themeMode, isDesktopWide, nowMs]);
+  }, [routes, liveMeter.points, liveMeter.sessionId, smartRideSession, filteredLiveSessions, selectedSession, prefs.themeMode, isDesktopWide, nowMs]);
 
   const hasActiveLiveTracking = liveMeter.status !== "idle" || Boolean(smartRideSession);
 
@@ -407,7 +405,7 @@ export const LiveDashboardScreen: React.FC = () => {
           <div>
             <div className="title-md">Live Monitoring Map</div>
             <div className="body-sm">
-              Real consenting GPS coordinates across Marinduque · {filteredLiveSessions.length} matching session
+              Local and community-shared GPS sessions · {filteredLiveSessions.length} matching session
               {filteredLiveSessions.length === 1 ? "" : "s"}
             </div>
           </div>
@@ -767,7 +765,7 @@ export const LiveDashboardScreen: React.FC = () => {
       <div className="moryon-card pad-14 stack-6">
         <div className="title-sm">Usage &amp; Sync Guardrails</div>
         <p className="body-sm">
-          Adaptive GPS throttling adjusts automatically (3s moving / 12s stationary / 20s low-battery) with duplicate-coordinate suppression, offline buffering, and automatic 30-day history expiration to manage backend read/write quotas responsibly.
+          Adaptive GPS throttling uses duplicate-coordinate suppression and offline buffering. Journey history is stored in this browser with a 30-day retention period.
         </p>
       </div>
     </>
@@ -778,9 +776,9 @@ export const LiveDashboardScreen: React.FC = () => {
       <div className="moryon-card pad-14 stack-10">
         <div className="row-between">
           <div>
-            <div className="title-md">Secure Journey History ({filteredHistory.length})</div>
+            <div className="title-md">Journey History ({filteredHistory.length})</div>
             <div className="body-sm">
-              30-day automatic retention · Owner-only access &amp; deletion
+              Stored in this browser · 30-day retention
             </div>
           </div>
           {expiredHistoryCount > 0 ? (
@@ -1189,35 +1187,11 @@ export const LiveDashboardScreen: React.FC = () => {
 
       <div className="scroll-body stack-12">
         <div className="moryon-card pad-14 stack-8" style={{ borderColor: "rgba(13,148,136,0.35)" }}>
-          <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
-            <div>
-              <div className="label-xs" style={{ color: "#0d9488" }}>
-                ROLE-BASED LIVE MONITORING ACCESS
-              </div>
-              <div className="title-sm">
-                {isMonitor ? "Authorized Monitor View" : "Commuter Privacy View"}
-              </div>
-              <div className="body-sm">
-                {isMonitor
-                  ? "Authorized monitors can inspect consenting Authorized Monitor & Community Live sessions. Private-only sessions stay restricted to their owner."
-                  : "You only see your own active tracking session and explicitly shared Community Live sessions. Switch role if authorized."}
-              </div>
-            </div>
-            <div className="chip-wrap">
-              <button
-                className={`filter-chip${!isMonitor ? " active" : ""}`}
-                type="button"
-                onClick={() => setMonitorRole("commuter")}
-              >
-                Commuter
-              </button>
-              <button
-                className={`filter-chip${isMonitor ? " active" : ""}`}
-                type="button"
-                onClick={() => setMonitorRole("authorized_monitor")}
-              >
-                Authorized Monitor
-              </button>
+          <div>
+            <div className="label-xs" style={{ color: "#0d9488" }}>LIVE GPS PRIVACY</div>
+            <div className="title-sm">Local and community sessions</div>
+            <div className="body-sm">
+              Your sessions stay in this browser. Community Live is visible to other tabs on this device. Monitor-only sharing is unavailable until an authenticated backend is configured.
             </div>
           </div>
           <div
@@ -1346,7 +1320,7 @@ export const LiveDashboardScreen: React.FC = () => {
           <div className="dash-two-pane">
             <div className="stack-12">
               {vehiclesBlock}
-              {dashTab === "trips" || isDesktopWide ? tripsBlock : null}
+              {isDesktopWide ? tripsBlock : null}
             </div>
             <div className="stack-12">
               {dashTab === "audit"

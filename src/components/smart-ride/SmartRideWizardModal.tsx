@@ -37,7 +37,7 @@ import {
   parseCoordinateQuery,
   searchAllMarinduque
 } from "../../utils/geoMath";
-import { resolveMarinduqueAreaContext } from "../../utils/gpsEngine";
+import { hasFreshLiveGpsFix, resolveMarinduqueAreaContext } from "../../utils/gpsEngine";
 import { isBundledAndroidWebView } from "../../utils/platform";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
 
@@ -145,9 +145,7 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
   const [boardingNote, setBoardingNote] = useState<string | null>(null);
 
   // STRICT REAL PHONE GPS: Never fall back to a guessed/default Boac coordinate!
-  const hasRealOriginGps = Boolean(
-    user && userLiveTelemetry.hasRealFix && userLiveTelemetry.displayLocation !== null
-  );
+  const hasRealOriginGps = hasFreshLiveGpsFix(userLiveTelemetry);
   const originLat: number | null = hasRealOriginGps
     ? userLiveTelemetry.rawLocation?.latitude ?? userLiveTelemetry.displayLocation?.lat ?? null
     : null;

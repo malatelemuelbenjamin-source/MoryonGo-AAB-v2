@@ -158,9 +158,9 @@ export const SmartRideLiveHud: React.FC = () => {
   const headingDisplay =
     compassDir && typeof s.heading === "number"
       ? `${compassArrowFor(compassDir)} ${compassDir} (${Math.round(s.heading)}°)`
-      : s.points.length > 0
+      : typeof s.speedKmh === "number" && s.speedKmh < 1
         ? "Stationary"
-        : "Waiting…";
+        : "Direction unavailable";
   const lastPoint = s.points.length > 0 ? s.points[s.points.length - 1] : null;
   const directionGuidance = s.displayLocation
     ? evaluateSmartRideDirection({
@@ -362,7 +362,7 @@ export const SmartRideLiveHud: React.FC = () => {
 
       <div className="gps-meta-grid">
         <span className="gps-meta-pill" data-testid="smart_ride_hud_speed">
-          {typeof s.speedKmh === "number" ? `${s.speedKmh.toFixed(1)} km/h` : "0.0 km/h"}
+          {typeof s.speedKmh === "number" ? `${s.speedKmh.toFixed(1)} km/h` : "Speed unavailable"}
         </span>
         <span className="gps-meta-pill" data-testid="smart_ride_hud_direction">
           {headingDisplay}

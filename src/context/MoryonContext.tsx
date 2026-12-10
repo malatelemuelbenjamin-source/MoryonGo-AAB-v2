@@ -98,6 +98,7 @@ import {
   computeJourneyStats,
   createInitialGpsFilterState,
   evaluateGpsFix,
+  hasFreshLiveGpsFix,
   resolveMarinduqueAreaContext,
   thinJourneyPointsPreservingGaps
 } from "../utils/gpsEngine";
@@ -1553,15 +1554,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isOwnSession: true
       });
     }
-    const isMonitor = monitorRole === "authorized_monitor";
-    return list.filter((s) => {
-      if (s.isOwnSession) return true;
-      if (!s.sharingEnabled) return false;
-      if (s.allowedAudience === "community_live") return true;
-      if (s.allowedAudience === "authorized_monitors" && isMonitor) return true;
-      return false;
-    });
-  }, [liveMeter, smartRideSession, remoteSharedSessions, driverProfile, activePlan, isOffline, trackingHistory, monitorRole]);
+    return list.filter((s) => s.isOwnSession || (s.sharingEnabled && s.allowedAudience === "community_live"));
+  }, [liveMeter, smartRideSession, remoteSharedSessions, driverProfile, activePlan, isOffline, trackingHistory]);
 
   // Apply Theme, High Contrast, Text Size
   useEffect(() => {
@@ -3362,12 +3356,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const baseKm = Math.max(0, Number(cfg.baseKm) || 4);
       const perKmRate = Math.max(0, Number(cfg.perKmRate) || 1.8);
       const fareType: "regular" | "discounted" = cfg.fareType === "discounted" ? "discounted" : "regular";
-      const shareBeacon = !!cfg.shareBeacon;
-      const allowedAudience: AllowedAudience = shareBeacon
-        ? cfg.allowedAudience === "community_live" || cfg.allowedAudience === "authorized_monitors"
-          ? cfg.allowedAudience
-          : "authorized_monitors"
-        : "private_only";
+      const shareBeacon = !!cfg.shareBeacon && cfg.allowedAudience === "community_live";
+      const allowedAudience: AllowedAudience = shareBeacon ? "community_live" : "private_only";
+      if (cfg.shareBeacon && cfg.allowedAudience !== "community_live") {
+        showToast("Monitor-only sharing is unavailable. This session will remain private.");
+      }
       const recordJourneyPath = cfg.recordJourneyPath !== false;
       const retentionDays = 30;
       const nextTrackingPrefs: TrackingPrefs = { allowedAudience, recordJourneyPath, retentionDays };
@@ -3616,11 +3609,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (enabled: boolean) => {
       setLiveMeter((prev) => {
         if (prev.status === "idle") return prev;
-        const nextAudience: AllowedAudience = enabled
-          ? prev.allowedAudience === "private_only"
-            ? "authorized_monitors"
-            : prev.allowedAudience
-          : "private_only";
+        const nextAudience: AllowedAudience = enabled ? "community_live" : "private_only";
         if (!enabled && prev.sessionId) {
           removeLiveSessionUpdate(prev.sessionId);
         }
@@ -4986,22 +4975,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: msg };
       }
 
-      const origLat =
-        typeof cfg.originLat === "number"
-          ? cfg.originLat
-          : userLiveTelemetryRef.current.hasRealFix
-            ? userLiveTelemetryRef.current.rawLocation?.latitude ??
-              userLiveTelemetryRef.current.displayLocation?.lat ??
-              null
-            : null;
-      const origLng =
-        typeof cfg.originLng === "number"
-          ? cfg.originLng
-          : userLiveTelemetryRef.current.hasRealFix
-            ? userLiveTelemetryRef.current.rawLocation?.longitude ??
-              userLiveTelemetryRef.current.displayLocation?.lng ??
-              null
-            : null;
+      const liveTel = userLiveTelemetryRef.current;
+      const seedNowMs = Date.now();
+      const hasFreshOrigin = hasFreshLiveGpsFix(liveTel, seedNowMs);
+      const origLat = hasFreshOrigin ? liveTel.rawLocation!.latitude : null;
+      const origLng = hasFreshOrigin ? liveTel.rawLocation!.longitude : null;
 
       let initialSession = createSmartRideSession({
         vehicleType: cfg.vehicleType,
@@ -5020,21 +4998,16 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         originLat: origLat,
         originLng: origLng,
         destination: cfg.destination,
-        estimatedRouteDistanceKm: cfg.estimatedRouteDistanceKm,
+        estimatedRouteDistanceKm:
+          origLat !== null && cfg.originLat === origLat && cfg.originLng === origLng
+            ? cfg.estimatedRouteDistanceKm
+            : null,
         rules: smartFareRulesRef.current,
         tricycleFareZones: tricycleFareZonesRef.current,
         tricycleFareRecords: tricycleFareRecordsRef.current
       });
 
-      const liveTel = userLiveTelemetryRef.current;
-      const seedNowMs = Date.now();
-      if (
-        liveTel.hasRealFix &&
-        liveTel.rawLocation &&
-        !liveTel.rawLocation.isMock &&
-        seedNowMs - liveTel.lastFixMs <= 25_000 &&
-        seedNowMs - liveTel.rawLocation.deviceTimestamp <= 25_000
-      ) {
+      if (hasFreshOrigin && liveTel.rawLocation) {
         const seeded = applySmartRideGpsFix({
           session: initialSession,
           filterState: createInitialGpsFilterState(),
