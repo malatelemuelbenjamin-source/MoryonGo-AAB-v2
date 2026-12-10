@@ -28,7 +28,7 @@ import {
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from "../firebase";
 import { useMoryon } from "./MoryonContext";
 import type { SavedPlace, TransportMode } from "../types/moryon";
-import type { RideLogEntry, RideLogFareStatus, RideLogSource } from "../types/rideLog";
+import type { RideLogFareStatus, RideLogSource } from "../types/rideLog";
 import type { MunicipalityName } from "../types/weather";
 
 export type CommuterDiscountType = "regular" | "student" | "senior" | "pwd";
