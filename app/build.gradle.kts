@@ -35,8 +35,8 @@ android {
         applicationId = "moryonGoPh.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "2.5"
+        versionCode = 5
+        versionName = "2.6"
     }
 
     signingConfigs {
@@ -86,4 +86,7 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.google.identity.googleid)
 }

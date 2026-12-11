@@ -292,7 +292,7 @@ export const MapLayersModal: React.FC = () => {
   }, [brgySearch, municipalities]);
 
   const beaconCount = liveMonitorSessions.filter(
-    (s) => s.sharingEnabled && deriveLiveSessionState(s) !== "ended"
+    (s) => s.isOwnSession && deriveLiveSessionState(s) !== "ended"
   ).length;
 
   const plottableFarePins = useMemo(
@@ -311,7 +311,7 @@ export const MapLayersModal: React.FC = () => {
     if (id === "ports_terminals") return `${verifiedHubs.length} hubs`;
     if (id === "active_journey") return activePlan || liveMeter.points.length >= 2 ? "Active" : "Standby";
     if (id === "saved_places") return `${savedPlaces.length} saved`;
-    if (id === "live_shared_locations") return beaconCount ? `${beaconCount} live` : "0 beacons";
+    if (id === "live_shared_locations") return beaconCount ? `${beaconCount} private` : "Private";
     if (id === "residential_buildings") return "Privacy-safe";
     if (id === "commercial_buildings") {
       return `${buildings.filter((b) => b.category !== "house").length} loaded`;
@@ -1520,7 +1520,11 @@ export const MapLayersModal: React.FC = () => {
                   <strong style={{ color: "#6b7280" }}>◌</strong> Stale / Disconnected
                 </span>
               </div>
-              <div className="body-sm">Only consenting, authorized real-device GPS trackers appear on this layer.</div>
+              <div className="body-sm">
+                {fil
+                  ? "Ikaw lang (ang naka-sign in) ang makakakita ng iyong live GPS at direksyon. Hindi ito nakikita ng ibang user."
+                  : "Strictly private: only your signed-in account can view your own live GPS and travel direction."}
+              </div>
             </div>
           )}
 

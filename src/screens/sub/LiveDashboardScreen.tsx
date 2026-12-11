@@ -9,7 +9,6 @@ import {
   MARINDUQUE_COASTLINE,
   MUNI_CENTERS,
   VERIFICATION_STATUSES,
-  audienceLabel,
   getPlaceCategoryDef,
   modeLabel,
   placeStatusLabel,
@@ -405,9 +404,9 @@ export const LiveDashboardScreen: React.FC = () => {
       <div className="moryon-card pad-14 stack-10">
         <div className="row-between">
           <div>
-            <div className="title-md">Live Monitoring Map</div>
+            <div className="title-md">My Private Live GPS Map</div>
             <div className="body-sm">
-              Real consenting GPS coordinates across Marinduque · {filteredLiveSessions.length} matching session
+              Visible only to your signed-in account · {filteredLiveSessions.length} active or recent session
               {filteredLiveSessions.length === 1 ? "" : "s"}
             </div>
           </div>
@@ -494,9 +493,9 @@ export const LiveDashboardScreen: React.FC = () => {
               textAlign: "center"
             }}
           >
-            <div className="title-sm">No matching live GPS tracking sessions</div>
+            <div className="title-sm">No active private GPS session</div>
             <p className="body-sm" style={{ marginTop: 4 }}>
-              Start Live Tracking on the Map tab with explicit consent to monitor real GPS sessions here.
+              Sign in and start Smart Ride or Live Tracking on the Map tab to inspect your own real-time GPS here. Other users cannot see your location or direction.
             </p>
           </div>
         ) : (
@@ -526,7 +525,7 @@ export const LiveDashboardScreen: React.FC = () => {
                       {accInfo.meters !== null ? `${accInfo.formattedMeters} · ${accInfo.label}` : "Acc N/A"}
                     </span>
                     <span className="label-xs">
-                      {s.sharingEnabled ? audienceLabel(s.allowedAudience) : "Private"}
+                      🔒 Private (Only You)
                     </span>
                   </div>
                   <button
@@ -660,11 +659,9 @@ export const LiveDashboardScreen: React.FC = () => {
                   </div>
                 </div>
                 <div>
-                  <div className="label-xs">SHARING SCOPE</div>
+                  <div className="label-xs">PRIVACY SCOPE</div>
                   <div className="body-sm">
-                    {selectedSession.sharingEnabled
-                      ? audienceLabel(selectedSession.allowedAudience)
-                      : "Private Only (Sharing Off)"}
+                    🔒 Private Only (Signed-in Account)
                   </div>
                 </div>
                 <div>
@@ -1192,15 +1189,15 @@ export const LiveDashboardScreen: React.FC = () => {
           <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
             <div>
               <div className="label-xs" style={{ color: "#0d9488" }}>
-                ROLE-BASED LIVE MONITORING ACCESS
+                STRICT PRIVATE GPS &amp; LOCAL OPS MODE
               </div>
               <div className="title-sm">
-                {isMonitor ? "Authorized Monitor View" : "Commuter Privacy View"}
+                {isMonitor ? "Local Ops & Tariff Tools (Private GPS Lock On)" : "Commuter Privacy View"}
               </div>
               <div className="body-sm">
                 {isMonitor
-                  ? "Authorized monitors can inspect consenting Authorized Monitor & Community Live sessions. Private-only sessions stay restricted to their owner."
-                  : "You only see your own active tracking session and explicitly shared Community Live sessions. Switch role if authorized."}
+                  ? "Live GPS location and travel direction remain strictly private to each signed-in user. Local Ops mode unlocks Fare Matrix, Weather, and Night Map admin tabs on your device only."
+                  : "Your live GPS location and direction are private and visible only while signed in to your own account."}
               </div>
             </div>
             <div className="chip-wrap">
@@ -1216,7 +1213,7 @@ export const LiveDashboardScreen: React.FC = () => {
                 type="button"
                 onClick={() => setMonitorRole("authorized_monitor")}
               >
-                Authorized Monitor
+                Local Ops Tools
               </button>
             </div>
           </div>
@@ -1225,8 +1222,8 @@ export const LiveDashboardScreen: React.FC = () => {
             style={{ background: "var(--surface-2)", borderRadius: 10, padding: "8px 10px" }}
           >
             {isNativeAndroidGps
-              ? "Android Foreground Tracking Scope: MoryonGo uses native Android LocationManager (GPS/Network/Fused) strictly while the app is open in the foreground to comply with privacy and battery policies. Background tracking while minimized or screen-locked is paused automatically. Real-time sync currently mirrors sessions locally across views/tabs with offline buffering."
-              : "Browser Foreground Limitation: Web browsers only collect live GPS while this tab is open and active; background tracking when minimized or screen-locked is restricted by OS policies. Multi-device monitoring across separate physical devices requires connecting a remote real-time backend; within this device, cross-tab live sync and offline buffering are active."}
+              ? "Android Foreground Privacy Scope: MoryonGo uses native Android LocationManager strictly while open in the foreground. Your live GPS coordinates and direction never leave your own signed-in session."
+              : "Strict Privacy Isolation: Live GPS coordinates and movement direction are visible only to the signed-in account running the session and are never shared with or visible to other users."}
           </div>
         </div>
 

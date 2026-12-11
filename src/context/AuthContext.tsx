@@ -8,11 +8,14 @@ import React, {
   useState
 } from "react";
 import {
+  GoogleAuthProvider,
   type User,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut as firebaseSignOut
 } from "firebase/auth";
+import firebaseConfig from "../../firebase-applet-config.json";
 import {
   collection,
   doc,
@@ -108,7 +111,7 @@ function sanitizeDocId(raw: string, fallbackPrefix: string): string {
 }
 
 function sanitizeText(raw: string, maxLen: number, fallback: string): string {
-  const trimmed = (raw || "").trim().slice(0, maxLen);
+  const trimmed = (raw || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLen);
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
@@ -133,11 +136,80 @@ function normalizeRole(raw: unknown): UserRole {
   return raw === "driver" || raw === "admin" ? raw : "commuter";
 }
 
+interface NativeAuthDetail {
+  ok?: boolean;
+  canceled?: boolean;
+  idToken?: string;
+  code?: string;
+  message?: string;
+  sha1?: string | null;
+  packageName?: string;
+}
+
+interface NativeAuthBridge {
+  isAvailable?: () => boolean;
+  signInWithGoogleAsync?: (serverClientId: string) => void;
+  clearCredentialStateAsync?: () => void;
+}
+
+function getNativeAuthBridge(): NativeAuthBridge | null {
+  if (typeof window === "undefined") return null;
+  const bridge = (window as Window & { MoryonNativeAuth?: NativeAuthBridge }).MoryonNativeAuth;
+  if (!bridge || typeof bridge.signInWithGoogleAsync !== "function") return null;
+  return bridge;
+}
+
+function requestNativeGoogleIdToken(bridge: NativeAuthBridge, serverClientId: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("moryongo:native-auth", onEvent as EventListener);
+      reject(Object.assign(new Error("Google Sign-In timed out."), { code: "auth/native-timeout" }));
+    }, 60_000);
+
+    const onEvent = (ev: Event) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      window.removeEventListener("moryongo:native-auth", onEvent as EventListener);
+      const detail = (ev as CustomEvent<NativeAuthDetail>).detail || {};
+      if (detail.ok && typeof detail.idToken === "string" && detail.idToken.length > 20) {
+        resolve(detail.idToken);
+        return;
+      }
+      const err = Object.assign(new Error(detail.message || "Google Sign-In failed."), {
+        code: detail.canceled ? "auth/popup-closed-by-user" : detail.code || "auth/native-credential-error",
+        sha1: detail.sha1 || null,
+        packageName: detail.packageName || null
+      });
+      reject(err);
+    };
+
+    window.addEventListener("moryongo:native-auth", onEvent as EventListener);
+    try {
+      bridge.signInWithGoogleAsync?.(serverClientId);
+    } catch (callErr) {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(timeoutId);
+        window.removeEventListener("moryongo:native-auth", onEvent as EventListener);
+        reject(callErr);
+      }
+    }
+  });
+}
+
 function friendlyAuthError(err: unknown, fil: boolean): string {
   const code =
     typeof err === "object" && err !== null && "code" in err
       ? String((err as { code?: unknown }).code ?? "")
       : "";
+  const sha1 =
+    typeof err === "object" && err !== null && "sha1" in err
+      ? ((err as { sha1?: unknown }).sha1 as string | null)
+      : null;
   if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
     return fil ? "Kinansela ang Google Sign-In." : "Google Sign-In was canceled.";
   }
@@ -145,6 +217,16 @@ function friendlyAuthError(err: unknown, fil: boolean): string {
     return fil
       ? "Na-block ang sign-in popup. I-allow ang popups sa browser at subukan muli."
       : "Sign-in popup was blocked. Please allow popups for this site and try again.";
+  }
+  if (code === "auth/native-credential-error") {
+    if (sha1) {
+      return fil
+        ? `Hindi pa naka-rehistro sa Firebase Console ang Android signing SHA-1 (${sha1}) para sa moryonGoPh.app. Magagamit mo pa rin ang app sa device.`
+        : `Native Google Sign-In requires registering this APK's SHA-1 (${sha1}) for moryonGoPh.app in Firebase Console. On-device tracking still works.`;
+    }
+    return fil
+      ? "Hindi ma-verify ang Google Sign-In sa device na ito. Siguraduhing may Google account at Play Services, o ituloy sa device mode."
+      : "Google Sign-In could not find a verified Google credential on this device. Make sure a Google account & Play Services are active.";
   }
   if (code === "auth/network-request-failed") {
     return fil
@@ -207,7 +289,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const ensureUserProfile = useCallback(
     async (fbUser: User): Promise<MoryonUserProfile | null> => {
-      if (!fbUser.uid || !fbUser.email || !fbUser.emailVerified) return null;
+      const resolvedEmail =
+        fbUser.email || fbUser.providerData.find((p) => Boolean(p?.email))?.email || "";
+      if (!fbUser.uid || !resolvedEmail || !fbUser.emailVerified) return null;
       if (inFlightProfileRef.current && inFlightProfileRef.current.uid === fbUser.uid) {
         return inFlightProfileRef.current.promise;
       }
@@ -223,7 +307,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             100,
             "Marinduque Commuter"
           ),
-          email: fbUser.email!,
+          email: resolvedEmail,
           photoURL: sanitizeHttpsUrl(
             typeof data.photoURL === "string" ? data.photoURL : fbUser.photoURL
           ),
@@ -251,7 +335,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const defaultDiscount: CommuterDiscountType =
             prefsRef.current.fareType === "discounted" ? "student" : "regular";
           const defaultName = sanitizeText(
-            fbUser.displayName || fbUser.email!.split("@")[0] || "Marinduque Commuter",
+            fbUser.displayName || resolvedEmail.split("@")[0] || "Marinduque Commuter",
             100,
             "Marinduque Commuter"
           );
@@ -262,7 +346,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             await setDoc(userRef, {
               uid: fbUser.uid,
               displayName: defaultName,
-              email: fbUser.email!,
+              email: resolvedEmail,
               photoURL: safePhoto,
               role: "commuter",
               discountType: defaultDiscount,
@@ -287,7 +371,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const created: MoryonUserProfile = {
             uid: fbUser.uid,
             displayName: defaultName,
-            email: fbUser.email!,
+            email: resolvedEmail,
             photoURL: safePhoto,
             role: "commuter",
             discountType: defaultDiscount,
@@ -577,13 +661,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
     setAuthErrorCode(null);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      if (cred.user) {
-        await ensureUserProfile(cred.user);
+      const nativeBridge = getNativeAuthBridge();
+      let signedInUser: User | null = null;
+      if (nativeBridge && firebaseConfig.oAuthClientId) {
+        const idToken = await requestNativeGoogleIdToken(nativeBridge, firebaseConfig.oAuthClientId);
+        const credential = GoogleAuthProvider.credential(idToken);
+        const cred = await signInWithCredential(auth, credential);
+        signedInUser = cred.user;
+      } else {
+        const cred = await signInWithPopup(auth, googleProvider);
+        signedInUser = cred.user;
+      }
+      if (signedInUser) {
+        await ensureUserProfile(signedInUser);
         showToast(
           fil
-            ? `Maligayang pagdating, ${cred.user.displayName || "Commuter"}!`
-            : `Signed in as ${cred.user.displayName || cred.user.email}`
+            ? `Maligayang pagdating, ${signedInUser.displayName || "Commuter"}!`
+            : `Signed in as ${signedInUser.displayName || signedInUser.email}`
         );
         // Trigger one quiet initial bounded sync after sign-in
         void syncCloudData(true);
@@ -606,6 +700,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOutUser = useCallback(async (): Promise<void> => {
     setAuthError(null);
     try {
+      getNativeAuthBridge()?.clearCredentialStateAsync?.();
       await firebaseSignOut(auth);
       setProfile(null);
       setLastSync(null);

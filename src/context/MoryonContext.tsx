@@ -5,7 +5,6 @@ import {
   DEFAULT_PREFS,
   OSM_CELL_SIZE,
   STORAGE_KEYS,
-  audienceLabel,
   defaultMapLayersState,
   isAllowedMode
 } from "../constants/marinduque";
@@ -103,12 +102,11 @@ import {
 } from "../utils/gpsEngine";
 import type { GpsFilterState } from "../utils/gpsEngine";
 import {
+  clearAllLiveSyncStorage,
   enqueueOfflineLocationRecord,
   flushOfflineLocationQueue,
-  publishLiveSessionUpdate,
   readOfflineSyncQueue,
-  removeLiveSessionUpdate,
-  subscribeRemoteSharedSessions
+  removeLiveSessionUpdate
 } from "../services/liveSyncService";
 import type { GpsPermissionState } from "../types/moryon";
 import { readJson, writeJson } from "../utils/storage";
@@ -956,18 +954,27 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [isOffline]);
 
   const [pendingSessionCheckpoint, setPendingSessionCheckpoint] = useState<LiveSessionCheckpoint | null>(() => {
+    const uid = auth.currentUser?.uid ?? (isBundledAndroidWebView() ? "android_device_owner" : null);
     const ckpt = readJson<LiveSessionCheckpoint | null>(STORAGE_KEYS.liveSessionCheckpoint, null);
-    if (ckpt && ckpt.sessionId && Date.now() - (ckpt.savedAtMs || 0) < 6 * 3600 * 1000) {
-      return ckpt;
+    if (
+      uid &&
+      ckpt &&
+      ckpt.sessionId &&
+      ckpt.ownerUid === uid &&
+      Date.now() - (ckpt.savedAtMs || 0) < 6 * 3600 * 1000
+    ) {
+      return { ...ckpt, shareBeacon: false, allowedAudience: "private_only" };
     }
-    if (ckpt) writeJson(STORAGE_KEYS.liveSessionCheckpoint, null);
+    if (ckpt && (!ckpt.ownerUid || Date.now() - (ckpt.savedAtMs || 0) >= 6 * 3600 * 1000)) {
+      writeJson(STORAGE_KEYS.liveSessionCheckpoint, null);
+    }
     return null;
   });
   const [trackingPrefs, setTrackingPrefs] = useState<TrackingPrefs>(() => ({
+    ...(readJson<Partial<TrackingPrefs>>(STORAGE_KEYS.trackingPrefs, {}) || {}),
     allowedAudience: "private_only",
     recordJourneyPath: true,
-    retentionDays: 30,
-    ...(readJson<Partial<TrackingPrefs>>(STORAGE_KEYS.trackingPrefs, {}) || {})
+    retentionDays: 30
   }));
   const [trackingHistory, setTrackingHistory] = useState<TrackingHistoryRecord[]>(() => {
     const nowMs = Date.now();
@@ -1062,7 +1069,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isSessionActiveStatus(ckpt.session.status) &&
       Date.now() - (ckpt.savedAtMs || 0) < 6 * 3600 * 1000
     ) {
-      const currentUid = auth.currentUser?.uid ?? null;
+      const currentUid = auth.currentUser?.uid ?? (isBundledAndroidWebView() ? "android_device_owner" : null);
       if (currentUid && ckpt.ownerUid === currentUid) {
         return ckpt;
       }
@@ -1093,7 +1100,6 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [gpsProviderEnabled, setGpsProviderEnabled] = useState<boolean | null>(null);
   const gpsProviderEnabledRef = useRef<boolean | null>(null);
   const [isNativeAndroidGps, setIsNativeAndroidGps] = useState<boolean>(false);
-  const [remoteSharedSessions, setRemoteSharedSessions] = useState<LiveMonitorSession[]>([]);
   const [userLiveTelemetry, setUserLiveTelemetry] = useState<UserLiveTelemetry>(INITIAL_USER_TELEMETRY);
   const userLiveTelemetryRef = useRef<UserLiveTelemetry>(INITIAL_USER_TELEMETRY);
   useEffect(() => {
@@ -1195,11 +1201,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     settlementsRef.current = settlements;
   }, [settlements]);
 
-  // Real-time cross-tab consenting live session sync (BroadcastChannel + storage fallback)
+  // Enforce strict single-user privacy: purge any legacy shared location records on startup
   useEffect(() => {
-    return subscribeRemoteSharedSessions((sessions) => {
-      setRemoteSharedSessions(sessions);
-    });
+    clearAllLiveSyncStorage();
   }, []);
 
   // Track geolocation permission state (Permissions API + Native Android bridge) and battery level
@@ -1320,76 +1324,34 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast("Open your device Settings → Location and enable High Accuracy GPS.");
   }, [showToast]);
 
-  // Flush queued offline GPS location records when connectivity returns
+  // Flush queued offline GPS location records when connectivity returns (kept strictly private to signed-in owner)
   useEffect(() => {
     if (isOffline) return;
     const lm = liveMeterRef.current;
     if (lm.status === "idle") return;
     const queued = flushOfflineLocationQueue();
     if (queued.length > 0) {
-      const latest = queued[queued.length - 1];
-      if (lm.shareBeacon && lm.allowedAudience !== "private_only" && lm.points.length > 0) {
-        const lastPt = lm.points[lm.points.length - 1];
-        publishLiveSessionUpdate(latest, {
-          sessionId: lm.sessionId,
-          userId: "shared_session_owner",
-          displayName: driverProfile
-            ? `${driverProfile.driverName} (#${driverProfile.bodyNumber || "MRQ"})`
-            : `MoryonGo ${lm.tripCode}`,
-          tripCode: lm.tripCode,
-          mode: lm.mode,
-          vehicleType: lm.mode,
-          municipality:
-            lm.areaContext?.municipality ||
-            driverProfile?.municipality ||
-            nearestMunicipalityName(lastPt.lat, lastPt.lng),
-          areaLabel: lm.areaContext?.label || "Location area unavailable",
-          originName: lm.originLabel || "Current GPS",
-          destinationName: lm.destinationLabel || activePlan?.toName || "In transit",
-          latitude: lm.displayLocation?.lat ?? lastPt.lat,
-          longitude: lm.displayLocation?.lng ?? lastPt.lng,
-          rawLatitude: lastPt.rawLat ?? lastPt.lat,
-          rawLongitude: lastPt.rawLng ?? lastPt.lng,
-          accuracy: lm.accuracyM,
-          accuracyTier: lm.accuracyTier,
-          qualityStatus: lm.qualityStatus,
-          speed: lm.speedKmh,
-          avgSpeed: lm.avgSpeedKmh,
-          speedSource: lm.speedSource,
-          heading: lm.heading,
-          altitude: lm.altitudeM,
-          provider: lm.provider,
-          sequenceNumber: lm.sequenceNumber,
-          outsideOperatingArea: lm.outsideOperatingArea,
-          gapCount: lm.gapCount,
-          rejectedJumpCount: lm.rejectedJumpCount,
-          distanceKm: lm.distanceMeters / 1000,
-          farePhp: lm.farePhp,
-          pointCount: lm.points.length,
-          status: lm.status === "paused" ? "paused" : "active",
-          sharingEnabled: true,
-          allowedAudience: lm.allowedAudience,
-          startTimeMs: lm.startedAtMs,
-          startedAtMs: lm.startedAtMs,
-          lastUpdatedAtMs: lm.lastFixMs || Date.now(),
-          deviceTimestampMs: lm.lastDeviceFixMs || lm.lastFixMs || Date.now(),
-          elapsedSec: lm.elapsedSec
-        });
-      }
+      if (lm.sessionId) removeLiveSessionUpdate(lm.sessionId);
       setLiveMeter((prev) => ({
         ...prev,
         status: prev.status === "disconnected" ? "tracking" : prev.status,
+        shareBeacon: false,
+        allowedAudience: "private_only",
         syncWritesCount: prev.syncWritesCount + 1,
         lastCloudSyncMs: Date.now(),
         queuedOfflineUpdates: 0
       }));
     }
-  }, [isOffline, driverProfile, activePlan]);
+  }, [isOffline]);
 
   const liveMonitorSessions = useMemo<LiveMonitorSession[]>(() => {
+    if (!auth.currentUser && !isBundledAndroidWebView()) {
+      return [];
+    }
     const nowMs = Date.now();
     const list: LiveMonitorSession[] = [];
     const seenIds = new Set<string>();
+    const ownerId = auth.currentUser?.uid ?? "private_session_owner";
     const lm = liveMeter;
     if (lm.status !== "idle" && lm.points.length > 0) {
       const lastPt = lm.points[lm.points.length - 1];
@@ -1397,7 +1359,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       seenIds.add(sid);
       list.push({
         sessionId: sid,
-        userId: "current_browser_user",
+        userId: ownerId,
         displayName: driverProfile
           ? `${driverProfile.driverName} (#${driverProfile.bodyNumber || "MRQ"})`
           : "My Live GPS Device",
@@ -1439,8 +1401,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               : lm.status === "stale"
                 ? "stale"
                 : "active",
-        sharingEnabled: !!lm.shareBeacon,
-        allowedAudience: lm.shareBeacon ? lm.allowedAudience || "authorized_monitors" : "private_only",
+        sharingEnabled: false,
+        allowedAudience: "private_only",
         startTimeMs: lm.startedAtMs || nowMs,
         startedAtMs: lm.startedAtMs || nowMs,
         lastUpdatedAtMs: lm.lastFixMs || nowMs,
@@ -1459,7 +1421,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         seenIds.add(sid);
         list.push({
           sessionId: sid,
-          userId: "current_browser_user",
+          userId: ownerId,
           displayName: `Smart Ride (${sr.vehicleType === "jeepney" ? "Jeepney" : "Tricycle"})`,
           tripCode: sr.tripCode || "SR-LIVE",
           mode: sr.vehicleType,
@@ -1507,12 +1469,6 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     }
-    // Include real-time cross-tab consenting sessions (strictly validated & role-filtered below)
-    for (const remote of remoteSharedSessions) {
-      if (!remote || !remote.sessionId || seenIds.has(remote.sessionId)) continue;
-      seenIds.add(remote.sessionId);
-      list.push(remote);
-    }
     for (const h of (trackingHistory || []).slice(0, 8)) {
       if (seenIds.has(h.sessionId)) continue;
       if (nowMs - (h.endTimeMs || 0) > 6 * 3600 * 1000) continue;
@@ -1521,7 +1477,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       seenIds.add(h.sessionId);
       list.push({
         sessionId: h.sessionId,
-        userId: "current_browser_user",
+        userId: ownerId,
         displayName: h.displayName || "My Completed Journey",
         tripCode: h.tripCode || "MRQ-END",
         mode: h.mode || "jeepney",
@@ -1553,15 +1509,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isOwnSession: true
       });
     }
-    const isMonitor = monitorRole === "authorized_monitor";
-    return list.filter((s) => {
-      if (s.isOwnSession) return true;
-      if (!s.sharingEnabled) return false;
-      if (s.allowedAudience === "community_live") return true;
-      if (s.allowedAudience === "authorized_monitors" && isMonitor) return true;
-      return false;
-    });
-  }, [liveMeter, smartRideSession, remoteSharedSessions, driverProfile, activePlan, isOffline, trackingHistory, monitorRole]);
+    return list.filter((s) => s.isOwnSession === true);
+  }, [liveMeter, smartRideSession, driverProfile, activePlan, isOffline, trackingHistory]);
 
   // Apply Theme, High Contrast, Text Size
   useEffect(() => {
@@ -2534,15 +2483,18 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         stopNativeWatchIfMode("walk");
         walkFilterRef.current = createInitialGpsFilterState();
+        meterFilterRef.current = createInitialGpsFilterState();
         smartRideFilterRef.current = createInitialGpsFilterState();
         locateNotifiedRef.current = false;
         setFollowUserLocation(false);
+        clearAllLiveSyncStorage();
 
         smartRideSessionRef.current = null;
         setSmartRideSession(null);
 
         liveMeterRef.current = INITIAL_METER;
         setLiveMeter(INITIAL_METER);
+        setPendingSessionCheckpoint(null);
 
         const clearedTel: UserLiveTelemetry = {
           ...INITIAL_USER_TELEMETRY,
@@ -2554,11 +2506,14 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (!nextUid) {
           setPendingSmartRideCheckpoint(null);
-          setActiveModal((cur) => (cur?.type === "smart_ride_wizard" ? null : cur));
+          writeJson(STORAGE_KEYS.liveSessionCheckpoint, null);
+          setActiveModal((cur) =>
+            cur?.type === "smart_ride_wizard" || cur?.type === "live_meter_setup" ? null : cur
+          );
         }
       }
 
-      // Restore interrupted Smart Ride checkpoint ONLY if it belongs to this exact signed-in user
+      // Restore interrupted Smart Ride & Live Meter checkpoints ONLY if they belong to this exact signed-in user
       if (nextUid) {
         const stored = readJson<SmartRideCheckpoint | null>(STORAGE_KEYS.smartRideCheckpoint, null);
         if (
@@ -2572,6 +2527,24 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setPendingSmartRideCheckpoint(stored);
         } else {
           setPendingSmartRideCheckpoint(null);
+        }
+        const storedMeterCkpt = readJson<LiveSessionCheckpoint | null>(STORAGE_KEYS.liveSessionCheckpoint, null);
+        if (
+          storedMeterCkpt &&
+          storedMeterCkpt.ownerUid === nextUid &&
+          storedMeterCkpt.sessionId &&
+          Date.now() - (storedMeterCkpt.savedAtMs || 0) < 6 * 3600 * 1000
+        ) {
+          setPendingSessionCheckpoint({
+            ...storedMeterCkpt,
+            shareBeacon: false,
+            allowedAudience: "private_only"
+          });
+        } else {
+          setPendingSessionCheckpoint(null);
+          if (storedMeterCkpt && storedMeterCkpt.ownerUid !== nextUid) {
+            writeJson(STORAGE_KEYS.liveSessionCheckpoint, null);
+          }
         }
       }
     });
@@ -2601,11 +2574,13 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [stopGpsTimers, stopSmartRideTimers, stopNativeWatchIfMode]);
 
   const saveCheckpointToStorage = useCallback((m: LiveMeterState) => {
-    if (!m || m.status === "idle" || !m.sessionId) {
+    const ownerUid = auth.currentUser?.uid ?? (isBundledAndroidWebView() ? "android_device_owner" : null);
+    if (!m || m.status === "idle" || !m.sessionId || !ownerUid) {
       writeJson(STORAGE_KEYS.liveSessionCheckpoint, null);
       return;
     }
     const ckpt: LiveSessionCheckpoint = {
+      ownerUid,
       sessionId: m.sessionId,
       tripCode: m.tripCode,
       mode: m.mode,
@@ -2617,8 +2592,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       fareType: m.fareType,
       distanceMeters: m.distanceMeters,
       elapsedSec: m.elapsedSec,
-      shareBeacon: m.shareBeacon,
-      allowedAudience: m.allowedAudience,
+      shareBeacon: false,
+      allowedAudience: "private_only",
       recordJourneyPath: m.recordJourneyPath,
       retentionDays: m.retentionDays,
       startedAtMs: m.startedAtMs,
@@ -2824,55 +2799,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (isOfflineRef.current) {
           nextState.queuedOfflineUpdates = enqueueOfflineLocationRecord(logicalRec);
         } else {
-          if (cur.shareBeacon && cur.allowedAudience !== "private_only") {
-            publishLiveSessionUpdate(logicalRec, {
-              sessionId: cur.sessionId,
-              userId: "shared_session_owner",
-              displayName: driverProfile
-                ? `${driverProfile.driverName} (#${driverProfile.bodyNumber || "MRQ"})`
-                : `MoryonGo ${cur.tripCode}`,
-              tripCode: cur.tripCode,
-              mode: cur.mode,
-              vehicleType: cur.mode,
-              municipality:
-                areaContext.municipality ||
-                driverProfile?.municipality ||
-                nearestMunicipalityName(raw.latitude, raw.longitude),
-              areaLabel: areaContext.label,
-              originName: cur.originLabel || "Current GPS",
-              destinationName: cur.destinationLabel || activePlan?.toName || "In transit",
-              latitude: display.lat,
-              longitude: display.lng,
-              rawLatitude: raw.latitude,
-              rawLongitude: raw.longitude,
-              accuracy: evalRes.accuracy.meters,
-              accuracyTier: evalRes.accuracy.tier,
-              qualityStatus: evalRes.status,
-              speed: evalRes.speedKmh,
-              avgSpeed: avgSpeedKmh,
-              speedSource: evalRes.speedSource,
-              heading: evalRes.heading,
-              altitude: raw.altitude,
-              provider: raw.provider,
-              sequenceNumber: evalRes.nextState.sequenceNumber,
-              outsideOperatingArea: evalRes.outsideOperatingArea,
-              gapCount: nextGapCount,
-              rejectedJumpCount: cur.rejectedJumpCount,
-              distanceKm: nextDist / 1000,
-              farePhp: nextFare,
-              pointCount: nextPoints.length,
-              status: "active",
-              sharingEnabled: true,
-              allowedAudience: cur.allowedAudience,
-              startTimeMs: cur.startedAtMs,
-              startedAtMs: cur.startedAtMs,
-              lastUpdatedAtMs: now,
-              deviceTimestampMs: raw.deviceTimestamp,
-              elapsedSec: cur.elapsedSec
-            });
-          } else {
-            removeLiveSessionUpdate(cur.sessionId);
-          }
+          // Strict single-user privacy: never broadcast live coordinates or direction externally
+          removeLiveSessionUpdate(cur.sessionId);
           nextState.lastCloudSyncMs = now;
           nextState.syncWritesCount = cur.syncWritesCount + 1;
           nextState.queuedOfflineUpdates = readOfflineSyncQueue().length;
@@ -2924,7 +2852,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
       }
     },
-    [activePlan, driverProfile, saveCheckpointToStorage]
+    [saveCheckpointToStorage]
   );
 
   // Shared validated fix processor for passive Live Walking GPS watch
@@ -3090,7 +3018,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const saveSmartRideCheckpoint = useCallback((sess: SmartRideSession | null) => {
-    const ownerUid = auth.currentUser?.uid ?? null;
+    const ownerUid = auth.currentUser?.uid ?? (isBundledAndroidWebView() ? "android_device_owner" : null);
     if (!ownerUid || !sess || sess.finalizedAtMs !== null || !isSessionActiveStatus(sess.status)) {
       writeJson(STORAGE_KEYS.smartRideCheckpoint, null);
       return;
@@ -3362,12 +3290,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const baseKm = Math.max(0, Number(cfg.baseKm) || 4);
       const perKmRate = Math.max(0, Number(cfg.perKmRate) || 1.8);
       const fareType: "regular" | "discounted" = cfg.fareType === "discounted" ? "discounted" : "regular";
-      const shareBeacon = !!cfg.shareBeacon;
-      const allowedAudience: AllowedAudience = shareBeacon
-        ? cfg.allowedAudience === "community_live" || cfg.allowedAudience === "authorized_monitors"
-          ? cfg.allowedAudience
-          : "authorized_monitors"
-        : "private_only";
+      // Enforce strict single-user privacy: never broadcast live location/direction to other users
+      const shareBeacon = false;
+      const allowedAudience: AllowedAudience = "private_only";
       const recordJourneyPath = cfg.recordJourneyPath !== false;
       const retentionDays = 30;
       const nextTrackingPrefs: TrackingPrefs = { allowedAudience, recordJourneyPath, retentionDays };
@@ -3613,24 +3538,17 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [saveCheckpointToStorage, showToast]);
 
   const toggleLiveSharing = useCallback(
-    (enabled: boolean) => {
+    (_enabled: boolean) => {
+      void _enabled;
       setLiveMeter((prev) => {
         if (prev.status === "idle") return prev;
-        const nextAudience: AllowedAudience = enabled
-          ? prev.allowedAudience === "private_only"
-            ? "authorized_monitors"
-            : prev.allowedAudience
-          : "private_only";
-        if (!enabled && prev.sessionId) {
+        if (prev.sessionId) {
           removeLiveSessionUpdate(prev.sessionId);
         }
-        const next: LiveMeterState = { ...prev, shareBeacon: !!enabled, allowedAudience: nextAudience };
+        clearAllLiveSyncStorage();
+        const next: LiveMeterState = { ...prev, shareBeacon: false, allowedAudience: "private_only" };
         saveCheckpointToStorage(next);
-        showToast(
-          enabled
-            ? `Sharing live location (${audienceLabel(nextAudience)})`
-            : "Stopped sharing live location — session is now Private"
-        );
+        showToast("Live GPS location and direction remain private to your signed-in account.");
         return next;
       });
     },
@@ -5045,6 +4963,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           rules: smartFareRulesRef.current,
           tricycleFareZones: tricycleFareZonesRef.current,
           tricycleFareRecords: tricycleFareRecordsRef.current,
+          municipalityBoundaries: muniBoundariesRef.current,
+          settlements: settlementsRef.current,
           nowMs: seedNowMs,
           gpsProviderEnabled: gpsProviderEnabledRef.current
         });
@@ -5063,7 +4983,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const resumeInterruptedSmartRide = useCallback(() => {
     if (!requireSignedInForTracking("Smart Ride")) return;
     if (!pendingSmartRideCheckpoint?.session) return;
-    const currentUid = auth.currentUser?.uid ?? null;
+    const currentUid = auth.currentUser?.uid ?? (isBundledAndroidWebView() ? "android_device_owner" : null);
     if (!currentUid || pendingSmartRideCheckpoint.ownerUid !== currentUid) {
       setPendingSmartRideCheckpoint(null);
       showToast("Interrupted ride belongs to a different account.");

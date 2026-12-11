@@ -6,11 +6,12 @@ import {
   MARINDUQUE_COASTLINE,
   MUNI_CENTERS,
   TRES_REYES,
-  audienceLabel,
   defaultMapLayersState,
   getMapBaseStyleDef,
   getPlaceCategoryDef
 } from "../../constants/marinduque";
+import { auth } from "../../firebase";
+import { isBundledAndroidWebView } from "../../utils/platform";
 import { useMoryon } from "../../context/MoryonContext";
 import { useNightVision } from "../../context/NightVisionContext";
 import { useWeather } from "../../context/WeatherContext";
@@ -44,7 +45,6 @@ import type {
 import {
   clusterPlacesForZoom,
   clusterStopsForZoom,
-  deriveLiveSessionState,
   distPointToSegPx,
   isWithinMarinduqueBounds,
   latToWorldY,
@@ -273,7 +273,6 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     savedPlaces,
     liveMeter,
     smartRideSession,
-    liveMonitorSessions,
     replayedTripId,
     recordedGpsTrips,
     trackingHistory,
@@ -428,9 +427,7 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     accuracyM: meterAccuracyM,
     heading: meterHeading,
     speedKmh: meterSpeedKmh,
-    outsideOperatingArea: meterOutsideOperatingArea,
-    shareBeacon: meterShareBeacon,
-    allowedAudience: meterAllowedAudience
+    outsideOperatingArea: meterOutsideOperatingArea
   } = liveMeter;
 
   const activeTrailSegmented = useMemo(() => {
@@ -1767,7 +1764,6 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     const showPortsTerminals = !!layers.ports_terminals;
     const showActiveJourney = !!layers.active_journey;
     const showSavedPlaces = !!layers.saved_places;
-    const showLiveShared = !!layers.live_shared_locations;
     const showParksNatural = !!layers.parks_natural;
     const showCoastBeaches = !!layers.coastlines_beaches;
     const showRivers = !!layers.rivers_waterways;
@@ -3374,89 +3370,8 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       }
     }
 
-    // Live GPS Shared Locations (zOrder 80) — display-only Kalman smoothing (raw records stay untouched)
-    if (showLiveShared) {
-      const liveSessions = liveMonitorSessions.filter((s) => !s.isOwnSession && s.status !== "ended");
-      const activeRemoteIds = new Set<string>();
-      const nowMs = frameNowMs;
-      const metersPerPx = Math.max(0.05, (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom));
-      for (const s of liveSessions) {
-        const rawLat = typeof s.rawLatitude === "number" ? s.rawLatitude : s.latitude;
-        const rawLng = typeof s.rawLongitude === "number" ? s.rawLongitude : s.longitude;
-        if (!validateCoordinate(rawLat, rawLng).valid) continue;
-        activeRemoteIds.add(s.sessionId);
-        const st = deriveLiveSessionState(s, nowMs);
-        const sessionTs = s.deviceTimestampMs ?? s.lastUpdatedAtMs ?? s.startedAtMs ?? 0;
-        const smoothedRemote =
-          sessionTs > 0
-            ? remoteKalmanRef.current.updateSession(s.sessionId, s.mode || "jeepney", {
-                latitude: rawLat,
-                longitude: rawLng,
-                accuracy: s.accuracy,
-                timestampMs: sessionTs,
-                speedMps: typeof s.speed === "number" ? s.speed / 3.6 : null,
-                stationaryHint: st === "paused" || s.qualityStatus === "stationary_drift"
-              })
-            : null;
-        const plotLat = showRawUserMarker
-          ? rawLat
-          : smoothedRemote?.lat ?? s.latitude;
-        const plotLng = showRawUserMarker
-          ? rawLng
-          : smoothedRemote?.lng ?? s.longitude;
-        if (!isInsideViewBounds(plotLat, plotLng)) continue;
-        const [bx, by] = toScreen(plotLng, plotLat);
-        if (bx < -40 || bx > w + 40 || by < -40 || by > h + 40) continue;
-        const accInfo = calculateLocationAccuracy(s.accuracy);
-        const col =
-          st === "paused"
-            ? MAP_ACCENTS.caution
-            : st === "stale" || st === "disconnected"
-              ? "#64748B"
-              : s.outsideOperatingArea
-                ? MAP_ACCENTS.danger
-                : accInfo.color;
-        ctx.save();
-        if (typeof s.accuracy === "number" && s.accuracy > 0) {
-          const accR = Math.max(12, Math.min(72, s.accuracy / metersPerPx));
-          ctx.beginPath();
-          ctx.arc(bx, by, accR, 0, Math.PI * 2);
-          ctx.globalAlpha = 0.14;
-          ctx.fillStyle = col;
-          ctx.fill();
-          ctx.globalAlpha = st === "active" ? 0.52 : 0.4;
-          if (st !== "active" || accInfo.isLowConfidence) ctx.setLineDash([4, 3]);
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 1.25;
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.globalAlpha = 1;
-        }
-        ctx.beginPath();
-        ctx.arc(bx, by, 8.5, 0, Math.PI * 2);
-        ctx.fillStyle = col;
-        ctx.fill();
-        ctx.strokeStyle = "#FFFFFF";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        const ageSec = Math.max(0, Math.round((nowMs - (s.lastUpdatedAtMs || nowMs)) / 1000));
-        const tag =
-          st === "active"
-            ? `${s.displayName} (${ageSec}s${accInfo.meters !== null ? ` · ${accInfo.formattedMeters}` : ""})`
-            : `${s.displayName} (${st.toUpperCase()})`;
-        drawCartoHaloText(
-          ctx,
-          tag,
-          bx + 11,
-          by + 4,
-          { ...mapTheme.tier1Muted, font: `600 10px ${MAP_FONT_FAMILY}` },
-          "left",
-          isDarkSurface && (st === "stale" || st === "disconnected") ? "#CBD5E1" : col
-        );
-        ctx.restore();
-      }
-      remoteKalmanRef.current.pruneExcept(activeRemoteIds);
-    }
+    // Strict Single-User GPS Privacy: never plot remote/other-user live GPS pins or headings
+    remoteKalmanRef.current.pruneExcept(new Set());
 
     // Walking Live GPS Trail (gap-aware when walking watch is active outside metered ride)
     if (walkTrailSegmented) {
@@ -3872,10 +3787,12 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
       isSmartRideLive &&
       smartRideSession.lastFixMs > 0 &&
       smartRideSession.displayLocation !== null;
+    const isAuthenticatedViewer = Boolean(auth.currentUser || isBundledAndroidWebView());
     const hasRealUserFix =
-      smartRideHasFix ||
-      (isMeterLive && meterLastFixMs > 0) ||
-      (userLiveTelemetry.watching && userLiveTelemetry.hasRealFix);
+      isAuthenticatedViewer &&
+      (smartRideHasFix ||
+        (isMeterLive && meterLastFixMs > 0) ||
+        (userLiveTelemetry.watching && userLiveTelemetry.hasRealFix));
     const hasValidOverride =
       userDisplayOverride !== null &&
       validateCoordinate(
@@ -4102,9 +4019,6 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
               ? "Waiting"
               : accInfo.statusLabel;
         markerLabel = compass ? `Smart Ride · ${spdTxt} ${compass}` : `Smart Ride · ${spdTxt}`;
-      } else if (isMeterLive && meterShareBeacon && showLiveShared) {
-        const spdTxt = typeof effectiveSpeedKmh === "number" ? ` · ${effectiveSpeedKmh.toFixed(1)} km/h` : "";
-        markerLabel = `Sharing · ${audienceLabel(meterAllowedAudience)}${spdTxt}`;
       } else if (isMeterLive) {
         if (accInfo.isLowConfidence && accInfo.meters !== null) {
           markerLabel = `Low Acc ${accInfo.formattedMeters}`;
@@ -4207,12 +4121,9 @@ const MarinduqueMapCanvasInner: React.FC<MarinduqueMapCanvasProps> = ({
     meterHeading,
     meterSpeedKmh,
     meterOutsideOperatingArea,
-    meterShareBeacon,
-    meterAllowedAudience,
     activeTrailSegmented,
     walkTrailSegmented,
     smartRideSession,
-    liveMonitorSessions,
     userLiveTelemetry,
     userDisplayOverride,
     showRawUserMarker,

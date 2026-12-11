@@ -453,6 +453,7 @@ export interface UserLiveTelemetry {
 }
 
 export interface LiveSessionCheckpoint {
+  ownerUid?: string | null;
   sessionId: string;
   tripCode: string;
   mode: TransportMode;

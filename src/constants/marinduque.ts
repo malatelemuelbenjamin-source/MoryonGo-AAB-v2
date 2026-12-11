@@ -215,7 +215,7 @@ export const MAP_LAYER_DEFS: MapLayerDef[] = [
   { id: "places_public_services", group: "places", categoryKey: "other_public_services", zOrder: 52, defaultOn: false, optional: true, icon: "🏛️", titleEn: "Other Public Services", titleFil: "Iba Pang Serbisyo", subEn: "Churches, plazas, fuel & civic services", subFil: "Simbahan, plaza, gasolinahan at iba pa" },
   { id: "active_journey", group: "commuter", zOrder: 60, defaultOn: true, optional: false, icon: "🧭", titleEn: "My Active Journey", titleFil: "Kasalukuyang Biyahe", subEn: "Planned route A→B & live GPS travel trail", subFil: "Plano ng biyahe at live GPS trail" },
   { id: "saved_places", group: "commuter", zOrder: 70, defaultOn: false, optional: true, icon: "★", titleEn: "Saved Places", titleFil: "Mga Naka-save na Lugar", subEn: "Home (H), Work (W) & bookmarked destinations", subFil: "Bahay, Trabaho at naka-save" },
-  { id: "live_shared_locations", group: "commuter", zOrder: 80, defaultOn: false, optional: true, icon: "📡", titleEn: "Live GPS Locations", titleFil: "Live na GPS Lokasyon", subEn: "Authorized consenting live GPS trackers only", subFil: "Mga pinahintulutang live GPS tracker lang" }
+  { id: "live_shared_locations", group: "commuter", zOrder: 80, defaultOn: false, optional: true, icon: "🔒", titleEn: "My Private Live GPS", titleFil: "Pribadong Live GPS Ko", subEn: "Visible only to your signed-in account (never shared)", subFil: "Nakikita lang ng naka-sign in mong account (hindi ibinabahagi)" }
 ];
 
 export function defaultMapLayersState(): Record<string, boolean> {

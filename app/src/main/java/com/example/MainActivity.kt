@@ -88,12 +88,29 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageInfoCompat
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.URLDecoder
+import java.security.MessageDigest
 import java.util.Locale
 
 private const val APP_SCHEME = "https"
@@ -244,6 +261,7 @@ private fun MoryonGoWebHost() {
     }
 
     val nativeWeather = remember { NativeWeatherBridge() }
+    val nativeAuth = remember(mainActivity) { NativeAuthBridge(mainActivity) }
 
     val webView = remember(context) {
         WebView(context).apply {
@@ -356,6 +374,8 @@ private fun MoryonGoWebHost() {
             nativeGps.attachWebView(this)
             addJavascriptInterface(nativeWeather, "MoryonNativeWeather")
             nativeWeather.attachWebView(this)
+            addJavascriptInterface(nativeAuth, "MoryonNativeAuth")
+            nativeAuth.attachWebView(this)
             loadUrl(APP_START_URL)
         }
     }
@@ -387,6 +407,7 @@ private fun MoryonGoWebHost() {
             nativeGps.destroy()
             nativeGpsRef = null
             nativeWeather.destroy()
+            nativeAuth.destroy()
             val stale = pendingGeoRequests.toList()
             pendingGeoRequests.clear()
             stale.forEach { pending ->
@@ -394,6 +415,7 @@ private fun MoryonGoWebHost() {
             }
             webView.removeJavascriptInterface("MoryonNativeGps")
             webView.removeJavascriptInterface("MoryonNativeWeather")
+            webView.removeJavascriptInterface("MoryonNativeAuth")
             webView.stopLoading()
             webView.webChromeClient = null
             webView.destroy()
@@ -1078,7 +1100,7 @@ private class NativeWeatherBridge {
                 readTimeout = 8_000
                 instanceFollowRedirects = true
                 setRequestProperty("Accept", "application/atom+xml, application/xml, text/xml;q=0.9")
-                setRequestProperty("User-Agent", "MoryonGo/1.1 (Marinduque Commuter App)")
+                setRequestProperty("User-Agent", "MoryonGo/${BuildConfig.VERSION_NAME} (Marinduque Commuter App)")
             }
             val code = conn.responseCode
             val finalUrl = conn.url
@@ -1115,6 +1137,206 @@ private class NativeWeatherBridge {
 
     companion object {
         private const val PAGASA_CAP_FEED_URL = "https://publicalert.pagasa.dost.gov.ph/feeds/"
+    }
+}
+
+/**
+ * Native Google Sign-In bridge (`window.MoryonNativeAuth`) backed by AndroidX Credential Manager.
+ * Obtains a Google ID Token for the Firebase Web OAuth Client ID on the Activity context and
+ * dispatches the result to the trusted `https://appassets.moryongo.local/` WebView origin.
+ */
+private class NativeAuthBridge(private val activity: MainActivity?) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var webView: WebView? = null
+
+    @Volatile
+    private var isDestroyed = false
+
+    fun attachWebView(view: WebView) {
+        webView = view
+    }
+
+    fun destroy() {
+        isDestroyed = true
+        webView = null
+        mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    @JavascriptInterface
+    fun isAvailable(): Boolean = activity != null && !isDestroyed
+
+    @JavascriptInterface
+    fun signInWithGoogleAsync(serverClientId: String) {
+        if (isDestroyed) return
+        val hostActivity = activity ?: run {
+            emitAuthEvent(
+                JSONObject().apply {
+                    put("ok", false)
+                    put("canceled", false)
+                    put("code", "auth/native-unavailable")
+                    put("message", "Android activity context is unavailable.")
+                }
+            )
+            return
+        }
+        val cleanClientId = serverClientId.trim()
+        if (!cleanClientId.endsWith(".apps.googleusercontent.com")) {
+            emitAuthEvent(
+                JSONObject().apply {
+                    put("ok", false)
+                    put("canceled", false)
+                    put("code", "auth/invalid-client-id")
+                    put("message", "Invalid Firebase Google OAuth client ID.")
+                }
+            )
+            return
+        }
+
+        mainHandler.post {
+            if (isDestroyed || !isTrustedOrigin()) return@post
+            hostActivity.lifecycleScope.launch {
+                val credentialManager = CredentialManager.create(hostActivity)
+                try {
+                    val signInOption = GetSignInWithGoogleOption.Builder(cleanClientId).build()
+                    val request = GetCredentialRequest.Builder()
+                        .addCredentialOption(signInOption)
+                        .build()
+                    val response = try {
+                        credentialManager.getCredential(
+                            context = hostActivity,
+                            request = request
+                        )
+                    } catch (_: NoCredentialException) {
+                        val fallbackOption = GetGoogleIdOption.Builder()
+                            .setFilterByAuthorizedAccounts(false)
+                            .setAutoSelectEnabled(false)
+                            .setServerClientId(cleanClientId)
+                            .build()
+                        val fallbackRequest = GetCredentialRequest.Builder()
+                            .addCredentialOption(fallbackOption)
+                            .build()
+                        credentialManager.getCredential(
+                            context = hostActivity,
+                            request = fallbackRequest
+                        )
+                    }
+
+                    val cred = response.credential
+                    if (cred is CustomCredential &&
+                        cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                    ) {
+                        val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                        emitAuthEvent(
+                            JSONObject().apply {
+                                put("ok", true)
+                                put("idToken", googleCred.idToken)
+                                put("email", googleCred.id)
+                                put("displayName", googleCred.displayName ?: JSONObject.NULL)
+                            }
+                        )
+                    } else {
+                        emitAuthEvent(
+                            JSONObject().apply {
+                                put("ok", false)
+                                put("canceled", false)
+                                put("code", "auth/native-unexpected-credential")
+                                put("message", "Unexpected Google credential response type.")
+                            }
+                        )
+                    }
+                } catch (_: GetCredentialCancellationException) {
+                    emitAuthEvent(
+                        JSONObject().apply {
+                            put("ok", false)
+                            put("canceled", true)
+                            put("code", "auth/popup-closed-by-user")
+                            put("message", "Google Sign-In was canceled.")
+                        }
+                    )
+                } catch (e: GoogleIdTokenParsingException) {
+                    emitAuthEvent(
+                        JSONObject().apply {
+                            put("ok", false)
+                            put("canceled", false)
+                            put("code", "auth/native-token-parse-error")
+                            put("message", e.message ?: "Unable to parse Google ID token.")
+                        }
+                    )
+                } catch (e: GetCredentialException) {
+                    val sha1 = withContext(Dispatchers.IO) { getAppSigningSha1(hostActivity) }
+                    emitAuthEvent(
+                        JSONObject().apply {
+                            put("ok", false)
+                            put("canceled", false)
+                            put("code", "auth/native-credential-error")
+                            put("errorType", e.type)
+                            put("packageName", hostActivity.packageName)
+                            put("sha1", sha1 ?: JSONObject.NULL)
+                            put(
+                                "message",
+                                e.errorMessage?.toString()
+                                    ?: e.message
+                                    ?: "Unable to complete Google Sign-In on this Android build."
+                            )
+                        }
+                    )
+                } catch (e: Exception) {
+                    emitAuthEvent(
+                        JSONObject().apply {
+                            put("ok", false)
+                            put("canceled", false)
+                            put("code", "auth/native-credential-error")
+                            put("message", e.message ?: "Google Sign-In failed.")
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun clearCredentialStateAsync() {
+        val hostActivity = activity ?: return
+        if (isDestroyed) return
+        mainHandler.post {
+            if (isDestroyed || !isTrustedOrigin()) return@post
+            hostActivity.lifecycleScope.launch {
+                runCatching {
+                    CredentialManager.create(hostActivity)
+                        .clearCredentialState(ClearCredentialStateRequest())
+                }
+            }
+        }
+    }
+
+    private fun getAppSigningSha1(context: Context): String? {
+        return runCatching {
+            val signatures = PackageInfoCompat.getSignatures(context.packageManager, context.packageName)
+            val certBytes = signatures.firstOrNull()?.toByteArray() ?: return@runCatching null
+            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+            digest.joinToString(":") { b -> "%02X".format(b) }
+        }.getOrNull()
+    }
+
+    private fun isTrustedOrigin(): Boolean {
+        val currentUrl = webView?.url ?: return false
+        return currentUrl.startsWith(APP_START_URL)
+    }
+
+    private fun emitAuthEvent(payloadJson: JSONObject) {
+        if (isDestroyed) return
+        val serialized = payloadJson.toString()
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        val js = "window.dispatchEvent(new CustomEvent('moryongo:native-auth',{detail:$serialized}));"
+        mainHandler.post {
+            val view = webView ?: return@post
+            if (!isDestroyed && isTrustedOrigin()) {
+                runCatching { view.evaluateJavascript(js, null) }
+            }
+        }
     }
 }
 

@@ -991,6 +991,14 @@ export function evaluateGpsFix(
       filterAlpha: 1,
       basedOnRawTimestamp: raw.deviceTimestamp
     };
+    const normalizedInitialHeading =
+      typeof raw.heading === "number" && Number.isFinite(raw.heading)
+        ? Math.round((((raw.heading % 360) + 360) % 360) * 10) / 10
+        : null;
+    const initialHeading =
+      normalizedInitialHeading === 0 && (raw.speed === null || raw.speed < 0.4)
+        ? null
+        : normalizedInitialHeading;
     const speedKmh = raw.speed !== null ? Math.round(raw.speed * 3.6 * 10) / 10 : null;
     const speedSource: GpsSpeedSource = raw.speed !== null ? "gps" : "unavailable";
     const status: GpsQualityStatus = outsideOperatingArea
@@ -1014,7 +1022,7 @@ export function evaluateGpsFix(
       deviceTs: raw.deviceTimestamp,
       acc: raw.accuracy,
       speedKmh,
-      heading: raw.heading,
+      heading: initialHeading,
       altitude: raw.altitude,
       altAcc: raw.altitudeAccuracy,
       provider: raw.provider,
@@ -1038,7 +1046,7 @@ export function evaluateGpsFix(
       distanceDeltaMeters: 0,
       speedKmh,
       speedSource,
-      heading: raw.heading,
+      heading: initialHeading,
       isGap: false,
       gapSeconds: 0,
       impliedSpeedMps: null,
@@ -1086,7 +1094,10 @@ export function evaluateGpsFix(
       distanceDeltaMeters: 0,
       speedKmh,
       speedSource,
-      heading: raw.heading ?? prevState.lastAcceptedPoint.heading ?? null,
+      heading:
+        raw.heading !== null && !(raw.heading === 0 && (raw.speed === null || raw.speed < 0.4))
+          ? Math.round((((raw.heading % 360) + 360) % 360) * 10) / 10
+          : prevState.lastAcceptedPoint.heading ?? null,
       isGap: false,
       gapSeconds: 0,
       impliedSpeedMps: 0,
@@ -1268,7 +1279,10 @@ export function evaluateGpsFix(
       distanceDeltaMeters: 0,
       speedKmh,
       speedSource,
-      heading: raw.heading ?? prevState.lastAcceptedPoint.heading ?? null,
+      heading:
+        raw.heading !== null && !(raw.heading === 0 && (raw.speed === null || raw.speed < 0.4))
+          ? Math.round((((raw.heading % 360) + 360) % 360) * 10) / 10
+          : prevState.lastAcceptedPoint.heading ?? null,
       isGap: false,
       gapSeconds: 0,
       impliedSpeedMps: impliedMps,
@@ -1311,17 +1325,25 @@ export function evaluateGpsFix(
   }
 
   // Heading: prefer valid device bearing; guard against Android's 0° default when Doppler speed is low/missing
-  const derivedBearing =
+  const rawDerivedBearing =
     !effectiveGap && !isRefinedInitialFix && distM >= Math.max(2.0, effAccM * 0.25)
       ? calculateBearing(prevRaw.latitude, prevRaw.longitude, raw.latitude, raw.longitude)
       : null;
+  const derivedBearing =
+    rawDerivedBearing !== null
+      ? Math.round((((rawDerivedBearing % 360) + 360) % 360) * 10) / 10
+      : null;
+  const normHardwareHeading =
+    typeof raw.heading === "number" && Number.isFinite(raw.heading)
+      ? Math.round((((raw.heading % 360) + 360) % 360) * 10) / 10
+      : null;
   const suspiciousZeroHardwareHeading =
-    raw.heading === 0 &&
+    normHardwareHeading === 0 &&
     (raw.speed === null || raw.speed < 0.5) &&
     derivedBearing !== null &&
     Math.min(derivedBearing, 360 - derivedBearing) > 15;
   const usableHardwareHeading =
-    raw.heading !== null && !suspiciousZeroHardwareHeading ? raw.heading : null;
+    normHardwareHeading !== null && !suspiciousZeroHardwareHeading ? normHardwareHeading : null;
   const heading = usableHardwareHeading ?? derivedBearing ?? prevState.lastAcceptedPoint.heading ?? null;
 
   // Speed: prefer device GPS Doppler speed; else estimate only when reliable & not across a gap or initial refinement

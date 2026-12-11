@@ -981,6 +981,16 @@ export function applySmartRideGpsFix(params: {
       ? areaContext?.label ||
         `${raw.latitude.toFixed(4)}, ${raw.longitude.toFixed(4)}`
       : session.originLabel;
+  const nextEstimatedRouteDistanceKm =
+    (session.originLat === null || shouldRefineOrigin) &&
+    (!session.selectedRouteId || session.estimatedRouteDistanceKm <= 0)
+      ? estimatePreviewDistanceKm({
+          originLat: nextOriginLat,
+          originLng: nextOriginLng,
+          destinationLat: session.destination.lat,
+          destinationLng: session.destination.lng
+        })
+      : session.estimatedRouteDistanceKm;
 
   const distanceKm = Math.max(0, nextDistM / 1000);
   const liveFareResult = SmartFareEngine.calculateFare({
@@ -1023,6 +1033,7 @@ export function applySmartRideGpsFix(params: {
     originLabel: resolvedOriginLabel,
     originLat: nextOriginLat,
     originLng: nextOriginLng,
+    estimatedRouteDistanceKm: nextEstimatedRouteDistanceKm,
     movementConfirmed: movementConfirmedNow,
     movementDistanceM: nextMovementDistM,
     movementDetectedAtMs:
@@ -1245,6 +1256,7 @@ export function evaluateSmartRideDirection(params: {
   destLng: number;
   travelHeadingDeg: number | null;
   speedKmh: number | null;
+  confirmedMoving?: boolean;
 }): SmartRideDirectionGuidance {
   const bearingToDestDeg = Math.round(
     geodesicBearingDeg(params.userLat, params.userLng, params.destLat, params.destLng)
@@ -1254,7 +1266,9 @@ export function evaluateSmartRideDirection(params: {
   const hasHeading =
     typeof params.travelHeadingDeg === "number" && Number.isFinite(params.travelHeadingDeg);
   const isMoving =
-    hasHeading && (params.speedKmh === null || params.speedKmh >= 1.2);
+    hasHeading &&
+    ((typeof params.speedKmh === "number" && params.speedKmh >= 1.2) ||
+      (params.confirmedMoving === true && params.speedKmh === null));
 
   if (!isMoving || !hasHeading) {
     return {

@@ -10,7 +10,6 @@ import { HeatVisionPanel } from "../components/weather/HeatVisionPanel";
 import {
   MAP_LAYER_DEFS,
   MUNI_CENTERS,
-  audienceLabel,
   getMapBaseStyleDef,
   getPlaceCategoryDef,
   modeLabel,
@@ -191,7 +190,6 @@ export const MapScreen: React.FC = () => {
     discardInterruptedSession,
     pauseLiveMeter,
     resumeLiveMeter,
-    toggleLiveSharing,
     stopLiveMeter,
     smartRideSession,
     pendingSmartRideCheckpoint,
@@ -3672,9 +3670,7 @@ export const MapScreen: React.FC = () => {
 
                 <div className="gps-meta-grid">
                   <span className="gps-meta-pill">
-                    {liveMeter.shareBeacon
-                      ? `Sharing · ${audienceLabel(liveMeter.allowedAudience)}`
-                      : "Private"}
+                    {fil ? "🔒 Pribado · Account Mo Lang" : "🔒 Private · Signed-in Only"}
                   </span>
                   <span className="gps-meta-pill">
                     Fix{" "}
@@ -3749,18 +3745,6 @@ export const MapScreen: React.FC = () => {
                     </button>
                   )}
                   <button
-                    className="outline-btn grow"
-                    type="button"
-                    style={{
-                      minHeight: 36,
-                      borderColor: liveMeter.shareBeacon ? "#0d9488" : "var(--line)",
-                      color: liveMeter.shareBeacon ? "#0d9488" : "var(--ink)"
-                    }}
-                    onClick={() => toggleLiveSharing(!liveMeter.shareBeacon)}
-                  >
-                    {liveMeter.shareBeacon ? "🚫 Stop Sharing" : "📡 Share Location"}
-                  </button>
-                  <button
                     className="outline-btn"
                     type="button"
                     style={{ width: "auto", minHeight: 36, padding: "0 10px" }}
@@ -3827,14 +3811,20 @@ export const MapScreen: React.FC = () => {
                 <div className="meter-hud-card row-between" style={{ marginBottom: 6, padding: "7px 10px", gap: 6 }}>
                   <div className="grow" style={{ minWidth: 0 }}>
                     <span className="title-sm" style={{ fontSize: "0.78rem" }}>
-                      📍 GPS Active ·{" "}
-                      {userLiveTelemetry.distanceMeters >= 1000
-                        ? `${(userLiveTelemetry.distanceMeters / 1000).toFixed(2)} km`
-                        : `${Math.round(userLiveTelemetry.distanceMeters)} m`}
-                      {accInfo.meters !== null ? ` · ${accInfo.formattedMeters}` : ""}
+                      📡 {(userLiveTelemetry.distanceMeters / 1000).toFixed(2)} km ·{" "}
+                      {accInfo.meters !== null ? accInfo.formattedMeters : "Acquiring"}
                     </span>
                   </div>
                   <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="crimson-btn"
+                      data-testid="walk_hud_min_smart_ride_btn"
+                      style={{ width: "auto", minHeight: 28, padding: "0 9px", fontSize: "0.7rem" }}
+                      onClick={launchSmartRideFromMapContext}
+                    >
+                      🧭 Smart Ride
+                    </button>
                     <button
                       type="button"
                       className="card-close-btn"
@@ -3940,6 +3930,9 @@ export const MapScreen: React.FC = () => {
 
                 <div className="gps-meta-grid">
                   <span className="gps-meta-pill">
+                    {fil ? "🔒 Pribado · Ikaw Lang" : "🔒 Private · Only You"}
+                  </span>
+                  <span className="gps-meta-pill">
                     {typeof userLiveTelemetry.speedKmh === "number"
                       ? `${userLiveTelemetry.speedKmh.toFixed(1)} km/h${
                           userLiveTelemetry.speedSource === "gps"
@@ -3984,6 +3977,45 @@ export const MapScreen: React.FC = () => {
                   )}
                 </div>
 
+                <div
+                  className="row-between"
+                  data-testid="live_tracking_integrated_smart_ride_bar"
+                  style={{
+                    borderRadius: 10,
+                    padding: "6px 9px",
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--line)",
+                    gap: 8
+                  }}
+                >
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="label-xs" style={{ color: "var(--primary)" }}>
+                      {fil ? "SMART RIDE SA LOOB NG LIVE TRACKING" : "SMART RIDE INTEGRATED"}
+                    </div>
+                    <div
+                      className="body-sm"
+                      style={{
+                        fontSize: "0.71rem",
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis"
+                      }}
+                    >
+                      {destinationPoint
+                        ? fil
+                          ? `Destinasyon: ${destinationPoint.name} · I-start ang auto km & fare`
+                          : `Destination: ${destinationPoint.name} · Start auto km & fare`
+                        : activePlan
+                          ? fil
+                            ? `Ruta: ${activePlan.toName} · I-start ang Smart Ride`
+                            : `Route: ${activePlan.toName} · Launch Smart Ride`
+                          : fil
+                            ? "Pumili ng destinasyon at sasakyan para sa auto km, direksyon & pamasahe"
+                            : "Set destination & ride mode for live km, direction & approved fare"}
+                    </div>
+                  </div>
+                </div>
+
                 {(walkProviderOff ||
                   userLiveTelemetry.outsideOperatingArea ||
                   userLiveTelemetry.qualityWarning ||
@@ -4023,7 +4055,13 @@ export const MapScreen: React.FC = () => {
                     style={{ minHeight: 34, padding: "0 10px", fontSize: "0.78rem" }}
                     onClick={launchSmartRideFromMapContext}
                   >
-                    🧭 Smart Ride
+                    {destinationPoint || activePlan
+                      ? fil
+                        ? "🧭 Ituloy sa Smart Ride"
+                        : "🧭 Start Smart Ride"
+                      : fil
+                        ? "🧭 Buksan ang Smart Ride"
+                        : "🧭 Smart Ride"}
                   </button>
                   <button
                     className="outline-btn"

@@ -7,6 +7,7 @@ import {
   canStartNewSmartRideSession,
   createSmartRideSession,
   evaluateArrivalGeofence,
+  evaluateSmartRideDirection,
   finalizeSmartRideSession,
   resolveFareCalculatorDistanceKm,
   validateAndBuildDestination
@@ -532,5 +533,86 @@ describe("SmartRideEngine — Session Lifecycle, Movement Trigger, GPS Filtering
     assert.equal(moveRes.session.originLat, paxLat);
     assert.equal(moveRes.session.originLng, paxLng);
     assert.ok(moveRes.session.displayLocation.lat > paxLat);
+  });
+
+  it("computes WGS84 geodesic km and direction guidance accurately without false moving_away while stationary", () => {
+    const boacLat = 13.4466;
+    const boacLng = 121.8417;
+    const mogpogLat = 13.4747;
+    const mogpogLng = 121.8602;
+
+    // 1. Stationary with speedKmh === null and arbitrary compass heading must NOT emit moving_away
+    const stationaryNullSpeed = evaluateSmartRideDirection({
+      userLat: boacLat,
+      userLng: boacLng,
+      destLat: mogpogLat,
+      destLng: mogpogLng,
+      travelHeadingDeg: 210, // Opposite direction compass noise while parked
+      speedKmh: null
+    });
+    assert.equal(stationaryNullSpeed.alignment, "stationary");
+    assert.equal(stationaryNullSpeed.destCompass, "NE");
+    assert.ok(stationaryNullSpeed.bearingToDestDeg >= 25 && stationaryNullSpeed.bearingToDestDeg <= 45);
+    assert.equal(stationaryNullSpeed.arrowRotationDeg, stationaryNullSpeed.bearingToDestDeg);
+
+    // 2. Moving toward destination (~33° bearing) reports on_course
+    const movingOnCourse = evaluateSmartRideDirection({
+      userLat: boacLat,
+      userLng: boacLng,
+      destLat: mogpogLat,
+      destLng: mogpogLng,
+      travelHeadingDeg: 35,
+      speedKmh: 22.0
+    });
+    assert.equal(movingOnCourse.alignment, "on_course");
+
+    // 3. Moving South (195°) when destination is NE (33°) accurately flags moving_away
+    const movingAway = evaluateSmartRideDirection({
+      userLat: boacLat,
+      userLng: boacLng,
+      destLat: mogpogLat,
+      destLng: mogpogLng,
+      travelHeadingDeg: 195,
+      speedKmh: 20.0
+    });
+    assert.equal(movingAway.alignment, "moving_away");
+
+    // 4. Starting awaiting GPS (originLat: null) updates estimatedRouteDistanceKm cleanly on first real fix
+    const baseT = Date.parse("2026-06-15T12:00:00+08:00");
+    const dest = validateAndBuildDestination({
+      name: "Mogpog Town Plaza",
+      municipality: "Mogpog",
+      lat: mogpogLat,
+      lng: mogpogLng,
+      sourceKind: "place"
+    });
+    assert.equal(dest.valid, true);
+    const awaiting = createSmartRideSession({
+      vehicleType: "jeepney",
+      passengerType: "regular",
+      originLabel: "Awaiting Real Phone GPS",
+      originLat: null,
+      originLng: null,
+      destination: dest.destination,
+      estimatedRouteDistanceKm: 0,
+      rules: [APPROVED_JEEPNEY_RULE],
+      nowMs: baseT
+    });
+    assert.equal(awaiting.estimatedRouteDistanceKm, 0);
+
+    const firstLock = applySmartRideGpsFix({
+      session: awaiting,
+      filterState: createInitialGpsFilterState(),
+      rawReading: rawFix(boacLat, boacLng, baseT + 1000, { accuracy: 8, speed: 0.0 }),
+      rules: [APPROVED_JEEPNEY_RULE],
+      nowMs: baseT + 1000
+    });
+    assert.equal(firstLock.session.originLat, boacLat);
+    assert.equal(firstLock.session.originLng, boacLng);
+    assert.ok(
+      firstLock.session.estimatedRouteDistanceKm >= 3.5 &&
+        firstLock.session.estimatedRouteDistanceKm <= 4.0,
+      `Expected Boac→Mogpog geodesic km ~3.7, got ${firstLock.session.estimatedRouteDistanceKm}`
+    );
   });
 });

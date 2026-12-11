@@ -9,4 +9,7 @@ keystore.properties
 *.keystore
 *.jks
 app/build/
-
+build/
+.gradle/
+.idea/
+local.properties

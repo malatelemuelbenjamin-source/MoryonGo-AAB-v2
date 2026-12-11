@@ -146,7 +146,9 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
 
   // STRICT REAL PHONE GPS: Never fall back to a guessed/default Boac coordinate!
   const hasRealOriginGps = Boolean(
-    user && userLiveTelemetry.hasRealFix && userLiveTelemetry.displayLocation !== null
+    (user || isBundledAndroidWebView()) &&
+      userLiveTelemetry.hasRealFix &&
+      userLiveTelemetry.displayLocation !== null
   );
   const originLat: number | null = hasRealOriginGps
     ? userLiveTelemetry.rawLocation?.latitude ?? userLiveTelemetry.displayLocation?.lat ?? null
@@ -836,8 +838,8 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
   return (
     <ModalSheet onClose={closeModal} maxWidth={520}>
       <ModalHeader
-        title="SMART RIDE TRACKING"
-        subtitle="Real Phone GPS · Exact Coordinates & Approved Fare"
+        title="LIVE TRACKING · SMART RIDE"
+        subtitle="Real Phone GPS · Private Location, Distance & Approved Fare"
         onClose={closeModal}
       />
 
