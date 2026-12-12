@@ -27,7 +27,23 @@ import {
 } from "./screens/sub/SecondarySubScreens";
 
 const AppShellContent: React.FC = () => {
-  const { tab, subScreen, isMapFullscreen, isOffline, prefs, toastMessage } = useMoryon();
+  const { tab, subScreen, isMapFullscreen, isOffline, prefs, toastMessage, setActiveModal } =
+    useMoryon();
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("auth") === "signin") {
+        setActiveModal({ type: "auth" });
+        url.searchParams.delete("auth");
+        url.searchParams.delete("source");
+        window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+  }, [setActiveModal]);
 
   const isSub = !!subScreen;
   const isMap = !isSub && tab === "map";

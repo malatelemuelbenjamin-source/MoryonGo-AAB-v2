@@ -414,7 +414,10 @@ export const SavedScreen: React.FC = () => {
                         {h.completionStatus.replace(/_/g, " ").toUpperCase()}
                       </span>
                     </div>
-                    <strong style={{ color: h.fareCalculation.available ? "var(--leaf)" : "#b45309" }}>
+                    <strong
+                      className={h.fareCalculation.available ? undefined : "hud-fare-unavailable"}
+                      style={h.fareCalculation.available ? { color: "var(--leaf)" } : undefined}
+                    >
                       {h.fareCalculation.available && h.fareCalculation.finalFarePhp !== null
                         ? formatPeso(h.fareCalculation.finalFarePhp)
                         : "Fare Unavailable"}
@@ -443,7 +446,7 @@ export const SavedScreen: React.FC = () => {
                     <button
                       type="button"
                       className="outline-btn"
-                      style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
+                      style={{ width: "auto", minHeight: 38, padding: "0 12px" }}
                       onClick={() => setActiveModal({ type: "smart_ride_completion", record: h })}
                     >
                       Details &amp; Receipt
@@ -452,7 +455,7 @@ export const SavedScreen: React.FC = () => {
                       <button
                         type="button"
                         className="outline-btn"
-                        style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
+                        style={{ width: "auto", minHeight: 38, padding: "0 12px" }}
                         onClick={() => {
                           setFollowUserLocation(false);
                           setReplayedTripId(h.sessionId);
@@ -470,7 +473,7 @@ export const SavedScreen: React.FC = () => {
                     <button
                       type="button"
                       className="outline-btn danger"
-                      style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
+                      style={{ width: "auto", minHeight: 38, padding: "0 12px" }}
                       onClick={() => deleteSmartRideHistory(h.id)}
                     >
                       Remove

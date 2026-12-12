@@ -172,14 +172,6 @@ export const SmartRideLiveHud: React.FC = () => {
         speedKmh: s.speedKmh
       })
     : null;
-  const dirColor =
-    directionGuidance?.alignment === "on_course"
-      ? "#059669"
-      : directionGuidance?.alignment === "moving_away"
-        ? "#dc2626"
-        : directionGuidance?.alignment === "stationary"
-          ? "var(--ink-soft)"
-          : "#d97706";
 
   const centerOnRide = () => {
     const targetLat = s.displayLocation?.lat ?? s.originLat;
@@ -282,6 +274,9 @@ export const SmartRideLiveHud: React.FC = () => {
               ? `${accInfo.formattedMeters}`
               : "Acquiring"}
           </span>
+          <span className="gps-meta-pill">
+            {fil ? "🔒 Pribado" : "🔒 Private"}
+          </span>
         </div>
         <div className="row" style={{ gap: 4, flexShrink: 0 }}>
           <button
@@ -317,7 +312,7 @@ export const SmartRideLiveHud: React.FC = () => {
           >
             {s.originLabel} → {s.destination.name}
           </div>
-          <div className="body-sm" style={{ fontSize: "0.7rem" }}>
+          <div className="body-sm" style={{ fontSize: "0.72rem" }}>
             {s.destination.municipality} ·{" "}
             {s.arrival.distanceToDestinationM !== null
               ? `${Math.round(s.arrival.distanceToDestinationM)} m to destination (${s.arrival.geofenceRadiusM} m)`
@@ -327,7 +322,7 @@ export const SmartRideLiveHud: React.FC = () => {
         <button
           type="button"
           className="outline-btn"
-          style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.7rem" }}
+          style={{ width: "auto", minHeight: 38, padding: "0 11px", fontSize: "0.76rem", flexShrink: 0 }}
           onClick={centerOnRide}
         >
           ◎ Map
@@ -344,8 +339,7 @@ export const SmartRideLiveHud: React.FC = () => {
         <div className="meter-metric-box">
           <div className="label-xs">EST. FARE</div>
           <div
-            className="meter-metric-val teal"
-            style={!est.available ? { fontSize: "0.72rem", color: "#b45309" } : undefined}
+            className={`meter-metric-val${est.available ? " teal" : " hud-fare-unavailable"}`}
           >
             {est.available && est.finalFarePhp !== null
               ? formatPeso(est.finalFarePhp)
@@ -374,29 +368,8 @@ export const SmartRideLiveHud: React.FC = () => {
 
       {directionGuidance && (
         <div
-          className="row-between"
+          className={`row-between smart-ride-guidance ${directionGuidance.alignment}`}
           data-testid="smart_ride_hud_guidance"
-          style={{
-            borderRadius: 10,
-            padding: "5px 9px",
-            fontSize: "0.73rem",
-            fontWeight: 700,
-            background:
-              directionGuidance.alignment === "moving_away"
-                ? "rgba(220,38,38,0.1)"
-                : directionGuidance.alignment === "on_course"
-                  ? "rgba(5,150,105,0.1)"
-                  : "var(--surface-2)",
-            border: `1px solid ${
-              directionGuidance.alignment === "moving_away"
-                ? "rgba(220,38,38,0.45)"
-                : directionGuidance.alignment === "on_course"
-                  ? "rgba(5,150,105,0.4)"
-                  : "var(--line)"
-            }`,
-            color: dirColor,
-            gap: 8
-          }}
         >
           <div className="row" style={{ gap: 7, minWidth: 0 }}>
             <span
@@ -409,7 +382,7 @@ export const SmartRideLiveHud: React.FC = () => {
                 alignItems: "center",
                 justifyContent: "center",
                 background: "var(--surface)",
-                border: `1.5px solid ${dirColor}`,
+                border: "1.5px solid currentColor",
                 flexShrink: 0,
                 transform: `rotate(${directionGuidance.arrowRotationDeg}deg)`,
                 transition: "transform 220ms ease"
@@ -423,7 +396,7 @@ export const SmartRideLiveHud: React.FC = () => {
               {fil ? directionGuidance.labelFil : directionGuidance.labelEn}
             </span>
           </div>
-          <span style={{ fontSize: "0.68rem", opacity: 0.9, flexShrink: 0 }}>
+          <span style={{ fontSize: "0.7rem", flexShrink: 0 }}>
             {fil ? "Dest:" : "To B:"} {directionGuidance.destCompass} {directionGuidance.bearingToDestDeg}°
           </span>
         </div>
@@ -450,6 +423,7 @@ export const SmartRideLiveHud: React.FC = () => {
             <button
               type="button"
               className="outline-btn"
+              style={{ minHeight: 44 }}
               onClick={dismissSmartRideArrivalPrompt}
             >
               No, continue tracking.
@@ -457,7 +431,7 @@ export const SmartRideLiveHud: React.FC = () => {
             <button
               type="button"
               className="crimson-btn grow"
-              style={{ background: "#059669" }}
+              style={{ background: "#059669", minHeight: 44 }}
               onClick={confirmSmartRideArrivalManually}
             >
               Yes, I have arrived.
@@ -485,7 +459,7 @@ export const SmartRideLiveHud: React.FC = () => {
             <button
               type="button"
               className="outline-btn"
-              style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+              style={{ width: "auto", minHeight: 38, padding: "0 12px", fontSize: "0.75rem" }}
               onClick={openDeviceLocationSettings}
             >
               GPS Settings
@@ -582,7 +556,8 @@ export const SmartRideLiveHud: React.FC = () => {
             border: "1px solid var(--line)",
             borderRadius: 12,
             padding: "8px 10px",
-            gap: 8
+            gap: 8,
+            flexWrap: "wrap"
           }}
         >
           <span className="body-sm" style={{ fontWeight: 700 }}>
@@ -594,7 +569,7 @@ export const SmartRideLiveHud: React.FC = () => {
             <button
               type="button"
               className="outline-btn"
-              style={{ width: "auto", minHeight: 32, padding: "0 10px" }}
+              style={{ width: "auto", minHeight: 40, padding: "0 12px" }}
               onClick={() => setConfirmAction(null)}
             >
               Back
@@ -602,7 +577,7 @@ export const SmartRideLiveHud: React.FC = () => {
             <button
               type="button"
               className="crimson-btn"
-              style={{ width: "auto", minHeight: 32, padding: "0 12px" }}
+              style={{ width: "auto", minHeight: 40, padding: "0 14px" }}
               onClick={() => {
                 const action = confirmAction;
                 setConfirmAction(null);
@@ -615,11 +590,11 @@ export const SmartRideLiveHud: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
+        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           <button
             type="button"
             className="outline-btn grow"
-            style={{ minHeight: 32, padding: "0 8px", fontSize: "0.76rem" }}
+            style={{ minHeight: 42, padding: "0 10px", fontSize: "0.78rem" }}
             onClick={() => setShowDetails((v) => !v)}
           >
             {showDetails ? "Hide Details" : "Details"}
@@ -627,7 +602,7 @@ export const SmartRideLiveHud: React.FC = () => {
           <button
             type="button"
             className="outline-btn danger"
-            style={{ width: "auto", minHeight: 32, padding: "0 9px", fontSize: "0.76rem" }}
+            style={{ width: "auto", minHeight: 42, padding: "0 12px", fontSize: "0.78rem" }}
             onClick={() => setConfirmAction("cancel")}
           >
             Cancel
@@ -635,7 +610,7 @@ export const SmartRideLiveHud: React.FC = () => {
           <button
             type="button"
             className="crimson-btn"
-            style={{ width: "auto", minHeight: 32, padding: "0 10px", fontSize: "0.76rem" }}
+            style={{ width: "auto", minHeight: 42, padding: "0 14px", fontSize: "0.78rem" }}
             onClick={() => setConfirmAction("end")}
           >
             End Ride

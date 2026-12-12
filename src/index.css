@@ -5717,6 +5717,328 @@ button, input, select, textarea { font-family: inherit; }
   }
 }
 
+/* Android APK Browser Fallback Sign-In Intent & Auth Touch Controls */
+@keyframes authIntentPulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  70% {
+    transform: scale(1.035, 1.18);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.035, 1.18);
+    opacity: 0;
+  }
+}
 
+.auth-browser-fallback-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 1.5px solid rgba(158, 14, 38, 0.35);
+  color: var(--ink);
+  box-shadow: 0 2px 10px rgba(158, 14, 38, 0.08);
+}
 
+[data-theme="dark"] .auth-browser-fallback-card {
+  background: #1a1216;
+  border-color: rgba(255, 107, 122, 0.48);
+  color: #f8fafc;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+}
 
+[data-contrast="high"] .auth-browser-fallback-card {
+  border-width: 2px;
+  border-color: var(--primary);
+}
+
+.auth-browser-fallback-copy {
+  font-size: 0.78rem;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+[data-theme="dark"] .auth-browser-fallback-copy {
+  color: #f1f5f9;
+}
+
+.auth-browser-intent-btn {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1.5px solid #7f0b1e;
+  background: linear-gradient(135deg, #9e0e26 0%, #b3122c 100%);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.88rem;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  box-shadow: 0 4px 14px rgba(158, 14, 38, 0.28);
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 140ms ease,
+    box-shadow 140ms ease,
+    background 140ms ease;
+}
+
+.auth-browser-intent-btn::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid #b3122c;
+  pointer-events: none;
+  z-index: -1;
+  animation: authIntentPulse 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.auth-browser-intent-btn:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 6px 18px rgba(158, 14, 38, 0.34);
+}
+
+.auth-browser-intent-btn:hover::after,
+.auth-browser-intent-btn:active::after {
+  animation-play-state: paused;
+  opacity: 0;
+}
+
+.auth-browser-intent-btn:active {
+  transform: scale(0.975);
+  background: linear-gradient(135deg, #750a1c 0%, #8f0e23 100%);
+  box-shadow: 0 2px 6px rgba(158, 14, 38, 0.32), 0 0 0 3px rgba(179, 18, 44, 0.24);
+}
+
+.auth-browser-intent-btn:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+
+[data-theme="dark"] .auth-browser-intent-btn {
+  background: linear-gradient(135deg, #ff7082 0%, #ff4d63 100%);
+  border-color: #fda4af;
+  color: #160307;
+  box-shadow: 0 4px 16px rgba(255, 77, 99, 0.32);
+}
+
+[data-theme="dark"] .auth-browser-intent-btn::after {
+  border-color: #ff8090;
+}
+
+[data-theme="dark"] .auth-browser-intent-btn:active {
+  background: linear-gradient(135deg, #f43f5e 0%, #e11d48 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(255, 77, 99, 0.36), 0 0 0 3px rgba(255, 112, 130, 0.34);
+}
+
+[data-theme="dark"] .auth-browser-intent-btn:focus-visible {
+  outline-color: #ffffff;
+}
+
+[data-contrast="high"] .auth-browser-intent-btn {
+  border-width: 2.5px;
+  box-shadow: 0 0 0 2px var(--surface), 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.auth-browser-intent-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+  font-size: 0.9rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .auth-browser-intent-icon {
+  background: rgba(22, 3, 7, 0.14);
+}
+
+[data-theme="dark"] .auth-browser-intent-btn:active .auth-browser-intent-icon {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.auth-google-btn {
+  min-height: 48px;
+  width: 100%;
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background: #ffffff;
+  color: #1f2937;
+  font-weight: 700;
+  font-size: 0.9rem;
+  padding: 10px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.auth-google-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+
+.auth-google-btn:active:not(:disabled) {
+  transform: scale(0.98);
+  background: #e2e8f0;
+}
+
+.auth-google-btn:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.auth-google-btn:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.auth-inline-fallback-link {
+  min-height: 44px;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px dashed var(--line);
+  padding: 8px 10px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 130ms ease, background 130ms ease, border-color 130ms ease;
+}
+
+.auth-inline-fallback-link:hover,
+.auth-inline-fallback-link:active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.auth-inline-fallback-link:active {
+  transform: scale(0.98);
+}
+
+.auth-inline-fallback-link:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Smart Ride Direction Guidance & GPS HUD Contrast Tokens */
+.smart-ride-guidance {
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  gap: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: #92400e;
+}
+
+.smart-ride-guidance.on_course {
+  background: rgba(5, 150, 105, 0.12);
+  border-color: rgba(5, 150, 105, 0.42);
+  color: #047857;
+}
+
+.smart-ride-guidance.moving_away {
+  background: rgba(220, 38, 38, 0.12);
+  border-color: rgba(220, 38, 38, 0.46);
+  color: #b91c1c;
+}
+
+.smart-ride-guidance.stationary {
+  color: var(--ink-soft);
+}
+
+[data-theme="dark"] .smart-ride-guidance {
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .smart-ride-guidance.on_course {
+  color: #34d399;
+}
+
+[data-theme="dark"] .smart-ride-guidance.moving_away {
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .smart-ride-guidance.stationary {
+  color: var(--ink-soft);
+}
+
+.hud-fare-unavailable {
+  font-size: 0.74rem;
+  color: #b45309;
+}
+
+[data-theme="dark"] .hud-fare-unavailable {
+  color: #fcd34d;
+}
+
+.hud-chip-btn {
+  cursor: pointer;
+  min-height: 28px;
+  padding: 2px 9px;
+  font-weight: 700;
+  color: var(--ink);
+  transition: transform 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.hud-chip-btn:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.hud-chip-btn:active {
+  transform: scale(0.96);
+}
+
+.hud-chip-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-browser-intent-btn::after {
+    animation: none;
+    opacity: 0;
+  }
+  .auth-browser-intent-btn,
+  .auth-google-btn,
+  .auth-inline-fallback-link,
+  .hud-chip-btn {
+    transition: none;
+  }
+}

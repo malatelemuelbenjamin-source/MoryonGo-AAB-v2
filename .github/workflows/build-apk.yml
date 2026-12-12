@@ -24,9 +24,11 @@ jobs:
         with:
           node-version: 22
 
-      - name: Build web bundle & sync Android assets
+      - name: Verify lint, Firestore rules, & sync Android web bundle
         run: |
           npm install --no-audit --no-fund
+          npm run lint
+          npx eslint firestore.rules
           npm run build:android
 
       - name: Set up JDK 21
@@ -74,46 +76,49 @@ jobs:
             echo "MORYONGO_KEYSTORE_PATH=${{ github.workspace }}/release.keystore" >> "$GITHUB_ENV"
           fi
 
-      - name: Build release APK
+      - name: Build release APK & Play Console AAB
         env:
           MORYONGO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           MORYONGO_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           MORYONGO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease bundleRelease --no-daemon
           APK_PATH="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
-          if [ -z "$APK_PATH" ]; then
-            echo "No release APK found!"
+          AAB_PATH="$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' | head -n 1)"
+          if [ -z "$APK_PATH" ] || [ -z "$AAB_PATH" ]; then
+            echo "Missing release APK or AAB!"
             exit 1
           fi
-          cp "$APK_PATH" MoryonGo-v2.5.apk
+          cp "$APK_PATH" MoryonGo-v2.6.apk
+          cp "$AAB_PATH" MoryonGo-v2.6.aab
+          {
+            echo "## MoryonGo Android Build (v2.6 (5))"
+            echo "- APK: \`MoryonGo-v2.6.apk\`"
+            echo "- Play Console AAB: \`MoryonGo-v2.6.aab\`"
+            echo "- Package ID: \`moryonGoPh.app\`"
+            echo ""
+            echo "### Signing Certificate Fingerprints (register in Firebase Console > moryonGoPh.app)"
+            echo '```'
+            keytool -printcert -jarfile MoryonGo-v2.6.apk | grep -E 'SHA1:|SHA256:|Owner:' || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload downloadable APK artifact
+      - name: Upload downloadable APK & AAB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MoryonGo-v2.5-APK
-          path: MoryonGo-v2.5.apk
+          name: MoryonGo-v2.6-Android
+          path: |
+            MoryonGo-v2.6.apk
+            MoryonGo-v2.6.aab
           retention-days: 30
 
-      - name: Publish public APK to GitHub Releases
+      - name: Publish public APK & AAB to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.5' }}
-          name: MoryonGo ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.5' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.6' }}
+          name: MoryonGo ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.6 (5)' }}
           make_latest: "true"
-          files: MoryonGo-v2.5.apk
-
-      - name: Commit APK file into repository
-        if: github.ref_type == 'branch'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -- package-lock.json 2>/dev/null || true
-          git add -f MoryonGo-v2.5.apk
-          git add -A app/src/main/assets/www
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: update MoryonGo-v2.5.apk [skip ci]"
-            git pull --rebase origin "${{ github.ref_name }}" || true
-            git push origin "HEAD:${{ github.ref_name }}"
-          fi
+          files: |
+            MoryonGo-v2.6.apk
+            MoryonGo-v2.6.aab

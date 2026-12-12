@@ -374,6 +374,8 @@ export const MapScreen: React.FC = () => {
   const [smoothedLiveFix, setSmoothedLiveFix] = useState<KalmanSmoothedFix | null>(null);
   const [meterHudMinimized, setMeterHudMinimized] = useState(false);
   const [gpsHudMinimized, setGpsHudMinimized] = useState(false);
+  const [showMeterDetails, setShowMeterDetails] = useState(false);
+  const [showWalkGpsDetails, setShowWalkGpsDetails] = useState(false);
 
   // Presentation-only 2D ENU Kalman filter — smooths marker & HUD coordinates without ever
   // mutating raw WGS84 readings persisted in live session records / checkpoints / trip logs.
@@ -3638,8 +3640,7 @@ export const MapScreen: React.FC = () => {
                     <button
                       type="button"
                       data-testid="toggle_raw_coords_btn"
-                      className="gps-meta-pill"
-                      style={{ cursor: "pointer" }}
+                      className="gps-meta-pill hud-chip-btn"
                       onClick={() => setShowRawCoords((v) => !v)}
                     >
                       {showRawCoords ? "Raw GPS · Smooth" : "Kalman · Show Raw"}
@@ -3673,6 +3674,11 @@ export const MapScreen: React.FC = () => {
                     {fil ? "🔒 Pribado · Account Mo Lang" : "🔒 Private · Signed-in Only"}
                   </span>
                   <span className="gps-meta-pill">
+                    {typeof liveMeter.heading === "number"
+                      ? `🧭 ${compass ? `${compass} ` : ""}${Math.round(liveMeter.heading)}°`
+                      : "Heading unavailable"}
+                  </span>
+                  <span className="gps-meta-pill">
                     Fix{" "}
                     {hasMeterFix
                       ? new Date(liveMeter.lastFixMs).toLocaleTimeString([], {
@@ -3682,33 +3688,40 @@ export const MapScreen: React.FC = () => {
                         })
                       : "Acquiring…"}
                   </span>
-                  <span className="gps-meta-pill">
-                    {typeof liveMeter.heading === "number"
-                      ? `Hdg ${compass ? `${compass} ` : ""}${Math.round(liveMeter.heading)}°`
-                      : "Heading unavailable"}
-                  </span>
-                  {typeof liveMeter.avgSpeedKmh === "number" && (
-                    <span className="gps-meta-pill">Avg {liveMeter.avgSpeedKmh.toFixed(1)} km/h</span>
-                  )}
-                  {typeof liveMeter.altitudeM === "number" && (
-                    <span className="gps-meta-pill">Alt {Math.round(liveMeter.altitudeM)} m</span>
-                  )}
-                  <span className="gps-meta-pill">Net: {isOffline ? "Offline" : "Online"}</span>
-                  <span className="gps-meta-pill">Perm: {permLabel}</span>
-                  <span className="gps-meta-pill">
-                    {liveMeter.syncWritesCount} sync{liveMeter.syncWritesCount === 1 ? "" : "s"}
-                    {liveMeter.queuedOfflineUpdates > 0 ? ` · ${liveMeter.queuedOfflineUpdates} queued` : ""}
-                  </span>
                   {smoothedLiveFix?.smoothed && (
                     <span className="gps-meta-pill" data-testid="meter_kalman_pill">
                       Kalman K={smoothedLiveFix.kalmanGain.toFixed(2)} · Δ{smoothedLiveFix.jitterOffsetM.toFixed(1)} m
                       {smoothedLiveFix.outlierDamped ? " · spike damped" : ""}
                     </span>
                   )}
-                  {filterNotes.length > 0 && (
-                    <span className="gps-meta-pill">{filterNotes.join(" · ")}</span>
-                  )}
+                  <button
+                    type="button"
+                    className="gps-meta-pill hud-chip-btn"
+                    onClick={() => setShowMeterDetails((v) => !v)}
+                  >
+                    {showMeterDetails ? "Hide Tech ▴" : "Tech Info ▾"}
+                  </button>
                 </div>
+
+                {showMeterDetails && (
+                  <div className="gps-meta-grid">
+                    {typeof liveMeter.avgSpeedKmh === "number" && (
+                      <span className="gps-meta-pill">Avg {liveMeter.avgSpeedKmh.toFixed(1)} km/h</span>
+                    )}
+                    {typeof liveMeter.altitudeM === "number" && (
+                      <span className="gps-meta-pill">Alt {Math.round(liveMeter.altitudeM)} m</span>
+                    )}
+                    <span className="gps-meta-pill">Net: {isOffline ? "Offline" : "Online"}</span>
+                    <span className="gps-meta-pill">Perm: {permLabel}</span>
+                    <span className="gps-meta-pill">
+                      {liveMeter.syncWritesCount} sync{liveMeter.syncWritesCount === 1 ? "" : "s"}
+                      {liveMeter.queuedOfflineUpdates > 0 ? ` · ${liveMeter.queuedOfflineUpdates} queued` : ""}
+                    </span>
+                    {filterNotes.length > 0 && (
+                      <span className="gps-meta-pill">{filterNotes.join(" · ")}</span>
+                    )}
+                  </div>
+                )}
 
                 {(providerOff || liveMeter.outsideOperatingArea || liveMeter.qualityWarning || liveMeter.error) && (
                   <div
@@ -3725,7 +3738,7 @@ export const MapScreen: React.FC = () => {
                       <button
                         type="button"
                         className="outline-btn"
-                        style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                        style={{ width: "auto", minHeight: 38, padding: "0 12px", fontSize: "0.74rem" }}
                         onClick={openDeviceLocationSettings}
                       >
                         Enable GPS
@@ -3736,18 +3749,18 @@ export const MapScreen: React.FC = () => {
 
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                   {liveMeter.status === "paused" ? (
-                    <button className="outline-btn grow" type="button" style={{ minHeight: 36 }} onClick={resumeLiveMeter}>
+                    <button className="outline-btn grow" type="button" style={{ minHeight: 42 }} onClick={resumeLiveMeter}>
                       ▶ Resume
                     </button>
                   ) : (
-                    <button className="outline-btn grow" type="button" style={{ minHeight: 36 }} onClick={pauseLiveMeter}>
+                    <button className="outline-btn grow" type="button" style={{ minHeight: 42 }} onClick={pauseLiveMeter}>
                       ⏸ Pause
                     </button>
                   )}
                   <button
                     className="outline-btn"
                     type="button"
-                    style={{ width: "auto", minHeight: 36, padding: "0 10px" }}
+                    style={{ width: "auto", minHeight: 42, padding: "0 12px" }}
                     onClick={() => {
                       if (!hasMeterFix) {
                         showToast(fil ? "Hinihintay pa ang tunay na GPS fix…" : "Waiting for a verified GPS fix…");
@@ -3764,7 +3777,7 @@ export const MapScreen: React.FC = () => {
                   <button
                     className="crimson-btn"
                     type="button"
-                    style={{ width: "auto", minHeight: 36, padding: "0 12px" }}
+                    style={{ width: "auto", minHeight: 42, padding: "0 14px" }}
                     onClick={() => stopLiveMeter(true)}
                   >
                     ■ End Journey
@@ -3919,8 +3932,7 @@ export const MapScreen: React.FC = () => {
                     <button
                       type="button"
                       data-testid="toggle_walk_raw_coords_btn"
-                      className="gps-meta-pill"
-                      style={{ cursor: "pointer" }}
+                      className="gps-meta-pill hud-chip-btn"
                       onClick={() => setShowRawCoords((v) => !v)}
                     >
                       {showRawCoords ? "Raw GPS · Smooth" : "Kalman · Show Raw"}
@@ -3928,25 +3940,36 @@ export const MapScreen: React.FC = () => {
                   )}
                 </div>
 
+                <div className="meter-hud-metrics">
+                  <div className="meter-metric-box">
+                    <div className="label-xs">{fil ? "LAYO" : "DISTANCE"}</div>
+                    <div className="meter-metric-val teal">
+                      {userLiveTelemetry.distanceMeters >= 1000
+                        ? `${(userLiveTelemetry.distanceMeters / 1000).toFixed(2)} km`
+                        : `${Math.round(userLiveTelemetry.distanceMeters)} m`}
+                    </div>
+                  </div>
+                  <div className="meter-metric-box">
+                    <div className="label-xs">{fil ? "DIREKSYON" : "DIRECTION"}</div>
+                    <div className="meter-metric-val">
+                      {typeof userLiveTelemetry.heading === "number"
+                        ? `${walkCompass ? `${walkCompass} ` : ""}${Math.round(userLiveTelemetry.heading)}°`
+                        : "Stationary"}
+                    </div>
+                  </div>
+                  <div className="meter-metric-box">
+                    <div className="label-xs">{fil ? "BILIS" : "SPEED"}</div>
+                    <div className="meter-metric-val">
+                      {typeof userLiveTelemetry.speedKmh === "number"
+                        ? `${userLiveTelemetry.speedKmh.toFixed(1)} km/h`
+                        : "0.0 km/h"}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="gps-meta-grid">
                   <span className="gps-meta-pill">
                     {fil ? "🔒 Pribado · Ikaw Lang" : "🔒 Private · Only You"}
-                  </span>
-                  <span className="gps-meta-pill">
-                    {typeof userLiveTelemetry.speedKmh === "number"
-                      ? `${userLiveTelemetry.speedKmh.toFixed(1)} km/h${
-                          userLiveTelemetry.speedSource === "gps"
-                            ? " (GPS)"
-                            : userLiveTelemetry.speedSource === "calculated"
-                              ? " (Est.)"
-                              : ""
-                        }`
-                      : "Speed unavailable"}
-                  </span>
-                  <span className="gps-meta-pill">
-                    {typeof userLiveTelemetry.heading === "number"
-                      ? `Hdg ${walkCompass ? `${walkCompass} ` : ""}${Math.round(userLiveTelemetry.heading)}°`
-                      : "Heading unavailable"}
                   </span>
                   <span className="gps-meta-pill">
                     Fix{" "}
@@ -3964,18 +3987,45 @@ export const MapScreen: React.FC = () => {
                       {smoothedLiveFix.outlierDamped ? " · spike damped" : ""}
                     </span>
                   )}
-                  {walkFilterCount > 0 && (
-                    <span className="gps-meta-pill">
-                      {userLiveTelemetry.rejectedJumpCount > 0
-                        ? `${userLiveTelemetry.rejectedJumpCount} jump${userLiveTelemetry.rejectedJumpCount === 1 ? "" : "s"}`
-                        : ""}
-                      {userLiveTelemetry.rejectedJumpCount > 0 && userLiveTelemetry.driftSuppressedCount > 0 ? " · " : ""}
-                      {userLiveTelemetry.driftSuppressedCount > 0
-                        ? `${userLiveTelemetry.driftSuppressedCount} drift filtered`
-                        : ""}
-                    </span>
+                  {(walkFilterCount > 0 || userLiveTelemetry.speedSource !== "unavailable") && (
+                    <button
+                      type="button"
+                      className="gps-meta-pill hud-chip-btn"
+                      onClick={() => setShowWalkGpsDetails((v) => !v)}
+                    >
+                      {showWalkGpsDetails ? "Hide Tech ▴" : "Tech Info ▾"}
+                    </button>
                   )}
                 </div>
+
+                {showWalkGpsDetails && (
+                  <div className="gps-meta-grid">
+                    {typeof userLiveTelemetry.speedKmh === "number" && (
+                      <span className="gps-meta-pill">
+                        Speed src:{" "}
+                        {userLiveTelemetry.speedSource === "gps"
+                          ? "GPS Doppler"
+                          : userLiveTelemetry.speedSource === "calculated"
+                            ? "Path Est."
+                            : "Unavailable"}
+                      </span>
+                    )}
+                    {typeof userLiveTelemetry.altitudeM === "number" && (
+                      <span className="gps-meta-pill">Alt {Math.round(userLiveTelemetry.altitudeM)} m</span>
+                    )}
+                    {walkFilterCount > 0 && (
+                      <span className="gps-meta-pill">
+                        {userLiveTelemetry.rejectedJumpCount > 0
+                          ? `${userLiveTelemetry.rejectedJumpCount} jump${userLiveTelemetry.rejectedJumpCount === 1 ? "" : "s"}`
+                          : ""}
+                        {userLiveTelemetry.rejectedJumpCount > 0 && userLiveTelemetry.driftSuppressedCount > 0 ? " · " : ""}
+                        {userLiveTelemetry.driftSuppressedCount > 0
+                          ? `${userLiveTelemetry.driftSuppressedCount} drift filtered`
+                          : ""}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 <div
                   className="row-between"
@@ -3995,7 +4045,7 @@ export const MapScreen: React.FC = () => {
                     <div
                       className="body-sm"
                       style={{
-                        fontSize: "0.71rem",
+                        fontSize: "0.72rem",
                         whiteSpace: "nowrap",
                         overflow: "hidden",
                         textOverflow: "ellipsis"
@@ -4038,7 +4088,7 @@ export const MapScreen: React.FC = () => {
                       <button
                         type="button"
                         className="outline-btn"
-                        style={{ width: "auto", minHeight: 30, padding: "0 10px", fontSize: "0.72rem" }}
+                        style={{ width: "auto", minHeight: 38, padding: "0 12px", fontSize: "0.74rem" }}
                         onClick={openDeviceLocationSettings}
                       >
                         Enable GPS
@@ -4047,12 +4097,12 @@ export const MapScreen: React.FC = () => {
                   </div>
                 )}
 
-                <div className="row" style={{ gap: 6 }}>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                   <button
                     className="crimson-btn grow"
                     type="button"
                     data-testid="walk_hud_smart_ride_btn"
-                    style={{ minHeight: 34, padding: "0 10px", fontSize: "0.78rem" }}
+                    style={{ minHeight: 42, padding: "0 12px", fontSize: "0.8rem" }}
                     onClick={launchSmartRideFromMapContext}
                   >
                     {destinationPoint || activePlan
@@ -4066,7 +4116,7 @@ export const MapScreen: React.FC = () => {
                   <button
                     className="outline-btn"
                     type="button"
-                    style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
+                    style={{ width: "auto", minHeight: 42, padding: "0 12px" }}
                     onClick={() => {
                       if (smoothedLiveFix) {
                         flyToExact(
@@ -4085,7 +4135,7 @@ export const MapScreen: React.FC = () => {
                   <button
                     className="outline-btn"
                     type="button"
-                    style={{ width: "auto", minHeight: 34, padding: "0 10px" }}
+                    style={{ width: "auto", minHeight: 42, padding: "0 12px" }}
                     onClick={stopLocateWatch}
                   >
                     {fil ? "Itigil" : "Stop GPS"}

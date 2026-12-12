@@ -1426,8 +1426,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           tripCode: sr.tripCode || "SR-LIVE",
           mode: sr.vehicleType,
           vehicleType: sr.vehicleType,
-          municipality: sr.destination.municipality || nearestMunicipalityName(lat, lng),
-          areaLabel: sr.destination.name || "Smart Ride GPS",
+          municipality:
+            sr.areaContext?.municipality ||
+            sr.destination.municipality ||
+            nearestMunicipalityName(lat, lng),
+          areaLabel: sr.areaContext?.label || nearestMunicipalityName(lat, lng),
           originName: sr.originLabel || "Current GPS",
           destinationName: sr.destination.name || "In transit",
           latitude: lat,
@@ -1448,7 +1451,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           gapCount: sr.gapCount,
           rejectedJumpCount: sr.rejectedJumpCount,
           distanceKm: sr.distanceMeters / 1000,
-          farePhp: sr.estimatedFareResult.finalFarePhp ?? 0,
+          farePhp:
+            sr.estimatedFareResult.available &&
+            typeof sr.estimatedFareResult.finalFarePhp === "number"
+              ? sr.estimatedFareResult.finalFarePhp
+              : 0,
           pointCount: sr.points.length,
           status:
             sr.status === "gps_interrupted"
@@ -1465,6 +1472,87 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           lastUpdatedAtMs: sr.lastFixMs || nowMs,
           deviceTimestampMs: sr.lastDeviceFixMs || sr.lastFixMs || nowMs,
           elapsedSec: sr.elapsedSec,
+          isOwnSession: true
+        });
+      }
+    }
+    if (
+      lm.status === "idle" &&
+      !smartRideSession &&
+      userLiveTelemetry.watching &&
+      userLiveTelemetry.hasRealFix &&
+      userLiveTelemetry.displayLocation
+    ) {
+      const dl = userLiveTelemetry.displayLocation;
+      const walkSid = "walk_live_gps_session";
+      if (!seenIds.has(walkSid)) {
+        seenIds.add(walkSid);
+        list.push({
+          sessionId: walkSid,
+          userId: ownerId,
+          displayName: "My Live GPS Tracker",
+          tripCode: "GPS-LIVE",
+          mode: "jeepney",
+          vehicleType: "jeepney",
+          municipality:
+            userLiveTelemetry.areaContext?.municipality ||
+            nearestMunicipalityName(dl.lat, dl.lng),
+          areaLabel:
+            userLiveTelemetry.areaContext?.label || nearestMunicipalityName(dl.lat, dl.lng),
+          originName: "Current GPS",
+          destinationName: activePlan?.toName || "Live Location Monitor",
+          latitude: dl.lat,
+          longitude: dl.lng,
+          rawLatitude: userLiveTelemetry.rawLocation?.latitude ?? dl.lat,
+          rawLongitude: userLiveTelemetry.rawLocation?.longitude ?? dl.lng,
+          accuracy:
+            typeof userLiveTelemetry.accuracyM === "number"
+              ? userLiveTelemetry.accuracyM
+              : null,
+          accuracyTier: userLiveTelemetry.accuracyTier,
+          qualityStatus: userLiveTelemetry.qualityStatus,
+          speed:
+            typeof userLiveTelemetry.speedKmh === "number"
+              ? userLiveTelemetry.speedKmh
+              : null,
+          avgSpeed: null,
+          speedSource: userLiveTelemetry.speedSource,
+          heading:
+            typeof userLiveTelemetry.heading === "number"
+              ? userLiveTelemetry.heading
+              : null,
+          altitude: userLiveTelemetry.altitudeM,
+          provider: userLiveTelemetry.provider,
+          sequenceNumber: userLiveTelemetry.trail.length,
+          outsideOperatingArea: userLiveTelemetry.outsideOperatingArea,
+          gapCount: userLiveTelemetry.gapCount,
+          rejectedJumpCount: userLiveTelemetry.rejectedJumpCount,
+          distanceKm: userLiveTelemetry.distanceMeters / 1000,
+          farePhp: 0,
+          pointCount: userLiveTelemetry.trail.length,
+          status: isOffline
+            ? "disconnected"
+            : userLiveTelemetry.stale
+              ? "stale"
+              : "active",
+          sharingEnabled: false,
+          allowedAudience: "private_only",
+          startTimeMs:
+            userLiveTelemetry.trail[0]?.ts || userLiveTelemetry.lastFixMs || nowMs,
+          startedAtMs:
+            userLiveTelemetry.trail[0]?.ts || userLiveTelemetry.lastFixMs || nowMs,
+          lastUpdatedAtMs: userLiveTelemetry.lastFixMs || nowMs,
+          deviceTimestampMs:
+            userLiveTelemetry.lastDeviceFixMs || userLiveTelemetry.lastFixMs || nowMs,
+          elapsedSec:
+            userLiveTelemetry.trail.length > 0 && userLiveTelemetry.lastFixMs > 0
+              ? Math.max(
+                  0,
+                  Math.round(
+                    (userLiveTelemetry.lastFixMs - userLiveTelemetry.trail[0].ts) / 1000
+                  )
+                )
+              : 0,
           isOwnSession: true
         });
       }
@@ -1510,7 +1598,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     }
     return list.filter((s) => s.isOwnSession === true);
-  }, [liveMeter, smartRideSession, driverProfile, activePlan, isOffline, trackingHistory]);
+  }, [liveMeter, smartRideSession, userLiveTelemetry, driverProfile, activePlan, isOffline, trackingHistory]);
 
   // Apply Theme, High Contrast, Text Size
   useEffect(() => {
@@ -3271,6 +3359,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       stopGpsTimers();
+      stopSmartRideTimers();
+      meterWatchActiveRef.current = false;
+      meterWatchTokenRef.current += 1;
       walkWatchActiveRef.current = false;
       walkWatchTokenRef.current += 1;
       walkFilterRef.current = createInitialGpsFilterState();
@@ -3490,7 +3581,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       showToast(restoredCheckpoint ? `Resumed Live GPS session ${tripCode}` : "Acquiring live GPS fix…");
     },
-    [activePlan, processMeterGpsInput, requireSignedInForTracking, setFollowUserLocation, stopGpsTimers, saveCheckpointToStorage, showToast]
+    [activePlan, processMeterGpsInput, requireSignedInForTracking, setFollowUserLocation, stopGpsTimers, stopSmartRideTimers, saveCheckpointToStorage, showToast]
   );
 
   const restoreInterruptedSession = useCallback(() => {

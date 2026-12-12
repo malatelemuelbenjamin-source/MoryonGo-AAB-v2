@@ -142,6 +142,9 @@ export const RideLogsPanel: React.FC = () => {
     });
 
     setFormDestination("");
+    setFormDistanceKm("");
+    setFormDurationMin("");
+    setFormFarePhp("");
     setFormNotes("");
     setFormRouteId("");
     setShowAddForm(false);

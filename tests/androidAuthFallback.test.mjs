@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  HOSTED_BROWSER_AUTH_APP_URL,
+  buildAndroidBrowserIntentUri,
+  buildBrowserAuthIntentUrl,
+  detectPopupBlockedAuthError,
+  invokeAndroidBrowserAuthFallback
+} from "/tmp/androidAuthFallback.bundle.mjs";
+
+test("detectPopupBlockedAuthError catches popup-blocked, disallowed_useragent, and native APK auth fallbacks", () => {
+  const popupErr = detectPopupBlockedAuthError(
+    { code: "auth/popup-blocked", message: "Unable to open popup" },
+    { isAndroidApk: true }
+  );
+  assert.equal(popupErr.popupBlocked, true);
+  assert.equal(popupErr.needsBrowserFallback, true);
+  assert.equal(popupErr.reason, "webview_popup_blocked");
+
+  const webViewDisallowed = detectPopupBlockedAuthError(
+    new Error("403: Error: disallowed_useragent inside embedded webview"),
+    { isAndroidApk: true }
+  );
+  assert.equal(webViewDisallowed.popupBlocked, true);
+  assert.equal(webViewDisallowed.needsBrowserFallback, true);
+
+  const nativeMissingSha = detectPopupBlockedAuthError(
+    { code: "auth/native-credential-error", message: "Missing SHA-1" },
+    { isAndroidApk: true }
+  );
+  assert.equal(nativeMissingSha.needsBrowserFallback, true);
+  assert.equal(nativeMissingSha.reason, "native_auth_unavailable");
+
+  const networkErr = detectPopupBlockedAuthError(
+    { code: "auth/network-request-failed", message: "Offline" },
+    { isAndroidApk: true }
+  );
+  assert.equal(networkErr.needsBrowserFallback, false);
+  assert.equal(networkErr.reason, "none");
+});
+
+test("buildBrowserAuthIntentUrl enforces HTTPS allowlisted host and auth=signin param", () => {
+  const apkUrl = buildBrowserAuthIntentUrl({
+    isAndroidApk: true,
+    baseUrl: "https://evil.example.com/phish"
+  });
+  assert.ok(apkUrl.startsWith(HOSTED_BROWSER_AUTH_APP_URL));
+  assert.ok(apkUrl.includes("auth=signin"));
+  assert.ok(apkUrl.includes("source=android_webview"));
+
+  const intentUri = buildAndroidBrowserIntentUri(apkUrl);
+  assert.ok(intentUri.startsWith("intent://"));
+  assert.ok(intentUri.includes("action=android.intent.action.VIEW"));
+  assert.ok(intentUri.includes("category=android.intent.category.BROWSABLE"));
+  assert.ok(intentUri.includes("S.browser_fallback_url="));
+});
+
+test("invokeAndroidBrowserAuthFallback invokes native bridge only for HTTPS URLs", () => {
+  const calls = [];
+  const bridge = {
+    openBrowserAuthIntent(url) {
+      calls.push(url);
+      return true;
+    }
+  };
+  assert.equal(invokeAndroidBrowserAuthFallback(bridge, "javascript:alert(1)"), false);
+  assert.equal(calls.length, 0);
+
+  const validUrl = `${HOSTED_BROWSER_AUTH_APP_URL}/?auth=signin&source=android_webview`;
+  assert.equal(invokeAndroidBrowserAuthFallback(bridge, validUrl), true);
+  assert.deepEqual(calls, [validUrl]);
+});

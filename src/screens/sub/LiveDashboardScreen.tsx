@@ -397,7 +397,10 @@ export const LiveDashboardScreen: React.FC = () => {
     return () => cancelAnimationFrame(raf);
   }, [routes, liveMeter.points, smartRideSession, liveMonitorSessions, selectedSession, prefs.themeMode, isDesktopWide, nowMs]);
 
-  const hasActiveLiveTracking = liveMeter.status !== "idle" || Boolean(smartRideSession);
+  const hasActiveLiveTracking =
+    liveMeter.status !== "idle" ||
+    Boolean(smartRideSession) ||
+    (userLiveTelemetry.watching && userLiveTelemetry.hasRealFix);
 
   const vehiclesBlock = (
     <>

@@ -3,6 +3,10 @@ import { MUNI_CENTERS } from "../../constants/marinduque";
 import { type CommuterDiscountType, useAuth } from "../../context/AuthContext";
 import { useMoryon } from "../../context/MoryonContext";
 import type { MunicipalityName } from "../../types/weather";
+import {
+  buildAndroidBrowserIntentUri,
+  buildBrowserAuthIntentUrl
+} from "../../services/androidAuthFallback";
 import { isBundledAndroidWebView } from "../../utils/platform";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
 
@@ -17,9 +21,6 @@ const DISCOUNT_OPTIONS: readonly {
   { id: "pwd", labelEn: "PWD (20%)", labelFil: "PWD (20%)" }
 ];
 
-const HOSTED_WEB_APP_URL =
-  "https://ais-pre-2ko2bd4amfredkcsvmbryy-981582999054.asia-southeast1.run.app";
-
 export const AuthModal: React.FC = () => {
   const { prefs, savedPlaces, rideLogs, closeModal } = useMoryon();
   const {
@@ -30,8 +31,11 @@ export const AuthModal: React.FC = () => {
     isSyncing,
     authError,
     authErrorCode,
+    popupBlockedDetected,
+    browserFallbackUrl,
     lastSync,
     signInWithGoogle,
+    openBrowserAuthFallback,
     signOutUser,
     updateProfileSettings,
     syncCloudData,
@@ -49,10 +53,15 @@ export const AuthModal: React.FC = () => {
         return true;
       }
     })();
-  const externalBrowserUrl =
-    isAndroidApk || typeof window === "undefined"
-      ? HOSTED_WEB_APP_URL
-      : window.location.href;
+  const resolvedBrowserAuthUrl =
+    browserFallbackUrl ||
+    buildBrowserAuthIntentUrl({
+      isAndroidApk,
+      currentHref: typeof window !== "undefined" ? window.location.href : undefined
+    });
+  const browserIntentHref = isAndroidApk
+    ? buildAndroidBrowserIntentUri(resolvedBrowserAuthUrl)
+    : resolvedBrowserAuthUrl;
   const [displayName, setDisplayName] = useState(profile?.displayName ?? user?.displayName ?? "");
   const [discountType, setDiscountType] = useState<CommuterDiscountType>(
     profile?.discountType ?? (prefs.fareType === "discounted" ? "student" : "regular")
@@ -126,42 +135,57 @@ export const AuthModal: React.FC = () => {
                 ✕
               </button>
             </div>
-            {(authErrorCode === "auth/popup-blocked" ||
-              authErrorCode === "auth/unauthorized-domain" ||
-              isAndroidApk) && (
-              <div className="stack-8" style={{ width: "100%", fontSize: "0.73rem" }}>
-                <div>
+            {(popupBlockedDetected ||
+              Boolean(browserFallbackUrl) ||
+              authErrorCode === "auth/popup-blocked" ||
+              authErrorCode === "auth/unauthorized-domain") && (
+              <div
+                className="auth-browser-fallback-card"
+                data-testid="auth_browser_fallback_prompt"
+              >
+                <div className="auth-browser-fallback-copy">
                   {isAndroidApk
                     ? fil
-                      ? "Hindi pinapayagan ng Google ang OAuth popup sa loob ng built-in APK WebView. Pindutin ang button sa ibaba para mag-sign in sa Chrome/browser."
-                      : "Google blocks sign-in popups inside embedded APK WebViews. Tap below to sign in using your phone's browser."
+                      ? "Gamitin ang ligtas na browser authentication link sa ibaba para mag-sign in gamit ang browser ng iyong telepono (walang WebView popup)."
+                      : "Use the browser authentication intent below to sign in securely with your phone's browser without embedded WebView popups."
                     : fil
                       ? "I-click ang pop-up icon sa address bar ng browser at piliin ang Always allow pop-ups, o buksan ang app sa bagong tab."
                       : "Click the pop-up blocked icon in your browser's address bar and choose Always allow pop-ups, or open the app in a full tab."}
                 </div>
-                {(isEmbeddedIframe || isAndroidApk) && (
-                  <a
-                    href={externalBrowserUrl}
-                    target={isAndroidApk ? undefined : "_blank"}
-                    rel="noopener noreferrer"
-                    className="outline-btn"
-                    style={{
-                      minHeight: 34,
-                      textDecoration: "none",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center"
-                    }}
-                  >
+                <a
+                  href={browserIntentHref}
+                  target={isAndroidApk ? undefined : "_blank"}
+                  rel="noopener noreferrer"
+                  data-testid="auth_browser_intent_link"
+                  aria-label={
+                    isAndroidApk
+                      ? fil
+                        ? "Mag-sign in gamit ang browser ng telepono"
+                        : "Sign in using your phone browser"
+                      : fil
+                        ? "Buksan sa bagong tab para mag-sign in"
+                        : "Open app in new tab to sign in"
+                  }
+                  onClick={(e) => {
+                    if (isAndroidApk && openBrowserAuthFallback()) {
+                      e.preventDefault();
+                    }
+                  }}
+                  className="auth-browser-intent-btn"
+                >
+                  <span className="auth-browser-intent-icon" aria-hidden="true">
+                    ↗
+                  </span>
+                  <span>
                     {isAndroidApk
                       ? fil
-                        ? "↗ Buksan sa Browser para Mag-sign in"
-                        : "↗ Open in Browser to Sign In"
+                        ? "Mag-sign in gamit ang Phone Browser"
+                        : "Sign In via Phone Browser (Intent)"
                       : fil
-                        ? "↗ Buksan sa Bagong Tab para Mag-sign in"
-                        : "↗ Open App in New Tab to Sign In"}
-                  </a>
-                )}
+                        ? "Buksan sa Bagong Tab para Mag-sign in"
+                        : "Open App in New Tab to Sign In"}
+                  </span>
+                </a>
               </div>
             )}
           </div>
@@ -224,24 +248,9 @@ export const AuthModal: React.FC = () => {
                 <button
                   type="button"
                   data-testid="auth_google_signin_btn"
+                  className="auth-google-btn"
                   disabled={isSigningIn}
                   onClick={() => void signInWithGoogle()}
-                  style={{
-                    minHeight: 44,
-                    width: "100%",
-                    borderRadius: 12,
-                    border: "1px solid var(--line)",
-                    background: "#ffffff",
-                    color: "#1f2937",
-                    fontWeight: 700,
-                    fontSize: "0.9rem",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 10,
-                    cursor: isSigningIn ? "wait" : "pointer",
-                    boxShadow: "0 1px 3px rgba(0,0,0,0.08)"
-                  }}
                 >
                   <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
                     <path
@@ -271,35 +280,12 @@ export const AuthModal: React.FC = () => {
                         : "Continue with Google"}
                   </span>
                 </button>
-                {isAndroidApk && (
-                  <a
-                    href={HOSTED_WEB_APP_URL}
-                    rel="noopener noreferrer"
-                    className="body-sm"
-                    style={{
-                      fontSize: "0.74rem",
-                      color: "var(--primary)",
-                      textDecoration: "underline",
-                      display: "inline-block"
-                    }}
-                  >
-                    {fil
-                      ? "↗ Buksan sa Chrome/Browser kung hindi nagbukas ang Google popup"
-                      : "↗ Open in Chrome/Browser for full Google Cloud Sync"}
-                  </a>
-                )}
                 {!isAndroidApk && isEmbeddedIframe && typeof window !== "undefined" && (
                   <a
                     href={window.location.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="body-sm"
-                    style={{
-                      fontSize: "0.72rem",
-                      color: "var(--primary)",
-                      textDecoration: "underline",
-                      display: "inline-block"
-                    }}
+                    className="auth-inline-fallback-link"
                   >
                     {fil
                       ? "Na-block ang popup sa preview? Buksan sa bagong tab para mag-sign in ↗"

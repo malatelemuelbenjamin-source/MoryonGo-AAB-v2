@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import java.lang.ref.WeakReference
@@ -95,7 +96,6 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
-import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -157,6 +157,11 @@ private val MoryonDarkColorScheme = darkColorScheme(
 )
 
 private val ALLOWED_EXTERNAL_SCHEMES = setOf("http", "https", "mailto", "tel", "geo")
+private val ALLOWED_BROWSER_AUTH_HOSTS = setOf(
+    "ais-pre-hxafsjyhvzjmdqvmobd2zq-981372527193.asia-southeast1.run.app",
+    "ais-dev-hxafsjyhvzjmdqvmobd2zq-981372527193.asia-southeast1.run.app",
+    "gen-lang-client-0478259006.firebaseapp.com"
+)
 
 private data class PendingGeoRequest(
     val origin: String,
@@ -216,8 +221,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MoryonGoWebHost() {
     val context = LocalContext.current
-    val activity = context as? Activity
-    val mainActivity = context as? MainActivity
+    val activity = remember(context) { context.findActivity() }
+    val mainActivity = activity as? MainActivity
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var isLoading by remember { mutableStateOf(true) }
@@ -284,6 +289,8 @@ private fun MoryonGoWebHost() {
                 setSupportZoom(false)
                 builtInZoomControls = false
                 displayZoomControls = false
+                setSupportMultipleWindows(false)
+                javaScriptCanOpenWindowsAutomatically = false
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 mediaPlaybackRequiresUserGesture = false
@@ -311,10 +318,31 @@ private fun MoryonGoWebHost() {
                         return false
                     }
                     val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+                    if (scheme == "intent") {
+                        runCatching {
+                            val parsed = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                            val fallbackUrl = parsed.getStringExtra("browser_fallback_url")
+                            val targetUri = when {
+                                fallbackUrl != null && fallbackUrl.startsWith("https://") -> Uri.parse(fallbackUrl)
+                                parsed.data != null && parsed.data?.scheme == "https" -> parsed.data
+                                else -> null
+                            }
+                            if (targetUri != null) {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, targetUri).apply {
+                                        addCategory(Intent.CATEGORY_BROWSABLE)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                            }
+                        }
+                        return true
+                    }
                     if (scheme in ALLOWED_EXTERNAL_SCHEMES) {
                         runCatching {
                             context.startActivity(
                                 Intent(Intent.ACTION_VIEW, uri).apply {
+                                    addCategory(Intent.CATEGORY_BROWSABLE)
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
                             )
@@ -580,6 +608,12 @@ private fun MoryonGoWebHost() {
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 private fun hasFineLocationPermission(context: Context): Boolean {
@@ -1198,17 +1232,26 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
             if (isDestroyed || !isTrustedOrigin()) return@post
             hostActivity.lifecycleScope.launch {
                 val credentialManager = CredentialManager.create(hostActivity)
+                val primaryStartMs = System.currentTimeMillis()
                 try {
                     val signInOption = GetSignInWithGoogleOption.Builder(cleanClientId).build()
-                    val request = GetCredentialRequest.Builder()
+                    val primaryRequest = GetCredentialRequest.Builder()
                         .addCredentialOption(signInOption)
                         .build()
                     val response = try {
                         credentialManager.getCredential(
                             context = hostActivity,
-                            request = request
+                            request = primaryRequest
                         )
-                    } catch (_: NoCredentialException) {
+                    } catch (primaryErr: GetCredentialException) {
+                        val primaryElapsedMs = System.currentTimeMillis() - primaryStartMs
+                        val userExplicitlyDismissed =
+                            primaryErr is GetCredentialCancellationException && primaryElapsedMs >= 900L
+                        if (userExplicitlyDismissed) {
+                            throw primaryErr
+                        }
+                        // Fallback to GetGoogleIdOption on NoCredentialException or instant Play Services rejection (<900ms)
+                        val fallbackStartMs = System.currentTimeMillis()
                         val fallbackOption = GetGoogleIdOption.Builder()
                             .setFilterByAuthorizedAccounts(false)
                             .setAutoSelectEnabled(false)
@@ -1217,17 +1260,45 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
                         val fallbackRequest = GetCredentialRequest.Builder()
                             .addCredentialOption(fallbackOption)
                             .build()
-                        credentialManager.getCredential(
-                            context = hostActivity,
-                            request = fallbackRequest
-                        )
+                        try {
+                            credentialManager.getCredential(
+                                context = hostActivity,
+                                request = fallbackRequest
+                            )
+                        } catch (fallbackCancel: GetCredentialCancellationException) {
+                            val fallbackElapsedMs = System.currentTimeMillis() - fallbackStartMs
+                            if (fallbackElapsedMs >= 900L) {
+                                throw fallbackCancel
+                            }
+                            // Instant cancellation on both options indicates missing SHA-1 / Android OAuth setup rather than user cancel
+                            val sha1 = withContext(Dispatchers.IO) { getAppSigningSha1(hostActivity) }
+                            emitAuthEvent(
+                                JSONObject().apply {
+                                    put("ok", false)
+                                    put("canceled", false)
+                                    put("code", "auth/native-credential-error")
+                                    put("errorType", fallbackCancel.type)
+                                    put("packageName", hostActivity.packageName)
+                                    put("sha1", sha1 ?: JSONObject.NULL)
+                                    put(
+                                        "message",
+                                        "Google Play Services could not verify this APK/AAB (missing SHA-1 in Firebase Console for ${hostActivity.packageName})."
+                                    )
+                                }
+                            )
+                            return@launch
+                        }
                     }
 
                     val cred = response.credential
-                    if (cred is CustomCredential &&
-                        cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-                    ) {
-                        val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                    val googleCred = when {
+                        cred is GoogleIdTokenCredential -> cred
+                        cred is CustomCredential &&
+                            cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL ->
+                            GoogleIdTokenCredential.createFrom(cred.data)
+                        else -> null
+                    }
+                    if (googleCred != null) {
                         emitAuthEvent(
                             JSONObject().apply {
                                 put("ok", true)
@@ -1294,6 +1365,28 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
                 }
             }
         }
+    }
+
+    @JavascriptInterface
+    fun openBrowserAuthIntent(authUrl: String): Boolean {
+        val hostActivity = activity ?: return false
+        if (isDestroyed) return false
+        val uri = runCatching { Uri.parse(authUrl.trim()) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        if (uri.scheme != "https" || host !in ALLOWED_BROWSER_AUTH_HOSTS) {
+            return false
+        }
+        mainHandler.post {
+            if (isDestroyed || !isTrustedOrigin()) return@post
+            runCatching {
+                val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                hostActivity.startActivity(browserIntent)
+            }
+        }
+        return true
     }
 
     @JavascriptInterface
