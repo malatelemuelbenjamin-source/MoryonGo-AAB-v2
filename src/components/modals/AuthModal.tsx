@@ -63,6 +63,24 @@ export const AuthModal: React.FC = () => {
       isAndroidApk,
       currentHref: typeof window !== "undefined" ? window.location.href : undefined
     });
+  const hasPendingApkCallback =
+    !isAndroidApk &&
+    !apkReturnUrl &&
+    typeof window !== "undefined" &&
+    (() => {
+      try {
+        const raw = window.sessionStorage.getItem("moryongo_apk_callback_state");
+        if (!raw) return false;
+        const parsed = JSON.parse(raw) as { state?: string; savedAtMs?: number };
+        return (
+          Boolean(parsed?.state) &&
+          typeof parsed.savedAtMs === "number" &&
+          Date.now() - parsed.savedAtMs <= 15 * 60_000
+        );
+      } catch {
+        return false;
+      }
+    })();
   const browserIntentHref = isAndroidApk
     ? buildAndroidBrowserIntentUri(resolvedBrowserAuthUrl)
     : resolvedBrowserAuthUrl;
@@ -137,6 +155,34 @@ export const AuthModal: React.FC = () => {
                 {fil ? "Bumalik sa MoryonGo App" : "Return to MoryonGo App"}
               </span>
             </a>
+          </div>
+        )}
+        {hasPendingApkCallback && user && (
+          <div className="auth-browser-fallback-card" data-testid="auth_apk_reauth_card">
+            <div className="auth-browser-fallback-copy">
+              {fil
+                ? "Naka-sign in ka na sa browser na ito. Pindutin sa ibaba para kumpirmahin ang Google account at bumalik sa MoryonGo app."
+                : "You are already signed in on this browser. Tap below to confirm your Google account and return to the MoryonGo app."}
+            </div>
+            <button
+              type="button"
+              className="auth-browser-intent-btn"
+              disabled={isSigningIn}
+              onClick={() => void signInWithGoogle()}
+            >
+              <span className="auth-browser-intent-icon" aria-hidden="true">
+                ↩
+              </span>
+              <span>
+                {isSigningIn
+                  ? fil
+                    ? "Nag-a-authorize…"
+                    : "Authorizing…"
+                  : fil
+                    ? "Ipadala ang Sign-In sa MoryonGo App"
+                    : "Authorize & Return to MoryonGo App"}
+              </span>
+            </button>
           </div>
         )}
         {authError && (
