@@ -1214,7 +1214,7 @@ private class NativeWeatherBridge {
  * Obtains a Google ID Token for the Firebase Web OAuth Client ID on the Activity context and
  * dispatches the result to the trusted `https://appassets.moryongo.local/` WebView origin.
  */
-private class NativeAuthBridge(private val activity: MainActivity?) {
+internal class NativeAuthBridge(private val activity: MainActivity?) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val secureRandom = java.security.SecureRandom()
 
