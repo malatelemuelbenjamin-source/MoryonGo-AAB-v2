@@ -26,6 +26,8 @@ export interface NativeAuthBridgeLike {
   signInWithGoogleAsync?: (serverClientId: string) => void;
   openBrowserAuthIntent?: (authUrl: string) => boolean;
   clearCredentialStateAsync?: () => void;
+  getSigningSha1?: () => string | null;
+  consumePendingAuthResult?: () => string | null;
 }
 
 const POPUP_BLOCKED_CODES = new Set<string>([
@@ -160,4 +162,28 @@ export function invokeAndroidBrowserAuthFallback(
     }
   }
   return false;
+}
+
+export function buildApkAuthCallbackUri(params: {
+  state: string;
+  idToken?: string | null;
+  accessToken?: string | null;
+  error?: string | null;
+}): string | null {
+  const cleanState = (params.state || "").trim();
+  if (!/^[a-zA-Z0-9_-]{8,128}$/.test(cleanState)) {
+    return null;
+  }
+  const idToken = (params.idToken || "").trim();
+  const accessToken = (params.accessToken || "").trim();
+  const error = (params.error || "").trim();
+  if (!idToken && !accessToken && !error) {
+    return null;
+  }
+  const frag = new URLSearchParams();
+  frag.set("state", cleanState);
+  if (idToken) frag.set("idToken", idToken);
+  if (accessToken) frag.set("accessToken", accessToken);
+  if (error) frag.set("error", error);
+  return `moryongo://auth-callback#${frag.toString()}`;
 }

@@ -172,8 +172,40 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var activeWebViewRef: WeakReference<WebView>? = null
 
+    @Volatile
+    private var activeAuthBridgeRef: WeakReference<NativeAuthBridge>? = null
+
+    @Volatile
+    private var pendingCallbackUri: Uri? = null
+
     internal fun setActiveWebView(view: WebView?) {
         activeWebViewRef = if (view != null) WeakReference(view) else null
+    }
+
+    internal fun setActiveAuthBridge(bridge: NativeAuthBridge?) {
+        activeAuthBridgeRef = if (bridge != null) WeakReference(bridge) else null
+        val queued = pendingCallbackUri
+        if (bridge != null && queued != null) {
+            pendingCallbackUri = null
+            bridge.handleAuthCallbackUri(queued)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingAuthIntent(intent)
+    }
+
+    private fun handleIncomingAuthIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != "moryongo" || data.host != "auth-callback") return
+        val bridge = activeAuthBridgeRef?.get()
+        if (bridge != null) {
+            bridge.handleAuthCallbackUri(data)
+        } else {
+            pendingCallbackUri = data
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -201,6 +233,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIncomingAuthIntent(intent)
         setContent {
             val darkTheme = isSystemInDarkTheme()
             MaterialTheme(
@@ -408,10 +441,11 @@ private fun MoryonGoWebHost() {
         }
     }
 
-    DisposableEffect(lifecycleOwner, webView, nativeGps) {
+    DisposableEffect(lifecycleOwner, webView, nativeGps, nativeAuth) {
         webViewRef = webView
         nativeGpsRef = nativeGps
         mainActivity?.setActiveWebView(webView)
+        mainActivity?.setActiveAuthBridge(nativeAuth)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
@@ -432,6 +466,7 @@ private fun MoryonGoWebHost() {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             mainActivity?.setActiveWebView(null)
+            mainActivity?.setActiveAuthBridge(null)
             nativeGps.destroy()
             nativeGpsRef = null
             nativeWeather.destroy()
@@ -1181,12 +1216,16 @@ private class NativeWeatherBridge {
  */
 private class NativeAuthBridge(private val activity: MainActivity?) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val secureRandom = java.security.SecureRandom()
 
     @Volatile
     private var webView: WebView? = null
 
     @Volatile
     private var isDestroyed = false
+
+    @Volatile
+    private var pendingCallbackPayload: JSONObject? = null
 
     fun attachWebView(view: WebView) {
         webView = view
@@ -1200,6 +1239,20 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
 
     @JavascriptInterface
     fun isAvailable(): Boolean = activity != null && !isDestroyed
+
+    @JavascriptInterface
+    fun getSigningSha1(): String? {
+        val hostActivity = activity ?: return null
+        return getAppSigningSha1(hostActivity)
+    }
+
+    @JavascriptInterface
+    fun consumePendingAuthResult(): String? {
+        if (isDestroyed) return null
+        val payload = pendingCallbackPayload ?: return null
+        pendingCallbackPayload = null
+        return payload.toString()
+    }
 
     @JavascriptInterface
     fun signInWithGoogleAsync(serverClientId: String) {
@@ -1316,9 +1369,9 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
                         )
                     }
                 } catch (e: GetCredentialCancellationException) {
-                    val totalElapsedMs = System.currentTimeMillis() - primaryStartMs
+                    val elapsedMs = System.currentTimeMillis() - primaryStartMs
                     val sha1 = withContext(Dispatchers.IO) { getAppSigningSha1(hostActivity) }
-                    val userDismissed = isGenuineUserDismissal(e, totalElapsedMs)
+                    val userDismissed = isGenuineUserDismissal(e, elapsedMs)
                     emitAuthEvent(
                         JSONObject().apply {
                             put("ok", false)
@@ -1408,7 +1461,7 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
         if (configIndicators.any { msg.contains(it) }) {
             return false
         }
-        return elapsedMs >= 2_200L
+        return elapsedMs >= 3_800L
     }
 
     @JavascriptInterface
@@ -1420,10 +1473,20 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
         if (uri.scheme != "https" || host !in ALLOWED_BROWSER_AUTH_HOSTS) {
             return false
         }
+        val stateBytes = ByteArray(16)
+        secureRandom.nextBytes(stateBytes)
+        val stateToken = stateBytes.joinToString("") { "%02x".format(it) }
+        savePendingAuthState(hostActivity, stateToken)
+
+        val finalUri = uri.buildUpon()
+            .appendQueryParameter("apk_callback", "1")
+            .appendQueryParameter("apk_state", stateToken)
+            .build()
+
         mainHandler.post {
             if (isDestroyed || !isTrustedOrigin()) return@post
             runCatching {
-                val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                val browserIntent = Intent(Intent.ACTION_VIEW, finalUri).apply {
                     addCategory(Intent.CATEGORY_BROWSABLE)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
@@ -1431,6 +1494,92 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
             }
         }
         return true
+    }
+
+    fun handleAuthCallbackUri(uri: Uri) {
+        val hostActivity = activity ?: return
+        if (isDestroyed) return
+        if (uri.scheme != "moryongo" || uri.host != "auth-callback") return
+
+        val params = parseUriFragmentOrQuery(uri)
+        val returnedState = params["state"].orEmpty()
+        val expectedState = consumePendingAuthState(hostActivity)
+        if (returnedState.isEmpty() || expectedState == null || returnedState != expectedState) {
+            val invalidPayload = JSONObject().apply {
+                put("ok", false)
+                put("canceled", false)
+                put("fromBrowserCallback", true)
+                put("code", "auth/native-credential-error")
+                put("message", "Browser sign-in state expired or did not match. Please try again.")
+            }
+            pendingCallbackPayload = invalidPayload
+            emitAuthEvent(invalidPayload)
+            return
+        }
+
+        val idToken = params["idToken"].orEmpty().trim()
+        val accessToken = params["accessToken"].orEmpty().trim()
+        val errCode = params["error"].orEmpty().trim()
+        if (errCode.isNotEmpty() || (idToken.length <= 20 && accessToken.length <= 20)) {
+            val failPayload = JSONObject().apply {
+                put("ok", false)
+                put("canceled", false)
+                put("fromBrowserCallback", true)
+                put("code", errCode.ifEmpty { "auth/native-credential-error" })
+                put("message", "Could not read Google sign-in token from browser callback.")
+            }
+            pendingCallbackPayload = failPayload
+            emitAuthEvent(failPayload)
+            return
+        }
+
+        val okPayload = JSONObject().apply {
+            put("ok", true)
+            put("fromBrowserCallback", true)
+            if (idToken.length > 20) put("idToken", idToken)
+            if (accessToken.length > 20) put("accessToken", accessToken)
+        }
+        pendingCallbackPayload = okPayload
+        emitAuthEvent(okPayload)
+    }
+
+    private fun parseUriFragmentOrQuery(uri: Uri): Map<String, String> {
+        val raw = uri.encodedFragment?.takeIf { it.isNotBlank() }
+            ?: uri.encodedQuery?.takeIf { it.isNotBlank() }
+            ?: return emptyMap()
+        val result = mutableMapOf<String, String>()
+        for (pair in raw.split('&')) {
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            val key = runCatching { URLDecoder.decode(pair.substring(0, idx), Charsets.UTF_8.name()) }.getOrNull() ?: continue
+            val value = runCatching { URLDecoder.decode(pair.substring(idx + 1), Charsets.UTF_8.name()) }.getOrNull() ?: ""
+            result[key] = value
+        }
+        return result
+    }
+
+    private fun savePendingAuthState(context: Context, state: String) {
+        runCatching {
+            val prefs = context.getSharedPreferences(AUTH_PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(KEY_PENDING_AUTH_STATE, state)
+                .putLong(KEY_PENDING_AUTH_TIME_MS, System.currentTimeMillis())
+                .apply()
+        }
+    }
+
+    private fun consumePendingAuthState(context: Context): String? {
+        return runCatching {
+            val prefs = context.getSharedPreferences(AUTH_PREFS_NAME, Context.MODE_PRIVATE)
+            val state = prefs.getString(KEY_PENDING_AUTH_STATE, null)
+            val savedMs = prefs.getLong(KEY_PENDING_AUTH_TIME_MS, 0L)
+            prefs.edit().remove(KEY_PENDING_AUTH_STATE).remove(KEY_PENDING_AUTH_TIME_MS).apply()
+            if (state.isNullOrBlank() || (System.currentTimeMillis() - savedMs) > 5 * 60_000L) {
+                null
+            } else {
+                state
+            }
+        }.getOrNull()
     }
 
     @JavascriptInterface
@@ -1474,6 +1623,12 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
                 runCatching { view.evaluateJavascript(js, null) }
             }
         }
+    }
+
+    companion object {
+        private const val AUTH_PREFS_NAME = "moryongo_auth_prefs"
+        private const val KEY_PENDING_AUTH_STATE = "pending_apk_auth_state"
+        private const val KEY_PENDING_AUTH_TIME_MS = "pending_apk_auth_time_ms"
     }
 }
 

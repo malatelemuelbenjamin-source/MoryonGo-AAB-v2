@@ -37,6 +37,7 @@ import type { RideLogFareStatus, RideLogSource } from "../types/rideLog";
 import type { MunicipalityName } from "../types/weather";
 import {
   type NativeAuthBridgeLike,
+  buildApkAuthCallbackUri,
   buildBrowserAuthIntentUrl,
   detectPopupBlockedAuthError,
   invokeAndroidBrowserAuthFallback
@@ -75,6 +76,8 @@ interface AuthContextValue {
   authErrorCode: string | null;
   popupBlockedDetected: boolean;
   browserFallbackUrl: string | null;
+  apkSigningSha1: string | null;
+  apkReturnUrl: string | null;
   lastSync: CloudSyncSummary | null;
   signInWithGoogle: () => Promise<boolean>;
   signInWithGoogleRedirect: () => Promise<boolean>;
@@ -152,7 +155,9 @@ function normalizeRole(raw: unknown): UserRole {
 interface NativeAuthDetail {
   ok?: boolean;
   canceled?: boolean;
+  fromBrowserCallback?: boolean;
   idToken?: string;
+  accessToken?: string;
   code?: string;
   message?: string;
   sha1?: string | null;
@@ -174,7 +179,10 @@ function getNativeAuthBridge(): NativeAuthBridge | null {
   return bridge;
 }
 
-function requestNativeGoogleIdToken(bridge: NativeAuthBridge, serverClientId: string): Promise<string> {
+function requestNativeGoogleIdToken(
+  bridge: NativeAuthBridge,
+  serverClientId: string
+): Promise<{ idToken?: string; accessToken?: string }> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const timeoutId = window.setTimeout(() => {
@@ -185,13 +193,17 @@ function requestNativeGoogleIdToken(bridge: NativeAuthBridge, serverClientId: st
     }, 60_000);
 
     const onEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<NativeAuthDetail>).detail || {};
+      if (detail.fromBrowserCallback) return;
       if (settled) return;
       settled = true;
       window.clearTimeout(timeoutId);
       window.removeEventListener("moryongo:native-auth", onEvent as EventListener);
-      const detail = (ev as CustomEvent<NativeAuthDetail>).detail || {};
-      if (detail.ok && typeof detail.idToken === "string" && detail.idToken.length > 20) {
-        resolve(detail.idToken);
+      const idTok = typeof detail.idToken === "string" && detail.idToken.length > 20 ? detail.idToken : undefined;
+      const accTok =
+        typeof detail.accessToken === "string" && detail.accessToken.length > 20 ? detail.accessToken : undefined;
+      if (detail.ok && (idTok || accTok)) {
+        resolve({ idToken: idTok, accessToken: accTok });
         return;
       }
       const err = Object.assign(new Error(detail.message || "Google Sign-In failed."), {
@@ -344,6 +356,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
   const [popupBlockedDetected, setPopupBlockedDetected] = useState(false);
   const [browserFallbackUrl, setBrowserFallbackUrl] = useState<string | null>(null);
+  const [apkSigningSha1, setApkSigningSha1] = useState<string | null>(null);
+  const [apkReturnUrl, setApkReturnUrl] = useState<string | null>(null);
   const [lastSync, setLastSync] = useState<CloudSyncSummary | null>(null);
 
   // Refs avoid re-triggering auth listener when local arrays change
@@ -757,6 +771,149 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsub();
   }, [buildLocalFallbackProfile, ensureUserProfile]);
 
+  const maybeEmitApkReturnCallback = useCallback(
+    (userCredential: Awaited<ReturnType<typeof signInWithPopup>> | null | undefined): boolean => {
+      if (typeof window === "undefined" || isBundledAndroidWebView()) return false;
+      let raw: string | null = null;
+      try {
+        raw = window.sessionStorage.getItem("moryongo_apk_callback_state");
+      } catch {
+        return false;
+      }
+      if (!raw) return false;
+      try {
+        window.sessionStorage.removeItem("moryongo_apk_callback_state");
+      } catch {
+        // Ignore storage error
+      }
+      try {
+        const parsed = JSON.parse(raw) as { state?: string; savedAtMs?: number };
+        if (
+          !parsed?.state ||
+          typeof parsed.savedAtMs !== "number" ||
+          Date.now() - parsed.savedAtMs > 15 * 60_000
+        ) {
+          return false;
+        }
+        const oauthCred = userCredential
+          ? GoogleAuthProvider.credentialFromResult(userCredential)
+          : null;
+        const deepLink = buildApkAuthCallbackUri({
+          state: parsed.state,
+          idToken: oauthCred?.idToken ?? null,
+          accessToken: oauthCred?.accessToken ?? null
+        });
+        if (!deepLink) return false;
+        setApkReturnUrl(deepLink);
+        window.setTimeout(() => {
+          try {
+            window.location.assign(deepLink);
+          } catch {
+            // Browser kept explicit button visible if blocked
+          }
+        }, 120);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    []
+  );
+
+  const lastCallbackTokenRef = useRef<string | null>(null);
+
+  const completeNativeAuthCallbackPayload = useCallback(
+    async (detail: NativeAuthDetail | null | undefined) => {
+      if (!detail || !detail.fromBrowserCallback) return;
+      if (!detail.ok) {
+        setAuthErrorCode(detail.code || "auth/native-credential-error");
+        setAuthError(
+          detail.message ||
+            (fil
+              ? "Hindi nakumpleto ang browser sign-in pabalik sa app. Subukan muli."
+              : "Browser sign-in callback failed. Please try again.")
+        );
+        return;
+      }
+      const idTok = typeof detail.idToken === "string" && detail.idToken.length > 20 ? detail.idToken : null;
+      const accTok =
+        typeof detail.accessToken === "string" && detail.accessToken.length > 20 ? detail.accessToken : null;
+      if (!idTok && !accTok) return;
+      const dedupeKey = `${idTok || ""}:${accTok || ""}`;
+      if (lastCallbackTokenRef.current === dedupeKey) return;
+      lastCallbackTokenRef.current = dedupeKey;
+      setIsSigningIn(true);
+      setAuthError(null);
+      setAuthErrorCode(null);
+      try {
+        const credential = GoogleAuthProvider.credential(idTok, accTok);
+        const cred = await signInWithCredential(auth, credential);
+        const signedInUser = cred.user;
+        if (signedInUser) {
+          try {
+            await ensureUserProfile(signedInUser);
+            void syncCloudData(true);
+          } catch {
+            setProfile(buildLocalFallbackProfile(signedInUser));
+          }
+          setPopupBlockedDetected(false);
+          setBrowserFallbackUrl(null);
+          showToast(
+            fil
+              ? `Maligayang pagdating, ${signedInUser.displayName || "Commuter"}!`
+              : `Signed in as ${signedInUser.displayName || signedInUser.email}`
+          );
+        }
+      } catch (err) {
+        lastCallbackTokenRef.current = null;
+        setAuthErrorCode(
+          typeof err === "object" && err !== null && "code" in err
+            ? String((err as { code?: unknown }).code ?? "")
+            : null
+        );
+        setAuthError(friendlyAuthError(err, fil));
+      } finally {
+        setIsSigningIn(false);
+      }
+    },
+    [buildLocalFallbackProfile, ensureUserProfile, syncCloudData, showToast, fil]
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !isBundledAndroidWebView()) return;
+    const bridge = getNativeAuthBridge();
+    try {
+      const sha1 = bridge?.getSigningSha1?.();
+      if (sha1) setApkSigningSha1(sha1);
+    } catch {
+      // Ignore native accessor failures
+    }
+    try {
+      const pendingRaw = bridge?.consumePendingAuthResult?.();
+      if (pendingRaw) {
+        const parsed = JSON.parse(pendingRaw) as NativeAuthDetail;
+        void completeNativeAuthCallbackPayload(parsed);
+      }
+    } catch {
+      // Ignore malformed pending callback JSON
+    }
+    const onNativeAuthEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<NativeAuthDetail>).detail;
+      if (detail?.fromBrowserCallback) {
+        try {
+          bridge?.consumePendingAuthResult?.();
+        } catch {
+          // Ignore native bridge cleanup failure
+        }
+        void completeNativeAuthCallbackPayload(detail);
+      }
+    };
+    window.addEventListener("moryongo:native-auth", onNativeAuthEvent as EventListener);
+    return () => {
+      window.removeEventListener("moryongo:native-auth", onNativeAuthEvent as EventListener);
+    };
+  }, [completeNativeAuthCallbackPayload]);
+
   useEffect(() => {
     if (typeof window === "undefined" || isBundledAndroidWebView()) return;
     let isEmbedded = false;
@@ -787,6 +944,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .then(async (cred) => {
         const signedInUser = cred?.user;
         if (!signedInUser) return;
+        maybeEmitApkReturnCallback(cred);
         try {
           await ensureUserProfile(signedInUser);
           void syncCloudData(true);
@@ -814,7 +972,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .finally(() => {
         setIsSigningIn(false);
       });
-  }, [buildLocalFallbackProfile, ensureUserProfile, syncCloudData, showToast, fil]);
+  }, [buildLocalFallbackProfile, ensureUserProfile, maybeEmitApkReturnCallback, syncCloudData, showToast, fil]);
 
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setIsSigningIn(true);
@@ -837,8 +995,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const nativeBridge = getNativeAuthBridge();
       let signedInUser: User | null = null;
       if (nativeBridge && typeof nativeBridge.signInWithGoogleAsync === "function" && firebaseConfig.oAuthClientId) {
-        const idToken = await requestNativeGoogleIdToken(nativeBridge, firebaseConfig.oAuthClientId);
-        const credential = GoogleAuthProvider.credential(idToken);
+        const tokens = await requestNativeGoogleIdToken(nativeBridge, firebaseConfig.oAuthClientId);
+        const credential = GoogleAuthProvider.credential(tokens.idToken ?? null, tokens.accessToken ?? null);
         const cred = await signInWithCredential(auth, credential);
         signedInUser = cred.user;
       } else if (isApk) {
@@ -850,6 +1008,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         const cred = await signInWithPopup(auth, googleProvider);
         signedInUser = cred.user;
+        maybeEmitApkReturnCallback(cred);
       }
       if (signedInUser) {
         let profileSynced = true;
@@ -890,6 +1049,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         typeof err === "object" && err !== null && "code" in err
           ? String((err as { code?: unknown }).code ?? "")
           : null;
+      const errSha1 =
+        typeof err === "object" && err !== null && "sha1" in err && typeof (err as { sha1?: unknown }).sha1 === "string"
+          ? ((err as { sha1: string }).sha1 || null)
+          : null;
+      if (errSha1) {
+        setApkSigningSha1(errSha1);
+      }
       const detection = detectPopupBlockedAuthError(err, {
         isAndroidApk: isApk,
         isEmbeddedIframe,
@@ -910,7 +1076,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setIsSigningIn(false);
     }
-  }, [buildLocalFallbackProfile, ensureUserProfile, syncCloudData, showToast, fil]);
+  }, [buildLocalFallbackProfile, ensureUserProfile, maybeEmitApkReturnCallback, syncCloudData, showToast, fil]);
 
   const signInWithGoogleRedirect = useCallback(async (): Promise<boolean> => {
     if (typeof window === "undefined" || isBundledAndroidWebView()) return false;
@@ -1059,6 +1225,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       authErrorCode,
       popupBlockedDetected,
       browserFallbackUrl,
+      apkSigningSha1,
+      apkReturnUrl,
       lastSync,
       signInWithGoogle,
       signInWithGoogleRedirect,
@@ -1078,6 +1246,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       authErrorCode,
       popupBlockedDetected,
       browserFallbackUrl,
+      apkSigningSha1,
+      apkReturnUrl,
       lastSync,
       signInWithGoogle,
       signInWithGoogleRedirect,

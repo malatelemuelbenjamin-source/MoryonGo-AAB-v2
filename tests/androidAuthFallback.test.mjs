@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   HOSTED_BROWSER_AUTH_APP_URL,
   buildAndroidBrowserIntentUri,
+  buildApkAuthCallbackUri,
   buildBrowserAuthIntentUrl,
   detectPopupBlockedAuthError,
   invokeAndroidBrowserAuthFallback
@@ -126,4 +127,39 @@ test("invokeAndroidBrowserAuthFallback invokes native bridge only for HTTPS URLs
   const validUrl = `${HOSTED_BROWSER_AUTH_APP_URL}/?auth=signin&source=android_webview`;
   assert.equal(invokeAndroidBrowserAuthFallback(bridge, validUrl), true);
   assert.deepEqual(calls, [validUrl]);
+});
+
+test("buildApkAuthCallbackUri formats deep-link callback fragment and validates state and tokens", () => {
+  const withIdToken = buildApkAuthCallbackUri({
+    state: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    idToken: "eyJhbGciOiJSUzI1NiIsImtpZCI6IjEyMzQ1In0.payload_part_over_20_chars.sig"
+  });
+  assert.ok(withIdToken?.startsWith("moryongo://auth-callback#"));
+  assert.ok(withIdToken?.includes("state=a1b2c3d4e5f60718293a4b5c6d7e8f90"));
+  assert.ok(withIdToken?.includes("idToken=eyJhbGciOiJSUzI1NiIsImtpZCI6IjEyMzQ1In0"));
+
+  const withAccessToken = buildApkAuthCallbackUri({
+    state: "valid_state_token_1234",
+    accessToken: "ya29.a0AfH6SMC_very_long_oauth_access_token_value"
+  });
+  assert.ok(withAccessToken?.includes("accessToken=ya29."));
+
+  const withError = buildApkAuthCallbackUri({
+    state: "valid_state_token_1234",
+    error: "auth/user-cancelled"
+  });
+  assert.ok(withError?.includes("error=auth%2Fuser-cancelled"));
+
+  assert.equal(
+    buildApkAuthCallbackUri({ state: "short", idToken: "eyJhbGciOiJSUzI1NiIsImtpZCI6IjEyMzQ1In0.abc" }),
+    null
+  );
+  assert.equal(
+    buildApkAuthCallbackUri({ state: "bad state!", idToken: "eyJhbGciOiJSUzI1NiIsImtpZCI6IjEyMzQ1In0.abc" }),
+    null
+  );
+  assert.equal(
+    buildApkAuthCallbackUri({ state: "valid_state_token_1234" }),
+    null
+  );
 });

@@ -33,6 +33,8 @@ export const AuthModal: React.FC = () => {
     authErrorCode,
     popupBlockedDetected,
     browserFallbackUrl,
+    apkSigningSha1,
+    apkReturnUrl,
     lastSync,
     signInWithGoogle,
     signInWithGoogleRedirect,
@@ -42,6 +44,7 @@ export const AuthModal: React.FC = () => {
     syncCloudData,
     clearAuthError
   } = useAuth();
+  const [sha1Copied, setSha1Copied] = useState(false);
 
   const fil = prefs.language === "fil";
   const isAndroidApk = isBundledAndroidWebView();
@@ -119,6 +122,23 @@ export const AuthModal: React.FC = () => {
       />
 
       <div className="modal-body stack-12" data-testid="auth_modal_body">
+        {apkReturnUrl && !isAndroidApk && (
+          <div className="auth-browser-fallback-card" data-testid="auth_apk_return_card">
+            <div className="auth-browser-fallback-copy">
+              {fil
+                ? "✓ Kumpleto na ang Google Sign-In! Bumabalik na sa MoryonGo app…"
+                : "✓ Google Sign-In complete! Returning you to the MoryonGo app…"}
+            </div>
+            <a href={apkReturnUrl} className="auth-browser-intent-btn">
+              <span className="auth-browser-intent-icon" aria-hidden="true">
+                ↩
+              </span>
+              <span>
+                {fil ? "Bumalik sa MoryonGo App" : "Return to MoryonGo App"}
+              </span>
+            </a>
+          </div>
+        )}
         {authError && (
           <div
             className="gps-warning-box danger"
@@ -209,12 +229,60 @@ export const AuthModal: React.FC = () => {
                       {isAndroidApk
                         ? fil
                           ? "Mag-sign in gamit ang Phone Browser"
-                          : "Sign In via Phone Browser (Intent)"
+                          : "Sign In via Phone Browser (Returns to App)"
                         : fil
                           ? "Buksan sa Bagong Tab para Mag-sign in"
                           : "Open App in New Tab to Sign In"}
                     </span>
                   </a>
+                )}
+                {isAndroidApk && apkSigningSha1 && (
+                  <div
+                    className="stack-4"
+                    style={{
+                      width: "100%",
+                      paddingTop: 6,
+                      borderTop: "1px dashed var(--border)",
+                      fontSize: "0.7rem",
+                      textAlign: "left"
+                    }}
+                  >
+                    <div style={{ color: "var(--ink-soft)" }}>
+                      {fil
+                        ? "Android Studio / Play Console SHA-1 (ilagay sa Firebase Console > moryonGoPh.app):"
+                        : "Android Studio / Play Console SHA-1 (register in Firebase Console > moryonGoPh.app):"}
+                    </div>
+                    <div className="row" style={{ gap: 6, alignItems: "center" }}>
+                      <code
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          background: "var(--surface)",
+                          padding: "4px 6px",
+                          borderRadius: 6,
+                          fontSize: "0.66rem"
+                        }}
+                      >
+                        {apkSigningSha1}
+                      </code>
+                      <button
+                        type="button"
+                        className="outline-btn"
+                        style={{ minHeight: 30, padding: "2px 10px", fontSize: "0.68rem" }}
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(apkSigningSha1).then(() => {
+                            setSha1Copied(true);
+                            window.setTimeout(() => setSha1Copied(false), 2200);
+                          });
+                        }}
+                      >
+                        {sha1Copied ? (fil ? "✓ Nakopya" : "✓ Copied") : fil ? "Kopyahin" : "Copy SHA-1"}
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             )}

@@ -34,10 +34,24 @@ const AppShellContent: React.FC = () => {
     if (typeof window === "undefined") return;
     try {
       const url = new URL(window.location.href);
+      const apkCallback = url.searchParams.get("apk_callback");
+      const apkState = url.searchParams.get("apk_state") || "";
+      if (apkCallback === "1" && /^[a-zA-Z0-9_-]{8,128}$/.test(apkState)) {
+        try {
+          window.sessionStorage.setItem(
+            "moryongo_apk_callback_state",
+            JSON.stringify({ state: apkState, savedAtMs: Date.now() })
+          );
+        } catch {
+          // Ignore storage failures
+        }
+      }
       if (url.searchParams.get("auth") === "signin") {
         setActiveModal({ type: "auth" });
         url.searchParams.delete("auth");
         url.searchParams.delete("source");
+        url.searchParams.delete("apk_callback");
+        url.searchParams.delete("apk_state");
         window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
       }
     } catch {
