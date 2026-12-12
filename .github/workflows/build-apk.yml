@@ -90,35 +90,35 @@ jobs:
             echo "Missing release APK or AAB!"
             exit 1
           fi
-          cp "$APK_PATH" MoryonGo-v2.6.apk
-          cp "$AAB_PATH" MoryonGo-v2.6.aab
+          cp "$APK_PATH" MoryonGo-v2.7.apk
+          cp "$AAB_PATH" MoryonGo-v2.7.aab
           {
-            echo "## MoryonGo Android Build (v2.6 (5))"
-            echo "- APK: \`MoryonGo-v2.6.apk\`"
-            echo "- Play Console AAB: \`MoryonGo-v2.6.aab\`"
+            echo "## MoryonGo Android Build (v2.7 (6))"
+            echo "- APK: \`MoryonGo-v2.7.apk\`"
+            echo "- Play Console AAB: \`MoryonGo-v2.7.aab\`"
             echo "- Package ID: \`moryonGoPh.app\`"
             echo ""
             echo "### Signing Certificate Fingerprints (register in Firebase Console > moryonGoPh.app)"
             echo '```'
-            keytool -printcert -jarfile MoryonGo-v2.6.apk | grep -E 'SHA1:|SHA256:|Owner:' || true
+            keytool -printcert -jarfile MoryonGo-v2.7.apk | grep -E 'SHA1:|SHA256:|Owner:' || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload downloadable APK & AAB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MoryonGo-v2.6-Android
+          name: MoryonGo-v2.7-Android
           path: |
-            MoryonGo-v2.6.apk
-            MoryonGo-v2.6.aab
+            MoryonGo-v2.7.apk
+            MoryonGo-v2.7.aab
           retention-days: 30
 
       - name: Publish public APK & AAB to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.6' }}
-          name: MoryonGo ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.6 (5)' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.7' }}
+          name: MoryonGo ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.7 (6)' }}
           make_latest: "true"
           files: |
-            MoryonGo-v2.6.apk
-            MoryonGo-v2.6.aab
+            MoryonGo-v2.7.apk
+            MoryonGo-v2.7.aab

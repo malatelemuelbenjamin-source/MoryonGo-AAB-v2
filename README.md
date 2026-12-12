@@ -34,13 +34,17 @@ npm run build:android # Builds web assets and syncs them into app/src/main/asset
 npm run lint          # Runs ESLint on src/
 ```
 
-## Android APK Build & Distribution
+## Android APK & Google Play Console AAB (`moryonGoPh.app` v2.7 (6))
 
-The Android wrapper (`app/`) bundles the built web app from `app/src/main/assets/www/`.
+The Android wrapper (`app/`) bundles the built web app from `app/src/main/assets/www/` (`versionCode = 6`, `versionName = "2.7"`, `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`).
 
-- **Direct Phone Download (GitHub Releases):** Once synced to `main`, GitHub Actions automatically builds and publishes `MoryonGo-v2.5.apk` to Releases so anyone can download it directly on their cellphone without signing into GitHub:
+- **Direct Phone Download (GitHub Releases):** Pushing to `main` triggers GitHub Actions to build and publish `MoryonGo-v2.7.apk` and `MoryonGo-v2.7.aab`:
   - Latest Release page: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest`
-  - Direct APK download: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest/download/MoryonGo-v2.5.apk`
-- **GitHub Actions:** Pushing to `main` (or running the `Build MoryonGo Android APK` workflow manually) automatically builds, uploads the workflow artifact, and updates the public `MoryonGo-v2.5.apk` release asset.
-- **Local / Android Studio:** Run `npm run build:android` then `./gradlew assembleRelease` (outputs to `app/build/outputs/apk/release/`). To sign with your own release keystore, provide `keystore.properties` or `MORYONGO_KEYSTORE_*` environment variables.
+  - Direct APK download: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest/download/MoryonGo-v2.7.apk`
+  - Direct AAB download: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest/download/MoryonGo-v2.7.aab`
+- **Importing into Android Studio for Google Play Console:**
+  1. Run `npm run build:android` first if you edited any web code so `app/src/main/assets/www/` is synced.
+  2. Open the project root in Android Studio (`AGP 9.1.1` / `Gradle 9.3.1` / `JDK 17+`) and let Gradle Sync finish.
+  3. Choose **Build > Generate Signed App Bundle / APK... > Android App Bundle** (`.aab`) using your Play Upload Keystore (or copy `keystore.properties.example` to `keystore.properties`).
+  4. Upload the signed `.aab` in Google Play Console, then copy both your **Upload key SHA-1** and Google Play's **App signing key certificate SHA-1** into Firebase Console (`gen-lang-client-0478259006` -> Android app `moryonGoPh.app`) so native Credential Manager Google Sign-In works seamlessly in Play Store installs.
 

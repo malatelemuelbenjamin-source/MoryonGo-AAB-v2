@@ -26,6 +26,8 @@ val hasCustomReleaseKeystore =
         releaseStorePassword != null &&
         releaseKeyAlias != null &&
         releaseKeyPassword != null
+val hasInjectedReleaseSigning = project.hasProperty("android.injected.signing.store.file")
+val isCiBuild = System.getenv("CI") == "true"
 
 android {
     namespace = "com.example"
@@ -35,8 +37,8 @@ android {
         applicationId = "moryonGoPh.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.6"
+        versionCode = 6
+        versionName = "2.7"
     }
 
     signingConfigs {
@@ -56,15 +58,29 @@ android {
         }
         release {
             isMinifyEnabled = false
-            signingConfig = if (hasCustomReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            isShrinkResources = false
+            isDebuggable = false
+            if (hasCustomReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (isCiBuild && !hasInjectedReleaseSigning) {
+                signingConfig = signingConfigs.getByName("debug")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+    }
+
+    bundle {
+        language {
+            enableSplit = true
+        }
+        density {
+            enableSplit = true
+        }
+        abi {
+            enableSplit = true
         }
     }
 

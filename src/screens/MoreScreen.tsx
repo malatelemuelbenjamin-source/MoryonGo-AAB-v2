@@ -1176,8 +1176,46 @@ export const MoreScreen: React.FC = () => {
           </button>
         </div>
 
+        <button
+          type="button"
+          className="moryon-card pad-12 row"
+          data-testid="more_developer_credit"
+          onClick={() => openSubScreen("info", "about")}
+          style={{
+            width: "100%",
+            gap: 12,
+            alignItems: "center",
+            textAlign: "left",
+            cursor: "pointer"
+          }}
+        >
+          <img
+            src="/assets/aistudio/IMG_20240729_165704_8e3c819d.png"
+            alt="Lemuel Benjamin O. Malate"
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: "50%",
+              objectFit: "cover",
+              objectPosition: "top center",
+              background: "var(--surface-2)",
+              border: "2px solid var(--primary)",
+              flexShrink: 0
+            }}
+          />
+          <div className="grow" style={{ minWidth: 0 }}>
+            <div className="label-xs" style={{ color: "var(--primary)" }}>
+              Developed by
+            </div>
+            <div className="title-sm">Lemuel Benjamin O. Malate</div>
+          </div>
+          <span style={{ color: "var(--ink-soft)" }}>›</span>
+        </button>
+
         <p className="body-sm" style={{ textAlign: "center", padding: "8px 0" }}>
-          MoryonGo Version 2.6 (5) · Built for Marinduque commuters
+          MoryonGo Version 2.7 (6) · Built for Marinduque commuters
+          <br />
+          Developed by Lemuel Benjamin O. Malate
           <br />
           Barangay &amp; road data © OpenStreetMap contributors
         </p>

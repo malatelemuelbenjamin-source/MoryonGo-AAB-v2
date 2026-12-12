@@ -138,7 +138,11 @@ export const AuthModal: React.FC = () => {
             {(popupBlockedDetected ||
               Boolean(browserFallbackUrl) ||
               authErrorCode === "auth/popup-blocked" ||
-              authErrorCode === "auth/unauthorized-domain") && (
+              authErrorCode === "auth/web-storage-unsupported" ||
+              authErrorCode === "auth/unauthorized-domain" ||
+              authErrorCode === "auth/native-unavailable" ||
+              authErrorCode === "auth/native-credential-error" ||
+              authErrorCode === "auth/native-timeout") && (
               <div
                 className="auth-browser-fallback-card"
                 data-testid="auth_browser_fallback_prompt"

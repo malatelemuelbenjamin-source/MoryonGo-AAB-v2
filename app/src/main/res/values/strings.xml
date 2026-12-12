@@ -6,7 +6,7 @@
     <string name="error_load_title">Unable to load MoryonGo</string>
     <string name="error_load_message">Something went wrong while loading the local map interface. Tap below to try again.</string>
     <string name="error_retry_button">Retry</string>
-    <string name="location_denied_notice">Location access was denied. Enable GPS permission in settings for live walking tracking.</string>
+    <string name="location_denied_notice">Location access was denied. Enable GPS permission in settings for live GPS and Smart Ride tracking.</string>
     <string name="dismiss_notice_button">Dismiss</string>
     <string name="webview_content_description">MoryonGo interactive Marinduque commuter map</string>
 </resources>

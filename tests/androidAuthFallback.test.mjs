@@ -31,6 +31,35 @@ test("detectPopupBlockedAuthError catches popup-blocked, disallowed_useragent, a
   assert.equal(nativeMissingSha.needsBrowserFallback, true);
   assert.equal(nativeMissingSha.reason, "native_auth_unavailable");
 
+  const nativeUnavailable = detectPopupBlockedAuthError(
+    { code: "auth/native-unavailable", message: "No Google Play Services" },
+    { isAndroidApk: true }
+  );
+  assert.equal(nativeUnavailable.needsBrowserFallback, true);
+  assert.equal(nativeUnavailable.reason, "native_auth_unavailable");
+
+  const nativeTimeout = detectPopupBlockedAuthError(
+    { code: "auth/native-timeout", message: "Timed out" },
+    { isAndroidApk: true }
+  );
+  assert.equal(nativeTimeout.needsBrowserFallback, true);
+  assert.equal(nativeTimeout.reason, "native_auth_unavailable");
+
+  const cancelledPopup = detectPopupBlockedAuthError(
+    { code: "auth/cancelled-popup-request", message: "Cancelled previous popup" },
+    { isAndroidApk: false }
+  );
+  assert.equal(cancelledPopup.popupBlocked, true);
+  assert.equal(cancelledPopup.needsBrowserFallback, true);
+  assert.equal(cancelledPopup.reason, "browser_popup_blocked");
+
+  const storageBlocked = detectPopupBlockedAuthError(
+    { code: "auth/web-storage-unsupported", message: "Web storage unsupported" },
+    { isAndroidApk: false }
+  );
+  assert.equal(storageBlocked.popupBlocked, true);
+  assert.equal(storageBlocked.needsBrowserFallback, true);
+
   const networkErr = detectPopupBlockedAuthError(
     { code: "auth/network-request-failed", message: "Offline" },
     { isAndroidApk: true }

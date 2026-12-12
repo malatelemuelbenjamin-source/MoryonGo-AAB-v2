@@ -128,7 +128,7 @@ function sanitizeText(raw: string, maxLen: number, fallback: string): string {
 function sanitizeHttpsUrl(raw: string | null | undefined): string | null {
   if (!raw || typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("https://") || trimmed.length > 500) return null;
+  if (!trimmed.startsWith("https://") || trimmed.length <= 8 || trimmed.length > 500) return null;
   return trimmed;
 }
 
@@ -222,28 +222,33 @@ function friendlyAuthError(err: unknown, fil: boolean): string {
     typeof err === "object" && err !== null && "sha1" in err
       ? ((err as { sha1?: unknown }).sha1 as string | null)
       : null;
-  if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+  if (code === "auth/popup-closed-by-user") {
     return fil ? "Kinansela ang Google Sign-In." : "Google Sign-In was canceled.";
   }
-  if (code === "auth/popup-blocked") {
+  if (code === "auth/cancelled-popup-request") {
     return fil
-      ? "Na-block ang sign-in popup. I-allow ang popups sa browser at subukan muli."
-      : "Sign-in popup was blocked. Please allow popups for this site and try again.";
+      ? "May nakabukas pang sign-in window. Isara ito at subukan muli, o gamitin ang browser link sa ibaba."
+      : "Another sign-in window interrupted this request. Close any open sign-in prompt and try again, or use the link below.";
+  }
+  if (code === "auth/popup-blocked" || code === "auth/web-storage-unsupported") {
+    return fil
+      ? "Na-block ang sign-in popup o cookies sa browser. Buksan ang link sa ibaba sa full browser tab para mag-sign in."
+      : "Sign-in popup was blocked by the browser. Use the link below to sign in inside a full tab.";
   }
   if (code === "auth/native-credential-error") {
     if (sha1) {
       return fil
         ? `Hindi pa naka-rehistro sa Firebase Console ang Android signing SHA-1 (${sha1}) para sa moryonGoPh.app. Maaari ka ring mag-sign in gamit ang browser link sa ibaba.`
-        : `Native Google Sign-In requires registering this APK's SHA-1 (${sha1}) for moryonGoPh.app in Firebase Console, or use the browser sign-in link below.`;
+        : `Native Google Sign-In requires registering this APK/AAB SHA-1 (${sha1}) for moryonGoPh.app in Firebase Console, or use the browser sign-in link below.`;
     }
     return fil
       ? "Hindi ma-verify ang native Google Sign-In sa device na ito. Gamitin ang browser sign-in link sa ibaba."
       : "Native Google Sign-In could not verify credentials here. Use the browser sign-in intent link below.";
   }
-  if (code === "auth/native-unavailable") {
+  if (code === "auth/native-unavailable" || code === "auth/native-timeout") {
     return fil
-      ? "Hindi available ang native Google prompt dito. Gamitin ang browser sign-in link sa ibaba (walang popup)."
-      : "Embedded WebView popups are disabled. Use the browser authentication intent link below to sign in.";
+      ? "Hindi available o nag-timeout ang native Google prompt dito. Gamitin ang browser sign-in link sa ibaba (walang popup)."
+      : "Native Google prompt unavailable or timed out. Use the browser authentication intent link below to sign in.";
   }
   if (code === "auth/network-request-failed") {
     return fil
@@ -254,17 +259,61 @@ function friendlyAuthError(err: unknown, fil: boolean): string {
     const host = typeof window !== "undefined" ? window.location.hostname : "";
     const pid = app.options.projectId || "";
     return fil
-      ? `Hindi pa awtorisado ang domain na ito (${host}) sa Firebase Auth (${pid}).`
-      : `Domain "${host}" is not yet authorized in Firebase Authentication settings (${pid}).`;
+      ? `Hindi pa awtorisado ang domain na ito (${host}) sa Firebase Auth (${pid}). Gamitin ang browser link sa ibaba.`
+      : `Domain "${host}" is not yet authorized in Firebase Authentication settings (${pid}). Use the browser link below.`;
   }
-  if (code === "resource-exhausted") {
+  if (code === "auth/account-exists-with-different-credential") {
     return fil
-      ? "Pansamantalang puno ang cloud quota. Subukan muli mamaya."
-      : "Cloud quota reached temporarily. Please try again later.";
+      ? "May existing account na para sa email na ito gamit ang ibang sign-in method."
+      : "An account already exists with this email using another sign-in provider.";
+  }
+  if (code === "auth/user-disabled") {
+    return fil
+      ? "Naka-disable ang Google account na ito sa Firebase Authentication."
+      : "This account has been disabled. Contact support for assistance.";
+  }
+  if (code === "auth/operation-not-allowed") {
+    return fil
+      ? "Hindi pa naka-enable ang Google Sign-In sa Firebase Authentication."
+      : "Google Sign-In provider is not yet enabled in Firebase Authentication.";
+  }
+  if (code === "auth/invalid-credential" || code === "auth/invalid-id-token") {
+    return fil
+      ? "Nag-expire o hindi valid ang Google token. Pindutin muli ang Continue with Google."
+      : "Google session token expired or invalid. Please tap Continue with Google again.";
+  }
+  if (code === "auth/too-many-requests" || code === "resource-exhausted") {
+    return fil
+      ? "Masyadong maraming subok ngayon. Maghintay ng ilang sandali bago subukan muli."
+      : "Too many sign-in attempts right now. Please wait a moment and try again.";
+  }
+  if (code === "auth/internal-error") {
+    return fil
+      ? "May pansamantalang problema sa authentication service. Subukan muli."
+      : "Temporary authentication error. Please try again.";
   }
   return fil
     ? "Hindi makapag-sign in sa ngayon. Subukan muli."
     : "Unable to complete sign-in right now. Please try again.";
+}
+
+function extractErrorText(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "object" && err !== null && "message" in err) {
+    return String((err as { message?: unknown }).message ?? "");
+  }
+  return String(err ?? "");
+}
+
+function isTransientFirestoreError(err: unknown): boolean {
+  const lower = extractErrorText(err).toLowerCase();
+  return (
+    lower.includes("client is offline") ||
+    lower.includes("unavailable") ||
+    lower.includes("deadline-exceeded") ||
+    lower.includes("resource-exhausted") ||
+    lower.includes("network")
+  );
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -306,10 +355,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   } | null>(null);
   const inFlightSyncRef = useRef<Promise<CloudSyncSummary | null> | null>(null);
 
+  const buildLocalFallbackProfile = useCallback((fbUser: User): MoryonUserProfile => {
+    const resolvedEmail = (
+      fbUser.email ||
+      fbUser.providerData.find((p) => Boolean(p?.email))?.email ||
+      ""
+    ).trim();
+    const defaultDiscount: CommuterDiscountType =
+      prefsRef.current.fareType === "discounted" ? "student" : "regular";
+    return {
+      uid: fbUser.uid,
+      displayName: sanitizeText(
+        fbUser.displayName || resolvedEmail.split("@")[0] || "Marinduque Commuter",
+        100,
+        "Marinduque Commuter"
+      ),
+      email: resolvedEmail,
+      photoURL: sanitizeHttpsUrl(fbUser.photoURL),
+      role: "commuter",
+      discountType: defaultDiscount,
+      homeMunicipality: "Boac",
+      language: prefsRef.current.language === "fil" ? "fil" : "en"
+    };
+  }, []);
+
   const ensureUserProfile = useCallback(
     async (fbUser: User): Promise<MoryonUserProfile | null> => {
-      const resolvedEmail =
-        fbUser.email || fbUser.providerData.find((p) => Boolean(p?.email))?.email || "";
+      const resolvedEmail = (
+        fbUser.email ||
+        fbUser.providerData.find((p) => Boolean(p?.email))?.email ||
+        ""
+      ).trim();
       if (!fbUser.uid || !resolvedEmail || !fbUser.emailVerified) return null;
       if (inFlightProfileRef.current && inFlightProfileRef.current.uid === fbUser.uid) {
         return inFlightProfileRef.current.promise;
@@ -668,12 +744,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (didInitialSyncUidRef.current !== fbUser.uid) {
         didInitialSyncUidRef.current = fbUser.uid;
         void ensureUserProfile(fbUser).catch(() => {
-          // Non-fatal offline boot; user can trigger manual retry inside Account modal
+          // Non-fatal offline boot; keep local commuter profile ready until manual sync
+          setProfile((prev) => prev ?? buildLocalFallbackProfile(fbUser));
         });
       }
     });
     return () => unsub();
-  }, [ensureUserProfile]);
+  }, [buildLocalFallbackProfile, ensureUserProfile]);
 
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setIsSigningIn(true);
@@ -701,16 +778,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signedInUser = cred.user;
       }
       if (signedInUser) {
-        await ensureUserProfile(signedInUser);
+        let profileSynced = true;
+        try {
+          await ensureUserProfile(signedInUser);
+        } catch (profileErr) {
+          profileSynced = false;
+          setProfile(buildLocalFallbackProfile(signedInUser));
+          if (!isTransientFirestoreError(profileErr)) {
+            setAuthError(
+              fil
+                ? "Naka-sign in ka na, pero may problema sa cloud profile sync. Pindutin ang Sync button para subukan muli."
+                : "Signed in with Google, but cloud profile sync hit a permission or network issue. Tap Sync to retry."
+            );
+          }
+        }
         setPopupBlockedDetected(false);
         setBrowserFallbackUrl(null);
         showToast(
-          fil
-            ? `Maligayang pagdating, ${signedInUser.displayName || "Commuter"}!`
-            : `Signed in as ${signedInUser.displayName || signedInUser.email}`
+          profileSynced
+            ? fil
+              ? `Maligayang pagdating, ${signedInUser.displayName || "Commuter"}!`
+              : `Signed in as ${signedInUser.displayName || signedInUser.email}`
+            : fil
+              ? `Naka-sign in ka na! I-si-sync ang profile kapag online.`
+              : `Signed in! Cloud profile will sync automatically when online.`
         );
-        // Trigger one quiet initial bounded sync after sign-in
-        void syncCloudData(true);
+        if (profileSynced) {
+          // Trigger one quiet initial bounded sync after sign-in
+          void syncCloudData(true);
+        }
         return true;
       }
       return false;
@@ -744,7 +840,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setIsSigningIn(false);
     }
-  }, [ensureUserProfile, syncCloudData, showToast, fil]);
+  }, [buildLocalFallbackProfile, ensureUserProfile, syncCloudData, showToast, fil]);
 
   const openBrowserAuthFallback = useCallback((): boolean => {
     const isApk = isBundledAndroidWebView();
@@ -779,17 +875,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       language?: "en" | "fil";
     }): Promise<boolean> => {
       const currentUser = auth.currentUser;
-      if (!currentUser || !profile) return false;
+      if (!currentUser) return false;
+      const activeProfile = profile ?? buildLocalFallbackProfile(currentUser);
 
       const nextDisplayName = sanitizeText(
-        patch.displayName ?? profile.displayName,
+        patch.displayName ?? activeProfile.displayName,
         100,
-        profile.displayName
+        activeProfile.displayName
       );
-      const nextDiscount = normalizeDiscount(patch.discountType ?? profile.discountType);
-      const nextMuni = normalizeMunicipality(patch.homeMunicipality ?? profile.homeMunicipality);
+      const nextDiscount = normalizeDiscount(patch.discountType ?? activeProfile.discountType);
+      const nextMuni = normalizeMunicipality(patch.homeMunicipality ?? activeProfile.homeMunicipality);
       const nextLang: "en" | "fil" =
-        (patch.language ?? profile.language) === "fil" ? "fil" : "en";
+        (patch.language ?? activeProfile.language) === "fil" ? "fil" : "en";
 
       const path = `users/${currentUser.uid}`;
       const userRef = doc(db, "users", currentUser.uid);
@@ -797,9 +894,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthError(null);
       try {
         try {
+          await ensureUserProfile(currentUser);
           await updateDoc(userRef, {
             displayName: nextDisplayName,
-            photoURL: sanitizeHttpsUrl(currentUser.photoURL ?? profile.photoURL),
+            photoURL: sanitizeHttpsUrl(currentUser.photoURL ?? activeProfile.photoURL),
             discountType: nextDiscount,
             homeMunicipality: nextMuni,
             language: nextLang,
@@ -810,7 +908,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         const updated: MoryonUserProfile = {
-          ...profile,
+          ...activeProfile,
           displayName: nextDisplayName,
           discountType: nextDiscount,
           homeMunicipality: nextMuni,
@@ -834,7 +932,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsSyncing(false);
       }
     },
-    [profile, updatePrefs, showToast, fil]
+    [buildLocalFallbackProfile, ensureUserProfile, profile, updatePrefs, showToast, fil]
   );
 
   const clearAuthError = useCallback(() => {

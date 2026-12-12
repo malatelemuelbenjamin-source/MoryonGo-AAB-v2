@@ -363,6 +363,37 @@ export const InfoPageScreen: React.FC = () => {
     <>
       <SubHeader title={page.title} subtitle={page.sub} onBack={goBackFromSub} />
       <div className="scroll-body">
+        {infoTopic === "about" && (
+          <div
+            className="moryon-card pad-14 row"
+            data-testid="about_developer_card"
+            style={{ gap: 14, alignItems: "center" }}
+          >
+            <img
+              src="/assets/aistudio/IMG_20240729_165704_8e3c819d.png"
+              alt="Lemuel Benjamin O. Malate"
+              style={{
+                width: 68,
+                height: 68,
+                borderRadius: "50%",
+                objectFit: "cover",
+                objectPosition: "top center",
+                background: "var(--surface-2)",
+                border: "2px solid var(--primary)",
+                flexShrink: 0
+              }}
+            />
+            <div className="grow stack-4" style={{ minWidth: 0 }}>
+              <div className="label-xs" style={{ color: "var(--primary)" }}>
+                DEVELOPED BY
+              </div>
+              <div className="title-md">Lemuel Benjamin O. Malate</div>
+              <p className="body-sm">
+                Creator &amp; Developer of MoryonGo for Marinduque commuters
+              </p>
+            </div>
+          </div>
+        )}
         {page.sections.map(([heading, body]) => (
           <div key={heading} className="moryon-card pad-14 stack-8">
             <div className="title-md">{heading}</div>
