@@ -60,6 +60,34 @@ test("detectPopupBlockedAuthError catches popup-blocked, disallowed_useragent, a
   assert.equal(storageBlocked.popupBlocked, true);
   assert.equal(storageBlocked.needsBrowserFallback, true);
 
+  const apkCanceled = detectPopupBlockedAuthError(
+    { code: "auth/popup-closed-by-user", message: "Closed" },
+    { isAndroidApk: true }
+  );
+  assert.equal(apkCanceled.popupBlocked, true);
+  assert.equal(apkCanceled.needsBrowserFallback, true);
+  assert.equal(apkCanceled.reason, "webview_popup_blocked");
+
+  const iframeCanceled = detectPopupBlockedAuthError(
+    { code: "auth/popup-closed-by-user", message: "Closed inside iframe" },
+    { isAndroidApk: false, isEmbeddedIframe: true, elapsedMs: 5000 }
+  );
+  assert.equal(iframeCanceled.needsBrowserFallback, true);
+  assert.equal(iframeCanceled.reason, "browser_popup_blocked");
+
+  const rapidDesktopCanceled = detectPopupBlockedAuthError(
+    { code: "auth/popup-closed-by-user", message: "Popup killed immediately" },
+    { isAndroidApk: false, isEmbeddedIframe: false, elapsedMs: 650 }
+  );
+  assert.equal(rapidDesktopCanceled.needsBrowserFallback, true);
+
+  const manualDesktopCanceled = detectPopupBlockedAuthError(
+    { code: "auth/popup-closed-by-user", message: "User closed window manually" },
+    { isAndroidApk: false, isEmbeddedIframe: false, elapsedMs: 4200 }
+  );
+  assert.equal(manualDesktopCanceled.needsBrowserFallback, false);
+  assert.equal(manualDesktopCanceled.reason, "none");
+
   const networkErr = detectPopupBlockedAuthError(
     { code: "auth/network-request-failed", message: "Offline" },
     { isAndroidApk: true }

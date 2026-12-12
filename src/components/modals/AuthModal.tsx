@@ -35,6 +35,7 @@ export const AuthModal: React.FC = () => {
     browserFallbackUrl,
     lastSync,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     openBrowserAuthFallback,
     signOutUser,
     updateProfileSettings,
@@ -138,6 +139,8 @@ export const AuthModal: React.FC = () => {
             {(popupBlockedDetected ||
               Boolean(browserFallbackUrl) ||
               authErrorCode === "auth/popup-blocked" ||
+              authErrorCode === "auth/popup-closed-by-user" ||
+              authErrorCode === "auth/cancelled-popup-request" ||
               authErrorCode === "auth/web-storage-unsupported" ||
               authErrorCode === "auth/unauthorized-domain" ||
               authErrorCode === "auth/native-unavailable" ||
@@ -152,44 +155,67 @@ export const AuthModal: React.FC = () => {
                     ? fil
                       ? "Gamitin ang ligtas na browser authentication link sa ibaba para mag-sign in gamit ang browser ng iyong telepono (walang WebView popup)."
                       : "Use the browser authentication intent below to sign in securely with your phone's browser without embedded WebView popups."
-                    : fil
-                      ? "I-click ang pop-up icon sa address bar ng browser at piliin ang Always allow pop-ups, o buksan ang app sa bagong tab."
-                      : "Click the pop-up blocked icon in your browser's address bar and choose Always allow pop-ups, or open the app in a full tab."}
+                    : isEmbeddedIframe
+                      ? fil
+                        ? "Na-block o nagsara ang popup sa preview frame. Buksan ang app sa bagong tab para mag-sign in nang maayos."
+                        : "Popups inside embedded previews can close automatically. Open the app in a full browser tab below to sign in."
+                      : fil
+                        ? "Na-block o nagsara ang Google popup sa browser na ito. Mag-sign in direkta sa tab na ito nang walang popup."
+                        : "Google popup was blocked or closed in this browser. Sign in directly in this tab without a popup."}
                 </div>
-                <a
-                  href={browserIntentHref}
-                  target={isAndroidApk ? undefined : "_blank"}
-                  rel="noopener noreferrer"
-                  data-testid="auth_browser_intent_link"
-                  aria-label={
-                    isAndroidApk
-                      ? fil
-                        ? "Mag-sign in gamit ang browser ng telepono"
-                        : "Sign in using your phone browser"
-                      : fil
-                        ? "Buksan sa bagong tab para mag-sign in"
-                        : "Open app in new tab to sign in"
-                  }
-                  onClick={(e) => {
-                    if (isAndroidApk && openBrowserAuthFallback()) {
-                      e.preventDefault();
+                {!isAndroidApk && !isEmbeddedIframe ? (
+                  <button
+                    type="button"
+                    data-testid="auth_redirect_fallback_btn"
+                    disabled={isSigningIn}
+                    onClick={() => void signInWithGoogleRedirect()}
+                    className="auth-browser-intent-btn"
+                  >
+                    <span className="auth-browser-intent-icon" aria-hidden="true">
+                      →
+                    </span>
+                    <span>
+                      {fil
+                        ? "Mag-sign in Dito (Walang Popup)"
+                        : "Sign In in This Tab (No Popup)"}
+                    </span>
+                  </button>
+                ) : (
+                  <a
+                    href={browserIntentHref}
+                    target={isAndroidApk ? undefined : "_blank"}
+                    rel="noopener noreferrer"
+                    data-testid="auth_browser_intent_link"
+                    aria-label={
+                      isAndroidApk
+                        ? fil
+                          ? "Mag-sign in gamit ang browser ng telepono"
+                          : "Sign in using your phone browser"
+                        : fil
+                          ? "Buksan sa bagong tab para mag-sign in"
+                          : "Open app in new tab to sign in"
                     }
-                  }}
-                  className="auth-browser-intent-btn"
-                >
-                  <span className="auth-browser-intent-icon" aria-hidden="true">
-                    ↗
-                  </span>
-                  <span>
-                    {isAndroidApk
-                      ? fil
-                        ? "Mag-sign in gamit ang Phone Browser"
-                        : "Sign In via Phone Browser (Intent)"
-                      : fil
-                        ? "Buksan sa Bagong Tab para Mag-sign in"
-                        : "Open App in New Tab to Sign In"}
-                  </span>
-                </a>
+                    onClick={(e) => {
+                      if (isAndroidApk && openBrowserAuthFallback()) {
+                        e.preventDefault();
+                      }
+                    }}
+                    className="auth-browser-intent-btn"
+                  >
+                    <span className="auth-browser-intent-icon" aria-hidden="true">
+                      ↗
+                    </span>
+                    <span>
+                      {isAndroidApk
+                        ? fil
+                          ? "Mag-sign in gamit ang Phone Browser"
+                          : "Sign In via Phone Browser (Intent)"
+                        : fil
+                          ? "Buksan sa Bagong Tab para Mag-sign in"
+                          : "Open App in New Tab to Sign In"}
+                    </span>
+                  </a>
+                )}
               </div>
             )}
           </div>
@@ -286,7 +312,7 @@ export const AuthModal: React.FC = () => {
                 </button>
                 {!isAndroidApk && isEmbeddedIframe && typeof window !== "undefined" && (
                   <a
-                    href={window.location.href}
+                    href={resolvedBrowserAuthUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="auth-inline-fallback-link"

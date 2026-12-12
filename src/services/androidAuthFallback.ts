@@ -45,7 +45,7 @@ const NATIVE_FALLBACK_CODES = new Set<string>([
 
 export function detectPopupBlockedAuthError(
   err: unknown,
-  options: { isAndroidApk: boolean }
+  options: { isAndroidApk: boolean; isEmbeddedIframe?: boolean; elapsedMs?: number }
 ): PopupBlockDetectionResult {
   const code =
     typeof err === "object" && err !== null && "code" in err
@@ -75,7 +75,13 @@ export function detectPopupBlockedAuthError(
     };
   }
 
-  if (POPUP_BLOCKED_CODES.has(code) || msgIndicatesWebViewOrPopupBlock) {
+  const rapidPopupKill =
+    code === "auth/popup-closed-by-user" &&
+    (options.isAndroidApk ||
+      Boolean(options.isEmbeddedIframe) ||
+      (typeof options.elapsedMs === "number" && options.elapsedMs < 2_000));
+
+  if (POPUP_BLOCKED_CODES.has(code) || rapidPopupKill || msgIndicatesWebViewOrPopupBlock) {
     return {
       popupBlocked: true,
       needsBrowserFallback: true,

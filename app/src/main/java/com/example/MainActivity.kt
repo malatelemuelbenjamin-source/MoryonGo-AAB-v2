@@ -1245,12 +1245,10 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
                         )
                     } catch (primaryErr: GetCredentialException) {
                         val primaryElapsedMs = System.currentTimeMillis() - primaryStartMs
-                        val userExplicitlyDismissed =
-                            primaryErr is GetCredentialCancellationException && primaryElapsedMs >= 900L
-                        if (userExplicitlyDismissed) {
+                        if (isGenuineUserDismissal(primaryErr, primaryElapsedMs)) {
                             throw primaryErr
                         }
-                        // Fallback to GetGoogleIdOption on NoCredentialException or instant Play Services rejection (<900ms)
+                        // Fallback to GetGoogleIdOption whenever primary prompt fails or rejects before user interaction
                         val fallbackStartMs = System.currentTimeMillis()
                         val fallbackOption = GetGoogleIdOption.Builder()
                             .setFilterByAuthorizedAccounts(false)
@@ -1267,10 +1265,9 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
                             )
                         } catch (fallbackCancel: GetCredentialCancellationException) {
                             val fallbackElapsedMs = System.currentTimeMillis() - fallbackStartMs
-                            if (fallbackElapsedMs >= 900L) {
+                            if (isGenuineUserDismissal(fallbackCancel, fallbackElapsedMs)) {
                                 throw fallbackCancel
                             }
-                            // Instant cancellation on both options indicates missing SHA-1 / Android OAuth setup rather than user cancel
                             val sha1 = withContext(Dispatchers.IO) { getAppSigningSha1(hostActivity) }
                             emitAuthEvent(
                                 JSONObject().apply {
@@ -1282,7 +1279,8 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
                                     put("sha1", sha1 ?: JSONObject.NULL)
                                     put(
                                         "message",
-                                        "Google Play Services could not verify this APK/AAB (missing SHA-1 in Firebase Console for ${hostActivity.packageName})."
+                                        fallbackCancel.errorMessage?.toString()
+                                            ?: "Google Play Services could not verify this APK/AAB (missing SHA-1 in Firebase Console for ${hostActivity.packageName})."
                                     )
                                 }
                             )
@@ -1317,13 +1315,30 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
                             }
                         )
                     }
-                } catch (_: GetCredentialCancellationException) {
+                } catch (e: GetCredentialCancellationException) {
+                    val totalElapsedMs = System.currentTimeMillis() - primaryStartMs
+                    val sha1 = withContext(Dispatchers.IO) { getAppSigningSha1(hostActivity) }
+                    val userDismissed = isGenuineUserDismissal(e, totalElapsedMs)
                     emitAuthEvent(
                         JSONObject().apply {
                             put("ok", false)
-                            put("canceled", true)
-                            put("code", "auth/popup-closed-by-user")
-                            put("message", "Google Sign-In was canceled.")
+                            put("canceled", userDismissed)
+                            put(
+                                "code",
+                                if (userDismissed) "auth/popup-closed-by-user" else "auth/native-credential-error"
+                            )
+                            put("errorType", e.type)
+                            put("packageName", hostActivity.packageName)
+                            put("sha1", sha1 ?: JSONObject.NULL)
+                            put(
+                                "message",
+                                if (userDismissed) {
+                                    "Google Sign-In was closed before selecting an account."
+                                } else {
+                                    e.errorMessage?.toString()
+                                        ?: "Google Play Services could not verify this APK/AAB (${hostActivity.packageName})."
+                                }
+                            )
                         }
                     )
                 } catch (e: GoogleIdTokenParsingException) {
@@ -1365,6 +1380,35 @@ private class NativeAuthBridge(private val activity: MainActivity?) {
                 }
             }
         }
+    }
+
+    private fun isGenuineUserDismissal(err: GetCredentialException, elapsedMs: Long): Boolean {
+        if (err !is GetCredentialCancellationException) return false
+        val msg = (err.errorMessage?.toString() ?: err.message ?: "").lowercase(Locale.ROOT)
+        val configIndicators = listOf(
+            "caller",
+            "not authorized",
+            "developer",
+            "sha",
+            "signature",
+            "client",
+            "reauth",
+            "cannot find",
+            "no credential",
+            "failed",
+            "network",
+            "timeout",
+            "28436",
+            "28444",
+            "12500",
+            "10:",
+            "16:",
+            "8:"
+        )
+        if (configIndicators.any { msg.contains(it) }) {
+            return false
+        }
+        return elapsedMs >= 2_200L
     }
 
     @JavascriptInterface

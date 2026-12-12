@@ -10,9 +10,11 @@ import React, {
 import {
   GoogleAuthProvider,
   type User,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithCredential,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut
 } from "firebase/auth";
 import firebaseConfig from "../../firebase-applet-config.json";
@@ -75,6 +77,7 @@ interface AuthContextValue {
   browserFallbackUrl: string | null;
   lastSync: CloudSyncSummary | null;
   signInWithGoogle: () => Promise<boolean>;
+  signInWithGoogleRedirect: () => Promise<boolean>;
   openBrowserAuthFallback: () => boolean;
   signOutUser: () => Promise<void>;
   updateProfileSettings: (patch: {
@@ -223,7 +226,9 @@ function friendlyAuthError(err: unknown, fil: boolean): string {
       ? ((err as { sha1?: unknown }).sha1 as string | null)
       : null;
   if (code === "auth/popup-closed-by-user") {
-    return fil ? "Kinansela ang Google Sign-In." : "Google Sign-In was canceled.";
+    return fil
+      ? "Hindi natapos ang Google Sign-In bago magsara ang prompt. Subukan muli o gamitin ang opsyon sa ibaba."
+      : "Google Sign-In closed before completing. Tap Continue with Google to retry or use the sign-in option below.";
   }
   if (code === "auth/cancelled-popup-request") {
     return fil
@@ -752,6 +757,65 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsub();
   }, [buildLocalFallbackProfile, ensureUserProfile]);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || isBundledAndroidWebView()) return;
+    let isEmbedded = false;
+    try {
+      isEmbedded = window.self !== window.top;
+    } catch {
+      isEmbedded = true;
+    }
+    if (isEmbedded) return;
+
+    const hadPendingRedirect = (() => {
+      try {
+        return window.sessionStorage.getItem("moryongo_auth_redirect_pending") === "1";
+      } catch {
+        return false;
+      }
+    })();
+    if (!hadPendingRedirect) return;
+
+    try {
+      window.sessionStorage.removeItem("moryongo_auth_redirect_pending");
+    } catch {
+      // Ignore storage failures
+    }
+
+    setIsSigningIn(true);
+    void getRedirectResult(auth)
+      .then(async (cred) => {
+        const signedInUser = cred?.user;
+        if (!signedInUser) return;
+        try {
+          await ensureUserProfile(signedInUser);
+          void syncCloudData(true);
+        } catch {
+          setProfile(buildLocalFallbackProfile(signedInUser));
+        }
+        setPopupBlockedDetected(false);
+        setBrowserFallbackUrl(null);
+        setAuthError(null);
+        setAuthErrorCode(null);
+        showToast(
+          fil
+            ? `Maligayang pagdating, ${signedInUser.displayName || "Commuter"}!`
+            : `Signed in as ${signedInUser.displayName || signedInUser.email}`
+        );
+      })
+      .catch((err) => {
+        setAuthErrorCode(
+          typeof err === "object" && err !== null && "code" in err
+            ? String((err as { code?: unknown }).code ?? "")
+            : null
+        );
+        setAuthError(friendlyAuthError(err, fil));
+      })
+      .finally(() => {
+        setIsSigningIn(false);
+      });
+  }, [buildLocalFallbackProfile, ensureUserProfile, syncCloudData, showToast, fil]);
+
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setIsSigningIn(true);
     setAuthError(null);
@@ -759,6 +823,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPopupBlockedDetected(false);
     setBrowserFallbackUrl(null);
     const isApk = isBundledAndroidWebView();
+    const isEmbeddedIframe =
+      typeof window !== "undefined" &&
+      (() => {
+        try {
+          return window.self !== window.top;
+        } catch {
+          return true;
+        }
+      })();
+    const attemptStartMs = Date.now();
     try {
       const nativeBridge = getNativeAuthBridge();
       let signedInUser: User | null = null;
@@ -811,21 +885,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return false;
     } catch (err) {
+      const elapsedMs = Date.now() - attemptStartMs;
       const code =
         typeof err === "object" && err !== null && "code" in err
           ? String((err as { code?: unknown }).code ?? "")
           : null;
-      if (isApk && code === "auth/popup-closed-by-user") {
-        // User dismissed the native Google account sheet without selecting an account.
-        setAuthErrorCode(null);
-        setAuthError(null);
-        setPopupBlockedDetected(false);
-        setBrowserFallbackUrl(null);
-        showToast(fil ? "Kinansela ang Google Sign-In." : "Google Sign-In canceled.");
-        return false;
-      }
-      const detection = detectPopupBlockedAuthError(err, { isAndroidApk: isApk });
-      if (detection.needsBrowserFallback) {
+      const detection = detectPopupBlockedAuthError(err, {
+        isAndroidApk: isApk,
+        isEmbeddedIframe,
+        elapsedMs
+      });
+      if (detection.needsBrowserFallback || code === "auth/popup-closed-by-user") {
         setPopupBlockedDetected(true);
         setBrowserFallbackUrl(
           buildBrowserAuthIntentUrl({
@@ -841,6 +911,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsSigningIn(false);
     }
   }, [buildLocalFallbackProfile, ensureUserProfile, syncCloudData, showToast, fil]);
+
+  const signInWithGoogleRedirect = useCallback(async (): Promise<boolean> => {
+    if (typeof window === "undefined" || isBundledAndroidWebView()) return false;
+    let isEmbeddedIframe = false;
+    try {
+      isEmbeddedIframe = window.self !== window.top;
+    } catch {
+      isEmbeddedIframe = true;
+    }
+    if (isEmbeddedIframe) return false;
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      try {
+        window.sessionStorage.setItem("moryongo_auth_redirect_pending", "1");
+      } catch {
+        // Ignore storage errors
+      }
+      await signInWithRedirect(auth, googleProvider);
+      return true;
+    } catch (err) {
+      try {
+        window.sessionStorage.removeItem("moryongo_auth_redirect_pending");
+      } catch {
+        // Ignore storage errors
+      }
+      setAuthErrorCode(
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code ?? "")
+          : null
+      );
+      setAuthError(friendlyAuthError(err, fil));
+      setIsSigningIn(false);
+      return false;
+    }
+  }, [fil]);
 
   const openBrowserAuthFallback = useCallback((): boolean => {
     const isApk = isBundledAndroidWebView();
@@ -955,6 +1061,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       browserFallbackUrl,
       lastSync,
       signInWithGoogle,
+      signInWithGoogleRedirect,
       openBrowserAuthFallback,
       signOutUser,
       updateProfileSettings,
@@ -973,6 +1080,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       browserFallbackUrl,
       lastSync,
       signInWithGoogle,
+      signInWithGoogleRedirect,
       openBrowserAuthFallback,
       signOutUser,
       updateProfileSettings,
