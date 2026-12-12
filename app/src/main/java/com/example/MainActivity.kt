@@ -1285,7 +1285,6 @@ internal class NativeAuthBridge(private val activity: MainActivity?) {
             if (isDestroyed || !isTrustedOrigin()) return@post
             hostActivity.lifecycleScope.launch {
                 val credentialManager = CredentialManager.create(hostActivity)
-                val primaryStartMs = System.currentTimeMillis()
                 try {
                     val signInOption = GetSignInWithGoogleOption.Builder(cleanClientId).build()
                     val primaryRequest = GetCredentialRequest.Builder()
@@ -1296,13 +1295,7 @@ internal class NativeAuthBridge(private val activity: MainActivity?) {
                             context = hostActivity,
                             request = primaryRequest
                         )
-                    } catch (primaryErr: GetCredentialException) {
-                        val primaryElapsedMs = System.currentTimeMillis() - primaryStartMs
-                        if (isGenuineUserDismissal(primaryErr, primaryElapsedMs)) {
-                            throw primaryErr
-                        }
-                        // Fallback to GetGoogleIdOption whenever primary prompt fails or rejects before user interaction
-                        val fallbackStartMs = System.currentTimeMillis()
+                    } catch (_: GetCredentialException) {
                         val fallbackOption = GetGoogleIdOption.Builder()
                             .setFilterByAuthorizedAccounts(false)
                             .setAutoSelectEnabled(false)
@@ -1311,34 +1304,10 @@ internal class NativeAuthBridge(private val activity: MainActivity?) {
                         val fallbackRequest = GetCredentialRequest.Builder()
                             .addCredentialOption(fallbackOption)
                             .build()
-                        try {
-                            credentialManager.getCredential(
-                                context = hostActivity,
-                                request = fallbackRequest
-                            )
-                        } catch (fallbackCancel: GetCredentialCancellationException) {
-                            val fallbackElapsedMs = System.currentTimeMillis() - fallbackStartMs
-                            if (isGenuineUserDismissal(fallbackCancel, fallbackElapsedMs)) {
-                                throw fallbackCancel
-                            }
-                            val sha1 = withContext(Dispatchers.IO) { getAppSigningSha1(hostActivity) }
-                            emitAuthEvent(
-                                JSONObject().apply {
-                                    put("ok", false)
-                                    put("canceled", false)
-                                    put("code", "auth/native-credential-error")
-                                    put("errorType", fallbackCancel.type)
-                                    put("packageName", hostActivity.packageName)
-                                    put("sha1", sha1 ?: JSONObject.NULL)
-                                    put(
-                                        "message",
-                                        fallbackCancel.errorMessage?.toString()
-                                            ?: "Google Play Services could not verify this APK/AAB (missing SHA-1 in Firebase Console for ${hostActivity.packageName})."
-                                    )
-                                }
-                            )
-                            return@launch
-                        }
+                        credentialManager.getCredential(
+                            context = hostActivity,
+                            request = fallbackRequest
+                        )
                     }
 
                     val cred = response.credential
@@ -1369,28 +1338,19 @@ internal class NativeAuthBridge(private val activity: MainActivity?) {
                         )
                     }
                 } catch (e: GetCredentialCancellationException) {
-                    val elapsedMs = System.currentTimeMillis() - primaryStartMs
                     val sha1 = withContext(Dispatchers.IO) { getAppSigningSha1(hostActivity) }
-                    val userDismissed = isGenuineUserDismissal(e, elapsedMs)
                     emitAuthEvent(
                         JSONObject().apply {
                             put("ok", false)
-                            put("canceled", userDismissed)
-                            put(
-                                "code",
-                                if (userDismissed) "auth/popup-closed-by-user" else "auth/native-credential-error"
-                            )
+                            put("canceled", false)
+                            put("code", "auth/native-credential-error")
                             put("errorType", e.type)
                             put("packageName", hostActivity.packageName)
                             put("sha1", sha1 ?: JSONObject.NULL)
                             put(
                                 "message",
-                                if (userDismissed) {
-                                    "Google Sign-In was closed before selecting an account."
-                                } else {
-                                    e.errorMessage?.toString()
-                                        ?: "Google Play Services could not verify this APK/AAB (${hostActivity.packageName})."
-                                }
+                                e.errorMessage?.toString()
+                                    ?: "Google Play Services could not verify this APK/AAB (register SHA-1 for ${hostActivity.packageName} in Firebase Console)."
                             )
                         }
                     )
@@ -1433,35 +1393,6 @@ internal class NativeAuthBridge(private val activity: MainActivity?) {
                 }
             }
         }
-    }
-
-    private fun isGenuineUserDismissal(err: GetCredentialException, elapsedMs: Long): Boolean {
-        if (err !is GetCredentialCancellationException) return false
-        val msg = (err.errorMessage?.toString() ?: err.message ?: "").lowercase(Locale.ROOT)
-        val configIndicators = listOf(
-            "caller",
-            "not authorized",
-            "developer",
-            "sha",
-            "signature",
-            "client",
-            "reauth",
-            "cannot find",
-            "no credential",
-            "failed",
-            "network",
-            "timeout",
-            "28436",
-            "28444",
-            "12500",
-            "10:",
-            "16:",
-            "8:"
-        )
-        if (configIndicators.any { msg.contains(it) }) {
-            return false
-        }
-        return elapsedMs >= 3_800L
     }
 
     @JavascriptInterface

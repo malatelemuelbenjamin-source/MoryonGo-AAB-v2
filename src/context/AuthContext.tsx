@@ -255,8 +255,8 @@ function friendlyAuthError(err: unknown, fil: boolean): string {
   if (code === "auth/native-credential-error") {
     if (sha1) {
       return fil
-        ? `Hindi pa naka-rehistro sa Firebase Console ang Android signing SHA-1 (${sha1}) para sa moryonGoPh.app. Maaari ka ring mag-sign in gamit ang browser link sa ibaba.`
-        : `Native Google Sign-In requires registering this APK/AAB SHA-1 (${sha1}) for moryonGoPh.app in Firebase Console, or use the browser sign-in link below.`;
+        ? "Kailangang i-rehistro sa Firebase Console (moryonGoPh.app) ang SHA-1 sa ibaba para gumana ang direct Google Sign-In sa Android Studio build na ito."
+        : "Register this Android build's SHA-1 below in Firebase Console (moryonGoPh.app) for direct 1-tap Google Sign-In, or use the browser option below.";
     }
     return fil
       ? "Hindi ma-verify ang native Google Sign-In sa device na ito. Gamitin ang browser sign-in link sa ibaba."

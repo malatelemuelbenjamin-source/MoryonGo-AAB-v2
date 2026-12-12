@@ -284,50 +284,49 @@ export const AuthModal: React.FC = () => {
                 )}
                 {isAndroidApk && apkSigningSha1 && (
                   <div
-                    className="stack-4"
+                    className="stack-6"
                     style={{
                       width: "100%",
-                      paddingTop: 6,
+                      paddingTop: 8,
                       borderTop: "1px dashed var(--border)",
-                      fontSize: "0.7rem",
+                      fontSize: "0.72rem",
                       textAlign: "left"
                     }}
                   >
-                    <div style={{ color: "var(--ink-soft)" }}>
+                    <div style={{ color: "var(--ink-soft)", lineHeight: 1.35 }}>
                       {fil
-                        ? "Android Studio / Play Console SHA-1 (ilagay sa Firebase Console > moryonGoPh.app):"
-                        : "Android Studio / Play Console SHA-1 (register in Firebase Console > moryonGoPh.app):"}
+                        ? "SHA-1 ng build na ito (ilagay sa Firebase Console > gen-lang-client-0478259006 > moryonGoPh.app):"
+                        : "Build SHA-1 (add in Firebase Console > gen-lang-client-0478259006 > moryonGoPh.app):"}
                     </div>
-                    <div className="row" style={{ gap: 6, alignItems: "center" }}>
-                      <code
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                          background: "var(--surface)",
-                          padding: "4px 6px",
-                          borderRadius: 6,
-                          fontSize: "0.66rem"
-                        }}
-                      >
-                        {apkSigningSha1}
-                      </code>
-                      <button
-                        type="button"
-                        className="outline-btn"
-                        style={{ minHeight: 30, padding: "2px 10px", fontSize: "0.68rem" }}
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(apkSigningSha1).then(() => {
-                            setSha1Copied(true);
-                            window.setTimeout(() => setSha1Copied(false), 2200);
-                          });
-                        }}
-                      >
-                        {sha1Copied ? (fil ? "✓ Nakopya" : "✓ Copied") : fil ? "Kopyahin" : "Copy SHA-1"}
-                      </button>
-                    </div>
+                    <code
+                      style={{
+                        display: "block",
+                        width: "100%",
+                        wordBreak: "break-all",
+                        userSelect: "all",
+                        background: "var(--surface)",
+                        border: "1px solid var(--border)",
+                        padding: "6px 8px",
+                        borderRadius: 8,
+                        fontSize: "0.68rem",
+                        lineHeight: 1.35
+                      }}
+                    >
+                      {apkSigningSha1}
+                    </code>
+                    <button
+                      type="button"
+                      className="outline-btn"
+                      style={{ minHeight: 34, padding: "4px 12px", fontSize: "0.74rem" }}
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(apkSigningSha1).then(() => {
+                          setSha1Copied(true);
+                          window.setTimeout(() => setSha1Copied(false), 2200);
+                        });
+                      }}
+                    >
+                      {sha1Copied ? (fil ? "✓ Nakopya ang SHA-1" : "✓ SHA-1 Copied") : fil ? "Kopyahin ang SHA-1" : "Copy SHA-1"}
+                    </button>
                   </div>
                 )}
               </div>
