@@ -1,19 +1,4 @@
-User-agent: Googlebot
-Allow: /
-Disallow: /api/
-Disallow: /admin/
-Disallow: /account/
-Disallow: /saved
-Disallow: /driver
-Disallow: /driver-portal
-
 User-agent: *
 Allow: /
-Disallow: /api/
-Disallow: /admin/
-Disallow: /account/
-Disallow: /saved
-Disallow: /driver
-Disallow: /driver-portal
 
 Sitemap: https://moryongo.online/sitemap.xml

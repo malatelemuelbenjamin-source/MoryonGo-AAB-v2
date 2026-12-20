@@ -2,19 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 
-test("robots.txt allows Googlebot and crawlers on public pages while protecting private paths", () => {
-  const robots = fs.readFileSync("public/robots.txt", "utf8");
-  assert.match(robots, /User-agent:\s*Googlebot/i);
-  assert.match(robots, /User-agent:\s*\*/i);
-  assert.match(robots, /Allow:\s*\//i);
-  assert.doesNotMatch(robots, /^Disallow:\s*\/\s*$/m);
-  assert.match(robots, /^Disallow:\s*\/api\//m);
-  assert.match(robots, /^Disallow:\s*\/admin\//m);
-  assert.match(robots, /^Disallow:\s*\/account\//m);
-  assert.match(robots, /^Disallow:\s*\/saved\s*$/m);
-  assert.match(robots, /^Disallow:\s*\/driver\s*$/m);
-  assert.match(robots, /^Disallow:\s*\/driver-portal\s*$/m);
-  assert.match(robots, /^Sitemap:\s*https:\/\/moryongo\.online\/sitemap\.xml\s*$/m);
+test("robots.txt allows full crawling and points to https://moryongo.online/sitemap.xml", () => {
+  const robots = fs.readFileSync("public/robots.txt", "utf8").trim();
+  assert.equal(
+    robots,
+    "User-agent: *\nAllow: /\n\nSitemap: https://moryongo.online/sitemap.xml"
+  );
+  assert.doesNotMatch(robots, /^Disallow:/m);
 });
 
 test("sitemap.xml uses https://moryongo.online and excludes private/authenticated routes", () => {
@@ -31,8 +25,13 @@ test("sitemap.xml uses https://moryongo.online and excludes private/authenticate
   assert.equal(new Set(locs).size, locs.length, "sitemap URLs must be unique");
 });
 
-test("index.html is publicly indexable with canonical and structured data for moryongo.online", () => {
+test("index.html matches requested SEO metadata, canonical URL, and indexability", () => {
   const html = fs.readFileSync("index.html", "utf8");
+  assert.match(html, /<title>MoryonGo – Marinduque Commuter Guide App<\/title>/);
+  assert.match(
+    html,
+    /<meta name="description" content="MoryonGo Commuter Guide App in Marinduque\. Explore local transportation information, commuter guides, routes and destinations\." \/>/
+  );
   assert.match(html, /<meta name="robots" content="index,\s*follow"\s*\/?>/i);
   assert.doesNotMatch(html, /noindex/i);
   assert.match(html, /<link rel="canonical" href="https:\/\/moryongo\.online\/"\s*\/?>/i);
@@ -42,6 +41,8 @@ test("index.html is publicly indexable with canonical and structured data for mo
 
 test("vercel.json is valid JSON preserving static SEO files and noindex on private paths", () => {
   const vercel = JSON.parse(fs.readFileSync("vercel.json", "utf8"));
+  assert.equal(vercel.framework, "vite");
+  assert.equal(vercel.outputDirectory, "dist");
   assert.ok(Array.isArray(vercel.rewrites) && vercel.rewrites.length > 0);
   assert.ok(vercel.rewrites[0].source.includes("robots"));
   assert.ok(vercel.rewrites[0].source.includes("sitemap"));

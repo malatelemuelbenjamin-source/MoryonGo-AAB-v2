@@ -158,6 +158,8 @@ private val MoryonDarkColorScheme = darkColorScheme(
 
 private val ALLOWED_EXTERNAL_SCHEMES = setOf("http", "https", "mailto", "tel", "geo")
 private val ALLOWED_BROWSER_AUTH_HOSTS = setOf(
+    "moryongo.online",
+    "www.moryongo.online",
     "ais-pre-hxafsjyhvzjmdqvmobd2zq-981372527193.asia-southeast1.run.app",
     "ais-dev-hxafsjyhvzjmdqvmobd2zq-981372527193.asia-southeast1.run.app",
     "gen-lang-client-0478259006.firebaseapp.com"

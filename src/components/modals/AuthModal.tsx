@@ -202,16 +202,28 @@ export const AuthModal: React.FC = () => {
                 ✕
               </button>
             </div>
-            {(popupBlockedDetected ||
-              Boolean(browserFallbackUrl) ||
-              authErrorCode === "auth/popup-blocked" ||
-              authErrorCode === "auth/popup-closed-by-user" ||
-              authErrorCode === "auth/cancelled-popup-request" ||
-              authErrorCode === "auth/web-storage-unsupported" ||
-              authErrorCode === "auth/unauthorized-domain" ||
-              authErrorCode === "auth/native-unavailable" ||
-              authErrorCode === "auth/native-credential-error" ||
-              authErrorCode === "auth/native-timeout") && (
+            {authErrorCode === "auth/unauthorized-domain" && !isAndroidApk && (
+              <div
+                className="auth-browser-fallback-card"
+                data-testid="auth_unauthorized_domain_help"
+              >
+                <div className="auth-browser-fallback-copy">
+                  {fil
+                    ? "I-add ang eksaktong hostname sa itaas (halimbawa: www.moryongo.online) sa Firebase Console → Authentication → Settings → Authorized domains, tapos i-refresh ang page."
+                    : "Add the exact hostname shown above (for example: www.moryongo.online) under Firebase Console → Authentication → Settings → Authorized domains, then refresh this page."}
+                </div>
+              </div>
+            )}
+            {authErrorCode !== "auth/unauthorized-domain" &&
+              (popupBlockedDetected ||
+                Boolean(browserFallbackUrl) ||
+                authErrorCode === "auth/popup-blocked" ||
+                authErrorCode === "auth/popup-closed-by-user" ||
+                authErrorCode === "auth/cancelled-popup-request" ||
+                authErrorCode === "auth/web-storage-unsupported" ||
+                authErrorCode === "auth/native-unavailable" ||
+                authErrorCode === "auth/native-credential-error" ||
+                authErrorCode === "auth/native-timeout") && (
               <div
                 className="auth-browser-fallback-card"
                 data-testid="auth_browser_fallback_prompt"

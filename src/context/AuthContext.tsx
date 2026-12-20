@@ -276,8 +276,8 @@ function friendlyAuthError(err: unknown, fil: boolean): string {
     const host = typeof window !== "undefined" ? window.location.hostname : "";
     const pid = app.options.projectId || "";
     return fil
-      ? `Hindi pa awtorisado ang domain na ito (${host}) sa Firebase Auth (${pid}). Gamitin ang browser link sa ibaba.`
-      : `Domain "${host}" is not yet authorized in Firebase Authentication settings (${pid}). Use the browser link below.`;
+      ? `Hindi pa naka-add ang domain na "${host}" sa Firebase Console (${pid}) > Authentication > Settings > Authorized domains. Idagdag ito (kasama ang www. kung meron) at i-refresh ang page.`
+      : `Domain "${host}" is not yet in Firebase Console (${pid}) > Authentication > Settings > Authorized domains. Add "${host}" there (include "www." if present) and refresh.`;
   }
   if (code === "auth/account-exists-with-different-credential") {
     return fil
