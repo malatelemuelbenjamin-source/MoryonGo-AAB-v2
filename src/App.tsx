@@ -59,6 +59,28 @@ const AppShellContent: React.FC = () => {
     }
   }, [setActiveModal]);
 
+  React.useEffect(() => {
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    const isPrivateView =
+      tab === "saved" || subScreen === "driver_portal" || subScreen === "ride_logs";
+    let robotsMeta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+    if (!robotsMeta) {
+      robotsMeta = document.createElement("meta");
+      robotsMeta.name = "robots";
+      document.head.appendChild(robotsMeta);
+    }
+    robotsMeta.content = isPrivateView ? "noindex, nofollow" : "index, follow";
+
+    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement("link");
+      canonicalLink.rel = "canonical";
+      document.head.appendChild(canonicalLink);
+    }
+    const cleanPath = window.location.pathname === "/" ? "/" : window.location.pathname.replace(/\/+$/, "");
+    canonicalLink.href = `https://moryongo.online${cleanPath || "/"}`;
+  }, [tab, subScreen]);
+
   const isSub = !!subScreen;
   const isMap = !isSub && tab === "map";
   const isDash =
