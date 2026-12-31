@@ -1225,7 +1225,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isEmbeddedIframe,
         elapsedMs
       });
-      if (detection.needsBrowserFallback || code === "auth/popup-closed-by-user") {
+      if (
+        detection.reason !== "unauthorized_domain" &&
+        (detection.needsBrowserFallback || code === "auth/popup-closed-by-user")
+      ) {
         setPopupBlockedDetected(true);
         setBrowserFallbackUrl(
           buildBrowserAuthIntentUrl({

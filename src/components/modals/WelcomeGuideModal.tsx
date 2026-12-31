@@ -179,7 +179,7 @@ export const WelcomeGuideModal: React.FC = () => {
   };
 
   const stepTitles = [
-    "MoryonGo v2.8 (7) — Marinduque!",
+    "MoryonGo v2.9 (8) — Marinduque!",
     "Maligayang Pagdating sa MoryonGo!",
     "Itakda ang Iyong Starting Point",
     "Sariling Profile at Larawan",

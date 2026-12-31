@@ -76,7 +76,7 @@ test("welcome guide is Tagalog, interactive, shows 3 posters first, and never ha
   assert.match(modal, /Maligayang Pagdating sa MoryonGo!/);
   assert.match(modal, /Hindi makikita ng ibang users/);
   assert.match(modal, /Gamitin ang Aking Kasalukuyang GPS/);
-  assert.match(modal, /2\.8 \(7\)/);
+  assert.match(modal, /2\.9 \(8\)/);
   assert.equal(/maybo/i.test(modal), false);
 
   const authModal = fs.readFileSync("src/components/modals/AuthModal.tsx", "utf8");
@@ -85,7 +85,7 @@ test("welcome guide is Tagalog, interactive, shows 3 posters first, and never ha
   assert.match(authModal, /auth_coordinate_privacy_note/);
 });
 
-test("v2.8 (7) removes Ask driver and 20% labels and marks Community & SANI Coming Soon", () => {
+test("v2.9 (8) removes Ask driver and 20% labels and marks Community & SANI Coming Soon", () => {
   const fareGuide = fs.readFileSync("src/screens/sub/FareGuideScreen.tsx", "utf8");
   assert.equal(/Ask driver/i.test(fareGuide), false);
   assert.equal(/20%/.test(fareGuide), false);
@@ -99,14 +99,14 @@ test("v2.8 (7) removes Ask driver and 20% labels and marks Community & SANI Comi
 
   const secondary = fs.readFileSync("src/screens/sub/SecondarySubScreens.tsx", "utf8");
   assert.match(secondary, /SANI Assistant — Coming Soon/);
-  assert.match(secondary, /2\.8 \(7\)/);
+  assert.match(secondary, /2\.9 \(8\)/);
 
   const gradle = fs.readFileSync("app/build.gradle.kts", "utf8");
-  assert.match(gradle, /versionCode\s*=\s*7/);
-  assert.match(gradle, /versionName\s*=\s*"2\.8"/);
+  assert.match(gradle, /versionCode\s*=\s*8/);
+  assert.match(gradle, /versionName\s*=\s*"2\.9"/);
 
   const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "2.8.0");
+  assert.equal(pkg.version, "2.9.0");
 });
 
 test("signed-in users auto-restore and auto-save places, ride logs (km), and coordinates", () => {

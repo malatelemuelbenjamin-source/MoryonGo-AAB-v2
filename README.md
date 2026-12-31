@@ -34,14 +34,14 @@ npm run build:android # Builds web assets and syncs them into app/src/main/asset
 npm run lint          # Runs ESLint on src/
 ```
 
-## Android APK & Google Play Console AAB (`moryonGoPh.app` v2.7 (6))
+## Android APK & Google Play Console AAB (`moryonGoPh.app` v2.9 (8))
 
-The Android wrapper (`app/`) bundles the built web app from `app/src/main/assets/www/` (`versionCode = 6`, `versionName = "2.7"`, `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`).
+The Android wrapper (`app/`) bundles the built web app from `app/src/main/assets/www/` (`versionCode = 8`, `versionName = "2.9"`, `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`).
 
-- **Direct Phone Download (GitHub Releases):** Pushing to `main` triggers GitHub Actions to build and publish `MoryonGo-v2.7.apk` and `MoryonGo-v2.7.aab`:
+- **Direct Phone Download (GitHub Releases):** Pushing to `main` triggers GitHub Actions to build and publish `MoryonGo-v2.9.apk` and `MoryonGo-v2.9.aab`:
   - Latest Release page: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest`
-  - Direct APK download: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest/download/MoryonGo-v2.7.apk`
-  - Direct AAB download: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest/download/MoryonGo-v2.7.aab`
+  - Direct APK download: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest/download/MoryonGo-v2.9.apk`
+  - Direct AAB download: `https://github.com/malatelemuelbenjamin-source/MoryonGo-AAB-v2/releases/latest/download/MoryonGo-v2.9.aab`
 - **Importing into Android Studio for Google Play Console:**
   1. Run `npm run build:android` first if you edited any web code so `app/src/main/assets/www/` is synced.
   2. Open the project root in Android Studio (`AGP 9.1.1` / `Gradle 9.3.1` / `JDK 17+`) and let Gradle Sync finish.

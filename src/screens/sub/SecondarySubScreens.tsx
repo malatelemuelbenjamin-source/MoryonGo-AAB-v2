@@ -10,7 +10,7 @@ export const SaniScreen: React.FC = () => {
     <div className="sani-wrap">
       <SubHeader
         title="SANI Assistant"
-        subtitle="Coming soon · In maintenance · Version 2.8 (7)"
+        subtitle="Coming soon · In maintenance · Version 2.9 (8)"
         onBack={goBackFromSub}
       />
       <div className="scroll-body">
@@ -298,7 +298,7 @@ const INFO_PAGES: Record<InfoTopic, { title: string; sub: string; sections: [str
       ],
       [
         "Version",
-        "MoryonGo 2.8 (7)"
+        "MoryonGo 2.9 (8)"
       ],
       [
         "Independence notice",

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MUNI_CENTERS } from "../../constants/marinduque";
 import { type CommuterDiscountType, useAuth } from "../../context/AuthContext";
 import { useMoryon } from "../../context/MoryonContext";
+import { app } from "../../firebase";
 import type { MunicipalityName } from "../../types/weather";
 import {
   buildAndroidBrowserIntentUri,
@@ -47,6 +48,10 @@ export const AuthModal: React.FC = () => {
     clearAuthError
   } = useAuth();
   const [sha1Copied, setSha1Copied] = useState(false);
+  const [domainCopied, setDomainCopied] = useState(false);
+  const currentHost = typeof window !== "undefined" ? window.location.hostname : "";
+  const firebaseProjectId = app.options.projectId || "gen-lang-client-0478259006";
+  const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`;
 
   const fil = prefs.language === "fil";
   const isAndroidApk = isBundledAndroidWebView();
@@ -326,13 +331,81 @@ export const AuthModal: React.FC = () => {
             </div>
             {authErrorCode === "auth/unauthorized-domain" && !isAndroidApk && (
               <div
-                className="auth-browser-fallback-card"
+                className="auth-browser-fallback-card stack-8"
                 data-testid="auth_unauthorized_domain_help"
+                style={{ width: "100%", textAlign: "left" }}
               >
                 <div className="auth-browser-fallback-copy">
                   {fil
-                    ? "I-add ang eksaktong hostname sa itaas (halimbawa: www.moryongo.online) sa Firebase Console → Authentication → Settings → Authorized domains, tapos i-refresh ang page."
-                    : "Add the exact hostname shown above (for example: www.moryongo.online) under Firebase Console → Authentication → Settings → Authorized domains, then refresh this page."}
+                    ? `Idagdag ang domain na ito sa Firebase Console (${firebaseProjectId}) → Authentication → Settings → Authorized domains, tapos i-refresh:`
+                    : `Add this exact domain in Firebase Console (${firebaseProjectId}) → Authentication → Settings → Authorized domains, then refresh:`}
+                </div>
+                {currentHost && (
+                  <code
+                    style={{
+                      display: "block",
+                      width: "100%",
+                      wordBreak: "break-all",
+                      userSelect: "all",
+                      background: "var(--surface)",
+                      border: "1px solid var(--border)",
+                      padding: "6px 8px",
+                      borderRadius: 8,
+                      fontSize: "0.72rem",
+                      lineHeight: 1.35
+                    }}
+                  >
+                    {currentHost}
+                  </code>
+                )}
+                <div className="row" style={{ gap: 8, flexWrap: "wrap", width: "100%" }}>
+                  {currentHost && (
+                    <button
+                      type="button"
+                      className="outline-btn"
+                      data-testid="auth_copy_domain_btn"
+                      style={{ flex: "1 1 130px", minHeight: 36, fontSize: "0.75rem" }}
+                      onClick={() => {
+                        void navigator.clipboard
+                          ?.writeText(currentHost)
+                          .then(() => {
+                            setDomainCopied(true);
+                            window.setTimeout(() => setDomainCopied(false), 2200);
+                          })
+                          .catch(() => {
+                            // Iframe clipboard policy may block writeText; code block stays selectable.
+                          });
+                      }}
+                    >
+                      {domainCopied
+                        ? fil
+                          ? "✓ Nakopya"
+                          : "✓ Copied"
+                        : fil
+                          ? "Kopyahin ang Domain"
+                          : "Copy Domain"}
+                    </button>
+                  )}
+                  <a
+                    href={firebaseAuthSettingsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="auth-browser-intent-btn"
+                    data-testid="auth_open_firebase_settings_link"
+                    style={{ flex: "1 1 180px", minHeight: 36, fontSize: "0.75rem" }}
+                  >
+                    <span className="auth-browser-intent-icon" aria-hidden="true">
+                      ↗
+                    </span>
+                    <span>
+                      {fil ? "Buksan ang Firebase Settings" : "Open Firebase Auth Settings"}
+                    </span>
+                  </a>
+                </div>
+                <div style={{ fontSize: "0.68rem", color: "var(--ink-soft)", lineHeight: 1.35 }}>
+                  {fil
+                    ? "Tip: Isama rin ang www.moryongo.online, moryongo.online, at preview domain kung gagamitin doon."
+                    : "Tip: Also add www.moryongo.online and moryongo.online if you sign in from your live domain."}
                 </div>
               </div>
             )}

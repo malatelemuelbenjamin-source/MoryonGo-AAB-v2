@@ -1131,7 +1131,7 @@ export const MoreScreen: React.FC = () => {
                   Coming soon
                 </span>
               </div>
-              <div className="body-sm">In maintenance · Lalabas sa susunod na update (v2.8)</div>
+              <div className="body-sm">In maintenance · Lalabas sa susunod na update (v2.9)</div>
             </div>
             <span style={{ color: "var(--ink-soft)" }}>›</span>
           </button>
@@ -1242,7 +1242,7 @@ export const MoreScreen: React.FC = () => {
         </button>
 
         <p className="body-sm" style={{ textAlign: "center", padding: "8px 0" }}>
-          MoryonGo Version 2.8 (7) · Built for Marinduque commuters
+          MoryonGo Version 2.9 (8) · Built for Marinduque commuters
           <br />
           Developed by Lemuel Benjamin O. Malate
           <br />
