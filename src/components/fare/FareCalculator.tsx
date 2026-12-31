@@ -826,7 +826,7 @@ export const FareCalculator: React.FC<FareCalculatorProps> = ({
               <div style={{ textAlign: "right" }} className="body-sm">
                 {fareEstimate.discountApplied && (
                   <div style={{ color: "var(--leaf)", fontWeight: 700 }}>
-                    −{formatPeso(fareEstimate.discountAmountPhp)} ({fareEstimate.discountRatePct}% off)
+                    −{formatPeso(fareEstimate.discountAmountPhp)} (Discounted)
                   </div>
                 )}
                 <div className="label-xs">

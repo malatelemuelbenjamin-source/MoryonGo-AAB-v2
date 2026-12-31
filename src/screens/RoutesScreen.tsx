@@ -413,7 +413,9 @@ export const RoutesScreen: React.FC = () => {
                       </span>
                     </div>
                   ) : (
-                    <span className="ask-chip">Ask driver</span>
+                    <span className="status-pill verified" style={{ fontSize: "0.66rem" }}>
+                      Fare Matrix
+                    </span>
                   )}
                   <div className="row" style={{ gap: 6 }}>
                     <button

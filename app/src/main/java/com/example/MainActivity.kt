@@ -28,6 +28,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -266,9 +267,31 @@ private fun MoryonGoWebHost() {
     val pendingGeoRequests = remember { mutableStateListOf<PendingGeoRequest>() }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var nativeGpsRef by remember { mutableStateOf<NativeGpsController?>(null) }
+    var pendingFilePathCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
     val webViewDescription = stringResource(R.string.webview_content_description)
     val loadingDescription = stringResource(R.string.loading_indicator_description)
+
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = pendingFilePathCallback
+        pendingFilePathCallback = null
+        if (callback == null) return@rememberLauncherForActivityResult
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+            callback.onReceiveValue(null)
+            return@rememberLauncherForActivityResult
+        }
+        val intentData = result.data
+        val clip = intentData?.clipData
+        val uris = if (clip != null && clip.itemCount > 0) {
+            Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+        } else {
+            val singleUri = intentData?.data ?: intentData?.dataString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            if (singleUri != null) arrayOf(singleUri) else null
+        }
+        callback.onReceiveValue(uris)
+    }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -319,7 +342,7 @@ private fun MoryonGoWebHost() {
                 databaseEnabled = true
                 setGeolocationEnabled(true)
                 allowFileAccess = false
-                allowContentAccess = false
+                allowContentAccess = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 setSupportZoom(false)
                 builtInZoomControls = false
@@ -429,6 +452,35 @@ private fun MoryonGoWebHost() {
                                 )
                             )
                         }
+                    }
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    if (filePathCallback == null) return false
+                    pendingFilePathCallback?.onReceiveValue(null)
+                    pendingFilePathCallback = filePathCallback
+                    return try {
+                        val acceptTypes = fileChooserParams?.acceptTypes?.filter { !it.isNullOrBlank() }
+                        val primaryMime = when {
+                            acceptTypes.isNullOrEmpty() -> "image/*"
+                            acceptTypes.any { it.startsWith("image/") } -> "image/*"
+                            else -> acceptTypes.first()
+                        }
+                        val pickIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = primaryMime
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+                        }
+                        fileChooserLauncher.launch(Intent.createChooser(pickIntent, "Select photo"))
+                        true
+                    } catch (_: Exception) {
+                        pendingFilePathCallback = null
+                        filePathCallback.onReceiveValue(null)
+                        false
                     }
                 }
             }

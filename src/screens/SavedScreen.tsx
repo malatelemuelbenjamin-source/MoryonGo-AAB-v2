@@ -271,7 +271,7 @@ export const SavedScreen: React.FC = () => {
                   <div className="title-sm">{t.title}</div>
                   <div className="body-sm">
                     {Math.round(t.totalMinutes)} min ·{" "}
-                    {t.observedFare ? formatPeso(t.observedFare) : "Ask driver"}
+                    {t.observedFare ? formatPeso(t.observedFare) : "Fare unlisted"}
                   </div>
                 </div>
                 <button

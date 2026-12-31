@@ -89,6 +89,24 @@ test("v2.9 (8) removes Ask driver and 20% labels and marks Community & SANI Comi
   const fareGuide = fs.readFileSync("src/screens/sub/FareGuideScreen.tsx", "utf8");
   assert.equal(/Ask driver/i.test(fareGuide), false);
   assert.equal(/20%/.test(fareGuide), false);
+  assert.match(fareGuide, /const filteredRoutes = useMemo/);
+  assert.match(fareGuide, /No matching route/);
+
+  for (const rel of [
+    "src/screens/MapScreen.tsx",
+    "src/screens/RoutesScreen.tsx",
+    "src/screens/SavedScreen.tsx",
+    "src/components/modals/TripModals.tsx",
+    "src/utils/geoMath.ts",
+    "src/engines/tripPlanner.ts",
+    "src/services/rideLogService.ts"
+  ]) {
+    const content = fs.readFileSync(rel, "utf8");
+    assert.equal(/Ask driver/i.test(content), false, `Found Ask driver in ${rel}`);
+  }
+
+  const fareCalc = fs.readFileSync("src/components/fare/FareCalculator.tsx", "utf8");
+  assert.equal(/% off\)/.test(fareCalc), false);
 
   const authModal = fs.readFileSync("src/components/modals/AuthModal.tsx", "utf8");
   assert.equal(/20%/.test(authModal), false);
@@ -112,8 +130,34 @@ test("v2.9 (8) removes Ask driver and 20% labels and marks Community & SANI Comi
 test("signed-in users auto-restore and auto-save places, ride logs (km), and coordinates", () => {
   const authCtx = fs.readFileSync("src/context/AuthContext.tsx", "utf8");
   assert.match(authCtx, /addSavedPlace\(\{ label, name, lat, lng \}, \{ id: docSnap\.id, silent: true \}\)/);
+  assert.match(authCtx, /id: docSnap\.id,/);
   assert.match(authCtx, /await syncCloudData\(true\);/);
   assert.match(authCtx, /document\.addEventListener\("visibilitychange", handleVisibility\)/);
   assert.match(authCtx, /window\.addEventListener\("pagehide", flushPendingSave\)/);
+  assert.match(authCtx, /writeStoredProfileBackup\(/);
+  assert.match(authCtx, /readStoredProfileBackup\(/);
   assert.match(authCtx, /distanceKm:/);
+
+  const mapScreen = fs.readFileSync("src/screens/MapScreen.tsx", "utf8");
+  assert.match(mapScreen, /authProfile\?\.avatarDataUrl \|\| authProfile\?\.photoURL/);
+  assert.match(mapScreen, /onError=\{\(\) => setMapAvatarFailed\(true\)\}/);
+
+  const placesModals = fs.readFileSync("src/components/modals/PlacesModals.tsx", "utf8");
+  assert.match(placesModals, /isWithinMarinduqueBounds\(parsedLat, parsedLng\)/);
+
+  const mainActivity = fs.readFileSync("app/src/main/java/com/example/MainActivity.kt", "utf8");
+  assert.match(mainActivity, /override fun onShowFileChooser\(/);
+  assert.match(mainActivity, /allowContentAccess = true/);
+
+  const authModal = fs.readFileSync("src/components/modals/AuthModal.tsx", "utf8");
+  assert.match(authModal, /accept="image\/\*"/);
+  assert.match(authModal, /hydratedUidRef/);
+});
+
+test("avatar upload accepts mobile gallery MIME aliases and rejects dangerous types", () => {
+  assert.equal(avatarCode.validateAvatarFile({ type: "image/jpg", size: 2048 }).ok, true);
+  assert.equal(avatarCode.validateAvatarFile({ type: "", name: "IMG_1234.HEIC", size: 2048 }).ok, true);
+  assert.equal(avatarCode.validateAvatarFile({ type: "", name: "selfie.jpg", size: 2048 }).ok, true);
+  assert.equal(avatarCode.validateAvatarFile({ type: "", name: "payload.html", size: 2048 }).ok, false);
+  assert.equal(avatarCode.validateAvatarFile({ type: "image/svg+xml", name: "evil.svg", size: 2048 }).ok, false);
 });

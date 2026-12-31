@@ -62,6 +62,24 @@ export const FareGuideScreen: React.FC = () => {
     [allBarangays, fareReports, modeFilter]
   );
 
+  const filteredRoutes = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return mergedRoutes.filter((r) => {
+      const rep = latestDriverFare(r.id, modeFilter);
+      const matchesMode = modeFilter === "all" || r.mode === modeFilter || rep?.vehicleType === modeFilter;
+      if (!matchesMode) return false;
+      if (!q) return true;
+      return (
+        r.name.toLowerCase().includes(q) ||
+        (r.code || "").toLowerCase().includes(q) ||
+        (r.origin || "").toLowerCase().includes(q) ||
+        (r.destination || "").toLowerCase().includes(q) ||
+        (r.municipality || "").toLowerCase().includes(q)
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mergedRoutes, fareReports, modeFilter, search]);
+
   return (
     <>
       <SubHeader
@@ -124,7 +142,7 @@ export const FareGuideScreen: React.FC = () => {
               type="button"
               onClick={() => setTab("routes")}
             >
-              Routes ({mergedRoutes.length})
+              Routes ({filteredRoutes.length})
             </button>
             <button
               className={`filter-chip${tab === "calculator" ? " active" : ""}`}
@@ -531,46 +549,84 @@ export const FareGuideScreen: React.FC = () => {
             )}
           </>
         ) : (
-          mergedRoutes.map((r) => {
-            const rep = latestDriverFare(r.id, modeFilter);
-            const amt = rep ? applyFareType(rep.fareRegular, prefs.fareType) : null;
-            return (
-              <div key={r.id} className="moryon-card pad-14 row-between">
-                <div className="grow">
-                  <div className="row">
-                    <span className="route-pill" style={{ background: r.color || "#B3122C" }}>
-                      {r.code || "MRQ"}
-                    </span>
-                    <span className={`mode-badge ${rep ? rep.vehicleType : r.mode}`}>
-                      {modeLabel(rep ? rep.vehicleType : r.mode)}
-                    </span>
-                  </div>
-                  <div className="title-sm" style={{ marginTop: 4 }}>
-                    {r.name}
-                  </div>
-                  <div className="body-sm">
-                    {rep
-                      ? `Operator ${rep.authorName} · #${rep.driverBodyNumber}${
-                          rep.note ? ` · ${rep.note}` : ""
-                        }`
-                      : "See official fare matrices above or Fare Calculator."}
-                  </div>
-                </div>
-                {amt ? (
-                  <div style={{ textAlign: "right" }}>
-                    <strong style={{ color: "var(--primary)" }}>{formatPeso(amt)}</strong>
-                    <div className="label-xs" style={{ color: "var(--leaf)" }}>
-                      {prefs.fareType === "discounted" ? "Discounted" : "Driver rate"}
-                    </div>
-                  </div>
-                ) : (
-                  <span className="status-pill verified" style={{ fontSize: "0.66rem" }}>
-                    Fare Matrix
-                  </span>
+          <>
+            <div className="moryon-card pad-14 stack-10">
+              <div className="row" style={{ gap: 6, alignItems: "center" }}>
+                <input
+                  className="field-input grow"
+                  type="search"
+                  placeholder="Search route name, code, or town…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {search && (
+                  <button
+                    type="button"
+                    className="card-close-btn"
+                    aria-label="Clear route search"
+                    onClick={() => setSearch("")}
+                  >
+                    ✕
+                  </button>
                 )}
               </div>
-            );
-          })
+              <div
+                style={{ borderRadius: 10, background: "var(--surface-2)", padding: "8px 10px" }}
+                className="body-sm"
+              >
+                Showing {filteredRoutes.length} of {mergedRoutes.length} routes
+                {modeFilter !== "all" ? ` · ${modeLabel(modeFilter)}` : ""}.
+              </div>
+            </div>
+
+            {filteredRoutes.length === 0 ? (
+              <div className="moryon-card pad-14" style={{ textAlign: "center", padding: 24 }}>
+                <div className="title-md">No matching route</div>
+                <p className="body-sm">Try clearing your search or selecting All Modes.</p>
+              </div>
+            ) : (
+              filteredRoutes.map((r) => {
+                const rep = latestDriverFare(r.id, modeFilter);
+                const amt = rep ? applyFareType(rep.fareRegular, prefs.fareType) : null;
+                return (
+                  <div key={r.id} className="moryon-card pad-14 row-between">
+                    <div className="grow">
+                      <div className="row">
+                        <span className="route-pill" style={{ background: r.color || "#B3122C" }}>
+                          {r.code || "MRQ"}
+                        </span>
+                        <span className={`mode-badge ${rep ? rep.vehicleType : r.mode}`}>
+                          {modeLabel(rep ? rep.vehicleType : r.mode)}
+                        </span>
+                      </div>
+                      <div className="title-sm" style={{ marginTop: 4 }}>
+                        {r.name}
+                      </div>
+                      <div className="body-sm">
+                        {rep
+                          ? `Operator ${rep.authorName} · #${rep.driverBodyNumber}${
+                              rep.note ? ` · ${rep.note}` : ""
+                            }`
+                          : "See official fare matrices above or Fare Calculator."}
+                      </div>
+                    </div>
+                    {amt ? (
+                      <div style={{ textAlign: "right" }}>
+                        <strong style={{ color: "var(--primary)" }}>{formatPeso(amt)}</strong>
+                        <div className="label-xs" style={{ color: "var(--leaf)" }}>
+                          {prefs.fareType === "discounted" ? "Discounted" : "Driver rate"}
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="status-pill verified" style={{ fontSize: "0.66rem" }}>
+                        Fare Matrix
+                      </span>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </>
         )}
 
         <div className="moryon-card pad-14 stack-10">

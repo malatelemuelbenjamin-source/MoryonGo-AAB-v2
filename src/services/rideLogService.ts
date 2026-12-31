@@ -490,7 +490,7 @@ function buildRideLogInputFromPlan(p: {
         ? "Paid on arrival"
         : p.farePhp !== null
           ? "Trip planner verified fare"
-          : "Ask driver",
+          : "Fare unlisted",
     completionStatus: "completed",
     notes: p.notes
   });

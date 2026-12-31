@@ -271,6 +271,12 @@ export const MapScreen: React.FC = () => {
   const liveCameraRef = useRef<LiveMapCameraSnapshot | null>(null);
   const rainMemoryRef = useRef<RainTransitionMemory>({});
   const [envClockMs, setEnvClockMs] = useState<number>(() => Date.now());
+  const activeMapAvatarSrc = authProfile?.avatarDataUrl || authProfile?.photoURL || "";
+  const [mapAvatarFailed, setMapAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setMapAvatarFailed(false);
+  }, [activeMapAvatarSrc]);
 
   // Advance solar/weather evaluation clock every 60s so sunrise, sunset & night sky trigger automatically
   useEffect(() => {
@@ -1301,7 +1307,7 @@ export const MapScreen: React.FC = () => {
       const leg = activePlan.legs[idx];
       const pct = activePlan.legs.length ? Math.round(((idx + 1) / activePlan.legs.length) * 100) : 100;
       const isLast = idx >= activePlan.legs.length - 1;
-      const fareLabel = activePlan.totalFare ? formatPeso(activePlan.totalFare) : "Ask driver";
+      const fareLabel = activePlan.totalFare ? formatPeso(activePlan.totalFare) : "Fare unlisted";
       const hasNextRide = activePlan.legs.slice(idx + 1).some((l) => l.type !== "walk");
       const nav = buildBilingualNavStep(leg, hasNextRide);
 
@@ -1404,7 +1410,7 @@ export const MapScreen: React.FC = () => {
     }
 
     if (activePlan) {
-      const fareLabel = activePlan.totalFare ? formatPeso(activePlan.totalFare) : "Ask driver";
+      const fareLabel = activePlan.totalFare ? formatPeso(activePlan.totalFare) : "Fare unlisted";
       return (
         <div className="moryon-card pad-12 stack-8" data-map-dismissible="true">
           <div className="card-sticky-head row-between" style={{ gap: 6, alignItems: "flex-start" }}>
@@ -1474,7 +1480,7 @@ export const MapScreen: React.FC = () => {
                     </span>
                   </div>
                   <strong style={{ fontSize: "0.82rem", color: "var(--primary)" }}>
-                    {l.fare ? formatPeso(l.fare) : "Ask driver"}
+                    {l.fare ? formatPeso(l.fare) : "Fare unlisted"}
                   </strong>
                 </div>
               )
@@ -1587,7 +1593,9 @@ export const MapScreen: React.FC = () => {
             {amt ? (
               <strong style={{ color: "var(--primary)" }}>{formatPeso(amt)}</strong>
             ) : (
-              <span className="ask-chip">Ask driver</span>
+              <span className="status-pill verified" style={{ fontSize: "0.66rem" }}>
+                Fare Matrix
+              </span>
             )}
           </div>
           <div className="row" style={{ gap: 8 }}>
@@ -2471,17 +2479,18 @@ export const MapScreen: React.FC = () => {
               aria-label={authUser ? "Account settings" : "Sign in"}
               style={{
                 position: "relative",
-                padding: authProfile?.photoURL ? 0 : undefined,
+                padding: activeMapAvatarSrc && !mapAvatarFailed ? 0 : undefined,
                 overflow: "visible",
                 border: authUser ? "2px solid #10b981" : undefined
               }}
               onClick={() => setActiveModal({ type: "auth" })}
             >
-              {authProfile?.photoURL ? (
+              {activeMapAvatarSrc && !mapAvatarFailed ? (
                 <img
-                  src={authProfile.photoURL}
-                  alt={authProfile.displayName}
-                  referrerPolicy="no-referrer"
+                  src={activeMapAvatarSrc}
+                  alt={authProfile?.displayName || "Account avatar"}
+                  referrerPolicy={authProfile?.avatarDataUrl ? undefined : "no-referrer"}
+                  onError={() => setMapAvatarFailed(true)}
                   style={{
                     width: "100%",
                     height: "100%",

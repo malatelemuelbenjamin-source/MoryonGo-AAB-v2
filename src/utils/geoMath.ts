@@ -61,7 +61,7 @@ export function guessMunicipality(text?: string): string {
 }
 
 export function formatPeso(v: number | null | undefined): string {
-  if (typeof v !== "number" || !isFinite(v) || v <= 0) return "Ask driver";
+  if (typeof v !== "number" || !isFinite(v) || v <= 0) return "Fare unlisted";
   const r = Math.round(v * 100) / 100;
   return Number.isInteger(r) ? `₱${r}` : `₱${r.toFixed(2)}`;
 }

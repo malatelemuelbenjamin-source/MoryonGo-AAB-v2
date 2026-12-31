@@ -460,8 +460,8 @@ export function buildBilingualNavStep(leg: TripLeg | undefined, hasNextRide: boo
     };
   }
   const modeLbl = modeLabel(leg.mode || "jeepney");
-  const fareTxt = leg.fare != null ? formatPeso(leg.fare) : "Ask driver";
-  const fareTxtFil = leg.fare != null ? formatPeso(leg.fare) : "Magtanong sa driver";
+  const fareTxt = leg.fare != null ? formatPeso(leg.fare) : "See Fare Guide";
+  const fareTxtFil = leg.fare != null ? formatPeso(leg.fare) : "Tingnan ang Fare Guide";
   return {
     category: "public_transit",
     badgeEn: `Public Transport · ${modeLbl}`,
@@ -478,12 +478,12 @@ export function formatShareableTripSteps(p: TripPlan, language: "en" | "fil"): s
   const hdr = fil
     ? `MoryonGo · Paano pumunta sa ${p.toName} mula ${p.fromName}`
     : `MoryonGo · Jeepney directions from ${p.fromName} to ${p.toName}`;
-  const summary = `${Math.round(p.totalMinutes)} min · ${p.totalDistanceKm.toFixed(1)} km · ${p.totalFare != null ? formatPeso(p.totalFare) : "Ask driver"}`;
+  const summary = `${Math.round(p.totalMinutes)} min · ${p.totalDistanceKm.toFixed(1)} km · ${p.totalFare != null ? formatPeso(p.totalFare) : "See Fare Guide"}`;
   const steps = (p.legs || [])
     .map((l, i) =>
       l.type === "walk"
         ? `${i + 1}. Walk ${Math.round(l.km * 1000)}m to ${l.toName}`
-        : `${i + 1}. Ride ${l.routeCode} ${l.routeName || ""}: ${l.fromName} → ${l.toName} (${l.fare != null ? formatPeso(l.fare) : "Ask driver"})`
+        : `${i + 1}. Ride ${l.routeCode} ${l.routeName || ""}: ${l.fromName} → ${l.toName} (${l.fare != null ? formatPeso(l.fare) : "See Fare Guide"})`
     )
     .join("\n");
   return `${hdr}\n${summary}\n\n${steps}`;

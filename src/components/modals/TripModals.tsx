@@ -147,9 +147,9 @@ export const RouteCompareModal: React.FC = () => {
       <div className="stack-10" style={{ maxHeight: "60vh", overflowY: "auto" }}>
         {tripOptions.map((opt, idx) => {
           const p = opt.plan;
-          const fareTxt = !p.hasUnverifiedFare && p.totalFare != null ? formatPeso(p.totalFare) : "Ask driver";
+          const fareTxt = !p.hasUnverifiedFare && p.totalFare != null ? formatPeso(p.totalFare) : "Fare unlisted";
           const statusTxt =
-            !p.hasUnverifiedFare && p.totalFare != null ? "Verified fare" : "Fare unavailable · Ask driver";
+            !p.hasUnverifiedFare && p.totalFare != null ? "Verified fare" : "Fare unavailable · See Fare Guide";
           const modes =
             Array.from(new Set(p.legs.filter((l) => l.type === "ride").map((l) => modeLabel(l.mode || "jeepney")))).join(
               " + "
@@ -345,7 +345,7 @@ export const MultiStopModal: React.FC = () => {
               <strong>
                 {multiStopPlan.totalFare != null && !multiStopPlan.hasUnverifiedFare
                   ? formatPeso(multiStopPlan.totalFare)
-                  : "Partial / Ask driver"}
+                  : "Partial / See Fare Guide"}
               </strong>
             </div>
             {multiStopPlan.segments.map((sg, i) => (
@@ -356,7 +356,7 @@ export const MultiStopModal: React.FC = () => {
                 <div className="body-sm" style={{ color: sg.connected ? "var(--leaf)" : "var(--primary)" }}>
                   {sg.connected && sg.plan
                     ? `${Math.round(sg.plan.totalMinutes)} min · ${
-                        sg.plan.totalFare != null ? formatPeso(sg.plan.totalFare) : "Ask driver"
+                        sg.plan.totalFare != null ? formatPeso(sg.plan.totalFare) : "Fare unlisted"
                       }`
                     : sg.message || "Unavailable"}
                 </div>
@@ -678,7 +678,7 @@ export const TripArrivalModal: React.FC = () => {
   );
   if (!activePlan) return null;
   const fil = prefs.language === "fil";
-  const fareLabel = activePlan.totalFare ? formatPeso(activePlan.totalFare) : "Ask driver";
+  const fareLabel = activePlan.totalFare ? formatPeso(activePlan.totalFare) : "Fare unlisted";
 
   return (
     <ModalSheet onClose={closeModal} maxWidth={440}>

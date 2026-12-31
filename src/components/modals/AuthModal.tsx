@@ -104,7 +104,10 @@ export const AuthModal: React.FC = () => {
   const [gpsBusy, setGpsBusy] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [avatarNotice, setAvatarNotice] = useState<string | null>(null);
+  const [avatarImgFailed, setAvatarImgFailed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const hydratedUidRef = useRef<string | null>(null);
 
   const muniBarangays = useMemo(
     () =>
@@ -115,7 +118,12 @@ export const AuthModal: React.FC = () => {
   );
 
   useEffect(() => {
-    if (profile) {
+    if (!profile) {
+      hydratedUidRef.current = null;
+      return;
+    }
+    if (hydratedUidRef.current !== profile.uid) {
+      hydratedUidRef.current = profile.uid;
       setDisplayName(profile.displayName);
       setDiscountType(profile.discountType);
       setHomeMuni(profile.homeMunicipality);
@@ -123,6 +131,10 @@ export const AuthModal: React.FC = () => {
       setGpsCoords(normalizeHomeCoords(profile.homeLat, profile.homeLng));
     }
   }, [profile]);
+
+  useEffect(() => {
+    setAvatarImgFailed(false);
+  }, [profile?.avatarDataUrl, profile?.photoURL]);
 
   const handleClose = () => {
     clearAuthError();
@@ -134,6 +146,7 @@ export const AuthModal: React.FC = () => {
     e.target.value = "";
     if (!file) return;
     setAvatarError(null);
+    setAvatarNotice(null);
     setAvatarBusy(true);
     try {
       const processed = await processAvatarImageFile(file);
@@ -148,6 +161,13 @@ export const AuthModal: React.FC = () => {
             ? "Hindi mai-save ang napiling larawan ngayon. Subukan muli."
             : "Could not save your uploaded photo right now. Please try again."
         );
+      } else {
+        setAvatarImgFailed(false);
+        setAvatarNotice(
+          fil
+            ? "✓ Nai-save na ang iyong bagong profile photo!"
+            : "✓ New profile photo saved!"
+        );
       }
     } finally {
       setAvatarBusy(false);
@@ -156,9 +176,12 @@ export const AuthModal: React.FC = () => {
 
   const handleRemoveCustomAvatar = async () => {
     setAvatarError(null);
+    setAvatarNotice(null);
     setAvatarBusy(true);
     try {
       await updateProfileSettings({ avatarDataUrl: null });
+      setAvatarImgFailed(false);
+      setAvatarNotice(fil ? "Tinanggal ang custom photo." : "Custom photo removed.");
     } finally {
       setAvatarBusy(false);
     }
@@ -657,11 +680,12 @@ export const AuthModal: React.FC = () => {
               style={{ background: "var(--surface-2)" }}
             >
               <div className="row" style={{ gap: 12, alignItems: "center" }}>
-                {profile?.avatarDataUrl || profile?.photoURL ? (
+                {(profile?.avatarDataUrl || profile?.photoURL) && !avatarImgFailed ? (
                   <img
                     src={profile.avatarDataUrl || profile.photoURL || undefined}
                     alt={profile.displayName}
                     referrerPolicy={profile.avatarDataUrl ? undefined : "no-referrer"}
+                    onError={() => setAvatarImgFailed(true)}
                     data-testid="auth_profile_avatar"
                     style={{
                       width: 52,
@@ -724,7 +748,7 @@ export const AuthModal: React.FC = () => {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/jpeg,image/png,image/webp"
+                accept="image/*"
                 data-testid="auth_avatar_file_input"
                 style={{ display: "none" }}
                 onChange={(e) => void handleAvatarFileChange(e)}
@@ -762,6 +786,11 @@ export const AuthModal: React.FC = () => {
               {avatarError && (
                 <div className="body-sm" role="alert" style={{ fontSize: "0.72rem", color: "#b91c1c" }}>
                   {avatarError}
+                </div>
+              )}
+              {avatarNotice && !avatarError && (
+                <div className="body-sm" style={{ fontSize: "0.72rem", color: "#059669" }}>
+                  {avatarNotice}
                 </div>
               )}
               <div className="body-sm" style={{ fontSize: "0.68rem", color: "var(--ink-soft)" }}>

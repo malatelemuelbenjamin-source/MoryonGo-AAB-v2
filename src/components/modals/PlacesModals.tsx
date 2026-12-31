@@ -7,6 +7,7 @@ import {
 } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
 import type { MarinduquePlace } from "../../types/moryon";
+import { isWithinMarinduqueBounds } from "../../utils/geoMath";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
 
 export const PlacesDirectoryModal: React.FC = () => {
@@ -234,6 +235,7 @@ export const AdminAddPlaceModal: React.FC = () => {
   const [lng, setLng] = useState(camera.lng.toFixed(5));
   const [openingHours, setOpeningHours] = useState("");
   const [contactPhone, setContactPhone] = useState("");
+  const [coordError, setCoordError] = useState<string | null>(null);
 
   return (
     <ModalSheet onClose={closeModal}>
@@ -244,6 +246,20 @@ export const AdminAddPlaceModal: React.FC = () => {
           e.preventDefault();
           const cleanName = name.trim();
           if (!cleanName) return;
+          const parsedLat = Number(lat);
+          const parsedLng = Number(lng);
+          if (
+            !lat.trim() ||
+            !lng.trim() ||
+            !Number.isFinite(parsedLat) ||
+            !Number.isFinite(parsedLng) ||
+            !isWithinMarinduqueBounds(parsedLat, parsedLng)
+          ) {
+            setCoordError(
+              "Enter valid coordinates within Marinduque (13.10°–13.62° N, 121.75°–122.22° E)."
+            );
+            return;
+          }
           const catDef = getPlaceCategoryDef(category);
           addAdminPlace({
             name: cleanName,
@@ -254,8 +270,8 @@ export const AdminAddPlaceModal: React.FC = () => {
             address: [barangay.trim() ? `Brgy. ${barangay.trim()}` : "", municipality, "Marinduque"]
               .filter(Boolean)
               .join(", "),
-            lat: Number(lat) || camera.lat,
-            lng: Number(lng) || camera.lng,
+            lat: parsedLat,
+            lng: parsedLng,
             openingHours: openingHours.trim(),
             contactPhone: contactPhone.trim(),
             verificationStatus: "verified"
@@ -290,23 +306,32 @@ export const AdminAddPlaceModal: React.FC = () => {
           value={barangay}
           onChange={(e) => setBarangay(e.target.value)}
         />
-        <div className="row" style={{ gap: 8 }}>
-          <input
-            className="field-input"
-            type="number"
-            step="0.00001"
-            required
-            value={lat}
-            onChange={(e) => setLat(e.target.value)}
-          />
-          <input
-            className="field-input"
-            type="number"
-            step="0.00001"
-            required
-            value={lng}
-            onChange={(e) => setLng(e.target.value)}
-          />
+        <div className="stack-6">
+          <div className="row" style={{ gap: 8 }}>
+            <input
+              className="field-input"
+              type="number"
+              step="0.00001"
+              required
+              value={lat}
+              onChange={(e) => {
+                setLat(e.target.value);
+                setCoordError(null);
+              }}
+            />
+            <input
+              className="field-input"
+              type="number"
+              step="0.00001"
+              required
+              value={lng}
+              onChange={(e) => {
+                setLng(e.target.value);
+                setCoordError(null);
+              }}
+            />
+          </div>
+          {coordError && <div className="gps-warning-box danger">{coordError}</div>}
         </div>
         <input
           className="field-input"

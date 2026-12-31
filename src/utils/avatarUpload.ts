@@ -57,13 +57,26 @@ export function writeStoredCustomAvatar(uid: string | null | undefined, dataUrl:
 export function validateAvatarFile(file: {
   type: string;
   size: number;
+  name?: string;
 }): { ok: true } | { ok: false; errorEn: string; errorFil: string } {
-  const normalizedType = (file.type || "").toLowerCase();
-  if (
-    !ALLOWED_AVATAR_MIME_TYPES.includes(
+  const normalizedType = (file.type || "").toLowerCase().trim();
+  const normalizedName = (file.name || "").toLowerCase().trim();
+  const blockedTypes = new Set(["image/svg+xml", "text/html", "application/javascript", "text/xml"]);
+  const allowedExtraMimes = new Set([
+    "image/jpg",
+    "image/pjpeg",
+    "image/x-png",
+    "image/gif",
+    "image/heic",
+    "image/heif"
+  ]);
+  const hasAllowedExt = /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(normalizedName);
+  const isAllowedMime =
+    ALLOWED_AVATAR_MIME_TYPES.includes(
       normalizedType as (typeof ALLOWED_AVATAR_MIME_TYPES)[number]
-    )
-  ) {
+    ) || allowedExtraMimes.has(normalizedType);
+
+  if (blockedTypes.has(normalizedType) || (!isAllowedMime && !(normalizedType === "" && hasAllowedExt))) {
     return {
       ok: false,
       errorEn: "Please choose a JPG, PNG, or WebP image file.",
@@ -96,12 +109,40 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("Failed to read file."));
+    };
+    reader.onerror = () => reject(new Error("Failed to read file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function encodeSquareCanvas(sourceCanvas: HTMLCanvasElement, size: number, qualities: number[]): string | null {
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, size, size);
+  ctx.drawImage(sourceCanvas, 0, 0, size, size);
+  for (const quality of qualities) {
+    const candidate = c.toDataURL("image/jpeg", quality);
+    if (isValidAvatarDataUrl(candidate)) return candidate;
+  }
+  return null;
+}
+
 export async function processAvatarImageFile(
   file: File
 ): Promise<
   { ok: true; dataUrl: string } | { ok: false; errorEn: string; errorFil: string }
 > {
-  const check = validateAvatarFile({ type: file.type, size: file.size });
+  const check = validateAvatarFile({ type: file.type, size: file.size, name: file.name });
   if (!check.ok) return check;
 
   if (typeof document === "undefined" || typeof URL === "undefined") {
@@ -112,9 +153,16 @@ export async function processAvatarImageFile(
     };
   }
 
-  const objectUrl = URL.createObjectURL(file);
+  let objectUrl: string | null = null;
   try {
-    const img = await loadImageElement(objectUrl);
+    let img: HTMLImageElement;
+    try {
+      objectUrl = URL.createObjectURL(file);
+      img = await loadImageElement(objectUrl);
+    } catch {
+      const rawDataUrl = await readFileAsDataUrl(file);
+      img = await loadImageElement(rawDataUrl);
+    }
     const width = img.naturalWidth || img.width;
     const height = img.naturalHeight || img.height;
     if (width <= 0 || height <= 0) {
@@ -153,18 +201,11 @@ export async function processAvatarImageFile(
       }
     }
 
-    // Fallback: smaller 128px avatar if image is unusually high-entropy
-    const smallCanvas = document.createElement("canvas");
-    smallCanvas.width = 128;
-    smallCanvas.height = 128;
-    const sctx = smallCanvas.getContext("2d");
-    if (sctx) {
-      sctx.drawImage(canvas, 0, 0, 128, 128);
-      const smallCandidate = smallCanvas.toDataURL("image/jpeg", 0.52);
-      if (isValidAvatarDataUrl(smallCandidate)) {
-        return { ok: true, dataUrl: smallCandidate };
-      }
-    }
+    // Fallback: smaller 128px or 96px avatar for unusually high-entropy photos
+    const small128 = encodeSquareCanvas(canvas, 128, [0.55, 0.42]);
+    if (small128) return { ok: true, dataUrl: small128 };
+    const small96 = encodeSquareCanvas(canvas, 96, [0.55, 0.4]);
+    if (small96) return { ok: true, dataUrl: small96 };
 
     return {
       ok: false,
@@ -174,10 +215,12 @@ export async function processAvatarImageFile(
   } catch {
     return {
       ok: false,
-      errorEn: "Failed to read the selected image. Try another photo.",
-      errorFil: "Hindi mabasa ang napiling larawan. Subukan ang ibang photo."
+      errorEn: "Failed to read the selected image. Try another JPG/PNG photo.",
+      errorFil: "Hindi mabasa ang napiling larawan. Subukan ang ibang JPG/PNG na photo."
     };
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+    }
   }
 }
