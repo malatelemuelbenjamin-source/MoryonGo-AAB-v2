@@ -29,6 +29,11 @@
           "description": "Optional HTTPS avatar URL from Google Sign-In.",
           "maxLength": 500
         },
+        "avatarDataUrl": {
+          "type": "string",
+          "description": "Optional client-resized private profile photo data URL (JPEG/PNG/WebP base64, <= 28000 chars).",
+          "maxLength": 28000
+        },
         "role": {
           "type": "string",
           "description": "Authorization role; self-registration is strictly locked to commuter.",
@@ -43,6 +48,19 @@
           "type": "string",
           "description": "Primary Marinduque municipality for quick weather and route context.",
           "enum": ["Boac", "Mogpog", "Gasan", "Buenavista", "Torrijos", "Santa Cruz"]
+        },
+        "homeBarangay": {
+          "type": "string",
+          "description": "Private user-chosen home barangay name used only as that user's own starting point.",
+          "maxLength": 100
+        },
+        "homeLat": {
+          "type": "number",
+          "description": "Private WGS84 home starting-point latitude (-90 to 90), readable only by owner/admin."
+        },
+        "homeLng": {
+          "type": "number",
+          "description": "Private WGS84 home starting-point longitude (-180 to 180), readable only by owner/admin."
         },
         "language": {
           "type": "string",

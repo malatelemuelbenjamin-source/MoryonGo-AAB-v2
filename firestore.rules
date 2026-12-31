@@ -69,6 +69,14 @@ service cloud.firestore {
         (data[field] is string && data[field].size() <= maxLen);
     }
 
+    function isOptionalAvatarDataUrl(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string &&
+          data[field].size() <= maxLen &&
+          data[field].matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
     function isFiniteNumber(val) {
       return val is int || val is float;
     }
@@ -79,6 +87,14 @@ service cloud.firestore {
 
     function isValidLng(val) {
       return isFiniteNumber(val) && val >= -180 && val <= 180;
+    }
+
+    function isOptionalLat(data, field) {
+      return !(field in data) || data[field] == null || isValidLat(data[field]);
+    }
+
+    function isOptionalLng(data, field) {
+      return !(field in data) || data[field] == null || isValidLng(data[field]);
     }
 
     function isValidMunicipality(val) {
@@ -122,9 +138,13 @@ service cloud.firestore {
           'displayName',
           'email',
           'photoURL',
+          'avatarDataUrl',
           'role',
           'discountType',
           'homeMunicipality',
+          'homeBarangay',
+          'homeLat',
+          'homeLng',
           'language',
           'createdAt',
           'updatedAt'
@@ -134,9 +154,13 @@ service cloud.firestore {
         isNonEmptyString(data.displayName, 1, 100) &&
         isValidEmail(data.email) &&
         isOptionalHttpsUrl(data, 'photoURL', 500) &&
+        isOptionalAvatarDataUrl(data, 'avatarDataUrl', 28000) &&
         isValidRole(data.role) &&
         isValidDiscountType(data.discountType) &&
         isValidMunicipality(data.homeMunicipality) &&
+        isOptionalString(data, 'homeBarangay', 100) &&
+        isOptionalLat(data, 'homeLat') &&
+        isOptionalLng(data, 'homeLng') &&
         isValidLanguage(data.language) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -262,8 +286,12 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName',
             'photoURL',
+            'avatarDataUrl',
             'discountType',
             'homeMunicipality',
+            'homeBarangay',
+            'homeLat',
+            'homeLng',
             'language',
             'updatedAt'
           ]) &&

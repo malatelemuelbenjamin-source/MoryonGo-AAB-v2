@@ -192,7 +192,7 @@ export const SmartRideCompletionModal: React.FC<SmartRideCompletionModalProps> =
               )}
               {fare.discountApplied && (
                 <div className="row-between">
-                  <span className="label-xs">DISCOUNT (20%)</span>
+                  <span className="label-xs">DISCOUNT</span>
                   <span style={{ color: "var(--leaf)", fontWeight: 700 }}>
                     −{formatPeso(fare.discountAmountPhp)}
                   </span>

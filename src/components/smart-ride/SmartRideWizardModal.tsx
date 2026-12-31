@@ -1480,7 +1480,7 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
                   setPassengerType("discounted");
                 }}
               >
-                Student · Senior · PWD (20% Off)
+                Student · Senior · PWD (Discounted)
               </button>
             </div>
             {passengerType === "discounted" && (
@@ -1867,7 +1867,7 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
                       className="row-between"
                       style={{ color: "var(--leaf)", fontWeight: 700 }}
                     >
-                      <span>Discount ({farePreview.discountRatePct}% Off)</span>
+                      <span>Discount</span>
                       <span>−{formatPeso(farePreview.discountAmountPhp)}</span>
                     </div>
                   )}
@@ -2049,7 +2049,7 @@ export const SmartRideWizardModal: React.FC<SmartRideWizardModalProps> = ({
               <span style={{ color: "var(--ink-soft)" }}>Passenger Class</span>
               <strong>
                 {passengerType === "discounted"
-                  ? "Student · Senior · PWD (20% Off)"
+                  ? "Student · Senior · PWD (Discounted)"
                   : "Regular"}
               </strong>
             </div>

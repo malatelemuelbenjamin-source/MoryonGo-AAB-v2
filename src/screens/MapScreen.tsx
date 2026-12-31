@@ -1420,7 +1420,7 @@ export const MapScreen: React.FC = () => {
             <div style={{ textAlign: "right", flexShrink: 0 }}>
               <div style={{ fontWeight: 800, color: "var(--primary)", fontSize: "0.9rem" }}>{fareLabel}</div>
               <div className="label-xs">
-                {activePlan.fareType === "discounted" ? "20% off" : modeLabel(activePlan.primaryMode)}
+                {activePlan.fareType === "discounted" ? "Discounted" : modeLabel(activePlan.primaryMode)}
               </div>
             </div>
             <button
@@ -2567,15 +2567,9 @@ export const MapScreen: React.FC = () => {
               {mapSearch ? (
                 <button
                   type="button"
+                  className="card-close-btn"
                   aria-label={fil ? "Burahin ang hinahanap" : "Clear search"}
-                  style={{
-                    border: "none",
-                    background: "transparent",
-                    color: "var(--ink-soft)",
-                    cursor: "pointer",
-                    fontSize: "0.95rem",
-                    padding: "2px 4px"
-                  }}
+                  style={{ width: 28, height: 28, minWidth: 28, minHeight: 28, fontSize: "0.78rem" }}
                   onClick={() => {
                     setMapSearch("");
                     setOnlineHits([]);

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MUNI_CENTERS } from "../../constants/marinduque";
 import { type CommuterDiscountType, useAuth } from "../../context/AuthContext";
 import { useMoryon } from "../../context/MoryonContext";
@@ -7,6 +7,8 @@ import {
   buildAndroidBrowserIntentUri,
   buildBrowserAuthIntentUrl
 } from "../../services/androidAuthFallback";
+import { processAvatarImageFile } from "../../utils/avatarUpload";
+import { isValidHomeCoords, normalizeHomeCoords } from "../../utils/homeOrigin";
 import { isBundledAndroidWebView } from "../../utils/platform";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
 
@@ -16,13 +18,13 @@ const DISCOUNT_OPTIONS: readonly {
   labelFil: string;
 }[] = [
   { id: "regular", labelEn: "Regular", labelFil: "Regular" },
-  { id: "student", labelEn: "Student (20%)", labelFil: "Estudyante (20%)" },
-  { id: "senior", labelEn: "Senior (20%)", labelFil: "Senior (20%)" },
-  { id: "pwd", labelEn: "PWD (20%)", labelFil: "PWD (20%)" }
+  { id: "student", labelEn: "Student", labelFil: "Estudyante" },
+  { id: "senior", labelEn: "Senior Citizen", labelFil: "Senior" },
+  { id: "pwd", labelEn: "PWD", labelFil: "PWD" }
 ];
 
 export const AuthModal: React.FC = () => {
-  const { prefs, savedPlaces, rideLogs, closeModal } = useMoryon();
+  const { prefs, savedPlaces, rideLogs, allBarangays, closeModal } = useMoryon();
   const {
     user,
     profile,
@@ -89,12 +91,31 @@ export const AuthModal: React.FC = () => {
     profile?.discountType ?? (prefs.fareType === "discounted" ? "student" : "regular")
   );
   const [homeMuni, setHomeMuni] = useState<MunicipalityName>(profile?.homeMunicipality ?? "Boac");
+  const [homeBarangay, setHomeBarangay] = useState<string>(profile?.homeBarangay ?? "");
+  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(
+    profile ? normalizeHomeCoords(profile.homeLat, profile.homeLng) : null
+  );
+  const [gpsStatus, setGpsStatus] = useState<string | null>(null);
+  const [gpsBusy, setGpsBusy] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const muniBarangays = useMemo(
+    () =>
+      allBarangays
+        .filter((b) => b.municipality === homeMuni)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [allBarangays, homeMuni]
+  );
 
   useEffect(() => {
     if (profile) {
       setDisplayName(profile.displayName);
       setDiscountType(profile.discountType);
       setHomeMuni(profile.homeMunicipality);
+      setHomeBarangay(profile.homeBarangay ?? "");
+      setGpsCoords(normalizeHomeCoords(profile.homeLat, profile.homeLng));
     }
   }, [profile]);
 
@@ -103,14 +124,115 @@ export const AuthModal: React.FC = () => {
     closeModal();
   };
 
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setAvatarError(null);
+    setAvatarBusy(true);
+    try {
+      const processed = await processAvatarImageFile(file);
+      if (!processed.ok) {
+        setAvatarError(fil ? processed.errorFil : processed.errorEn);
+        return;
+      }
+      const saved = await updateProfileSettings({ avatarDataUrl: processed.dataUrl });
+      if (!saved) {
+        setAvatarError(
+          fil
+            ? "Hindi mai-save ang napiling larawan ngayon. Subukan muli."
+            : "Could not save your uploaded photo right now. Please try again."
+        );
+      }
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleRemoveCustomAvatar = async () => {
+    setAvatarError(null);
+    setAvatarBusy(true);
+    try {
+      await updateProfileSettings({ avatarDataUrl: null });
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleUseCurrentGps = () => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setGpsStatus(
+        fil
+          ? "Hindi available ang GPS sa device na ito. Pumili na lang ng barangay."
+          : "GPS is not available on this device. Pick a barangay instead."
+      );
+      return;
+    }
+    setGpsBusy(true);
+    setGpsStatus(fil ? "Kinukuha ang iyong pribadong lokasyon…" : "Getting your private GPS location…");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsBusy(false);
+        const { latitude, longitude } = pos.coords;
+        if (!isValidHomeCoords(latitude, longitude)) {
+          setGpsStatus(
+            fil
+              ? "Hindi valid ang nakuhang GPS. Pumili ng barangay."
+              : "Invalid GPS coordinates received. Please choose a barangay."
+          );
+          return;
+        }
+        setGpsCoords({ lat: latitude, lng: longitude });
+        setGpsStatus(
+          fil
+            ? "✓ Nakuha ang iyong sariling lokasyon! Pindutin ang I-save ang Profile."
+            : "✓ Private starting location captured! Tap Save Profile to confirm."
+        );
+      },
+      () => {
+        setGpsBusy(false);
+        setGpsStatus(
+          fil
+            ? "Hindi nabigyan ng GPS permission. Pumili na lang ng barangay sa itaas."
+            : "GPS permission denied. Please pick your barangay above."
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = displayName.trim();
     if (!cleaned) return;
+
+    let resolvedLat: number | null = null;
+    let resolvedLng: number | null = null;
+    if (gpsCoords && isValidHomeCoords(gpsCoords.lat, gpsCoords.lng)) {
+      resolvedLat = gpsCoords.lat;
+      resolvedLng = gpsCoords.lng;
+    } else {
+      const brgyMatch = homeBarangay
+        ? muniBarangays.find((b) => b.name === homeBarangay)
+        : undefined;
+      const brgyCoords = brgyMatch ? normalizeHomeCoords(brgyMatch.lat, brgyMatch.lng) : null;
+      if (brgyCoords) {
+        resolvedLat = brgyCoords.lat;
+        resolvedLng = brgyCoords.lng;
+      } else {
+        const center = MUNI_CENTERS.find(([mName]) => mName === homeMuni) ?? MUNI_CENTERS[0];
+        resolvedLat = center[1];
+        resolvedLng = center[2];
+      }
+    }
+
     await updateProfileSettings({
       displayName: cleaned,
       discountType,
       homeMunicipality: homeMuni,
+      homeBarangay: homeBarangay || null,
+      homeLat: resolvedLat,
+      homeLng: resolvedLng,
       language: prefs.language === "fil" ? "fil" : "en"
     });
   };
@@ -458,68 +580,121 @@ export const AuthModal: React.FC = () => {
           <div className="stack-12">
             {/* Signed-in user header */}
             <div
-              className="moryon-card pad-12 row"
-              style={{ background: "var(--surface-2)", gap: 12, alignItems: "center" }}
+              className="moryon-card pad-12 stack-10"
+              style={{ background: "var(--surface-2)" }}
             >
-              {profile?.photoURL ? (
-                <img
-                  src={profile.photoURL}
-                  alt={profile.displayName}
-                  referrerPolicy="no-referrer"
-                  style={{
-                    width: 46,
-                    height: 46,
-                    borderRadius: "50%",
-                    objectFit: "cover",
-                    border: "2px solid var(--primary)",
-                    flexShrink: 0
-                  }}
-                />
-              ) : (
-                <div
-                  style={{
-                    width: 46,
-                    height: 46,
-                    borderRadius: "50%",
-                    background: "var(--primary)",
-                    color: "var(--on-primary)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontWeight: 800,
-                    fontSize: "1.1rem",
-                    flexShrink: 0
-                  }}
+              <div className="row" style={{ gap: 12, alignItems: "center" }}>
+                {profile?.avatarDataUrl || profile?.photoURL ? (
+                  <img
+                    src={profile.avatarDataUrl || profile.photoURL || undefined}
+                    alt={profile.displayName}
+                    referrerPolicy={profile.avatarDataUrl ? undefined : "no-referrer"}
+                    data-testid="auth_profile_avatar"
+                    style={{
+                      width: 52,
+                      height: 52,
+                      borderRadius: "50%",
+                      objectFit: "cover",
+                      border: "2px solid var(--primary)",
+                      flexShrink: 0
+                    }}
+                  />
+                ) : (
+                  <div
+                    data-testid="auth_profile_avatar"
+                    style={{
+                      width: 52,
+                      height: 52,
+                      borderRadius: "50%",
+                      background: "var(--primary)",
+                      color: "var(--on-primary)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontWeight: 800,
+                      fontSize: "1.15rem",
+                      flexShrink: 0
+                    }}
+                  >
+                    {(profile?.displayName || user.email || "M").slice(0, 1).toUpperCase()}
+                  </div>
+                )}
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div
+                    className="title-sm"
+                    style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+                  >
+                    {profile?.displayName || user.displayName || "Marinduque Commuter"}
+                  </div>
+                  <div
+                    className="body-sm"
+                    style={{
+                      fontSize: "0.74rem",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis"
+                    }}
+                  >
+                    {profile?.email || user.email || ""}
+                  </div>
+                  <div className="row" style={{ gap: 6, marginTop: 3, flexWrap: "wrap" }}>
+                    <span className="status-pill active" style={{ fontSize: "0.62rem" }}>
+                      ● {fil ? "Verified na Google" : "Verified Google"}
+                    </span>
+                    <span className="layer-count-pill" style={{ textTransform: "capitalize" }}>
+                      {profile?.role || "commuter"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                data-testid="auth_avatar_file_input"
+                style={{ display: "none" }}
+                onChange={(e) => void handleAvatarFileChange(e)}
+              />
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="outline-btn grow"
+                  data-testid="auth_upload_avatar_btn"
+                  disabled={avatarBusy || isSyncing}
+                  style={{ minHeight: 34, fontSize: "0.76rem" }}
+                  onClick={() => fileInputRef.current?.click()}
                 >
-                  {(profile?.displayName || user.email || "M").slice(0, 1).toUpperCase()}
+                  {avatarBusy
+                    ? fil
+                      ? "Ina-upload…"
+                      : "Uploading…"
+                    : fil
+                      ? "📷 Mag-upload ng Profile Photo"
+                      : "📷 Upload Profile Photo"}
+                </button>
+                {profile?.avatarDataUrl && (
+                  <button
+                    type="button"
+                    className="outline-btn"
+                    data-testid="auth_remove_avatar_btn"
+                    disabled={avatarBusy || isSyncing}
+                    style={{ width: "auto", minHeight: 34, padding: "0 12px", fontSize: "0.74rem" }}
+                    onClick={() => void handleRemoveCustomAvatar()}
+                  >
+                    {fil ? "Tanggalin" : "Remove"}
+                  </button>
+                )}
+              </div>
+              {avatarError && (
+                <div className="body-sm" role="alert" style={{ fontSize: "0.72rem", color: "#b91c1c" }}>
+                  {avatarError}
                 </div>
               )}
-              <div className="grow" style={{ minWidth: 0 }}>
-                <div
-                  className="title-sm"
-                  style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-                >
-                  {profile?.displayName || user.displayName || "Marinduque Commuter"}
-                </div>
-                <div
-                  className="body-sm"
-                  style={{
-                    fontSize: "0.74rem",
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis"
-                  }}
-                >
-                  {profile?.email || user.email || ""}
-                </div>
-                <div className="row" style={{ gap: 6, marginTop: 3, flexWrap: "wrap" }}>
-                  <span className="status-pill active" style={{ fontSize: "0.62rem" }}>
-                    ● {fil ? "Verified na Google" : "Verified Google"}
-                  </span>
-                  <span className="layer-count-pill" style={{ textTransform: "capitalize" }}>
-                    {profile?.role || "commuter"}
-                  </span>
-                </div>
+              <div className="body-sm" style={{ fontSize: "0.68rem", color: "var(--ink-soft)" }}>
+                {fil
+                  ? "JPG, PNG, o WebP mula sa browser/gallery mo. Awtomatikong nire-resize para ligtas at mabilis."
+                  : "Pick a JPG, PNG, or WebP from your browser/gallery. Auto-resized for safe sync."}
               </div>
             </div>
 
@@ -562,7 +737,12 @@ export const AuthModal: React.FC = () => {
                 <select
                   className="field-input"
                   value={homeMuni}
-                  onChange={(e) => setHomeMuni(e.target.value as MunicipalityName)}
+                  onChange={(e) => {
+                    setHomeMuni(e.target.value as MunicipalityName);
+                    setHomeBarangay("");
+                    setGpsCoords(null);
+                    setGpsStatus(null);
+                  }}
                 >
                   {MUNI_CENTERS.map(([mName]) => (
                     <option key={mName} value={mName}>
@@ -571,6 +751,78 @@ export const AuthModal: React.FC = () => {
                   ))}
                 </select>
               </label>
+
+              <label className="stack-4">
+                <span className="label-xs">
+                  {fil ? "BARANGAY / SARILING STARTING POINT" : "HOME BARANGAY (STARTING POINT)"}
+                </span>
+                <select
+                  className="field-input"
+                  data-testid="auth_home_barangay_select"
+                  value={homeBarangay}
+                  onChange={(e) => {
+                    setHomeBarangay(e.target.value);
+                    setGpsCoords(null);
+                    setGpsStatus(null);
+                  }}
+                >
+                  <option value="">
+                    {fil ? `Sentro ng ${homeMuni}` : `${homeMuni} Town Center`}
+                  </option>
+                  {muniBarangays.map((b) => (
+                    <option key={b.id} value={b.name}>
+                      Brgy. {b.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <button
+                type="button"
+                className="outline-btn"
+                data-testid="auth_use_gps_btn"
+                disabled={gpsBusy}
+                style={{ minHeight: 34, fontSize: "0.76rem" }}
+                onClick={handleUseCurrentGps}
+              >
+                {gpsBusy
+                  ? fil
+                    ? "Kinukuha ang iyong GPS…"
+                    : "Getting GPS location…"
+                  : fil
+                    ? "📍 Gamitin ang Aking GPS bilang Starting Point"
+                    : "📍 Use My GPS as Starting Point"}
+              </button>
+
+              {gpsStatus && (
+                <div
+                  className="body-sm"
+                  style={{
+                    fontSize: "0.72rem",
+                    color: gpsCoords ? "#059669" : "var(--ink-soft)"
+                  }}
+                >
+                  {gpsStatus}
+                </div>
+              )}
+
+              <div
+                className="body-sm"
+                data-testid="auth_coordinate_privacy_note"
+                style={{
+                  fontSize: "0.72rem",
+                  lineHeight: 1.45,
+                  color: "var(--ink-soft)",
+                  padding: "6px 8px",
+                  borderRadius: 8,
+                  background: "var(--surface-2)"
+                }}
+              >
+                🔒{" "}
+                {fil
+                  ? "Pribado: Ikaw lang ang nakakakita ng iyong starting point at coordinates. Hindi ito makikita ng ibang users."
+                  : "Private: Only you can see your starting point and coordinates. They are strictly hidden from all other users."}
+              </div>
 
               <button
                 type="submit"

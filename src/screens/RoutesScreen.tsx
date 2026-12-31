@@ -119,13 +119,25 @@ export const RoutesScreen: React.FC = () => {
               </button>
             </div>
           </div>
-          <input
-            className="field-input"
-            type="search"
-            placeholder="Search terminals, ports, or towns…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <div className="row" style={{ gap: 6, alignItems: "center" }}>
+            <input
+              className="field-input grow"
+              type="search"
+              placeholder="Search terminals, ports, or towns…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button
+                type="button"
+                className="card-close-btn"
+                aria-label="Clear terminal search"
+                onClick={() => setSearch("")}
+              >
+                ✕
+              </button>
+            )}
+          </div>
           <div className="chip-scroll">
             {(
               [
@@ -244,13 +256,25 @@ export const RoutesScreen: React.FC = () => {
           </div>
         </div>
 
-        <input
-          className="field-input"
-          type="search"
-          placeholder="Search routes, towns, or codes…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div className="row" style={{ gap: 6, alignItems: "center" }}>
+          <input
+            className="field-input grow"
+            type="search"
+            placeholder="Search routes, towns, or codes…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search && (
+            <button
+              type="button"
+              className="card-close-btn"
+              aria-label="Clear route search"
+              onClick={() => setSearch("")}
+            >
+              ✕
+            </button>
+          )}
+        </div>
 
         <div className="chip-scroll">
           {(
@@ -385,7 +409,7 @@ export const RoutesScreen: React.FC = () => {
                     <div>
                       <strong style={{ color: "var(--primary)" }}>{formatPeso(amt)}</strong>{" "}
                       <span className="body-sm">
-                        {prefs.fareType === "discounted" ? "(20% off)" : "(Regular)"}
+                        {prefs.fareType === "discounted" ? "(Discounted)" : "(Regular)"}
                       </span>
                     </div>
                   ) : (

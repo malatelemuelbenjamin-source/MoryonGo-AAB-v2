@@ -1,103 +1,52 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { SubHeader } from "../../components/SubHeader";
 import { useMoryon } from "../../context/MoryonContext";
-import type { GeoPoint, InfoTopic, RideReport, RouteIssue, TripPlan } from "../../types/moryon";
-import { formatPeso } from "../../utils/geoMath";
+import type { InfoTopic, RideReport, RouteIssue } from "../../types/moryon";
 
 export const SaniScreen: React.FC = () => {
-  const { saniMessages, stops, sendSaniMessage, planAndFocusTrip, goBackFromSub } = useMoryon();
-  const [input, setInput] = useState("");
-  const listRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (listRef.current) {
-      listRef.current.scrollTop = listRef.current.scrollHeight;
-    }
-  }, [saniMessages.length]);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!input.trim()) return;
-    sendSaniMessage(input);
-    setInput("");
-  };
+  const { goBackFromSub, navigateTab, openSubScreen } = useMoryon();
 
   return (
     <div className="sani-wrap">
       <SubHeader
         title="SANI Assistant"
-        subtitle="Marinduque commute helper · Jeepney & Tricycle"
+        subtitle="Coming soon · In maintenance · Version 2.8 (7)"
         onBack={goBackFromSub}
       />
-      <div ref={listRef} className="sani-messages">
-        {saniMessages.map((m) => (
-          <React.Fragment key={m.id}>
-            <div className={`bubble ${m.fromUser ? "user" : "bot"}`}>
-              <div style={{ whiteSpace: "pre-line" }}>{m.text}</div>
-              {m.plan ? (() => {
-                const p: TripPlan = m.plan;
-                const firstCoord = p.geometry?.[0];
-                const lastCoord = p.geometry?.[p.geometry.length - 1];
-                const fromStop = stops.find((s) => s.name === p.fromName);
-                const toStop = stops.find((s) => s.name === p.toName);
-                const fromPt: GeoPoint | null = fromStop
-                  ? { name: fromStop.name, lat: fromStop.lat, lng: fromStop.lng }
-                  : firstCoord
-                    ? { name: p.fromName, lat: firstCoord[1], lng: firstCoord[0] }
-                    : null;
-                const toPt: GeoPoint | null = toStop
-                  ? { name: toStop.name, lat: toStop.lat, lng: toStop.lng }
-                  : lastCoord
-                    ? { name: p.toName, lat: lastCoord[1], lng: lastCoord[0] }
-                    : null;
-                if (!fromPt || !toPt) return null;
-                return (
-                  <button
-                    className="outline-btn"
-                    type="button"
-                    style={{
-                      marginTop: 8,
-                      minHeight: 38,
-                      borderColor: "var(--leaf)",
-                      color: "var(--leaf)",
-                      background: "var(--leaf-soft)"
-                    }}
-                    onClick={() => planAndFocusTrip(fromPt, toPt)}
-                  >
-                    Show this route on Map (
-                    {p.totalFare ? formatPeso(p.totalFare) : "Ask driver"})
-                  </button>
-                );
-              })() : null}
-            </div>
-            {!m.fromUser && m.suggestions && m.suggestions.length > 0 ? (
-              <div className="chip-scroll">
-                {m.suggestions.map((s) => (
-                  <button
-                    key={s}
-                    className="filter-chip"
-                    type="button"
-                    onClick={() => sendSaniMessage(s)}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </React.Fragment>
-        ))}
+      <div className="scroll-body">
+        <div
+          className="moryon-card pad-14 stack-12"
+          data-testid="sani_coming_soon_card"
+          style={{ textAlign: "center", padding: "30px 18px" }}
+        >
+          <div style={{ fontSize: "2.4rem" }} aria-hidden="true">
+            🤖🛠️
+          </div>
+          <div className="title-md">SANI Assistant — Coming Soon</div>
+          <p className="body-sm" style={{ lineHeight: 1.55, maxWidth: 400, margin: "0 auto" }}>
+            Inaayos pa ang feature na ito. Sa ngayon, gamitin muna ang Mapa, Mga Ruta, at Fare
+            Guide.
+          </p>
+          <div className="row" style={{ justifyContent: "center", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+            <button
+              type="button"
+              className="crimson-btn"
+              style={{ width: "auto", minHeight: 38, padding: "0 16px" }}
+              onClick={() => navigateTab("map")}
+            >
+              🗺️ Buksan ang Mapa
+            </button>
+            <button
+              type="button"
+              className="outline-btn"
+              style={{ width: "auto", minHeight: 38, padding: "0 16px" }}
+              onClick={() => openSubScreen("fare_guide")}
+            >
+              🧾 Fare Guide
+            </button>
+          </div>
+        </div>
       </div>
-      <form className="sani-composer" onSubmit={handleSubmit}>
-        <input
-          className="field-input grow"
-          placeholder="Ask SANI in English or Filipino…"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-        />
-        <button className="crimson-btn" type="submit" style={{ width: 48, padding: 0 }}>
-          ➤
-        </button>
-      </form>
     </div>
   );
 };
@@ -309,7 +258,7 @@ const INFO_PAGES: Record<InfoTopic, { title: string; sub: string; sections: [str
     sections: [
       [
         "Live GPS & Smart Ride",
-        "Device GPS is read only when you activate Live GPS Tracking or Smart Ride Tracking after signing in, and never uses simulated coordinates."
+        "Device GPS is used only when you turn on tracking or set your starting point, and stays private to your account."
       ],
       [
         "Approved fares & weather layers",
@@ -322,8 +271,8 @@ const INFO_PAGES: Record<InfoTopic, { title: string; sub: string; sections: [str
     sub: "Need help navigating Marinduque?",
     sections: [
       [
-        "Ask SANI first",
-        "Use the built-in SANI assistant on the Map or More tab for Jeepney & Tricycle guidance in English or Filipino."
+        "SANI Assistant (Coming soon)",
+        "SANI Assistant and the Community / E-Tanong Portal are currently in maintenance and will return in a future update. For now, use the Map, Routes, and Fare Guide portals."
       ],
       [
         "Drivers publishing fares",
@@ -346,6 +295,10 @@ const INFO_PAGES: Record<InfoTopic, { title: string; sub: string; sections: [str
       [
         "Open road geometry",
         "Place coordinates and road paths are built on OpenStreetMap and OSRM road geometry."
+      ],
+      [
+        "Version",
+        "MoryonGo 2.8 (7)"
       ],
       [
         "Independence notice",

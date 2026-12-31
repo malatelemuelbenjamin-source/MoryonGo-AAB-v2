@@ -18,6 +18,7 @@ import {
 } from "../services/offlineService";
 import { buildMergedIslandSettlements } from "../data/marinduqueSettlements";
 import { BASELINE_ENV_FEATURES } from "../data/marinduqueLegendData";
+import { DEFAULT_NEUTRAL_ORIGIN, readStoredHomeOrigin } from "../utils/homeOrigin";
 import {
   collectNearbyCachedBuildings,
   collectNearbyCachedCellData,
@@ -284,7 +285,8 @@ export type ActiveModal =
     }
   | { type: "smart_ride_completion"; record: SmartRideHistoryRecord }
   | { type: "fare_calculator"; initialRouteId?: string | null }
-  | { type: "auth" };
+  | { type: "auth" }
+  | { type: "welcome_guide" };
 
 export interface CameraState {
   lat: number;
@@ -918,7 +920,12 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   // Trip Planning & Active Navigation
-  const [originPoint, setOriginPoint] = useState<GeoPoint>({ name: "Boac Town Center", lat: 13.44661, lng: 121.84173 });
+  const [originPoint, setOriginPoint] = useState<GeoPoint>(() => {
+    const stored = readStoredHomeOrigin(null);
+    return stored
+      ? { name: stored.name, lat: stored.lat, lng: stored.lng }
+      : { ...DEFAULT_NEUTRAL_ORIGIN };
+  });
   const [destinationPoint, setDestinationPoint] = useState<GeoPoint | null>(null);
   const [activePlan, setActivePlan] = useState<TripPlan | null>(null);
   const [tripOptions, setTripOptions] = useState<TripOption[]>([]);

@@ -6,6 +6,7 @@ import { AuthProvider } from "./context/AuthContext";
 import { MoryonProvider, useMoryon } from "./context/MoryonContext";
 import { NightVisionProvider } from "./context/NightVisionContext";
 import { WeatherProvider } from "./context/WeatherContext";
+import { hasSeenWelcomeGuide } from "./utils/homeOrigin";
 import { CommunityScreen } from "./screens/CommunityScreen";
 import { MapScreen } from "./screens/MapScreen";
 import { MoreScreen } from "./screens/MoreScreen";
@@ -53,6 +54,10 @@ const AppShellContent: React.FC = () => {
         url.searchParams.delete("apk_callback");
         url.searchParams.delete("apk_state");
         window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+        return;
+      }
+      if (!hasSeenWelcomeGuide()) {
+        setActiveModal({ type: "welcome_guide" });
       }
     } catch {
       // Ignore malformed URLs

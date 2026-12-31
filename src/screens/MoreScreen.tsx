@@ -115,11 +115,11 @@ export const MoreScreen: React.FC = () => {
           }}
         >
           <div className="row" style={{ gap: 12, alignItems: "center" }}>
-            {authProfile?.photoURL ? (
+            {authProfile?.avatarDataUrl || authProfile?.photoURL ? (
               <img
-                src={authProfile.photoURL}
+                src={authProfile.avatarDataUrl || authProfile.photoURL || undefined}
                 alt={authProfile.displayName}
-                referrerPolicy="no-referrer"
+                referrerPolicy={authProfile.avatarDataUrl ? undefined : "no-referrer"}
                 style={{
                   width: 48,
                   height: 48,
@@ -178,7 +178,7 @@ export const MoreScreen: React.FC = () => {
               <div className="row" style={{ marginTop: 4, gap: 6, flexWrap: "wrap" }}>
                 <span className="mode-badge tricycle">
                   {authUser
-                    ? `● ${authProfile?.homeMunicipality || "Boac"} · ${(authProfile?.discountType || "regular").toUpperCase()}`
+                    ? `● ${authProfile?.homeBarangay ? `Brgy. ${authProfile.homeBarangay}, ` : ""}${authProfile?.homeMunicipality || "Boac"} · ${(authProfile?.discountType || "regular").toUpperCase()}`
                     : "● MoryonGo Marinduque"}
                 </span>
               </div>
@@ -1011,7 +1011,7 @@ export const MoreScreen: React.FC = () => {
             <span className="more-row-icon">💳</span>
             <div className="grow">
               <div className="title-sm">Fare guide</div>
-              <div className="body-sm">Jeepney, Tricycle &amp; Ferry official fares (read-only for commuters)</div>
+              <div className="body-sm">Jeepney, Tricycle &amp; Ferry fares across Marinduque</div>
             </div>
             <span style={{ color: "var(--ink-soft)" }}>›</span>
           </button>
@@ -1117,8 +1117,21 @@ export const MoreScreen: React.FC = () => {
           <button className="more-row" type="button" onClick={() => openSubScreen("sani")}>
             <span className="more-row-icon">🤖</span>
             <div className="grow">
-              <div className="title-sm">SANI assistant</div>
-              <div className="body-sm">Ask Jeepney &amp; Tricycle directions and fares in English or Filipino</div>
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="title-sm">SANI assistant</span>
+                <span
+                  className="status-pill"
+                  style={{
+                    fontSize: "0.62rem",
+                    background: "rgba(251,191,36,0.18)",
+                    color: "#92400e",
+                    border: "1px solid rgba(180,83,9,0.28)"
+                  }}
+                >
+                  Coming soon
+                </span>
+              </div>
+              <div className="body-sm">In maintenance · Lalabas sa susunod na update (v2.8)</div>
             </div>
             <span style={{ color: "var(--ink-soft)" }}>›</span>
           </button>
@@ -1143,6 +1156,22 @@ export const MoreScreen: React.FC = () => {
         </div>
 
         <div className="moryon-card" style={{ overflow: "hidden" }}>
+          <button
+            className="more-row"
+            type="button"
+            data-testid="more_open_welcome_guide_btn"
+            onClick={() => setActiveModal({ type: "welcome_guide" })}
+          >
+            <span className="more-row-icon">📘</span>
+            <div className="grow">
+              <div className="title-sm">Mga Poster at Gabay (Tagalog)</div>
+              <div className="body-sm" style={{ fontSize: "0.72rem" }}>
+                Welcome posters, starting point, profile photo at privacy guide
+              </div>
+            </div>
+            <span style={{ color: "var(--ink-soft)" }}>›</span>
+          </button>
+          <div className="h-divider" />
           <button className="more-row" type="button" onClick={() => openSubScreen("info", "about")}>
             <span className="more-row-icon">ℹ️</span>
             <div className="grow">
@@ -1213,7 +1242,7 @@ export const MoreScreen: React.FC = () => {
         </button>
 
         <p className="body-sm" style={{ textAlign: "center", padding: "8px 0" }}>
-          MoryonGo Version 2.7 (6) · Built for Marinduque commuters
+          MoryonGo Version 2.8 (7) · Built for Marinduque commuters
           <br />
           Developed by Lemuel Benjamin O. Malate
           <br />

@@ -1,9 +1,8 @@
-export const HOSTED_BROWSER_AUTH_APP_URL =
-  "https://ais-pre-hxafsjyhvzjmdqvmobd2zq-981372527193.asia-southeast1.run.app";
+export const HOSTED_BROWSER_AUTH_APP_URL = "https://www.moryongo.online";
 
 export const ALLOWED_BROWSER_AUTH_HOSTS = new Set<string>([
-  "moryongo.online",
   "www.moryongo.online",
+  "moryongo.online",
   "ais-pre-hxafsjyhvzjmdqvmobd2zq-981372527193.asia-southeast1.run.app",
   "ais-dev-hxafsjyhvzjmdqvmobd2zq-981372527193.asia-southeast1.run.app",
   "gen-lang-client-0478259006.firebaseapp.com"

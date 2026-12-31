@@ -695,7 +695,7 @@ export const RideLogsPanel: React.FC = () => {
                       ) : null}
                       {entry.discountApplied && entry.discountAmountPhp ? (
                         <div className="row-between">
-                          <span>20% Statutory Discount</span>
+                          <span>Discount</span>
                           <span style={{ color: "var(--leaf)" }}>
                             −{formatPeso(entry.discountAmountPhp)}
                           </span>

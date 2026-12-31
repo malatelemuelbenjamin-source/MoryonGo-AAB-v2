@@ -43,6 +43,18 @@ import {
   invokeAndroidBrowserAuthFallback
 } from "../services/androidAuthFallback";
 import { isBundledAndroidWebView } from "../utils/platform";
+import {
+  readStoredCustomAvatar,
+  sanitizeAvatarDataUrl,
+  writeStoredCustomAvatar
+} from "../utils/avatarUpload";
+import {
+  DEFAULT_NEUTRAL_ORIGIN,
+  formatHomeOriginName,
+  normalizeHomeCoords,
+  readStoredHomeOrigin,
+  writeStoredHomeOrigin
+} from "../utils/homeOrigin";
 
 export type CommuterDiscountType = "regular" | "student" | "senior" | "pwd";
 export type UserRole = "commuter" | "driver" | "admin";
@@ -52,9 +64,13 @@ export interface MoryonUserProfile {
   displayName: string;
   email: string;
   photoURL: string | null;
+  avatarDataUrl: string | null;
   role: UserRole;
   discountType: CommuterDiscountType;
   homeMunicipality: MunicipalityName;
+  homeBarangay: string | null;
+  homeLat: number | null;
+  homeLng: number | null;
   language: "en" | "fil";
 }
 
@@ -85,8 +101,12 @@ interface AuthContextValue {
   signOutUser: () => Promise<void>;
   updateProfileSettings: (patch: {
     displayName?: string;
+    avatarDataUrl?: string | null;
     discountType?: CommuterDiscountType;
     homeMunicipality?: MunicipalityName;
+    homeBarangay?: string | null;
+    homeLat?: number | null;
+    homeLng?: number | null;
     language?: "en" | "fil";
   }) => Promise<boolean>;
   syncCloudData: (silent?: boolean) => Promise<CloudSyncSummary | null>;
@@ -343,6 +363,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     addSavedPlace,
     rideLogs,
     addRideLog,
+    setOriginPoint,
+    setCamera,
     showToast
   } = useMoryon();
 
@@ -382,6 +404,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ).trim();
     const defaultDiscount: CommuterDiscountType =
       prefsRef.current.fareType === "discounted" ? "student" : "regular";
+    const storedOrigin = readStoredHomeOrigin(fbUser.uid);
     return {
       uid: fbUser.uid,
       displayName: sanitizeText(
@@ -391,12 +414,56 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ),
       email: resolvedEmail,
       photoURL: sanitizeHttpsUrl(fbUser.photoURL),
+      avatarDataUrl: readStoredCustomAvatar(fbUser.uid),
       role: "commuter",
       discountType: defaultDiscount,
-      homeMunicipality: "Boac",
+      homeMunicipality: storedOrigin?.municipality ?? "Boac",
+      homeBarangay: storedOrigin?.barangay ?? null,
+      homeLat: storedOrigin?.lat ?? null,
+      homeLng: storedOrigin?.lng ?? null,
       language: prefsRef.current.language === "fil" ? "fil" : "en"
     };
   }, []);
+
+  const applyScopedHomeOrigin = useCallback(
+    (
+      uid: string | null,
+      municipality?: MunicipalityName,
+      barangay?: string | null,
+      lat?: number | null,
+      lng?: number | null,
+      recenter = false
+    ) => {
+      const coords = normalizeHomeCoords(lat, lng);
+      if (uid && municipality && coords) {
+        const name = formatHomeOriginName(municipality, barangay);
+        writeStoredHomeOrigin(uid, {
+          name,
+          municipality,
+          barangay: barangay || null,
+          lat: coords.lat,
+          lng: coords.lng,
+          source: barangay ? "barangay" : "municipality",
+          updatedAtMs: Date.now()
+        });
+        setOriginPoint({ name, lat: coords.lat, lng: coords.lng });
+        if (recenter) {
+          setCamera((c) => ({ ...c, lat: coords.lat, lng: coords.lng, zoom: Math.max(c.zoom, 13.5) }));
+        }
+        return;
+      }
+      const stored = readStoredHomeOrigin(uid);
+      if (stored) {
+        setOriginPoint({ name: stored.name, lat: stored.lat, lng: stored.lng });
+        if (recenter) {
+          setCamera((c) => ({ ...c, lat: stored.lat, lng: stored.lng, zoom: Math.max(c.zoom, 13.5) }));
+        }
+      } else {
+        setOriginPoint({ ...DEFAULT_NEUTRAL_ORIGIN });
+      }
+    },
+    [setCamera, setOriginPoint]
+  );
 
   const ensureUserProfile = useCallback(
     async (fbUser: User): Promise<MoryonUserProfile | null> => {
@@ -414,6 +481,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const userRef = doc(db, "users", fbUser.uid);
 
       const loadProfileFromSnap = (data: Record<string, unknown>): MoryonUserProfile => {
+        const storedOrigin = readStoredHomeOrigin(fbUser.uid);
+        const homeMuni = normalizeMunicipality(data.homeMunicipality);
+        const rawBrgy =
+          typeof data.homeBarangay === "string" && data.homeBarangay.trim().length > 0
+            ? sanitizeText(data.homeBarangay, 100, "")
+            : storedOrigin?.barangay ?? null;
+        const remoteCoords = normalizeHomeCoords(data.homeLat, data.homeLng);
+        const resolvedLat = remoteCoords ? remoteCoords.lat : storedOrigin?.lat ?? null;
+        const resolvedLng = remoteCoords ? remoteCoords.lng : storedOrigin?.lng ?? null;
+        const resolvedAvatar =
+          sanitizeAvatarDataUrl(data.avatarDataUrl) ?? readStoredCustomAvatar(fbUser.uid);
         const loaded: MoryonUserProfile = {
           uid: fbUser.uid,
           displayName: sanitizeText(
@@ -425,12 +503,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           photoURL: sanitizeHttpsUrl(
             typeof data.photoURL === "string" ? data.photoURL : fbUser.photoURL
           ),
+          avatarDataUrl: resolvedAvatar,
           role: normalizeRole(data.role),
           discountType: normalizeDiscount(data.discountType),
-          homeMunicipality: normalizeMunicipality(data.homeMunicipality),
+          homeMunicipality: homeMuni,
+          homeBarangay: rawBrgy || null,
+          homeLat: resolvedLat,
+          homeLng: resolvedLng,
           language: data.language === "fil" ? "fil" : "en"
         };
+        if (sanitizeAvatarDataUrl(data.avatarDataUrl)) {
+          writeStoredCustomAvatar(fbUser.uid, sanitizeAvatarDataUrl(data.avatarDataUrl));
+        }
         setProfile(loaded);
+        applyScopedHomeOrigin(
+          fbUser.uid,
+          loaded.homeMunicipality,
+          loaded.homeBarangay,
+          loaded.homeLat,
+          loaded.homeLng,
+          false
+        );
         const targetFareType = loaded.discountType === "regular" ? "regular" : "discounted";
         if (prefsRef.current.fareType !== targetFareType) {
           updatePrefs({ fareType: targetFareType });
@@ -487,12 +580,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             displayName: defaultName,
             email: resolvedEmail,
             photoURL: safePhoto,
+            avatarDataUrl: null,
             role: "commuter",
             discountType: defaultDiscount,
             homeMunicipality: "Boac",
+            homeBarangay: null,
+            homeLat: null,
+            homeLng: null,
             language: lang
           };
           setProfile(created);
+          applyScopedHomeOrigin(fbUser.uid, "Boac", null, null, null, false);
           return created;
         } catch (readErr) {
           if (readErr instanceof Error && readErr.message.startsWith("{")) {
@@ -512,7 +610,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     },
-    [updatePrefs]
+    [applyScopedHomeOrigin, updatePrefs]
   );
 
   const syncCloudData = useCallback(
@@ -556,7 +654,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   lp.label.toLowerCase() === label.toLowerCase())
             );
             if (!existsLocally) {
-              addSavedPlace({ label, name, lat, lng });
+              addSavedPlace({ label, name, lat, lng }, { id: docSnap.id, silent: true });
               placesDownloaded++;
             }
           });
@@ -645,7 +743,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     : null,
                 fareStatus,
                 notes: typeof d.notes === "string" ? d.notes.slice(0, 400) : undefined
-              });
+              }, { silent: true });
               logsDownloaded++;
             }
           });
@@ -750,6 +848,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [ensureUserProfile, addSavedPlace, addRideLog, showToast, fil]
   );
 
+  const autoSyncReadyUidRef = useRef<string | null>(null);
+  const lastAutoSyncedSigRef = useRef<string>("");
+
+  const currentDataSig = useMemo(() => {
+    const placeIds = savedPlaces.slice(0, 25).map((p) => p.id).join(",");
+    const logIds = rideLogs.slice(0, 25).map((l) => `${l.id}:${l.startedAtMs}`).join(",");
+    return `${savedPlaces.length}|${placeIds}#${rideLogs.length}|${logIds}`;
+  }, [savedPlaces, rideLogs]);
+  const currentDataSigRef = useRef(currentDataSig);
+  currentDataSigRef.current = currentDataSig;
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       setUser(fbUser);
@@ -758,18 +867,73 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setProfile(null);
         setLastSync(null);
         didInitialSyncUidRef.current = null;
+        autoSyncReadyUidRef.current = null;
+        lastAutoSyncedSigRef.current = "";
+        applyScopedHomeOrigin(null, undefined, null, null, null, false);
         return;
       }
       if (didInitialSyncUidRef.current !== fbUser.uid) {
         didInitialSyncUidRef.current = fbUser.uid;
-        void ensureUserProfile(fbUser).catch(() => {
-          // Non-fatal offline boot; keep local commuter profile ready until manual sync
-          setProfile((prev) => prev ?? buildLocalFallbackProfile(fbUser));
-        });
+        void ensureUserProfile(fbUser)
+          .then(async () => {
+            await syncCloudData(true);
+            lastAutoSyncedSigRef.current = currentDataSigRef.current;
+            autoSyncReadyUidRef.current = fbUser.uid;
+          })
+          .catch(() => {
+            // Non-fatal offline boot; keep local commuter profile ready until manual sync
+            const fallback = buildLocalFallbackProfile(fbUser);
+            setProfile((prev) => prev ?? fallback);
+            applyScopedHomeOrigin(
+              fbUser.uid,
+              fallback.homeMunicipality,
+              fallback.homeBarangay,
+              fallback.homeLat,
+              fallback.homeLng,
+              false
+            );
+            lastAutoSyncedSigRef.current = currentDataSigRef.current;
+            autoSyncReadyUidRef.current = fbUser.uid;
+          });
       }
     });
     return () => unsub();
-  }, [buildLocalFallbackProfile, ensureUserProfile]);
+  }, [applyScopedHomeOrigin, buildLocalFallbackProfile, ensureUserProfile, syncCloudData]);
+
+  // Automatically save new saved places & ride logs (km) to the signed-in user's private cloud account
+  useEffect(() => {
+    if (!user?.uid || !user.emailVerified) return;
+    if (autoSyncReadyUidRef.current !== user.uid) return;
+    if (lastAutoSyncedSigRef.current === currentDataSig) return;
+    const timer = window.setTimeout(() => {
+      if (auth.currentUser?.uid !== user.uid) return;
+      lastAutoSyncedSigRef.current = currentDataSigRef.current;
+      void syncCloudData(true);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [user, currentDataSig, syncCloudData]);
+
+  // Flush any pending unsaved changes immediately when user leaves or closes the app
+  useEffect(() => {
+    if (!user?.uid || !user.emailVerified || typeof window === "undefined") return;
+    const flushPendingSave = () => {
+      if (autoSyncReadyUidRef.current !== user.uid) return;
+      if (lastAutoSyncedSigRef.current === currentDataSigRef.current) return;
+      lastAutoSyncedSigRef.current = currentDataSigRef.current;
+      void syncCloudData(true);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        flushPendingSave();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", flushPendingSave);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", flushPendingSave);
+    };
+  }, [user, syncCloudData]);
 
   const maybeEmitApkReturnCallback = useCallback(
     (userCredential: Awaited<ReturnType<typeof signInWithPopup>> | null | undefined): boolean => {
@@ -1133,17 +1297,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(null);
       setLastSync(null);
       didInitialSyncUidRef.current = null;
+      applyScopedHomeOrigin(null, undefined, null, null, null, false);
       showToast(fil ? "Naka-sign out ka na." : "Signed out of MoryonGo.");
     } catch (err) {
       setAuthError(friendlyAuthError(err, fil));
     }
-  }, [showToast, fil]);
+  }, [applyScopedHomeOrigin, showToast, fil]);
 
   const updateProfileSettings = useCallback(
     async (patch: {
       displayName?: string;
+      avatarDataUrl?: string | null;
       discountType?: CommuterDiscountType;
       homeMunicipality?: MunicipalityName;
+      homeBarangay?: string | null;
+      homeLat?: number | null;
+      homeLng?: number | null;
       language?: "en" | "fil";
     }): Promise<boolean> => {
       const currentUser = auth.currentUser;
@@ -1160,21 +1329,86 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const nextLang: "en" | "fil" =
         (patch.language ?? activeProfile.language) === "fil" ? "fil" : "en";
 
+      const hasAvatarPatch = Object.prototype.hasOwnProperty.call(patch, "avatarDataUrl");
+      const nextAvatar = hasAvatarPatch
+        ? patch.avatarDataUrl === null
+          ? null
+          : sanitizeAvatarDataUrl(patch.avatarDataUrl)
+        : activeProfile.avatarDataUrl ?? null;
+
+      const hasBarangayPatch = Object.prototype.hasOwnProperty.call(patch, "homeBarangay");
+      const nextBarangay = hasBarangayPatch
+        ? patch.homeBarangay && patch.homeBarangay.trim().length > 0
+          ? sanitizeText(patch.homeBarangay, 100, "")
+          : null
+        : activeProfile.homeBarangay ?? null;
+
+      const hasLatPatch = Object.prototype.hasOwnProperty.call(patch, "homeLat");
+      const hasLngPatch = Object.prototype.hasOwnProperty.call(patch, "homeLng");
+      const nextLat = hasLatPatch
+        ? patch.homeLat === null
+          ? null
+          : typeof patch.homeLat === "number" && Number.isFinite(patch.homeLat) && patch.homeLat >= -90 && patch.homeLat <= 90
+            ? Number(patch.homeLat.toFixed(6))
+            : activeProfile.homeLat
+        : activeProfile.homeLat;
+      const nextLng = hasLngPatch
+        ? patch.homeLng === null
+          ? null
+          : typeof patch.homeLng === "number" && Number.isFinite(patch.homeLng) && patch.homeLng >= -180 && patch.homeLng <= 180
+            ? Number(patch.homeLng.toFixed(6))
+            : activeProfile.homeLng
+        : activeProfile.homeLng;
+      const validNextCoords = normalizeHomeCoords(nextLat, nextLng);
+
+      const corePayload: Record<string, unknown> = {
+        displayName: nextDisplayName,
+        photoURL: sanitizeHttpsUrl(currentUser.photoURL ?? activeProfile.photoURL),
+        discountType: nextDiscount,
+        homeMunicipality: nextMuni,
+        language: nextLang,
+        updatedAt: serverTimestamp()
+      };
+      const extendedPayload: Record<string, unknown> = { ...corePayload };
+      if (hasAvatarPatch) {
+        extendedPayload.avatarDataUrl = nextAvatar;
+      }
+      if (hasBarangayPatch) {
+        extendedPayload.homeBarangay = nextBarangay;
+      }
+      if (hasLatPatch || hasLngPatch) {
+        extendedPayload.homeLat = validNextCoords ? validNextCoords.lat : null;
+        extendedPayload.homeLng = validNextCoords ? validNextCoords.lng : null;
+      }
+      const hasExtendedFields = hasAvatarPatch || hasBarangayPatch || hasLatPatch || hasLngPatch;
+
+      // Always keep uid-scoped local backup so custom photo & home origin work on-device even if rules deploy is pending
+      if (hasAvatarPatch) {
+        writeStoredCustomAvatar(currentUser.uid, nextAvatar);
+      }
+
       const path = `users/${currentUser.uid}`;
       const userRef = doc(db, "users", currentUser.uid);
       setIsSyncing(true);
       setAuthError(null);
+      let syncedExtendedToCloud = true;
       try {
         try {
           await ensureUserProfile(currentUser);
-          await updateDoc(userRef, {
-            displayName: nextDisplayName,
-            photoURL: sanitizeHttpsUrl(currentUser.photoURL ?? activeProfile.photoURL),
-            discountType: nextDiscount,
-            homeMunicipality: nextMuni,
-            language: nextLang,
-            updatedAt: serverTimestamp()
-          });
+          try {
+            await updateDoc(userRef, extendedPayload);
+          } catch (extErr) {
+            const code =
+              typeof extErr === "object" && extErr !== null && "code" in extErr
+                ? String((extErr as { code?: unknown }).code ?? "")
+                : "";
+            if (hasExtendedFields && code.includes("permission-denied")) {
+              syncedExtendedToCloud = false;
+              await updateDoc(userRef, corePayload);
+            } else {
+              throw extErr;
+            }
+          }
         } catch (err) {
           handleFirestoreError(err, OperationType.UPDATE, path);
         }
@@ -1182,16 +1416,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const updated: MoryonUserProfile = {
           ...activeProfile,
           displayName: nextDisplayName,
+          avatarDataUrl: nextAvatar,
           discountType: nextDiscount,
           homeMunicipality: nextMuni,
+          homeBarangay: nextBarangay,
+          homeLat: validNextCoords ? validNextCoords.lat : null,
+          homeLng: validNextCoords ? validNextCoords.lng : null,
           language: nextLang
         };
         setProfile(updated);
+        if (hasBarangayPatch || hasLatPatch || hasLngPatch) {
+          applyScopedHomeOrigin(
+            currentUser.uid,
+            updated.homeMunicipality,
+            updated.homeBarangay,
+            updated.homeLat,
+            updated.homeLng,
+            true
+          );
+        }
         updatePrefs({
           fareType: nextDiscount === "regular" ? "regular" : "discounted",
           language: nextLang
         });
-        showToast(fil ? "Nai-save ang profile sa cloud." : "Profile saved to cloud.");
+        if (!syncedExtendedToCloud) {
+          showToast(
+            fil
+              ? "Nai-save ang profile. Naka-save nang pribado sa device ang photo/starting point."
+              : "Profile saved. Photo & starting point saved privately on this device."
+          );
+        } else {
+          showToast(fil ? "Nai-save ang profile sa cloud." : "Profile saved to cloud.");
+        }
         return true;
       } catch {
         setAuthError(
@@ -1204,7 +1460,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsSyncing(false);
       }
     },
-    [buildLocalFallbackProfile, ensureUserProfile, profile, updatePrefs, showToast, fil]
+    [applyScopedHomeOrigin, buildLocalFallbackProfile, ensureUserProfile, profile, updatePrefs, showToast, fil]
   );
 
   const clearAuthError = useCallback(() => {

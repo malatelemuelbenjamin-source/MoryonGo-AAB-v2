@@ -37,8 +37,8 @@ android {
         applicationId = "moryonGoPh.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "2.7"
+        versionCode = 7
+        versionName = "2.8"
     }
 
     signingConfigs {

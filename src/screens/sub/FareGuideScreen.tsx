@@ -73,7 +73,7 @@ export const FareGuideScreen: React.FC = () => {
       <div className="scroll-body">
         <div className="moryon-card pad-14 stack-10">
           <div className="label-xs" style={{ color: "var(--leaf)" }}>
-            ✓ DRIVER-PUBLISHED FARES ONLY · READ-ONLY FOR COMMUTERS
+            OFFICIAL FARES
           </div>
           <div className="chip-wrap">
             <button
@@ -88,7 +88,7 @@ export const FareGuideScreen: React.FC = () => {
               type="button"
               onClick={() => updatePrefs({ fareType: "discounted" })}
             >
-              Student / Senior / PWD (20%)
+              Student / Senior / PWD (Discounted)
             </button>
           </div>
           <div className="chip-wrap">
@@ -423,13 +423,25 @@ export const FareGuideScreen: React.FC = () => {
         ) : tab === "barangays" ? (
           <>
             <div className="moryon-card pad-14 stack-10">
-              <input
-                className="field-input"
-                type="search"
-                placeholder="Search any barangay or municipality…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+              <div className="row" style={{ gap: 6, alignItems: "center" }}>
+                <input
+                  className="field-input grow"
+                  type="search"
+                  placeholder="Search any barangay or municipality…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {search && (
+                  <button
+                    type="button"
+                    className="card-close-btn"
+                    aria-label="Clear barangay search"
+                    onClick={() => setSearch("")}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
               <div className="chip-scroll">
                 <button
                   className={`filter-chip${muniFilter === "All" ? " active" : ""}`}
@@ -454,8 +466,8 @@ export const FareGuideScreen: React.FC = () => {
                 className="body-sm"
               >
                 {publishedCount === 0
-                  ? `0 of ${total} barangays have a driver-published fare for this mode yet. No estimated or fake fares are shown — please ask your Jeepney or Tricycle driver before boarding.`
-                  : `${publishedCount} of ${total} barangays have driver-published fares. Unlisted barangays show "Ask driver" — zero fake prices.`}
+                  ? `Official tricycle fares are available inside the active Zone Fare Matrix portals above (${total} barangays listed below).`
+                  : `${publishedCount} of ${total} barangays have individual driver-published fares. See the active Zone Fare Matrix portals above for official destination rates.`}
               </div>
             </div>
 
@@ -496,18 +508,20 @@ export const FareGuideScreen: React.FC = () => {
                               ? `${b.municipality} · Operator ${rep.authorName} (#${rep.driverBodyNumber})${
                                   rep.note ? ` · ${rep.note}` : ""
                                 }`
-                              : `${b.municipality} · Awaiting driver fare`}
+                            : `${b.municipality} · Check Zone Fare Matrix`}
                           </div>
                         </div>
                         {amt ? (
                           <div style={{ textAlign: "right" }}>
                             <strong style={{ color: "var(--primary)" }}>{formatPeso(amt)}</strong>
                             <div className="label-xs" style={{ color: "var(--leaf)" }}>
-                              {prefs.fareType === "discounted" ? "20% off" : "Driver rate"}
+                              {prefs.fareType === "discounted" ? "Discounted" : "Driver rate"}
                             </div>
                           </div>
                         ) : (
-                          <span className="ask-chip">Ask driver</span>
+                          <span className="status-pill verified" style={{ fontSize: "0.66rem" }}>
+                            Zone Matrix
+                          </span>
                         )}
                       </div>
                     );
@@ -539,18 +553,20 @@ export const FareGuideScreen: React.FC = () => {
                       ? `Operator ${rep.authorName} · #${rep.driverBodyNumber}${
                           rep.note ? ` · ${rep.note}` : ""
                         }`
-                      : "Confirm official fare directly with the operator."}
+                      : "See official fare matrices above or Fare Calculator."}
                   </div>
                 </div>
                 {amt ? (
                   <div style={{ textAlign: "right" }}>
                     <strong style={{ color: "var(--primary)" }}>{formatPeso(amt)}</strong>
                     <div className="label-xs" style={{ color: "var(--leaf)" }}>
-                      {prefs.fareType === "discounted" ? "20% off" : "Driver rate"}
+                      {prefs.fareType === "discounted" ? "Discounted" : "Driver rate"}
                     </div>
                   </div>
                 ) : (
-                  <span className="ask-chip">Ask driver</span>
+                  <span className="status-pill verified" style={{ fontSize: "0.66rem" }}>
+                    Fare Matrix
+                  </span>
                 )}
               </div>
             );
@@ -560,7 +576,7 @@ export const FareGuideScreen: React.FC = () => {
         <div className="moryon-card pad-14 stack-10">
           <div className="title-md">Passenger discount rights</div>
           <p className="body-sm">
-            Students, senior citizens, and persons with disabilities are entitled to a 20% statutory discount on Jeepney and Tricycle fares under Philippine law upon presenting a valid ID.
+            Students, senior citizens, and persons with disabilities are eligible for discounted Jeepney and Tricycle fares upon presenting a valid ID.
           </p>
           <button
             className="outline-btn"

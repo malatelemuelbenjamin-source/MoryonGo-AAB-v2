@@ -237,7 +237,7 @@ export const DriverPortalScreen: React.FC = () => {
         <div className="moryon-card pad-14 stack-10">
           <div className="title-md">Publish official fare</div>
           <p className="body-sm">
-            Commuters can only read fares. Publish real regular fares for any of Marinduque&apos;s 218 barangays or transit routes — 20% Student/Senior/PWD discounts are calculated automatically.
+            Publish regular fares for Marinduque barangays or transit routes. Student, Senior, and PWD discounts apply automatically.
           </p>
           <button
             className="crimson-btn"
@@ -288,7 +288,7 @@ export const DriverPortalScreen: React.FC = () => {
                   </div>
                   {rep.note ? <div className="body-sm">{rep.note}</div> : null}
                   <div className="body-sm" style={{ color: "var(--leaf)" }}>
-                    Regular {formatPeso(rep.fareRegular)} · 20% off {formatPeso(disc)}
+                    Regular {formatPeso(rep.fareRegular)} · Discounted {formatPeso(disc)}
                   </div>
                 </div>
                 <button

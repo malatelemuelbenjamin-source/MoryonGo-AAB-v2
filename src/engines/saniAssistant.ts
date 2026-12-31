@@ -50,7 +50,7 @@ export function answerSaniQuery(params: {
         .filter((l) => l.type === "ride")
         .map((l) => `${l.routeCode} (${l.routeName})`)
         .join(" → ");
-      text = `Take ${legText}. Estimated travel time: ${Math.round(plan.totalMinutes)} min. Fare: ${plan.totalFare ? formatPeso(plan.totalFare) : "Ask driver (no fake fares)"}.`;
+      text = `Take ${legText}. Estimated travel time: ${Math.round(plan.totalMinutes)} min. Fare: ${plan.totalFare ? formatPeso(plan.totalFare) : "Check Fare Guide"}.`;
     } else {
       text = `I couldn't find a direct Jeepney line between ${matched[0].name} and ${matched[1].name}. Transfer via Boac or take a local Tricycle.`;
     }

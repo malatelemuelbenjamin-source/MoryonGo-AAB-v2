@@ -2,6 +2,7 @@ import React from "react";
 import { useMoryon } from "../../context/MoryonContext";
 import { AuthModal } from "./AuthModal";
 import { Building3DViewerModal } from "./Building3DViewerModal";
+import { WelcomeGuideModal } from "./WelcomeGuideModal";
 import {
   AddPlaceModal,
   AdminAddRouteModal,
@@ -98,6 +99,8 @@ export const ModalHost: React.FC = () => {
       return <FareCalculator mode="modal" initialRouteId={activeModal.initialRouteId} />;
     case "auth":
       return <AuthModal />;
+    case "welcome_guide":
+      return <WelcomeGuideModal />;
     default:
       return null;
   }

@@ -794,7 +794,7 @@ export const SmartRideFareAdminPanel: React.FC = () => {
 
           <div className="row-between">
             <span className="body-sm">
-              Eligible for 20% Student / Senior Citizen / PWD discount
+              Eligible for Student / Senior Citizen / PWD discount
             </span>
             <button
               type="button"
