@@ -150,6 +150,7 @@ interface AuthContextValue {
   apkReturnUrl: string | null;
   lastSync: CloudSyncSummary | null;
   lastSuccessfulSyncAtMs: number | null;
+  isAdmin: boolean;
   isSavingProfile: boolean;
   profileSyncStatus: ProfileSyncStatus;
   profileSyncErrorKind: AccountSyncErrorKind | null;
@@ -467,6 +468,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [apkReturnUrl, setApkReturnUrl] = useState<string | null>(null);
   const [lastSync, setLastSync] = useState<CloudSyncSummary | null>(null);
   const [lastSuccessfulSyncAtMs, setLastSuccessfulSyncAtMs] = useState<number | null>(null);
+  const isAdmin =
+    !!user &&
+    user.emailVerified === true &&
+    (user.email || "").toLowerCase() === "lemuelbenjamin.malate@gmail.com";
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileSyncStatus, setProfileSyncStatus] = useState<ProfileSyncStatus>("idle");
   const profileSyncStatusRef = useRef<ProfileSyncStatus>("idle");
@@ -2731,6 +2736,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       apkReturnUrl,
       lastSync,
       lastSuccessfulSyncAtMs,
+      isAdmin,
       isSavingProfile,
       profileSyncStatus,
       profileSyncErrorKind,
@@ -2763,6 +2769,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       apkReturnUrl,
       lastSync,
       lastSuccessfulSyncAtMs,
+      isAdmin,
       isSavingProfile,
       profileSyncStatus,
       profileSyncErrorKind,

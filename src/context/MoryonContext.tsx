@@ -439,6 +439,7 @@ function parseUrlLocation(): { tab: MainTab; subScreen: SubScreen; fareZoneId?: 
     return { tab: "more", subScreen: "tricycle_fare_matrix", fareZoneId: ILAYA_II_ZONE_ID };
   }
   if (p === "driver" || p === "driver-portal") return { tab: "more", subScreen: "driver_portal" };
+  if (p === "admin" || p === "admin-dashboard") return { tab: "more", subScreen: "admin_dashboard" };
   if (p === "dashboard" || p === "live-dashboard") return { tab: "more", subScreen: "live_dashboard" };
   if (p === "weather" || p === "weather-dashboard") return { tab: "more", subScreen: "weather_dashboard" };
   if (p === "heat-effects" || p === "heatvision") return { tab: "more", subScreen: "heat_effects_portal" };

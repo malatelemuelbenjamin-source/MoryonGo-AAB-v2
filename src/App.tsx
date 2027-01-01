@@ -13,6 +13,7 @@ import { MoreScreen } from "./screens/MoreScreen";
 import { RoutesScreen } from "./screens/RoutesScreen";
 import { SavedScreen } from "./screens/SavedScreen";
 import { DriverPortalScreen } from "./screens/sub/DriverPortalScreen";
+import { AdminDashboardScreen } from "./screens/sub/AdminDashboardScreen";
 import { FareGuideScreen } from "./screens/sub/FareGuideScreen";
 import { HeatEffectsPortalScreen } from "./screens/sub/HeatEffectsPortalScreen";
 import { LiveDashboardScreen } from "./screens/sub/LiveDashboardScreen";
@@ -67,7 +68,7 @@ const AppShellContent: React.FC = () => {
   React.useEffect(() => {
     if (typeof document === "undefined" || typeof window === "undefined") return;
     const isPrivateView =
-      tab === "saved" || subScreen === "driver_portal" || subScreen === "ride_logs";
+      tab === "saved" || subScreen === "driver_portal" || subScreen === "ride_logs" || subScreen === "admin_dashboard";
     let robotsMeta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
     if (!robotsMeta) {
       robotsMeta = document.createElement("meta");
@@ -119,6 +120,7 @@ const AppShellContent: React.FC = () => {
     if (subScreen === "fare_guide") return <FareGuideScreen />;
     if (subScreen === "tricycle_fare_matrix") return <TricycleFareMatrixScreen />;
     if (subScreen === "driver_portal") return <DriverPortalScreen />;
+    if (subScreen === "admin_dashboard") return <AdminDashboardScreen />;
     if (subScreen === "live_dashboard") return <LiveDashboardScreen />;
     if (subScreen === "weather_dashboard") return <WeatherDashboardScreen />;
     if (subScreen === "heat_effects_portal") return <HeatEffectsPortalScreen />;

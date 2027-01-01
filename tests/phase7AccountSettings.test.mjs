@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const readSrc = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+
+test("phase7: AuthModal exposes organized account settings sections", () => {
+  const modal = readSrc("src/components/modals/AuthModal.tsx");
+  for (const id of [
+    "auth_account_settings",
+    "auth_personal_information_section",
+    "auth_connected_account_section",
+    "auth_commuter_preferences_section",
+    "auth_saved_commuter_data_section",
+    "auth_data_management_section",
+    "auth_sync_center",
+    "auth_privacy_section",
+    "auth_account_deletion_section",
+    "auth_guest_account_settings"
+  ]) {
+    assert.match(modal, new RegExp(`data-testid="${id}"`));
+  }
+});
+
+test("phase7: reset preferences requires confirmation and preserves protected data", () => {
+  const modal = readSrc("src/components/modals/AuthModal.tsx");
+  assert.match(modal, /data-testid="auth_reset_preferences_btn"/);
+  assert.match(modal, /data-testid="auth_reset_preferences_confirm"/);
+  assert.match(modal, /data-testid="auth_reset_preferences_confirm_btn"/);
+  assert.match(modal, /data-testid="auth_reset_preferences_cancel_btn"/);
+  assert.match(modal, /Profile, saved places, rides, routes, trips, and pending sync are preserved/);
+  assert.match(modal, /handleResetPreferences/);
+});
+
+test("phase7: destructive data actions require explicit confirmation", () => {
+  const modal = readSrc("src/components/modals/AuthModal.tsx");
+  assert.match(modal, /data-testid="auth_delete_saved_place_btn"/);
+  assert.match(modal, /data-testid="auth_confirm_delete_saved_place_btn"/);
+  assert.match(modal, /data-testid="auth_clear_ride_history_btn"/);
+  assert.match(modal, /data-testid="auth_clear_ride_history_confirm"/);
+  assert.match(modal, /data-testid="auth_clear_ride_history_confirm_btn"/);
+  assert.match(modal, /data-testid="auth_delete_ride_btn"/);
+  assert.match(modal, /data-testid="auth_confirm_delete_ride_btn"/);
+  assert.match(modal, /data-testid="auth_edit_ride_btn"/);
+  assert.match(modal, /data-testid="auth_save_ride_edit_btn"/);
+  assert.match(modal, /data-testid="auth_clear_recent_destinations_btn"/);
+  assert.match(modal, /data-testid="auth_clear_recent_destinations_confirm_btn"/);
+  assert.match(modal, /data-testid="auth_remove_saved_route_btn"/);
+  assert.match(modal, /data-testid="auth_confirm_remove_saved_route_btn"/);
+  assert.match(modal, /data-testid="auth_delete_saved_trip_btn"/);
+  assert.match(modal, /data-testid="auth_confirm_delete_saved_trip_btn"/);
+});
+
+test("phase7: sync center exposes retry and privacy/deletion safeguards", () => {
+  const modal = readSrc("src/components/modals/AuthModal.tsx");
+  assert.match(modal, /data-testid="auth_retry_sync_btn"/);
+  assert.match(modal, /data-testid="auth_sync_connection_status"/);
+  assert.match(modal, /data-testid="auth_sync_pending_changes"/);
+  assert.match(modal, /data-testid="auth_sync_last_sync_time"/);
+  assert.match(modal, /data-testid="auth_privacy_stored_data"/);
+  assert.match(modal, /data-testid="auth_account_deletion_plan"/);
+  assert.match(modal, /data-testid="auth_account_deletion_unavailable_btn"/);
+});
+
+test("phase7: guest settings preserve guest data and offer sign-in", () => {
+  const modal = readSrc("src/components/modals/AuthModal.tsx");
+  assert.match(modal, /data-testid="auth_guest_account_settings"/);
+  assert.match(modal, /data-testid="auth_guest_status"/);
+  assert.match(modal, /data-testid="auth_guest_cloud_benefits"/);
+  assert.match(modal, /data-testid="auth_guest_signin_btn"/);
+});

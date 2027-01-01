@@ -26,6 +26,16 @@ import {
   type ProfileFormDraft
 } from "../../utils/profileFormValidation";
 import { isBundledAndroidWebView } from "../../utils/platform";
+import { computeDashboardStats } from "../../utils/dashboardData";
+import { getSavedDataSyncLabel, resolveSavedDataSyncState } from "../../utils/savedDataSync";
+import { SavedDataSyncBanner } from "../SavedDataSyncBanner";
+import {
+  DashboardStatGrid,
+  PreferencesPreview,
+  QuickAccessGrid,
+  RideHistoryPreview,
+  SavedPlacesPreview
+} from "../dashboard/DashboardOverview";
 import { ModalHeader, ModalSheet } from "../ModalSheet";
 
 const DISCOUNT_OPTIONS: readonly {
@@ -40,7 +50,28 @@ const DISCOUNT_OPTIONS: readonly {
 ];
 
 export const AuthModal: React.FC = () => {
-  const { prefs, savedPlaces, rideLogs, allBarangays, closeModal } = useMoryon();
+  const {
+    prefs,
+    updatePrefs,
+    savedPlaces,
+    rideLogs,
+    recentDestinations,
+    savedRouteIds,
+    savedRouteAliases,
+    savedTrips,
+    allBarangays,
+    closeModal,
+    navigateTab,
+    openSubScreen,
+    showToast,
+    deleteSavedPlace,
+    updateRideLogNotes,
+    deleteRideLog,
+    clearRideLogs,
+    clearRecentDestinations,
+    toggleSaveRoute,
+    deleteSavedTrip
+  } = useMoryon();
   const {
     user,
     profile,
@@ -136,6 +167,19 @@ export const AuthModal: React.FC = () => {
   );
   const [formError, setFormError] = useState<string | null>(null);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
+  const [pendingNavTarget, setPendingNavTarget] = useState<
+    "saved_places" | "ride_history" | "preferences" | null
+  >(null);
+  const [resetPrefsConfirmOpen, setResetPrefsConfirmOpen] = useState(false);
+  const [clearRideHistoryConfirmOpen, setClearRideHistoryConfirmOpen] = useState(false);
+  const [clearRecentConfirmOpen, setClearRecentConfirmOpen] = useState(false);
+  const [pendingDeletePlaceId, setPendingDeletePlaceId] = useState<string | null>(null);
+  const [pendingDeleteRideId, setPendingDeleteRideId] = useState<string | null>(null);
+  const [editingRideId, setEditingRideId] = useState<string | null>(null);
+  const [editingRideNotes, setEditingRideNotes] = useState("");
+  const [editingRideFare, setEditingRideFare] = useState("");
+  const [pendingRemoveRouteId, setPendingRemoveRouteId] = useState<string | null>(null);
+  const [pendingDeleteTripId, setPendingDeleteTripId] = useState<string | null>(null);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarProgress, setAvatarProgress] = useState(0);
   const [avatarError, setAvatarError] = useState<string | null>(null);
@@ -145,6 +189,9 @@ export const AuthModal: React.FC = () => {
   const [avatarRemoveConfirm, setAvatarRemoveConfirm] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const profileFormRef = useRef<HTMLFormElement | null>(null);
+  const accountInfoRef = useRef<HTMLDivElement | null>(null);
+  const syncSectionRef = useRef<HTMLDivElement | null>(null);
   const hydratedUidRef = useRef<string | null>(null);
   const baselineRef = useRef<ProfileFormDraft | null>(savedBaseline);
   const draftRef = useRef<ProfileFormDraft | null>(null);
@@ -181,6 +228,81 @@ export const AuthModal: React.FC = () => {
     [homeMuni, homeBarangay, muniBarangays]
   );
   const hasUnsavedChanges = savedBaseline ? hasProfileFormChanges(draft, savedBaseline) : false;
+
+  const COMMUTER_PREFS_RESET_PATCH = {
+    themeMode: "system" as const,
+    language: "en" as const,
+    fareType: "regular" as const,
+    textSize: "normal" as const,
+    highContrast: false,
+    mapStyle: "osm" as const,
+    preferredMode: "all" as const,
+    routePreference: "fastest" as const,
+    maxWalkKm: "1.5" as const,
+    favoriteMunicipalities: [] as string[],
+    recordRecentDestinations: true,
+    gpsBatteryProfile: "balanced" as const
+  };
+
+  const handleResetPreferences = () => {
+    updatePrefs(COMMUTER_PREFS_RESET_PATCH);
+    if (user) {
+      void updateProfileSettings({ language: "en", discountType: "regular" });
+    }
+    showToast(fil ? "Na-reset ang commuter preferences" : "Commuter preferences reset");
+    setResetPrefsConfirmOpen(false);
+  };
+
+  const handleClearRideHistoryConfirmed = () => {
+    clearRideLogs();
+    setClearRideHistoryConfirmOpen(false);
+  };
+
+  const handleClearRecentConfirmed = () => {
+    clearRecentDestinations();
+    setClearRecentConfirmOpen(false);
+  };
+
+  const handleDeleteSavedPlaceConfirmed = () => {
+    if (pendingDeletePlaceId) {
+      deleteSavedPlace(pendingDeletePlaceId);
+      setPendingDeletePlaceId(null);
+    }
+  };
+
+  const handleDeleteRideConfirmed = () => {
+    if (pendingDeleteRideId) {
+      deleteRideLog(pendingDeleteRideId);
+      setPendingDeleteRideId(null);
+    }
+  };
+
+  const handleSaveRideEdit = () => {
+    if (!editingRideId) return;
+    const fareValue = editingRideFare.trim() === "" ? null : Number(editingRideFare);
+    if (editingRideFare.trim() !== "" && (!Number.isFinite(fareValue) || (fareValue as number) < 0)) {
+      setFormError(fil ? "Maling halaga ng pamasahe." : "Invalid fare amount.");
+      return;
+    }
+    updateRideLogNotes(editingRideId, editingRideNotes, fareValue);
+    setEditingRideId(null);
+    setEditingRideNotes("");
+    setEditingRideFare("");
+  };
+
+  const handleRemoveRouteConfirmed = () => {
+    if (pendingRemoveRouteId) {
+      toggleSaveRoute(pendingRemoveRouteId);
+      setPendingRemoveRouteId(null);
+    }
+  };
+
+  const handleDeleteTripConfirmed = () => {
+    if (pendingDeleteTripId) {
+      deleteSavedTrip(pendingDeleteTripId);
+      setPendingDeleteTripId(null);
+    }
+  };
 
   useEffect(() => {
     if (!profile) {
@@ -550,12 +672,34 @@ export const AuthModal: React.FC = () => {
     (fil ? "Hindi available" : "Not available");
   const emailVerified = Boolean(user?.emailVerified);
   const googleConnected = providerIds.includes("google.com");
-  const homeSummary = `${profile?.homeBarangay ? `Brgy. ${profile.homeBarangay}, ` : ""}${
-    profile?.homeMunicipality || "Boac"
-  }`;
+  const profileDisplayName =
+    profile?.displayName || user?.displayName || (fil ? "Marinduque Commuter" : "Marinduque Commuter");
+  const profileEmail = profile?.email || user?.email || "";
+  const dashboardStats = computeDashboardStats({
+    savedPlaces,
+    rideLogs,
+    favoriteMunicipalities: prefs.favoriteMunicipalities,
+    recentDestinations
+  });
+  const offlineNow = typeof navigator !== "undefined" && navigator.onLine === false;
   const hasPendingAccountSync =
     profileSyncStatus === "pending" || prefsSyncStatus === "pending" || dataPendingChanges;
   const isAccountSaving = isSyncing || profileSyncStatus === "saving" || prefsSyncStatus === "saving";
+  const dashboardSyncState = resolveSavedDataSyncState({
+    signedIn: Boolean(user),
+    offline: offlineNow,
+    syncing: isAccountSaving,
+    error:
+      Boolean(dataSyncErrorKind) ||
+      profileSyncStatus === "error" ||
+      prefsSyncStatus === "error",
+    pendingChanges: hasPendingAccountSync,
+    lastConfirmedAtMs: lastSuccessfulSyncAtMs
+  });
+  const dashboardSyncLabel = getSavedDataSyncLabel(dashboardSyncState, fil);
+  const homeSummary = `${profile?.homeBarangay ? `Brgy. ${profile.homeBarangay}, ` : ""}${
+    profile?.homeMunicipality || "Boac"
+  }`;
   const accountSyncStatusText = (() => {
     if (isAccountSaving) return fil ? "Sine-sync…" : "Syncing…";
     if (hasPendingAccountSync) return getAccountSyncErrorMessage("offline", fil);
@@ -568,6 +712,7 @@ export const AuthModal: React.FC = () => {
     if (dataSyncErrorKind) {
       return getAccountSyncErrorMessage(dataSyncErrorKind, fil);
     }
+    if (offlineNow) return getSavedDataSyncLabel("offline", fil);
     if (
       profileSyncStatus === "synced" ||
       prefsSyncStatus === "synced" ||
@@ -594,8 +739,64 @@ export const AuthModal: React.FC = () => {
     }
   })();
 
+  const scrollToProfileForm = () => {
+    setCloseConfirmOpen(false);
+    setPendingNavTarget(null);
+    profileFormRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    nameInputRef.current?.focus({ preventScroll: true });
+  };
+  const scrollToAccountInfo = () => {
+    accountInfoRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  };
+  const scrollToSyncSection = () => {
+    syncSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  };
+  const executeDashboardNav = (target: "saved_places" | "ride_history" | "preferences") => {
+    clearAuthError();
+    setPendingNavTarget(null);
+    closeModal();
+    if (target === "saved_places") {
+      navigateTab("saved");
+      return;
+    }
+    if (target === "ride_history") {
+      openSubScreen("ride_logs");
+      return;
+    }
+    navigateTab("more");
+    window.setTimeout(() => {
+      document
+        .querySelector('[data-testid="more_preferences_card"]')
+        ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    }, 240);
+  };
+  const requestDashboardNav = (target: "saved_places" | "ride_history" | "preferences") => {
+    if (user && hasUnsavedChanges) {
+      setPendingNavTarget(target);
+      return;
+    }
+    executeDashboardNav(target);
+  };
+  const handleDiscardAndNavigate = () => {
+    const target = pendingNavTarget;
+    setPendingNavTarget(null);
+    if (target) executeDashboardNav(target);
+  };
+  const pendingNavLabel =
+    pendingNavTarget === "saved_places"
+      ? fil
+        ? "Saved Places"
+        : "Saved Places"
+      : pendingNavTarget === "ride_history"
+        ? fil
+          ? "Ride History"
+          : "Ride History"
+        : fil
+          ? "Commuter Preferences"
+          : "Commuter Preferences";
+
   return (
-    <ModalSheet onClose={handleClose}>
+    <ModalSheet onClose={handleClose} maxWidth={560}>
       <ModalHeader
         title={
           user
@@ -900,52 +1101,59 @@ export const AuthModal: React.FC = () => {
             </div>
           </div>
         ) : !user ? (
-          <div className="stack-12">
-            <div
-              className="moryon-card pad-14 stack-10"
-              style={{ background: "var(--surface-2)", textAlign: "center" }}
-            >
-              <div
-                style={{
-                  width: 56,
-                  height: 56,
-                  borderRadius: "50%",
-                  background: "var(--primary)",
-                  color: "var(--on-primary)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  fontSize: "1.5rem",
-                  fontWeight: 800,
-                  margin: "0 auto"
-                }}
-              >
-                M
+          <div className="dash-root stack-12" data-testid="auth_guest_dashboard">
+            <section className="dash-card dash-guest-hero dash-anim">
+              <div className="dash-guest-top">
+                <div className="dash-avatar dash-avatar-guest" data-testid="auth_guest_avatar" aria-hidden="true">
+                  G
+                </div>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="dash-eyebrow">{fil ? "GUEST MODE" : "GUEST MODE"}</div>
+                  <h3 className="dash-profile-name" data-testid="dashboard_guest_title">
+                    {fil ? "Guest Commuter" : "Guest Commuter"}
+                  </h3>
+                  <div className="dash-profile-email">MoryonGo Marinduque</div>
+                </div>
               </div>
-              <div className="title-md">
-                {fil ? "I-save ang iyong biyahe sa cloud" : "Keep your Marinduque trips backed up"}
+              <div className="dash-guest-benefits">
+                <div className="dash-guest-benefit">
+                  <span aria-hidden="true">☁️</span>
+                  <div>
+                    <strong>{fil ? "Automatic cloud backup" : "Automatic cloud backup"}</strong>
+                    <span>
+                      {fil
+                        ? "I-save ang profile, preferences, saved places, at ride history sa iyong Google account."
+                        : "Save your profile, preferences, saved places, and ride history to your Google account."}
+                    </span>
+                  </div>
+                </div>
+                <div className="dash-guest-benefit">
+                  <span aria-hidden="true">📱</span>
+                  <div>
+                    <strong>{fil ? "Restore sa ibang device" : "Restore on another device"}</strong>
+                    <span>
+                      {fil
+                        ? "Mag-sign in gamit ang parehong account para makuha muli ang iyong data."
+                        : "Sign in with the same account to restore your data on another device."}
+                    </span>
+                  </div>
+                </div>
+                <div className="dash-guest-benefit">
+                  <span aria-hidden="true">🔒</span>
+                  <div>
+                    <strong>{fil ? "Pribado at ligtas" : "Private and secure"}</strong>
+                    <span>
+                      {fil
+                        ? "Ikaw lang ang makakakita ng iyong personal na data. Mananatili ang guest data sa device na ito."
+                        : "Only you can see your personal data. Guest data stays on this device."}
+                    </span>
+                  </div>
+                </div>
               </div>
-              <div className="body-sm">
-                {fil
-                  ? "Automatic na ise-save ang iyong discount type (Regular, Student, Senior, PWD), home municipality, saved places, at ride logs. Maaari mo ring gamitin ang app kahit walang account."
-                  : "Back up your fare discount type (Regular, Student, Senior, PWD), home municipality, saved places, and ride history. Offline guest mode remains always available."}
+              <div className="dash-chip-row">
+                <span className="dash-chip">📍 {savedPlaces.length} {fil ? "saved places" : "saved places"}</span>
+                <span className="dash-chip">🧾 {rideLogs.length} {fil ? "ride logs" : "ride logs"}</span>
               </div>
-
-              <div
-                className="row"
-                style={{
-                  justifyContent: "center",
-                  gap: 10,
-                  flexWrap: "wrap",
-                  fontSize: "0.74rem",
-                  color: "var(--ink-soft)"
-                }}
-              >
-                <span>📍 {savedPlaces.length} saved places</span>
-                <span>•</span>
-                <span>🧾 {rideLogs.length} ride logs ready</span>
-              </div>
-
               <div className="stack-8">
                 <button
                   type="button"
@@ -995,183 +1203,546 @@ export const AuthModal: React.FC = () => {
                   </a>
                 )}
               </div>
-            </div>
-
+              <p className="dash-guest-note">
+                {fil
+                  ? "Hindi awtomatikong pinagsasama o pinapalitan ang guest records kapag nag-sign in. Mananatili ang guest data sa device na ito."
+                  : "Signing in does not automatically merge or overwrite guest records. Guest data stays on this device."}
+              </p>
+            </section>
+            <section className="dash-card dash-preview dash-anim">
+              <div className="dash-section-head">
+                <div>
+                  <h3 className="dash-section-title">{fil ? "Available kahit walang account" : "Available without an account"}</h3>
+                  <p className="dash-section-sub">
+                    {fil ? "Gamitin ang MoryonGo offline o online bilang guest." : "Use MoryonGo offline or online as a guest."}
+                  </p>
+                </div>
+              </div>
+              <div className="dash-chip-row">
+                {[
+                  fil ? "Routes at pasahe" : "Routes & fares",
+                  fil ? "Offline maps" : "Offline maps",
+                  "Smart Ride",
+                  fil ? "Fare Calculator" : "Fare Calculator",
+                  fil ? "Komunidad" : "Community reports",
+                  fil ? "Saved places at ride logs sa device" : "Saved places & ride logs on this device"
+                ].map((feature) => (
+                  <span key={feature} className="dash-chip">
+                    {feature}
+                  </span>
+                ))}
+              </div>
+            </section>
+            <section className="dash-card dash-preview dash-anim" data-testid="auth_guest_account_settings" aria-label={fil ? "Guest settings" : "Guest settings"}>
+              <div className="dash-section-head">
+                <h3 className="dash-section-title">{fil ? "Guest Settings" : "Guest Settings"}</h3>
+              </div>
+              <div className="dash-sync-rows">
+                <div className="dash-pref-row"><dt>{fil ? "Status" : "Status"}</dt><dd data-testid="auth_guest_status">{fil ? "Guest Commuter" : "Guest Commuter"}</dd></div>
+                <div className="dash-pref-row"><dt>{fil ? "Naka-save na preferences" : "Saved preferences"}</dt><dd data-testid="auth_guest_preferences_count">{Object.keys(prefs || {}).length}</dd></div>
+                <div className="dash-pref-row"><dt>{fil ? "Saved places" : "Saved places"}</dt><dd data-testid="auth_guest_saved_places_count">{savedPlaces.length}</dd></div>
+                <div className="dash-pref-row"><dt>{fil ? "Ride logs" : "Ride logs"}</dt><dd data-testid="auth_guest_ride_logs_count">{rideLogs.length}</dd></div>
+              </div>
+              <p className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }} data-testid="auth_guest_cloud_benefits">
+                {fil ? "Mag-sign in gamit ang Google para ma-backup at ma-restore ang data sa ibang device." : "Sign in with Google to back up and restore your data on another device."}
+              </p>
+              <button type="button" className="dash-btn dash-btn-primary" data-testid="auth_guest_signin_btn" onClick={() => void signInWithGoogle()}>
+                {fil ? "Mag-sign in gamit ang Google" : "Sign in with Google"}
+              </button>
+            </section>
             <button type="button" className="outline-btn" onClick={handleClose}>
               {fil ? "Kanselahin (Ituloy bilang Guest)" : "Cancel (Continue as Guest)"}
             </button>
           </div>
         ) : (
           <div className="stack-12">
-            {/* Manage Account dashboard: real account information only */}
-            <div
-              className="moryon-card pad-12 stack-10"
-              data-testid="auth_account_dashboard"
-              style={{ background: "var(--surface-2)" }}
-            >
-              <div className="row" style={{ gap: 12, alignItems: "center" }}>
-                {(profile?.avatarDataUrl || profile?.photoURL) && !avatarImgFailed ? (
-                  <img
-                    src={profile.avatarDataUrl || profile.photoURL || undefined}
-                    alt={profile.displayName}
-                    referrerPolicy={profile.avatarDataUrl ? undefined : "no-referrer"}
-                    onError={() => setAvatarImgFailed(true)}
-                    data-testid="auth_profile_avatar"
-                    style={{
-                      width: 52,
-                      height: 52,
-                      borderRadius: "50%",
-                      objectFit: "cover",
-                      border: "2px solid var(--primary)",
-                      flexShrink: 0
-                    }}
-                  />
-                ) : (
-                  <div
-                    data-testid="auth_profile_avatar"
-                    style={{
-                      width: 52,
-                      height: 52,
-                      borderRadius: "50%",
-                      background: "var(--primary)",
-                      color: "var(--on-primary)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontWeight: 800,
-                      fontSize: "1.15rem",
-                      flexShrink: 0
-                    }}
-                  >
-                    {(profile?.displayName || user.email || "M").slice(0, 1).toUpperCase()}
+            {/* Phase 6 professional commuter dashboard: real account data only */}
+            <div className="dash-root stack-12" data-testid="auth_account_dashboard">
+              <section className="dash-card dash-profile-card dash-anim" data-testid="dashboard_profile_header">
+                <div className="dash-profile-top">
+                  <div className="dash-avatar">
+                    {(profile?.avatarDataUrl || profile?.photoURL) && !avatarImgFailed ? (
+                      <img
+                        src={profile.avatarDataUrl || profile.photoURL || undefined}
+                        alt={profileDisplayName}
+                        referrerPolicy={profile.avatarDataUrl ? undefined : "no-referrer"}
+                        onError={() => setAvatarImgFailed(true)}
+                        data-testid="auth_profile_avatar"
+                        className="dash-avatar-img"
+                      />
+                    ) : (
+                      <span data-testid="auth_profile_avatar" className="dash-avatar-fallback" aria-hidden="true">
+                        {(profileDisplayName || "M").slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
                   </div>
-                )}
-                <div className="grow" style={{ minWidth: 0 }}>
-                  <div
-                    className="title-sm"
-                    style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-                  >
-                    {profile?.displayName || user.displayName || "Marinduque Commuter"}
-                  </div>
-                  <div
-                    className="body-sm"
-                    style={{
-                      fontSize: "0.74rem",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis"
-                    }}
-                  >
-                    {profile?.email || user.email || ""}
-                  </div>
-                  <div className="row" style={{ gap: 6, marginTop: 3, flexWrap: "wrap" }}>
-                    <span className="status-pill active" style={{ fontSize: "0.62rem" }}>
-                      ● {fil ? "Verified na Google" : "Verified Google"}
-                    </span>
-                    <span className="layer-count-pill" style={{ textTransform: "capitalize" }}>
-                      {profile?.role || "commuter"}
-                    </span>
+                  <div className="grow dash-profile-copy">
+                    <div className="dash-brand-row">
+                      <span className="dash-brand-dot" aria-hidden="true">M</span>
+                      <span className="dash-eyebrow">MoryonGo Commuter</span>
+                    </div>
+                    <h3 className="dash-profile-name" data-testid="dashboard_profile_name">
+                      {profileDisplayName}
+                    </h3>
+                    <div className="dash-profile-email" data-testid="dashboard_profile_email">
+                      {profileEmail}
+                    </div>
+                    <div className="dash-badge-row">
+                      <span
+                        data-testid="auth_email_verified_status"
+                        className={`dash-badge ${emailVerified ? "ok" : "warn"}`}
+                      >
+                        {emailVerified
+                          ? fil ? "✓ Verified email" : "✓ Verified email"
+                          : fil ? "⚠ Hindi verified" : "⚠ Email not verified"}
+                      </span>
+                      <span
+                        data-testid="auth_google_connection_status"
+                        className={`dash-badge ${googleConnected ? "ok" : "muted"}`}
+                      >
+                        {googleConnected
+                          ? fil ? "✓ Naka-connect sa Google" : "✓ Google connected"
+                          : fil ? "Hindi Google account" : "Not a Google account"}
+                      </span>
+                      <span
+                        data-testid="dashboard_sync_chip"
+                        className={`dash-badge sync-${dashboardSyncState}`}
+                      >
+                        {dashboardSyncLabel}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
+                <div className="dash-profile-meta">
+                  <div className="dash-meta-item">
+                    <span className="dash-meta-icon" aria-hidden="true">🏠</span>
+                    <div className="dash-meta-copy">
+                      <div className="dash-meta-label">{fil ? "Tirahan" : "Home"}</div>
+                      <div className="dash-meta-value" data-testid="auth_home_summary">
+                        {homeSummary}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="dash-meta-item">
+                    <span className="dash-meta-icon" aria-hidden="true">📅</span>
+                    <div className="dash-meta-copy">
+                      <div className="dash-meta-label">{fil ? "Ginawa noong" : "Member since"}</div>
+                      <div className="dash-meta-value" data-testid="auth_account_created_date">
+                        {accountCreatedLabel}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div className="dash-profile-actions">
+                  <button
+                    type="button"
+                    className="dash-btn dash-btn-primary"
+                    data-testid="auth_edit_profile_btn"
+                    onClick={scrollToProfileForm}
+                  >
+                    {fil ? "✏️ I-edit ang Profile" : "✏️ Edit Profile"}
+                  </button>
+                  <button
+                    type="button"
+                    className="dash-btn dash-btn-quiet"
+                    data-testid="auth_dashboard_signout_btn"
+                    onClick={() => void signOutUser()}
+                  >
+                    {fil ? "Mag-sign out" : "Sign Out"}
+                  </button>
+                </div>
+              </section>
 
-              <div className="stack-6" style={{ gap: 6 }}>
-                <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                  <span className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
-                    {fil ? "Estado ng email" : "Email status"}
-                  </span>
-                  <span
-                    data-testid="auth_email_verified_status"
-                    className={`status-pill ${emailVerified ? "verified" : "stale"}`}
-                    style={{ fontSize: "0.64rem" }}
-                  >
-                    ● {emailVerified ? (fil ? "Verified" : "Verified") : fil ? "Hindi verified" : "Not verified"}
-                  </span>
-                </div>
-                <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                  <span className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
-                    {fil ? "Koneksyon sa Google" : "Google connection"}
-                  </span>
-                  <span
-                    data-testid="auth_google_connection_status"
-                    className={`status-pill ${googleConnected ? "active" : "draft"}`}
-                    style={{ fontSize: "0.64rem" }}
-                  >
-                    ● {googleConnected
-                      ? fil ? "Naka-connect" : "Connected"
-                      : fil ? "Hindi Google" : "Not Google"}
-                  </span>
-                </div>
-                <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                  <span className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
-                    {fil ? "Ginawa noong" : "Account created"}
-                  </span>
-                  <span data-testid="auth_account_created_date" style={{ fontSize: "0.72rem", fontWeight: 600 }}>
-                    {accountCreatedLabel}
-                  </span>
-                </div>
-                <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                  <span className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
-                    {fil ? "Tirahan" : "Home location"}
-                  </span>
-                  <span data-testid="auth_home_summary" style={{ fontSize: "0.72rem", fontWeight: 600, textAlign: "right" }}>
-                    {homeSummary}
-                  </span>
-                </div>
-                <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                  <span className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
-                    {fil ? "Estado ng sync" : "Sync status"}
-                  </span>
-                  <span
-                    data-testid="auth_account_sync_status"
-                    style={{
-                      fontSize: "0.72rem",
-                      fontWeight: 700,
-                      color: hasPendingAccountSync
-                        ? "#b45309"
-                        : profileSyncStatus === "error" || prefsSyncStatus === "error"
-                          ? "#b91c1c"
-                          : "#059669",
-                      textAlign: "right"
-                    }}
-                  >
-                    {accountSyncStatusText}
-                  </span>
-                </div>
-                <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                  <span className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
-                    {fil ? "Huling matagumpay na sync" : "Last successful sync"}
-                  </span>
-                  <span data-testid="auth_last_successful_sync" style={{ fontSize: "0.72rem", fontWeight: 600 }}>
-                    {lastSuccessfulSyncLabel}
-                  </span>
-                </div>
-              </div>
+              <DashboardStatGrid stats={dashboardStats} fil={fil} />
 
-              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className="outline-btn grow"
-                  data-testid="auth_edit_profile_btn"
-                  style={{ minHeight: 36, fontSize: "0.76rem" }}
-                  onClick={() => {
-                    setCloseConfirmOpen(false);
-                    nameInputRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
-                    nameInputRef.current?.focus();
-                  }}
+              <section
+                ref={syncSectionRef}
+                className="dash-card dash-preview dash-anim"
+                data-testid="dashboard_sync_section"
+              >
+                <div className="dash-section-head">
+                  <div>
+                    <h3 className="dash-section-title">{fil ? "Synchronization" : "Synchronization"}</h3>
+                    <p className="dash-section-sub">
+                      {fil
+                        ? "Cloud backup ng iyong profile, preferences, saved places, at ride history"
+                        : "Cloud backup for your profile, preferences, saved places, and ride history"}
+                    </p>
+                  </div>
+                </div>
+                <SavedDataSyncBanner context="preferences" />
+                <div className="dash-sync-rows">
+                  <div className="dash-pref-row">
+                    <dt>{fil ? "Estado ng sync" : "Sync status"}</dt>
+                    <dd data-testid="auth_account_sync_status">{accountSyncStatusText}</dd>
+                  </div>
+                  <div className="dash-pref-row">
+                    <dt>{fil ? "Huling matagumpay na sync" : "Last successful sync"}</dt>
+                    <dd data-testid="auth_last_successful_sync">{lastSuccessfulSyncLabel}</dd>
+                  </div>
+                </div>
+              </section>
+
+              <QuickAccessGrid
+                fil={fil}
+                onEditProfile={scrollToProfileForm}
+                onOpenSavedPlaces={() => requestDashboardNav("saved_places")}
+                onOpenRideHistory={() => requestDashboardNav("ride_history")}
+                onOpenPreferences={() => requestDashboardNav("preferences")}
+                onOpenAccountInfo={scrollToAccountInfo}
+                onOpenSyncStatus={scrollToSyncSection}
+              />
+
+              <SavedPlacesPreview
+                places={savedPlaces}
+                municipalities={MUNI_CENTERS.map(([m]) => m)}
+                fil={fil}
+                onViewAll={() => requestDashboardNav("saved_places")}
+                onSelectPlace={() => requestDashboardNav("saved_places")}
+              />
+
+              <RideHistoryPreview
+                rideLogs={rideLogs}
+                fil={fil}
+                onViewAll={() => requestDashboardNav("ride_history")}
+              />
+
+              <PreferencesPreview
+                prefs={prefs}
+                fil={fil}
+                onEditPreferences={() => requestDashboardNav("preferences")}
+              />
+
+              {/* Phase 7 account settings: organized controls without duplicate storage engines */}
+              <section className="dash-card dash-preview dash-anim" data-testid="auth_account_settings" aria-label={fil ? "Mga setting ng account" : "Account settings"}>
+                <div className="dash-section-head">
+                  <div>
+                    <h3 className="dash-section-title">{fil ? "Mga Setting ng Account" : "Account Settings"}</h3>
+                    <p className="dash-section-sub">
+                      {fil ? "Pamahalaan ang profile, data, sync, at privacy" : "Manage profile, data, sync, and privacy"}
+                    </p>
+                  </div>
+                </div>
+
+                <section className="stack-8" data-testid="auth_personal_information_section" aria-label={fil ? "Personal na impormasyon" : "Personal information"}>
+                  <div className="dash-section-head"><h4 className="dash-section-title">{fil ? "Personal na Impormasyon" : "Personal Information"}</h4></div>
+                  <div className="dash-sync-rows">
+                    <div className="dash-pref-row"><dt>{fil ? "Pangalan" : "Display name"}</dt><dd data-testid="auth_settings_display_name">{profileDisplayName}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Email" : "Email"}</dt><dd data-testid="auth_settings_email">{profileEmail}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Status ng email" : "Email verification"}</dt><dd data-testid="auth_settings_email_verified">{emailVerified ? (fil ? "Verified" : "Verified") : (fil ? "Hindi verified" : "Not verified")}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Tirahan" : "Home municipality"}</dt><dd data-testid="auth_settings_home_municipality">{profile?.homeMunicipality ?? "Boac"}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Barangay" : "Home barangay"}</dt><dd data-testid="auth_settings_home_barangay">{profile?.homeBarangay ?? (fil ? "Wala" : "None")}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Ginawa noong" : "Account created"}</dt><dd data-testid="auth_settings_created_date">{accountCreatedLabel}</dd></div>
+                  </div>
+                  <button type="button" className="dash-btn dash-btn-primary" data-testid="auth_settings_edit_profile_btn" onClick={scrollToProfileForm}>
+                    {fil ? "✏️ I-edit ang Profile" : "✏️ Edit Profile"}
+                  </button>
+                </section>
+
+                <section className="stack-8" data-testid="auth_connected_account_section" aria-label={fil ? "Naka-connect na account" : "Connected account"}>
+                  <div className="dash-section-head"><h4 className="dash-section-title">{fil ? "Naka-connect na Account" : "Connected Account"}</h4></div>
+                  <div className="dash-sync-rows">
+                    <div className="dash-pref-row"><dt>{fil ? "Provider" : "Provider"}</dt><dd data-testid="auth_settings_provider">{profile?.email ? "Google" : "Email/Password"}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Naka-sign in" : "Signed in as"}</dt><dd data-testid="auth_settings_current_account">{profileEmail}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Google connection" : "Google connection"}</dt><dd data-testid="auth_settings_google_status">{googleConnected ? (fil ? "Naka-connect" : "Connected") : (fil ? "Hindi" : "Not connected")}</dd></div>
+                  </div>
+                  <button type="button" className="dash-btn dash-btn-quiet dash-btn-danger" data-testid="auth_settings_signout_btn" onClick={() => void signOutUser()}>
+                    {fil ? "Mag-sign out" : "Sign Out"}
+                  </button>
+                  <p className="body-sm" data-testid="auth_settings_session_status" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
+                    {fil ? "Naka-clear ang session pagkatapos mag-sign out." : "Session is cleared after sign out."}
+                  </p>
+                </section>
+
+                <section className="stack-8" data-testid="auth_commuter_preferences_section" aria-label={fil ? "Commuter preferences" : "Commuter preferences"}>
+                  <div className="dash-section-head"><h4 className="dash-section-title">{fil ? "Commuter Preferences" : "Commuter Preferences"}</h4></div>
+                  <p className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
+                    {fil ? "I-reset ang suportadong preferences lang. Hindi mabubura ang profile, saved places, rides, routes, trips, at pending sync." : "Reset only supported preferences. Profile, saved places, rides, routes, trips, and pending sync are preserved."}
+                  </p>
+                  <button type="button" className="outline-btn" data-testid="auth_reset_preferences_btn" onClick={() => setResetPrefsConfirmOpen(true)}>
+                    {fil ? "I-reset ang Preferences" : "Reset Preferences"}
+                  </button>
+                  {resetPrefsConfirmOpen && (
+                    <div className="moryon-card pad-12 stack-8" data-testid="auth_reset_preferences_confirm" role="alertdialog" aria-label={fil ? "Kumpirmahin ang reset" : "Confirm reset"}>
+                      <div className="title-sm">{fil ? "I-reset ang commuter preferences?" : "Reset commuter preferences?"}</div>
+                      <div className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
+                        {fil ? "Mababago: wika, tema, text size, contrast, mapa, mode, ruta, walk distance, favorite towns, GPS profile, at recent destination recording. Hindi mabubura ang profile, larawan, saved places, ride history, routes, trips, at pending sync." : "Changed: language, theme, text size, contrast, map style, mode, route priority, walk distance, favorite towns, GPS profile, and recent destination recording. Profile, photo, saved places, ride history, routes, trips, and pending sync are preserved."}
+                      </div>
+                      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                        <button type="button" className="crimson-btn" data-testid="auth_reset_preferences_confirm_btn" onClick={handleResetPreferences}>{fil ? "Oo, i-reset" : "Yes, reset"}</button>
+                        <button type="button" className="outline-btn" data-testid="auth_reset_preferences_cancel_btn" onClick={() => setResetPrefsConfirmOpen(false)}>{fil ? "Kanselahin" : "Cancel"}</button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                <section className="stack-8" data-testid="auth_saved_commuter_data_section" aria-label={fil ? "Naka-save na commuter data" : "Saved commuter data"}>
+                  <div className="dash-section-head"><h4 className="dash-section-title">{fil ? "Naka-save na Commuter Data" : "Saved Commuter Data"}</h4></div>
+                  <div className="dash-sync-rows">
+                    <div className="dash-pref-row"><dt>{fil ? "Saved places" : "Saved places"}</dt><dd data-testid="auth_saved_places_count">{savedPlaces.length}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Ride history" : "Ride history"}</dt><dd data-testid="auth_ride_history_count">{rideLogs.length}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Saved routes" : "Saved routes"}</dt><dd data-testid="auth_saved_routes_count">{savedRouteIds.length}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Saved trips" : "Saved trips"}</dt><dd data-testid="auth_saved_trips_count">{savedTrips.length}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Recent destinations" : "Recent destinations"}</dt><dd data-testid="auth_recent_destinations_count">{recentDestinations.length}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Location aliases" : "Location aliases"}</dt><dd data-testid="auth_location_aliases_count">{Object.keys(savedRouteAliases).length}</dd></div>
+                  </div>
+                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <button type="button" className="outline-btn" data-testid="auth_open_saved_places_btn" onClick={() => requestDashboardNav("saved_places")}>{fil ? "Buksan Saved Places" : "Open Saved Places"}</button>
+                    <button type="button" className="outline-btn" data-testid="auth_open_ride_history_btn" onClick={() => requestDashboardNav("ride_history")}>{fil ? "Buksan Ride History" : "Open Ride History"}</button>
+                  </div>
+                </section>
+
+                <section className="stack-8" data-testid="auth_data_management_section" aria-label={fil ? "Pamamahala ng data" : "Data management"}>
+                  <div className="dash-section-head"><h4 className="dash-section-title">{fil ? "Pamamahala ng Data" : "Data Management"}</h4></div>
+
+                  <div className="stack-8" data-testid="auth_manage_saved_places">
+                    <div className="title-sm">{fil ? "Saved Places" : "Saved Places"}</div>
+                    {savedPlaces.length === 0 ? (
+                      <div className="body-sm" data-testid="auth_saved_places_empty">{fil ? "Walang saved places." : "No saved places."}</div>
+                    ) : (
+                      <div className="dash-list">
+                        {savedPlaces.map((place) => (
+                          <div key={place.id} className="dash-row" data-testid={`auth_saved_place_row_${place.id}`}>
+                            <span className="dash-row-copy">
+                              <span className="dash-row-title">{place.label}</span>
+                              <span className="dash-row-sub">{place.name}</span>
+                            </span>
+                            {pendingDeletePlaceId === place.id ? (
+                              <div className="row" style={{ gap: 6 }}>
+                                <span className="body-sm" data-testid="auth_delete_saved_place_confirm_text">{fil ? `Burahin ang ${place.label}?` : `Delete ${place.label}?`}</span>
+                                <button type="button" className="crimson-btn" data-testid="auth_confirm_delete_saved_place_btn" onClick={handleDeleteSavedPlaceConfirmed}>{fil ? "Burahin" : "Delete"}</button>
+                                <button type="button" className="outline-btn" data-testid="auth_cancel_delete_saved_place_btn" onClick={() => setPendingDeletePlaceId(null)}>{fil ? "Kanselahin" : "Cancel"}</button>
+                              </div>
+                            ) : (
+                              <button type="button" className="outline-btn" data-testid="auth_delete_saved_place_btn" onClick={() => setPendingDeletePlaceId(place.id)}>{fil ? "Burahin" : "Delete"}</button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="stack-8" data-testid="auth_manage_ride_history">
+                    <div className="title-sm">{fil ? "Ride History" : "Ride History"}</div>
+                    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <button type="button" className="outline-btn" data-testid="auth_clear_ride_history_btn" onClick={() => setClearRideHistoryConfirmOpen(true)}>{fil ? "Burahin lahat ng ride history" : "Clear all ride history"}</button>
+                    </div>
+                    {clearRideHistoryConfirmOpen && (
+                      <div className="moryon-card pad-12 stack-8" data-testid="auth_clear_ride_history_confirm" role="alertdialog" aria-label={fil ? "Kumpirmahin ang pagbura" : "Confirm clear"}>
+                        <div className="title-sm">{fil ? `Burahin ang ${rideLogs.length} ride log?` : `Clear ${rideLogs.length} ride log${rideLogs.length === 1 ? "" : "s"}?`}</div>
+                        <div className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
+                          {fil ? "Mabubura ang lahat ng naka-record na biyahe sa device na ito. Hindi mabubura ang saved places, routes, trips, at preferences." : "All recorded rides on this device will be removed. Saved places, routes, trips, and preferences are preserved."}
+                        </div>
+                        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                          <button type="button" className="crimson-btn" data-testid="auth_clear_ride_history_confirm_btn" onClick={handleClearRideHistoryConfirmed}>{fil ? "Oo, burahin lahat" : "Yes, clear all"}</button>
+                          <button type="button" className="outline-btn" data-testid="auth_clear_ride_history_cancel_btn" onClick={() => setClearRideHistoryConfirmOpen(false)}>{fil ? "Kanselahin" : "Cancel"}</button>
+                        </div>
+                      </div>
+                    )}
+                    {rideLogs.length === 0 ? (
+                      <div className="body-sm" data-testid="auth_ride_history_empty">{fil ? "Walang ride history." : "No ride history."}</div>
+                    ) : (
+                      <div className="dash-list">
+                        {rideLogs.map((log) => (
+                          <div key={log.id} className="dash-row stack-8" data-testid={`auth_ride_log_row_${log.id}`}>
+                            <span className="dash-row-copy">
+                              <span className="dash-row-title">{log.originName} → {log.destinationName}</span>
+                              <span className="dash-row-sub">{log.vehicleType}{typeof log.farePhp === "number" ? ` · ₱${log.farePhp.toFixed(2)}` : ""}</span>
+                              {log.notes ? <span className="dash-ride-note">“{log.notes}”</span> : null}
+                            </span>
+                            {editingRideId === log.id ? (
+                              <div className="stack-8" data-testid="auth_edit_ride_form">
+                                <textarea className="input" data-testid="auth_edit_ride_notes" value={editingRideNotes} onChange={(e) => setEditingRideNotes(e.target.value)} placeholder={fil ? "Notes" : "Notes"} />
+                                <input className="input" data-testid="auth_edit_ride_fare" type="number" min="0" step="0.01" value={editingRideFare} onChange={(e) => setEditingRideFare(e.target.value)} placeholder={fil ? "Pamasahe (optional)" : "Fare (optional)"} />
+                                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                                  <button type="button" className="crimson-btn" data-testid="auth_save_ride_edit_btn" onClick={handleSaveRideEdit}>{fil ? "I-save" : "Save"}</button>
+                                  <button type="button" className="outline-btn" data-testid="auth_cancel_ride_edit_btn" onClick={() => setEditingRideId(null)}>{fil ? "Kanselahin" : "Cancel"}</button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                                <button type="button" className="outline-btn" data-testid="auth_edit_ride_btn" onClick={() => { setEditingRideId(log.id); setEditingRideNotes(log.notes ?? ""); setEditingRideFare(log.farePhp != null ? String(log.farePhp) : ""); }}>{fil ? "I-edit" : "Edit"}</button>
+                                {pendingDeleteRideId === log.id ? (
+                                  <>
+                                    <span className="body-sm" data-testid="auth_delete_ride_confirm_text">{fil ? `Burahin ang biyahe na ito?` : "Delete this ride?"}</span>
+                                    <button type="button" className="crimson-btn" data-testid="auth_confirm_delete_ride_btn" onClick={handleDeleteRideConfirmed}>{fil ? "Burahin" : "Delete"}</button>
+                                    <button type="button" className="outline-btn" data-testid="auth_cancel_delete_ride_btn" onClick={() => setPendingDeleteRideId(null)}>{fil ? "Kanselahin" : "Cancel"}</button>
+                                  </>
+                                ) : (
+                                  <button type="button" className="outline-btn" data-testid="auth_delete_ride_btn" onClick={() => setPendingDeleteRideId(log.id)}>{fil ? "Burahin" : "Delete"}</button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="stack-8" data-testid="auth_manage_recent_destinations">
+                    <div className="title-sm">{fil ? "Recent Destinations" : "Recent Destinations"}</div>
+                    {recentDestinations.length === 0 ? (
+                      <div className="body-sm" data-testid="auth_recent_destinations_empty">{fil ? "Walang recent destinations." : "No recent destinations."}</div>
+                    ) : (
+                      <>
+                        <div className="dash-list">
+                          {recentDestinations.slice(0, 8).map((item, index) => (
+                            <div key={`${item.name}-${index}`} className="dash-row" data-testid={`auth_recent_destination_row_${index}`}>
+                              <span className="dash-row-copy">
+                                <span className="dash-row-title">{item.name}</span>
+                                {item.municipality ? <span className="dash-row-sub">{item.municipality}</span> : null}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        {clearRecentConfirmOpen ? (
+                          <div className="moryon-card pad-12 stack-8" data-testid="auth_clear_recent_destinations_confirm" role="alertdialog">
+                            <div className="title-sm">{fil ? `Burahin ang ${recentDestinations.length} recent destination?` : `Clear ${recentDestinations.length} recent destination${recentDestinations.length === 1 ? "" : "s"}?`}</div>
+                            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                              <button type="button" className="crimson-btn" data-testid="auth_clear_recent_destinations_confirm_btn" onClick={handleClearRecentConfirmed}>{fil ? "Oo, burahin" : "Yes, clear"}</button>
+                              <button type="button" className="outline-btn" data-testid="auth_clear_recent_destinations_cancel_btn" onClick={() => setClearRecentConfirmOpen(false)}>{fil ? "Kanselahin" : "Cancel"}</button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button type="button" className="outline-btn" data-testid="auth_clear_recent_destinations_btn" onClick={() => setClearRecentConfirmOpen(true)}>{fil ? "Burahin ang recent destinations" : "Clear recent destinations"}</button>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  <div className="stack-8" data-testid="auth_manage_saved_routes">
+                    <div className="title-sm">{fil ? "Saved Routes" : "Saved Routes"}</div>
+                    {savedRouteIds.length === 0 ? (
+                      <div className="body-sm" data-testid="auth_saved_routes_empty">{fil ? "Walang saved routes." : "No saved routes."}</div>
+                    ) : (
+                      <div className="dash-list">
+                        {savedRouteIds.map((routeId) => (
+                          <div key={routeId} className="dash-row" data-testid={`auth_saved_route_row_${routeId}`}>
+                            <span className="dash-row-copy">
+                              <span className="dash-row-title">{savedRouteAliases[routeId] || routeId}</span>
+                              <span className="dash-row-sub">{routeId}</span>
+                            </span>
+                            {pendingRemoveRouteId === routeId ? (
+                              <>
+                                <span className="body-sm">{fil ? "Tanggalin ang route na ito?" : "Remove this route?"}</span>
+                                <button type="button" className="crimson-btn" data-testid="auth_confirm_remove_saved_route_btn" onClick={handleRemoveRouteConfirmed}>{fil ? "Tanggalin" : "Remove"}</button>
+                                <button type="button" className="outline-btn" data-testid="auth_cancel_remove_saved_route_btn" onClick={() => setPendingRemoveRouteId(null)}>{fil ? "Kanselahin" : "Cancel"}</button>
+                              </>
+                            ) : (
+                              <button type="button" className="outline-btn" data-testid="auth_remove_saved_route_btn" onClick={() => setPendingRemoveRouteId(routeId)}>{fil ? "Tanggalin" : "Remove"}</button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="stack-8" data-testid="auth_manage_saved_trips">
+                    <div className="title-sm">{fil ? "Saved Trips" : "Saved Trips"}</div>
+                    {savedTrips.length === 0 ? (
+                      <div className="body-sm" data-testid="auth_saved_trips_empty">{fil ? "Walang saved trips." : "No saved trips."}</div>
+                    ) : (
+                      <div className="dash-list">
+                        {savedTrips.map((trip) => (
+                          <div key={trip.id} className="dash-row" data-testid={`auth_saved_trip_row_${trip.id}`}>
+                            <span className="dash-row-copy">
+                              <span className="dash-row-title">{trip.title}</span>
+                            </span>
+                            {pendingDeleteTripId === trip.id ? (
+                              <>
+                                <span className="body-sm">{fil ? "Burahin ang trip na ito?" : "Delete this trip?"}</span>
+                                <button type="button" className="crimson-btn" data-testid="auth_confirm_delete_saved_trip_btn" onClick={handleDeleteTripConfirmed}>{fil ? "Burahin" : "Delete"}</button>
+                                <button type="button" className="outline-btn" data-testid="auth_cancel_delete_saved_trip_btn" onClick={() => setPendingDeleteTripId(null)}>{fil ? "Kanselahin" : "Cancel"}</button>
+                              </>
+                            ) : (
+                              <button type="button" className="outline-btn" data-testid="auth_delete_saved_trip_btn" onClick={() => setPendingDeleteTripId(trip.id)}>{fil ? "Burahin" : "Delete"}</button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                <section className="stack-8" data-testid="auth_sync_center" aria-label={fil ? "Synchronization center" : "Synchronization center"}>
+                  <div className="dash-section-head"><h4 className="dash-section-title">{fil ? "Synchronization Center" : "Synchronization Center"}</h4></div>
+                  <div className="dash-sync-rows">
+                    <div className="dash-pref-row"><dt>{fil ? "Koneksyon" : "Connection"}</dt><dd data-testid="auth_sync_connection_status">{offlineNow ? (fil ? "Offline" : "Offline") : (fil ? "Online" : "Online")}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Lokal na data" : "Local data"}</dt><dd data-testid="auth_sync_local_data_status">{fil ? "Naka-save sa device" : "Saved on this device"}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Cloud sync" : "Cloud sync"}</dt><dd data-testid="auth_sync_cloud_status">{dashboardSyncLabel}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Pending changes" : "Pending changes"}</dt><dd data-testid="auth_sync_pending_changes">{pendingProfileChanges || prefsSyncStatus === "pending" || dataPendingChanges ? (fil ? "May pending" : "Pending") : (fil ? "Wala" : "None")}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Huling sync" : "Last sync"}</dt><dd data-testid="auth_sync_last_sync_time">{lastSuccessfulSyncLabel}</dd></div>
+                    <div className="dash-pref-row"><dt>{fil ? "Failed sync" : "Failed sync"}</dt><dd data-testid="auth_sync_failed_status">{profileSyncErrorKind || prefsSyncErrorKind || dataSyncErrorKind ? (fil ? "May error" : "Error") : (fil ? "Wala" : "None")}</dd></div>
+                  </div>
+                  <button type="button" className="outline-btn" data-testid="auth_retry_sync_btn" onClick={() => void syncCloudData(true)} disabled={isSaving}>
+                    {fil ? "Subukan muli ang sync" : "Retry synchronization"}
+                  </button>
+                </section>
+
+                <section className="stack-8" data-testid="auth_privacy_section" aria-label={fil ? "Privacy at data" : "Privacy and data"}>
+                  <div className="dash-section-head"><h4 className="dash-section-title">{fil ? "Privacy at Data" : "Privacy and Data"}</h4></div>
+                  <ul className="body-sm" style={{ fontSize: "0.74rem", color: "var(--ink-soft)", lineHeight: 1.5, paddingLeft: "1.1rem" }}>
+                    <li data-testid="auth_privacy_stored_data">{fil ? "Naka-store: profile, preferences, saved places, ride history, routes, trips, aliases, at recent destinations." : "Stored: profile, preferences, saved places, ride history, routes, trips, aliases, and recent destinations."}</li>
+                    <li data-testid="auth_privacy_sync">{fil ? "Naka-sync ang saved commuter data sa iyong Google/Firestore account kapag signed in." : "Saved commuter data syncs to your Google/Firestore account when signed in."}</li>
+                    <li data-testid="auth_privacy_location">{fil ? "Ginagamit ang location permission lang kapag pinindot mo ang GPS button o Smart Ride." : "Location permission is used only when you tap the GPS button or Smart Ride."}</li>
+                    <li data-testid="auth_privacy_guest">{fil ? "Guest data ay nasa device lang. Signed-in data ay naka-scope sa iyong UID." : "Guest data stays on this device. Signed-in data is scoped to your UID."}</li>
+                    <li data-testid="auth_privacy_signout">{fil ? "Pag mag-sign out, naka-clear ang session at babalik sa guest/local data." : "Signing out clears the session and returns to guest/local data."}</li>
+                    <li data-testid="auth_privacy_account_change">{fil ? "Pag palit ng account, hindi nahahalo ang data ng ibang account." : "Changing accounts does not mix data between accounts."}</li>
+                  </ul>
+                </section>
+
+                <section className="stack-8" data-testid="auth_account_deletion_section" aria-label={fil ? "Pagbura ng account" : "Account deletion"}>
+                  <div className="dash-section-head"><h4 className="dash-section-title">{fil ? "Pagbura ng Account" : "Account Deletion"}</h4></div>
+                  <p className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }}>
+                    {fil ? "Hindi pa available ang ligtas na account deletion. Kailangan muna ng reauthentication at Firestore cleanup." : "Secure account deletion is not available yet. It requires reauthentication and Firestore cleanup."}
+                  </p>
+                  <p className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }} data-testid="auth_account_deletion_plan">
+                    {fil ? "Plan: i-reauthenticate ang user, burahin ang /users/{uid}, savedPlaces, rideLogs, at local scoped data, saka mag-sign out." : "Plan: reauthenticate the user, delete /users/{uid}, savedPlaces, rideLogs, and local scoped data, then sign out."}
+                  </p>
+                  <button type="button" className="outline-btn" data-testid="auth_account_deletion_unavailable_btn" disabled>
+                    {fil ? "Hindi pa available" : "Not available yet"}
+                  </button>
+                </section>
+              </section>
+
+              {pendingNavTarget && (
+                <div
+                  className="dash-card dash-preview"
+                  data-testid="dashboard_discard_nav_confirm"
+                  role="alertdialog"
+                  aria-label={fil ? "May hindi pa naka-save na pagbabago" : "You have unsaved changes"}
+                  style={{ borderColor: "#b45309" }}
                 >
-                  {fil ? "✏️ I-edit ang Profile" : "✏️ Edit Profile"}
-                </button>
-                <button
-                  type="button"
-                  className="outline-btn danger"
-                  data-testid="auth_dashboard_signout_btn"
-                  style={{ flex: "0 1 auto", minHeight: 36, padding: "0 12px", fontSize: "0.76rem" }}
-                  onClick={() => void signOutUser()}
-                >
-                  {fil ? "Mag-sign out" : "Sign Out"}
-                </button>
-              </div>
+                  <div className="dash-empty-title">
+                    {fil ? "May hindi pa naka-save na pagbabago sa profile." : "You have unsaved profile edits."}
+                  </div>
+                  <div className="dash-empty-text">
+                    {fil
+                      ? `Itapon ang mga pagbabago at pumunta sa ${pendingNavLabel}?`
+                      : `Discard them and go to ${pendingNavLabel}?`}
+                  </div>
+                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="dash-btn dash-btn-quiet dash-btn-danger"
+                      data-testid="dashboard_discard_nav_btn"
+                      style={{ flex: "1 1 140px" }}
+                      onClick={handleDiscardAndNavigate}
+                    >
+                      {fil ? "Itapon at pumunta" : "Discard & go"}
+                    </button>
+                    <button
+                      type="button"
+                      className="dash-btn dash-btn-quiet"
+                      data-testid="dashboard_keep_editing_btn"
+                      style={{ flex: "1 1 120px" }}
+                      onClick={() => setPendingNavTarget(null)}
+                    >
+                      {fil ? "Magpatuloy sa pag-edit" : "Keep editing"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {closeConfirmOpen && user && (
@@ -1194,7 +1765,7 @@ export const AuthModal: React.FC = () => {
             )}
 
             {/* Editable profile form, organized into Profile / Commuter / Account sections */}
-            <form className="stack-12" data-testid="auth_profile_form" onSubmit={(e) => void handleSaveProfile(e)} noValidate>
+            <form ref={profileFormRef} className="stack-12" data-testid="auth_profile_form" onSubmit={(e) => void handleSaveProfile(e)} noValidate>
               {/* A. Profile Information */}
               <div className="moryon-card pad-12 stack-10" data-testid="auth_section_profile">
                 <div className="label-xs">{fil ? "IMPORMASYON SA PROFILE" : "PROFILE INFORMATION"}</div>
@@ -1456,7 +2027,7 @@ export const AuthModal: React.FC = () => {
               </div>
 
               {/* C. Account Information */}
-              <div className="moryon-card pad-12 stack-10" data-testid="auth_section_account" style={{ background: "var(--surface-2)" }}>
+              <div ref={accountInfoRef} className="moryon-card pad-12 stack-10" data-testid="auth_section_account" style={{ background: "var(--surface-2)" }}>
                 <div className="label-xs">{fil ? "IMPORMASYON SA ACCOUNT" : "ACCOUNT INFORMATION"}</div>
                 <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
                   <span className="body-sm" style={{ fontSize: "0.74rem", color: "var(--ink-soft)" }}>

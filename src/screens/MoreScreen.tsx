@@ -40,7 +40,7 @@ export const MoreScreen: React.FC = () => {
     openTricycleZonePortal,
     setActiveModal
   } = useMoryon();
-  const { user: authUser, profile: authProfile, isSyncing, syncCloudData, updateProfileSettings } = useAuth();
+  const { user: authUser, profile: authProfile, isSyncing, syncCloudData, updateProfileSettings, isAdmin } = useAuth();
   const {
     activeBundle,
     selectedTarget,
@@ -243,8 +243,42 @@ export const MoreScreen: React.FC = () => {
       </header>
 
       <div className="scroll-body">
+        {isAdmin && (
+          <div
+            className="moryon-card clickable pad-14"
+            data-testid="more_admin_dashboard_card"
+            style={{ border: "1.5px solid rgba(179,18,44,0.7)", marginBottom: 12 }}
+            onClick={() => openSubScreen("admin_dashboard")}
+          >
+            <div className="row">
+              <div
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: "50%",
+                  background: "var(--primary-soft)",
+                  color: "var(--primary)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: "1.3rem",
+                  flexShrink: 0
+                }}
+              >
+                🛡️
+              </div>
+              <div className="grow">
+                <div className="title-md">Admin Dashboard</div>
+                <div className="body-sm">
+                  {fil ? "Pribadong panel ng administrator." : "Private administrator panel."}
+                </div>
+              </div>
+              <span style={{ color: "var(--primary)", fontSize: "1.2rem" }}>›</span>
+            </div>
+          </div>
+        )}
         <SavedDataSyncBanner context="preferences" />
-        <div className="moryon-card pad-14 stack-12">
+        <div className="moryon-card pad-14 stack-12" data-testid="more_preferences_card">
           <div className="title-md">Preferences</div>
           {renderPillGroup("THEME", "themeMode", [
             ["system", "System"],

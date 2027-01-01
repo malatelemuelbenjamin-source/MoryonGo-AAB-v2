@@ -12,6 +12,7 @@ export type SubScreen =
   | "heat_effects_portal"
   | "offline_maps"
   | "ride_logs"
+  | "admin_dashboard"
   | "sani"
   | "report_ride"
   | "report_issue"
