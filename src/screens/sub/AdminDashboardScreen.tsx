@@ -63,6 +63,8 @@ type Tab =
   | "places"
   | "submissions"
   | "announcements"
+  | "community"
+  | "reports"
   | "settings"
   | "activity";
 
@@ -281,6 +283,8 @@ export const AdminDashboardScreen: React.FC = () => {
     { id: "places", label: fil ? "Places" : "Places" },
     { id: "submissions", label: fil ? "Submissions" : "Submissions" },
     { id: "announcements", label: fil ? "Announcements" : "Announcements" },
+    { id: "community", label: fil ? "Community" : "Community" },
+    { id: "reports", label: fil ? "Reports" : "Reports" },
     { id: "settings", label: fil ? "Settings" : "Settings" },
     { id: "activity", label: fil ? "Activity" : "Activity" }
   ];
@@ -698,6 +702,126 @@ export const AdminDashboardScreen: React.FC = () => {
             {fil
               ? "Pangkalahatang impormasyon ng app. Ang mga karagdagang setting ay pinamamahalaan sa Preferences."
               : "General app information. Other settings are managed in Preferences."}
+          </div>
+        </div>
+      )}
+
+      {tab === "community" && (
+        <div className="moryon-card pad-14 stack-10">
+          <div className="title-md">{fil ? "Community Posts" : "Community Posts"}</div>
+          {moryon.posts.length === 0 ? (
+            <div className="body-sm">{fil ? "Walang posts." : "No posts."}</div>
+          ) : (
+            <div className="stack-8">
+              {moryon.posts.map((p) => (
+                <div key={p.id} className="moryon-card pad-10 stack-6">
+                  <div className="row-between">
+                    <span className="title-sm">{p.title}</span>
+                    <button
+                      type="button"
+                      className="outline-btn danger"
+                      style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.72rem" }}
+                      onClick={() => {
+                        moryon.deleteCommunityPost(p.id);
+                        appendAudit("delete", "community", p.id, `Deleted community post ${p.title}.`);
+                      }}
+                    >
+                      {fil ? "Tanggalin" : "Delete"}
+                    </button>
+                  </div>
+                  <div className="body-sm" style={{ color: "var(--ink-soft)" }}>
+                    {p.kind} · {p.authorName} · {p.createdAt ? new Date(p.createdAt).toLocaleString() : ""}
+                  </div>
+                  <div className="body-sm">{p.body}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "reports" && (
+        <div className="stack-12">
+          <div className="moryon-card pad-14 stack-10">
+            <div className="title-md">{fil ? "Fare Reports" : "Fare Reports"}</div>
+            {moryon.fareReports.length === 0 ? (
+              <div className="body-sm">{fil ? "Walang fare reports." : "No fare reports."}</div>
+            ) : (
+              <div className="stack-8">
+                {moryon.fareReports.map((r) => (
+                  <div key={r.id} className="row-between" style={{ gap: 8 }}>
+                    <div className="body-sm" style={{ flex: 1 }}>
+                      {r.routeName || r.id} · {r.vehicleType}
+                    </div>
+                    <button
+                      type="button"
+                      className="outline-btn danger"
+                      style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.72rem" }}
+                      onClick={() => {
+                        moryon.deleteFareReport(r.id);
+                        appendAudit("delete", "fare_report", r.id, `Deleted fare report.`);
+                      }}
+                    >
+                      {fil ? "Tanggalin" : "Delete"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="moryon-card pad-14 stack-10">
+            <div className="title-md">{fil ? "Ride Reports" : "Ride Reports"}</div>
+            {moryon.rideReports.length === 0 ? (
+              <div className="body-sm">{fil ? "Walang ride reports." : "No ride reports."}</div>
+            ) : (
+              <div className="stack-8">
+                {moryon.rideReports.map((r) => (
+                  <div key={r.id} className="row-between" style={{ gap: 8 }}>
+                    <div className="body-sm" style={{ flex: 1 }}>
+                      {r.id}
+                    </div>
+                    <button
+                      type="button"
+                      className="outline-btn danger"
+                      style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.72rem" }}
+                      onClick={() => {
+                        moryon.deleteRideReport(r.id);
+                        appendAudit("delete", "ride_report", r.id, `Deleted ride report.`);
+                      }}
+                    >
+                      {fil ? "Tanggalin" : "Delete"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="moryon-card pad-14 stack-10">
+            <div className="title-md">{fil ? "Route Issues" : "Route Issues"}</div>
+            {moryon.routeIssues.length === 0 ? (
+              <div className="body-sm">{fil ? "Walang route issues." : "No route issues."}</div>
+            ) : (
+              <div className="stack-8">
+                {moryon.routeIssues.map((r) => (
+                  <div key={r.id} className="row-between" style={{ gap: 8 }}>
+                    <div className="body-sm" style={{ flex: 1 }}>
+                      {r.id}
+                    </div>
+                    <button
+                      type="button"
+                      className="outline-btn danger"
+                      style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.72rem" }}
+                      onClick={() => {
+                        moryon.deleteRouteIssue(r.id);
+                        appendAudit("delete", "route_issue", r.id, `Deleted route issue.`);
+                      }}
+                    >
+                      {fil ? "Tanggalin" : "Delete"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

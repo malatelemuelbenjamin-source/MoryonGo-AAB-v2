@@ -622,6 +622,7 @@ interface MoryonContextValue {
   // Community
   posts: CommunityPost[];
   addCommunityPost: (data: { kind: CommunityPost["kind"]; title: string; body: string; authorName: string }) => void;
+  deleteCommunityPost: (id: string) => void;
   upvotePost: (id: string) => void;
   addPostComment: (postId: string, text: string) => void;
 
@@ -734,8 +735,10 @@ interface MoryonContextValue {
   // Reports & SANI
   rideReports: RideReport[];
   addRideReport: (rep: Omit<RideReport, "id" | "createdAtMs">) => void;
+  deleteRideReport: (id: string) => void;
   routeIssues: RouteIssue[];
   addRouteIssue: (issue: Omit<RouteIssue, "id" | "createdAtMs">) => void;
+  deleteRouteIssue: (id: string) => void;
   saniMessages: SaniMessage[];
   sendSaniMessage: (text: string) => void;
   shareTextOrCopy: (text: string, title?: string) => void;
@@ -4189,6 +4192,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast]
   );
 
+  const deleteCommunityPost = useCallback((id: string) => {
+    setPosts((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      writeJson(STORAGE_KEYS.posts, next);
+      return next;
+    });
+    showToast("Community post removed");
+  }, [showToast]);
+
   const upvotePost = useCallback((id: string) => {
     setPosts((prev) => {
       const next = prev.map((p) => (p.id === id ? { ...p, score: (p.score || 0) + 1 } : p));
@@ -5560,6 +5572,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast]
   );
 
+  const deleteRideReport = useCallback((id: string) => {
+    setRideReports((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      writeJson(STORAGE_KEYS.rideReports, next);
+      return next;
+    });
+    showToast("Ride report removed");
+  }, [showToast]);
+
   const addRouteIssue = useCallback(
     (issue: Omit<RouteIssue, "id" | "createdAtMs">) => {
       const created: RouteIssue = { ...issue, id: "ri_" + Date.now(), createdAtMs: Date.now() };
@@ -5572,6 +5593,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [showToast]
   );
+
+  const deleteRouteIssue = useCallback((id: string) => {
+    setRouteIssues((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      writeJson(STORAGE_KEYS.routeIssues, next);
+      return next;
+    });
+    showToast("Route issue removed");
+  }, [showToast]);
 
   const sendSaniMessage = useCallback(
     (text: string) => {
@@ -5766,6 +5796,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     deleteFareReport,
     posts,
     addCommunityPost,
+    deleteCommunityPost,
     upvotePost,
     addPostComment,
     savedPlaces,
@@ -5842,8 +5873,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     clearRideLogs,
     rideReports,
     addRideReport,
+    deleteRideReport,
     routeIssues,
     addRouteIssue,
+    deleteRouteIssue,
     saniMessages,
     sendSaniMessage,
     shareTextOrCopy,
