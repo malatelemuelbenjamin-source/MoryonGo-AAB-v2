@@ -67,6 +67,29 @@
           "description": "Preferred UI language code.",
           "enum": ["en", "fil"]
         },
+        "prefs": {
+          "type": "object",
+          "description": "Optional additive commuter preferences snapshot synced with minimal update patches. Requires the Phase 4 proposed Firestore rules update (manual review, not deployed automatically).",
+          "properties": {
+            "themeMode": { "type": "string", "enum": ["system", "light", "dark"] },
+            "language": { "type": "string", "enum": ["en", "fil"] },
+            "fareType": { "type": "string", "enum": ["regular", "discounted"] },
+            "textSize": { "type": "string", "enum": ["normal", "large", "xlarge"] },
+            "highContrast": { "type": "boolean" },
+            "mapStyle": { "type": "string", "enum": ["osm", "satellite", "night", "parchment"] },
+            "preferredMode": { "type": "string", "enum": ["all", "jeepney", "tricycle", "ferry"] },
+            "routePreference": { "type": "string", "enum": ["fastest", "cheapest", "fewer_transfers", "least_walking"] },
+            "maxWalkKm": { "type": "string", "enum": ["0.8", "1.5", "2.8"] },
+            "favoriteMunicipalities": {
+              "type": "array",
+              "maxItems": 6,
+              "items": { "type": "string", "enum": ["Boac", "Mogpog", "Gasan", "Buenavista", "Torrijos", "Santa Cruz"] }
+            },
+            "recordRecentDestinations": { "type": "boolean" },
+            "gpsBatteryProfile": { "type": "string", "enum": ["high_accuracy", "balanced", "battery_saver"] }
+          },
+          "additionalProperties": false
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

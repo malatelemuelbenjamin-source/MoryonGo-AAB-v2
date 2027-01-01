@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { MUNI_CENTERS, modeLabel } from "../../constants/marinduque";
 import { useMoryon } from "../../context/MoryonContext";
+import { SavedDataSyncBanner } from "../SavedDataSyncBanner";
 import {
   computeRideLogStats,
   filterAndSortRideLogs,
@@ -184,13 +185,14 @@ export const RideLogsPanel: React.FC = () => {
 
   return (
     <div className="stack-10" data-testid="ride_logs_panel">
+      <SavedDataSyncBanner context="ride_logs" />
       {/* Summary Header & Metrics */}
       <div className="moryon-card pad-14 stack-10">
         <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
           <div className="grow">
-            <div className="title-sm">📒 Ride Logs (Device Local Storage)</div>
+            <div className="title-sm">📒 Ride Logs</div>
             <div className="body-sm">
-              Your saved trips, routes taken, and historical fare costs stored privately on this device.
+              Saved trips, routes taken, and historical fares. Kept on this device for offline use and synced to your Google account when you sign in.
             </div>
           </div>
           <button
@@ -568,7 +570,7 @@ export const RideLogsPanel: React.FC = () => {
           </div>
           <p className="body-sm">
             {rideLogs.length === 0
-              ? "Completed Smart Rides, GPS Meter trips, Fare Calculator estimates, and manually logged trips are saved here on your device."
+              ? "Completed Smart Rides, GPS Meter trips, Fare Calculator estimates, and manually logged trips are saved here. Sign in to restore them on your other devices."
               : "Try clearing your search or selecting All vehicle modes."}
           </p>
         </div>

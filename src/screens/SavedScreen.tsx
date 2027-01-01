@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { RideLogsPanel } from "../components/ride-logs/RideLogsPanel";
+import { SavedDataSyncBanner } from "../components/SavedDataSyncBanner";
 import { useMoryon } from "../context/MoryonContext";
 import { formatDurationClock, formatPeso } from "../utils/geoMath";
 
@@ -108,6 +109,7 @@ export const SavedScreen: React.FC = () => {
       </header>
 
       <div className="scroll-body">
+        {subTab === 0 && <SavedDataSyncBanner context="saved" />}
         {subTab === 0 && (
           <>
             <div className="stack-8">

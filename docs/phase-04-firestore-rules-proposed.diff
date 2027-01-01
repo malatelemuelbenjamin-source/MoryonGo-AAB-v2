@@ -1,0 +1,150 @@
+# Proposed Firestore Security Rules changes for Phase 4 — FOR MANUAL REVIEW ONLY
+#
+# Status: NOT APPLIED. The live `firestore.rules` file is unchanged by Phase 4.
+# Do not deploy these rules automatically. Review them, paste them into the
+# Firebase Console / repository rules file yourself, then test in a staging
+# project before publishing to production.
+#
+# Why this change is needed:
+#   Phase 4 stores the existing commuter preferences (theme, text size, language,
+#   fare type, preferred mode, route priority, max walking distance, favorite
+#   municipalities, GPS battery profile, recent destinations) in one additive
+#   optional map field `prefs` on `/users/{userId}`. Under the current rules the
+#   owner update rule rejects any key outside its hasOnly list, so preference
+#   writes fail with permission-denied. The app detects that and shows a clear
+#   message ("Cloud access was blocked for this account...").
+#
+#   Everything else in Phase 4 (profile fields, saved places, ride logs) already
+#   works with the CURRENT rules.
+#
+# Additive and backward compatible:
+#   - `prefs` is optional. Existing documents without `prefs` stay valid.
+#   - Create requests must NOT include `prefs` (keep the existing create payload).
+#   - Only the signed-in owner (verified email) can update their own `prefs`.
+#   - No public read or write rule is added. Default-deny catch-all stays.
+#
+# ---------------------------------------------------------------------------
+# Change 1 of 3 — add this helper next to the other validators
+# (after isValidRole, before hasValidParentUser):
+# ---------------------------------------------------------------------------
+
++    function isValidCommuterPrefs(data, field) {
++      return !(field in data) ||
++        data[field] == null ||
++        (data[field] is map &&
++          data[field].keys().hasAll([
++            'themeMode',
++            'language',
++            'fareType',
++            'textSize',
++            'highContrast',
++            'mapStyle',
++            'preferredMode',
++            'routePreference',
++            'maxWalkKm',
++            'favoriteMunicipalities',
++            'recordRecentDestinations',
++            'gpsBatteryProfile'
++          ]) &&
++          data[field].keys().hasOnly([
++            'themeMode',
++            'language',
++            'fareType',
++            'textSize',
++            'highContrast',
++            'mapStyle',
++            'preferredMode',
++            'routePreference',
++            'maxWalkKm',
++            'favoriteMunicipalities',
++            'recordRecentDestinations',
++            'gpsBatteryProfile'
++          ]) &&
++          data[field].themeMode in ['system', 'light', 'dark'] &&
++          data[field].language in ['en', 'fil'] &&
++          data[field].fareType in ['regular', 'discounted'] &&
++          data[field].textSize in ['normal', 'large', 'xlarge'] &&
++          data[field].highContrast is bool &&
++          data[field].mapStyle in ['osm', 'satellite', 'night', 'parchment'] &&
++          data[field].preferredMode in ['all', 'jeepney', 'tricycle', 'ferry'] &&
++          data[field].routePreference in ['fastest', 'cheapest', 'fewer_transfers', 'least_walking'] &&
++          data[field].maxWalkKm in ['0.8', '1.5', '2.8'] &&
++          data[field].favoriteMunicipalities is list &&
++          data[field].favoriteMunicipalities.size() <= 6 &&
++          data[field].recordRecentDestinations is bool &&
++          data[field].gpsBatteryProfile in ['high_accuracy', 'balanced', 'battery_saver']);
++    }
+
+# ---------------------------------------------------------------------------
+# Change 2 of 3 — extend isValidUserProfile (two spots in the same function):
+#   a) add 'prefs' to the data.keys().hasOnly([...]) list
+#   b) add the validator call next to isValidLanguage(data.language)
+# ---------------------------------------------------------------------------
+
+       function isValidUserProfile(data, userId) {
+         return data.keys().hasAll([
+             ...
+           ]) &&
+           data.keys().hasOnly([
+             'uid',
+             'displayName',
+             'email',
+             'photoURL',
+             'avatarDataUrl',
+             'role',
+             'discountType',
+             'homeMunicipality',
+             'homeBarangay',
+             'homeLat',
+             'homeLng',
+             'language',
++            'prefs',
+             'createdAt',
+             'updatedAt'
+           ]) &&
+           ...
+           isValidLanguage(data.language) &&
++          isValidCommuterPrefs(data, 'prefs') &&
+           data.createdAt is timestamp &&
+           data.updatedAt is timestamp;
+       }
+
+# ---------------------------------------------------------------------------
+# Change 3 of 3 — allow the owner update path to change only `prefs` as well.
+# Inside match /users/{userId}, in the owner branch of allow update:
+# incoming().diff(existing()).affectedKeys().hasOnly([...]) add 'prefs'.
+# Keep the existing conditions unchanged (uid, email, role, createdAt must not
+# change and updatedAt must equal request.time).
+# ---------------------------------------------------------------------------
+
+         allow update: if isVerified() && (
+           (
+             isOwner(userId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'displayName',
+               'photoURL',
+               'avatarDataUrl',
+               'discountType',
+               'homeMunicipality',
+               'homeBarangay',
+               'homeLat',
+               'homeLng',
+               'language',
++              'prefs',
+               'updatedAt'
+             ]) &&
+             isValidUserProfile(incoming(), userId) &&
+             ...
+           ) || (...)
+         );
+
+# ---------------------------------------------------------------------------
+# Notes for the reviewer:
+#   - The create rule (`allow create`) is intentionally NOT changed. Creating a
+#     new profile still sends only the existing fields. `prefs` is written later
+#     with a minimal updateDoc({ prefs, updatedAt }).
+#   - `updatedAt` is still server-only via request.time, so clients cannot forge it.
+#   - If you choose NOT to publish this rules change, Phase 4 profile, photo,
+#     saved places, and ride log persistence still work. Only commuter preference
+#     cloud sync will stay local and show the friendly blocked message.
+# ---------------------------------------------------------------------------

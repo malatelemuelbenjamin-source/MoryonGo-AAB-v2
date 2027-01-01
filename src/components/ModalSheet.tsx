@@ -29,7 +29,7 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({ onClose, children, maxWi
     >
       <div
         className="modal-sheet"
-        style={maxWidth ? { maxWidth: `min(${maxWidth}px, 95vw)` } : undefined}
+        style={maxWidth ? { maxWidth: `min(${maxWidth}px, calc(100vw - 24px))` } : undefined}
       >
         <div className="modal-handle-wrap" aria-hidden="true">
           <span className="modal-handle" />

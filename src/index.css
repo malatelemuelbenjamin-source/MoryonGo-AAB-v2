@@ -1418,6 +1418,7 @@ button, input, select, textarea { font-family: inherit; }
   max-width: min(500px, 100vw);
   max-height: min(82dvh, 650px);
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   background: var(--surface);

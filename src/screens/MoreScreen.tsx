@@ -3,6 +3,7 @@ import { MUNI_CENTERS, OFFLINE_REGIONS_DEF, modeLabel } from "../constants/marin
 import { useAuth } from "../context/AuthContext";
 import { useMoryon } from "../context/MoryonContext";
 import { useNightVision } from "../context/NightVisionContext";
+import { SavedDataSyncBanner } from "../components/SavedDataSyncBanner";
 import { useWeather } from "../context/WeatherContext";
 import { describeSolarPhase } from "../services/nightVisionEngine";
 import { describeMorningStage } from "../services/sunriseAtmosphereEngine";
@@ -39,7 +40,7 @@ export const MoreScreen: React.FC = () => {
     openTricycleZonePortal,
     setActiveModal
   } = useMoryon();
-  const { user: authUser, profile: authProfile, isSyncing, syncCloudData } = useAuth();
+  const { user: authUser, profile: authProfile, isSyncing, syncCloudData, updateProfileSettings } = useAuth();
   const {
     activeBundle,
     selectedTarget,
@@ -74,6 +75,25 @@ export const MoreScreen: React.FC = () => {
     0
   );
 
+  const handlePreferenceSelect = <K extends keyof UserPrefs>(prefKey: K, val: UserPrefs[K]) => {
+    updatePrefs({ [prefKey]: val } as Partial<UserPrefs>);
+    if (!authUser) return;
+    // Mirror the supported account preferences to the signed-in Firestore profile
+    // right away, without opening Manage Account. Guests stay local-only.
+    if (prefKey === "language") {
+      void updateProfileSettings({ language: val === "fil" ? "fil" : "en" });
+    } else if (prefKey === "fareType") {
+      const currentDiscount = authProfile?.discountType ?? "regular";
+      const nextDiscount =
+        val === "regular"
+          ? ("regular" as const)
+          : currentDiscount !== "regular"
+            ? currentDiscount
+            : ("student" as const);
+      void updateProfileSettings({ discountType: nextDiscount });
+    }
+  };
+
   const renderPillGroup = <K extends keyof UserPrefs>(
     label: string,
     prefKey: K,
@@ -87,7 +107,7 @@ export const MoreScreen: React.FC = () => {
             key={String(val)}
             className={`pref-pill${prefs[prefKey] === val ? " active" : ""}`}
             type="button"
-            onClick={() => updatePrefs({ [prefKey]: val } as Partial<UserPrefs>)}
+            onClick={() => handlePreferenceSelect(prefKey, val)}
           >
             {title}
           </button>
@@ -223,6 +243,7 @@ export const MoreScreen: React.FC = () => {
       </header>
 
       <div className="scroll-body">
+        <SavedDataSyncBanner context="preferences" />
         <div className="moryon-card pad-14 stack-12">
           <div className="title-md">Preferences</div>
           {renderPillGroup("THEME", "themeMode", [

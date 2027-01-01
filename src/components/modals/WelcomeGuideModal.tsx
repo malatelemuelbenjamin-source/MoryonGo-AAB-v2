@@ -522,17 +522,23 @@ export const WelcomeGuideModal: React.FC = () => {
         )}
 
         {/* Navigation footer */}
-        <div className="row" style={{ gap: 8, marginTop: 4 }}>
+        <div className="row" style={{ gap: 8, marginTop: 4, flexWrap: "wrap" }}>
           {step > 0 ? (
             <button
               type="button"
               className="outline-btn grow"
+              style={{ flex: "1 1 140px" }}
               onClick={() => setStep((s) => Math.max(0, s - 1))}
             >
               ← Bumalik
             </button>
           ) : (
-            <button type="button" className="outline-btn grow" onClick={handleClose}>
+            <button
+              type="button"
+              className="outline-btn grow"
+              style={{ flex: "1 1 140px" }}
+              onClick={handleClose}
+            >
               Isara / Buksan ang App
             </button>
           )}
@@ -541,6 +547,7 @@ export const WelcomeGuideModal: React.FC = () => {
             <button
               type="button"
               className="crimson-btn grow"
+              style={{ flex: "1 1 140px" }}
               data-testid="welcome_guide_save_origin_btn"
               disabled={isSavingOrigin}
               onClick={() => void handleSaveStartingPoint()}
@@ -551,6 +558,7 @@ export const WelcomeGuideModal: React.FC = () => {
             <button
               type="button"
               className="crimson-btn grow"
+              style={{ flex: "1 1 140px" }}
               data-testid="welcome_guide_next_btn"
               onClick={() => setStep((s) => Math.min(TOTAL_STEPS - 1, s + 1))}
             >
@@ -560,6 +568,7 @@ export const WelcomeGuideModal: React.FC = () => {
             <button
               type="button"
               className="crimson-btn grow"
+              style={{ flex: "1 1 140px" }}
               data-testid="welcome_guide_done_btn"
               onClick={handleClose}
             >

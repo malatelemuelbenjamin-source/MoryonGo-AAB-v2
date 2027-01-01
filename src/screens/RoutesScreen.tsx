@@ -105,12 +105,12 @@ export const RoutesScreen: React.FC = () => {
     return (
       <>
         <header className="tab-header stack-10">
-          <div className="row-between">
+          <div className="row-between" style={{ flexWrap: "wrap" }}>
             <div>
               <h1>Routes &amp; Ports</h1>
               <p className="body-sm">Marinduque Jeepney, Tricycle &amp; Ferry hubs</p>
             </div>
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
               <button className="filter-chip" type="button" onClick={() => setViewMode("routes")}>
                 Routes ({mergedRoutes.length})
               </button>
@@ -241,12 +241,12 @@ export const RoutesScreen: React.FC = () => {
   return (
     <>
       <header className="tab-header stack-10">
-        <div className="row-between">
+        <div className="row-between" style={{ flexWrap: "wrap" }}>
           <div>
             <h1>Routes &amp; Ports</h1>
             <p className="body-sm">Jeepney, Tricycle &amp; Ferry · Tap to inspect details</p>
           </div>
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
             <button className="filter-chip active" type="button" onClick={() => setViewMode("routes")}>
               Routes ({mergedRoutes.length})
             </button>

@@ -19,6 +19,16 @@ import {
 import { buildMergedIslandSettlements } from "../data/marinduqueSettlements";
 import { BASELINE_ENV_FEATURES } from "../data/marinduqueLegendData";
 import { DEFAULT_NEUTRAL_ORIGIN, readStoredHomeOrigin } from "../utils/homeOrigin";
+import { getAccountScopedStorageKeys } from "../utils/accountStorageScope";
+import {
+  markAllRideLogsCleared,
+  queuePlaceDelete,
+  queueRideLogDelete,
+  queueRideLogUpdate,
+  removePlaceDelete,
+  removeRideLogDelete
+} from "../utils/accountDeletionQueue";
+import { findDuplicateSavedPlace } from "../utils/savedDataSync";
 import {
   collectNearbyCachedBuildings,
   collectNearbyCachedCellData,
@@ -389,8 +399,8 @@ const WELCOME_SANI_MESSAGES: SaniMessage[] = [
   }
 ];
 
-function loadInitialPrefs(): UserPrefs {
-  const loaded = { ...DEFAULT_PREFS, ...readJson<Partial<UserPrefs>>(STORAGE_KEYS.prefs, {}) };
+function loadInitialPrefs(storageKey: string = STORAGE_KEYS.prefs): UserPrefs {
+  const loaded = { ...DEFAULT_PREFS, ...readJson<Partial<UserPrefs>>(storageKey, {}) };
   if (!["all", "jeepney", "tricycle", "ferry"].includes(loaded.preferredMode)) {
     loaded.preferredMode = "all";
   }
@@ -469,6 +479,8 @@ interface MoryonContextValue {
   // Preferences & UI settings
   prefs: UserPrefs;
   updatePrefs: (patch: Partial<UserPrefs>) => void;
+  accountScopeUid: string | null;
+  applyAccountScope: (uid: string | null) => void;
 
   // Map Camera & Controls
   camera: CameraState;
@@ -756,6 +768,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Preferences
   const [prefs, setPrefs] = useState<UserPrefs>(() => loadInitialPrefs());
+  // Account data scope: signed-in accounts use UID-suffixed storage keys; guest keeps legacy keys.
+  const scopeKeysRef = useRef(getAccountScopedStorageKeys(null));
+  const [accountScopeUid, setAccountScopeUid] = useState<string | null>(null);
 
   // Map Camera & Controls
   const [camera, setCamera] = useState<CameraState>({ lat: 13.395, lng: 121.955, zoom: 10.6 });
@@ -1061,6 +1076,22 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     return stored;
   });
+
+  const applyAccountScope = useCallback((uid: string | null) => {
+    const keys = getAccountScopedStorageKeys(uid);
+    scopeKeysRef.current = keys;
+    // Reload every account-owned slice from that account's own keys (or guest keys).
+    // Legacy shared guest data is never copied or uploaded to an account.
+    setPrefs(loadInitialPrefs(keys.prefs));
+    setSavedPlaces(readJson<SavedPlace[]>(keys.savedPlaces, []) || []);
+    setRideLogs(readRideLogsFromStorage(keys.rideLogs));
+    setRecentDestinations(readJson<RecentDestination[]>(keys.recentDestinations, []) || []);
+    setSavedRouteIds(readJson<string[]>(keys.savedRoutes, []) || []);
+    setSavedRouteAliases(readJson<Record<string, string>>(keys.savedRouteAliases, {}) || {});
+    setSavedTrips(readJson<SavedTrip[]>(keys.savedTrips, []) || []);
+    setAccountScopeUid(keys.scope);
+  }, []);
+
   const [smartRideSession, setSmartRideSession] = useState<SmartRideSession | null>(null);
   const smartRideSessionRef = useRef<SmartRideSession | null>(null);
   useEffect(() => {
@@ -1894,9 +1925,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Preferences
   const updatePrefs = useCallback((patch: Partial<UserPrefs>) => {
+    const prefsStorageKey = scopeKeysRef.current.prefs;
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
-      writeJson(STORAGE_KEYS.prefs, next);
+      writeJson(prefsStorageKey, next);
       return next;
     });
   }, []);
@@ -2152,7 +2184,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
         const trimmed = list.slice(0, 12);
-        writeJson(STORAGE_KEYS.recentDestinations, trimmed);
+        writeJson(scopeKeysRef.current.recentDestinations, trimmed);
         return trimmed;
       });
     },
@@ -2418,13 +2450,14 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       lng: pickedLng
     };
     if (target === "Home" || target === "Work") {
+      const placesStorageKey = scopeKeysRef.current.savedPlaces;
       setSavedPlaces((prev) => {
         const filtered = prev.filter((p) => p.label.toLowerCase() !== target.toLowerCase());
         const next = [
           ...filtered,
           { id: "sp_" + Date.now(), label: target, name: `${target} (${nearestMunicipalityName(pickedLat, pickedLng)})`, lat: pickedLat, lng: pickedLng }
         ];
-        writeJson(STORAGE_KEYS.savedPlaces, next);
+        writeJson(placesStorageKey, next);
         return next;
       });
       showToast(`${target} location pinned`);
@@ -3169,10 +3202,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           outcome.historyRecord,
           mergedRoutesRef.current
         );
+        const rideLogsKey = scopeKeysRef.current.rideLogs;
         setRideLogs((prev) =>
           writeRideLogsToStorage(
             [rideLogEntry, ...prev.filter((l) => l.id !== rideLogEntry.id)],
-            STORAGE_KEYS.rideLogs
+            rideLogsKey
           )
         );
       }
@@ -3709,10 +3743,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
 
         const gpsRideLog = buildRideLogFromRecordedGpsTrip(trip);
+        const gpsRideLogsKey = scopeKeysRef.current.rideLogs;
         setRideLogs((prev) =>
           writeRideLogsToStorage(
             [gpsRideLog, ...prev.filter((l) => l.id !== gpsRideLog.id)],
-            STORAGE_KEYS.rideLogs
+            gpsRideLogsKey
           )
         );
 
@@ -4189,22 +4224,41 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Saved Places / Routes / Trips
   const addSavedPlace = useCallback(
     (place: Omit<SavedPlace, "id">, options?: { id?: string; silent?: boolean }) => {
+      const placesStorageKey = scopeKeysRef.current.savedPlaces;
+      const scopeUid = scopeKeysRef.current.scope;
       const nextId =
         options?.id && options.id.trim().length > 0
           ? options.id.trim()
           : `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       setSavedPlaces((prev) => {
+        // Cloud restore / explicit ID: never add the same record twice.
         if (options?.id && prev.some((p) => p.id === nextId)) {
           return prev;
         }
+        // Prevent duplicate real locations (same real place saved again).
+        const duplicate = findDuplicateSavedPlace(prev, { id: nextId, ...place });
         const filtered =
           place.label === "Home" || place.label === "Work"
             ? prev.filter((p) => p.label.toLowerCase() !== place.label.toLowerCase())
             : prev;
+        if (duplicate) {
+          // Update the existing card in place; keeps its original ID for cloud sync.
+          const updated: SavedPlace = {
+            ...duplicate,
+            label: place.label,
+            name: place.name,
+            lat: place.lat,
+            lng: place.lng
+          };
+          const next = [updated, ...filtered.filter((p) => p.id !== duplicate.id)];
+          writeJson(placesStorageKey, next);
+          return next;
+        }
         const next = [{ ...place, id: nextId }, ...filtered];
-        writeJson(STORAGE_KEYS.savedPlaces, next);
+        writeJson(placesStorageKey, next);
         return next;
       });
+      if (scopeUid) removePlaceDelete(scopeUid, nextId);
       if (!options?.silent) {
         showToast(`Saved ${place.label}`);
       }
@@ -4214,11 +4268,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteSavedPlace = useCallback(
     (id: string) => {
+      const placesStorageKey = scopeKeysRef.current.savedPlaces;
+      const scopeUid = scopeKeysRef.current.scope;
       setSavedPlaces((prev) => {
         const next = prev.filter((p) => p.id !== id);
-        writeJson(STORAGE_KEYS.savedPlaces, next);
+        writeJson(placesStorageKey, next);
         return next;
       });
+      // Signed-in accounts queue the cloud removal so it stays deleted on every device.
+      if (scopeUid) queuePlaceDelete(scopeUid, id);
       showToast("Removed saved place");
     },
     [showToast]
@@ -4229,7 +4287,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setSavedRouteIds((prev) => {
         const exists = prev.includes(routeId);
         const next = exists ? prev.filter((x) => x !== routeId) : [routeId, ...prev];
-        writeJson(STORAGE_KEYS.savedRoutes, next);
+        writeJson(scopeKeysRef.current.savedRoutes, next);
         showToast(exists ? "Removed from Saved routes" : "Saved route");
         return next;
       });
@@ -4243,7 +4301,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const next = { ...prev };
         if (alias.trim()) next[routeId] = alias.trim();
         else delete next[routeId];
-        writeJson(STORAGE_KEYS.savedRouteAliases, next);
+        writeJson(scopeKeysRef.current.savedRouteAliases, next);
         return next;
       });
       showToast(alias.trim() ? "Route alias updated" : "Restored default route name");
@@ -4263,7 +4321,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     setSavedTrips((prev) => {
       const next = [item, ...prev];
-      writeJson(STORAGE_KEYS.savedTrips, next);
+      writeJson(scopeKeysRef.current.savedTrips, next);
       return next;
     });
     showToast("Trip saved");
@@ -4275,7 +4333,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!clean) return;
       setSavedTrips((prev) => {
         const next = prev.map((t) => (t.id === tripId ? { ...t, title: clean } : t));
-        writeJson(STORAGE_KEYS.savedTrips, next);
+        writeJson(scopeKeysRef.current.savedTrips, next);
         return next;
       });
       showToast("Saved trip renamed");
@@ -4287,7 +4345,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (tripId: string) => {
       setSavedTrips((prev) => {
         const next = prev.filter((t) => t.id !== tripId);
-        writeJson(STORAGE_KEYS.savedTrips, next);
+        writeJson(scopeKeysRef.current.savedTrips, next);
         return next;
       });
       showToast("Saved trip deleted");
@@ -4297,7 +4355,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const clearRecentDestinations = useCallback(() => {
     setRecentDestinations([]);
-    writeJson(STORAGE_KEYS.recentDestinations, []);
+    writeJson(scopeKeysRef.current.recentDestinations, []);
     showToast("Recent destinations cleared");
   }, [showToast]);
 
@@ -4361,7 +4419,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setRecentDestinations([]);
     writeJson(STORAGE_KEYS.offlineRegions, {});
     writeJson(STORAGE_KEYS.offlineDirectory, null);
-    writeJson(STORAGE_KEYS.recentDestinations, []);
+    writeJson(scopeKeysRef.current.recentDestinations, []);
     showToast("Cleared offline maps, directory cache & recent destinations");
   }, [showToast]);
 
@@ -5171,11 +5229,15 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addRideLog = useCallback(
     (input: RideLogInput, options?: { silent?: boolean }): RideLogEntry => {
+      const rideLogsKey = scopeKeysRef.current.rideLogs;
+      const scopeUid = scopeKeysRef.current.scope;
       const entry = buildRideLogFromInput(input);
       setRideLogs((prev) => {
         if (prev.some((item) => item.id === entry.id)) return prev;
-        return writeRideLogsToStorage([entry, ...prev], STORAGE_KEYS.rideLogs);
+        return writeRideLogsToStorage([entry, ...prev], rideLogsKey);
       });
+      // Re-adding the same ID cancels a queued cloud deletion.
+      if (scopeUid) removeRideLogDelete(scopeUid, entry.id);
       if (!options?.silent) {
         showToast("Saved to Ride Logs");
       }
@@ -5189,8 +5251,9 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       plan: TripPlan,
       opts: { notes?: string; farePaidPhp?: number | null } = {}
     ): RideLogEntry => {
+      const rideLogsKey = scopeKeysRef.current.rideLogs;
       const entry = buildRideLogFromTripPlan(plan, mergedRoutesRef.current, opts);
-      setRideLogs((prev) => writeRideLogsToStorage([entry, ...prev], STORAGE_KEYS.rideLogs));
+      setRideLogs((prev) => writeRideLogsToStorage([entry, ...prev], rideLogsKey));
       showToast("Trip logged to Ride Logs");
       return entry;
     },
@@ -5199,6 +5262,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateRideLogNotes = useCallback(
     (id: string, notes: string, fareOverridePhp?: number | null) => {
+      const rideLogsKey = scopeKeysRef.current.rideLogs;
       setRideLogs((prev) => {
         const updated = prev.map((item) => {
           if (item.id !== id) return item;
@@ -5217,8 +5281,10 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               : {})
           };
         });
-        return writeRideLogsToStorage(updated, STORAGE_KEYS.rideLogs);
+        return writeRideLogsToStorage(updated, rideLogsKey);
       });
+      // Signed-in accounts queue the note / fare update so it reaches other devices.
+      if (scopeKeysRef.current.scope) queueRideLogUpdate(scopeKeysRef.current.scope, id);
       showToast("Ride log updated");
     },
     [showToast]
@@ -5226,10 +5292,13 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteRideLog = useCallback(
     (id: string) => {
+      const rideLogsKey = scopeKeysRef.current.rideLogs;
+      const scopeUid = scopeKeysRef.current.scope;
       setRideLogs((prev) => {
         const next = prev.filter((r) => r.id !== id);
-        return writeRideLogsToStorage(next, STORAGE_KEYS.rideLogs);
+        return writeRideLogsToStorage(next, rideLogsKey);
       });
+      if (scopeUid) queueRideLogDelete(scopeUid, id);
       setReplayedTripId((cur) => (cur === id ? null : cur));
       showToast("Ride log deleted");
     },
@@ -5237,7 +5306,11 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const clearRideLogs = useCallback(() => {
-    setRideLogs(writeRideLogsToStorage([], STORAGE_KEYS.rideLogs));
+    const scopeUid = scopeKeysRef.current.scope;
+    setRideLogs(writeRideLogsToStorage([], scopeKeysRef.current.rideLogs));
+    // Only logs at or before this moment are removed from the cloud; later logs from
+    // other devices are kept. Guest mode stays local.
+    if (scopeUid) markAllRideLogsCleared(scopeUid, Date.now());
     showToast("All ride logs cleared");
   }, [showToast]);
 
@@ -5556,6 +5629,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const value: MoryonContextValue = {
+    accountScopeUid,
+    applyAccountScope,
     tab,
     subScreen,
     infoTopic,

@@ -1,0 +1,110 @@
+# Proposed Firestore Security Rules changes for Phase 5 — FOR MANUAL REVIEW ONLY
+#
+# Status: NOT APPLIED. The live `firestore.rules` file is unchanged by Phase 5.
+# Do not deploy these rules automatically. Review them, paste them into the
+# Firebase Console / repository rules file yourself, then test in a staging
+# project before publishing to production.
+#
+# This file supersedes `docs/phase-04-firestore-rules-proposed.diff`.
+#
+# 1. What already works with the CURRENT rules (no change needed)
+# ----------------------------------------------------------------
+# Phase 5 keeps saved places and ride logs in the existing owner-only
+# subcollections:
+#   /users/{userId}/savedPlaces/{placeId}
+#   /users/{userId}/rideLogs/{logId}
+# The current rules already allow the verified owner (and only the owner or an
+# admin) to read, create, update, and delete these records:
+#   - savedPlaces create/update validate isValidSavedPlace + parent user exists;
+#     delete is `isVerified() && isOwner(userId)`.
+#   - rideLogs create/update validate isValidRideLog + parent user exists;
+#     update may change only notes, farePhp, fareStatus, originName,
+#     destinationName, updatedAt; delete is `isVerified() && isOwner(userId)`.
+# Phase 5's new cloud operations use exactly these existing permissions:
+#   - deleteDoc on savedPlaces for an intentionally removed saved place;
+#   - deleteDoc on rideLogs for an intentionally removed ride log or "clear all";
+#   - updateDoc on rideLogs with only { notes, farePhp, fareStatus, updatedAt }
+#     for edited notes / fare.
+# No new collection, no public rule, and no cross-account access is introduced.
+# The default-deny catch-all (`match /{document=**} { allow read, write: if false; }`)
+# stays in place.
+#
+# 2. The one additive change needed for commuter preferences
+# ----------------------------------------------------------
+# Phase 5 adds the existing map preference (`mapStyle`) to the synced `prefs`
+# map. `prefs` is the same additive optional map on /users/{userId} proposed in
+# Phase 4 (not in the create payload; written only with a minimal
+# updateDoc({ prefs, updatedAt })). The Phase 4 proposal must add `mapStyle` to
+# the allowed keys and validate it as one of the existing map styles:
+#   'osm' | 'satellite' | 'night' | 'parchment'
+#
+# 3. Full proposed helper (same as Phase 4, plus mapStyle)
+# -------------------------------------------------------
+
++    function isValidCommuterPrefs(data, field) {
++      return !(field in data) ||
++        data[field] == null ||
++        (data[field] is map &&
++          data[field].keys().hasAll([
++            'themeMode',
++            'language',
++            'fareType',
++            'textSize',
++            'highContrast',
++            'mapStyle',
++            'preferredMode',
++            'routePreference',
++            'maxWalkKm',
++            'favoriteMunicipalities',
++            'recordRecentDestinations',
++            'gpsBatteryProfile'
++          ]) &&
++          data[field].keys().hasOnly([
++            'themeMode',
++            'language',
++            'fareType',
++            'textSize',
++            'highContrast',
++            'mapStyle',
++            'preferredMode',
++            'routePreference',
++            'maxWalkKm',
++            'favoriteMunicipalities',
++            'recordRecentDestinations',
++            'gpsBatteryProfile'
++          ]) &&
++          data[field].themeMode in ['system', 'light', 'dark'] &&
++          data[field].language in ['en', 'fil'] &&
++          data[field].fareType in ['regular', 'discounted'] &&
++          data[field].textSize in ['normal', 'large', 'xlarge'] &&
++          data[field].highContrast is bool &&
++          data[field].mapStyle in ['osm', 'satellite', 'night', 'parchment'] &&
++          data[field].preferredMode in ['all', 'jeepney', 'tricycle', 'ferry'] &&
++          data[field].routePreference in ['fastest', 'cheapest', 'fewer_transfers', 'least_walking'] &&
++          data[field].maxWalkKm in ['0.8', '1.5', '2.8'] &&
++          data[field].favoriteMunicipalities is list &&
++          data[field].favoriteMunicipalities.size() <= 6 &&
++          data[field].recordRecentDestinations is bool &&
++          data[field].gpsBatteryProfile in ['high_accuracy', 'balanced', 'battery_saver']);
++    }
+
+# 4. Other changes in the Phase 4 proposal (unchanged, still required)
+# --------------------------------------------------------------------
+#   a) Add 'prefs' to isValidUserProfile data.keys().hasOnly([...]).
+#   b) Add `isValidCommuterPrefs(data, 'prefs') &&` to isValidUserProfile.
+#   c) Add 'prefs' to the owner update affectedKeys().hasOnly([...]) list.
+#   d) Create rule is NOT changed: new profiles never send `prefs`.
+#
+# 5. Security review summary
+# --------------------------
+#   - Every rule above is owner-only (`isOwner(userId)`) and verified-email gated,
+#     or admin-only, exactly like the existing savedPlaces / rideLogs rules.
+#   - Preference values are validated by type and enum; unknown keys are rejected
+#     by `hasOnly`.
+#   - `uid`, `email`, `role`, and `createdAt` remain immutable for owner updates;
+#     `updatedAt` remains server-only via `request.time`.
+#   - No rule grants public read or write; the default-deny catch-all remains.
+#   - If this change is NOT approved/published: profile, saved places, ride logs,
+#     deletions, and note/fare edits still work with the current rules; only the
+#     `mapStyle` preference cloud sync stays local and shows the friendly blocked
+#     message.
