@@ -8,6 +8,13 @@ import React, {
   useState
 } from "react";
 import { STORAGE_KEYS } from "../constants/marinduque";
+import { useAuth } from "./AuthContext";
+import {
+  deleteAdminAnnouncementRecord,
+  loadAdminAnnouncementsData,
+  saveAdminAnnouncementRecord
+} from "../services/adminDataService";
+import { mergeLoadedRecords } from "../utils/adminDataStore";
 import {
   ENV_ANIMATION_CATALOG,
   type EnvironmentalAnimationId
@@ -454,10 +461,32 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
     notificationsRef.current = notifications;
   }, [notifications]);
 
-  const [adminAnnouncements, setAdminAnnouncements] = useState<WeatherAdminAnnouncement[]>(() => {
-    const saved = readJson<WeatherAdminAnnouncement[]>(STORAGE_KEYS.weatherAdminNotices, []);
-    return Array.isArray(saved) ? saved.slice(0, 40) : [];
-  });
+  const { user: authUser, isAdmin } = useAuth();
+  const authUid = authUser?.uid ?? null;
+  const authVerified = Boolean(authUser?.emailVerified);
+  const [adminAnnouncements, setAdminAnnouncements] = useState<WeatherAdminAnnouncement[]>([]);
+
+  // Admin announcements sync through Firestore (adminAnnouncements) so they
+  // appear on every device. Legacy on-device notices migrate once for admins.
+  useEffect(() => {
+    if (!authUid) {
+      setAdminAnnouncements([]);
+      return;
+    }
+    if (!authVerified) return;
+    let active = true;
+    void loadAdminAnnouncementsData(isAdmin)
+      .then((items) => {
+        if (!active) return;
+        setAdminAnnouncements((prev) => mergeLoadedRecords(prev, items).slice(0, 40));
+      })
+      .catch(() => {
+        // Keep the current list; data loads again on the next sign-in.
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUid, authVerified, isAdmin]);
 
   const [satellite, setSatellite] = useState<SatelliteImageryState>(() => ({
     provider: "NASA GIBS / JMA Himawari-9",
@@ -1808,6 +1837,10 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
         showToast("Switch to Authorized Monitor mode to post admin announcements");
         return;
       }
+      if (!isAdmin) {
+        showToast("Only admins can post announcements that sync for everyone.");
+        return;
+      }
       const cleanTitle = title.trim().slice(0, 120);
       const cleanMsg = message.trim().slice(0, 360);
       if (!cleanTitle || !cleanMsg) {
@@ -1823,26 +1856,37 @@ export const WeatherProvider: React.FC<{ children: React.ReactNode }> = ({ child
         author: driverProfile?.driverName || "Authorized Monitor",
         isOfficialWeather: false
       };
-      setAdminAnnouncements((prev) => {
-        const next = [entry, ...prev].slice(0, 40);
-        writeJson(STORAGE_KEYS.weatherAdminNotices, next);
-        return next;
-      });
-      showToast("Posted admin notice (separate from official weather data)");
+      setAdminAnnouncements((prev) => [entry, ...prev].slice(0, 40));
+      void saveAdminAnnouncementRecord(entry)
+        .then(() => showToast("Posted admin notice (separate from official weather data)"))
+        .catch(() => {
+          setAdminAnnouncements((prev) => prev.filter((a) => a.id !== entry.id));
+          showToast("Announcement was not saved. Check your connection and Firestore rules.");
+        });
     },
-    [driverProfile?.driverName, monitorRole, showToast]
+    [driverProfile?.driverName, monitorRole, isAdmin, showToast]
   );
 
   const deleteAdminAnnouncement = useCallback(
     (id: string) => {
-      setAdminAnnouncements((prev) => {
-        const next = prev.filter((a) => a.id !== id);
-        writeJson(STORAGE_KEYS.weatherAdminNotices, next);
-        return next;
-      });
-      showToast("Removed admin announcement");
+      if (!isAdmin) {
+        showToast("Only admins can remove announcements.");
+        return;
+      }
+      const removed = adminAnnouncements.find((a) => a.id === id) || null;
+      setAdminAnnouncements((prev) => prev.filter((a) => a.id !== id));
+      void deleteAdminAnnouncementRecord(id)
+        .then(() => showToast("Removed admin announcement"))
+        .catch(() => {
+          if (removed) {
+            setAdminAnnouncements((prev) =>
+              prev.some((a) => a.id === id) ? prev : [removed, ...prev]
+            );
+          }
+          showToast("Announcement was not removed. Check your connection and Firestore rules.");
+        });
     },
-    [showToast]
+    [adminAnnouncements, isAdmin, showToast]
   );
 
   const clearApiLogs = useCallback(() => {

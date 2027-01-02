@@ -42,6 +42,7 @@ import {
 } from "firebase/firestore";
 import { OperationType, app, auth, db, googleProvider, handleFirestoreError } from "../firebase";
 import { useMoryon } from "./MoryonContext";
+import { ADMIN_EMAILS } from "../constants/admin";
 import type { SavedPlace, TransportMode } from "../types/moryon";
 import type { RideLogFareStatus, RideLogSource } from "../types/rideLog";
 import type { MunicipalityName } from "../types/weather";
@@ -479,8 +480,6 @@ function isPermissionDeniedError(err: unknown): boolean {
     lower.includes("missing or insufficient permissions")
   );
 }
-
-const ADMIN_EMAILS = ["lemuelbenjamin.malate@gmail.com", "malate.lemuelbenjamin@marsu.edu.ph"];
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 

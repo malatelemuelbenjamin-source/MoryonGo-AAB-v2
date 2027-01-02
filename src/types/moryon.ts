@@ -595,6 +595,7 @@ export interface AuditLogEntry {
   summary: string;
   actor: string;
   createdAtMs: number;
+  actorUid?: string;
 }
 
 export interface OsmBuilding {
@@ -645,6 +646,7 @@ export interface PlaceCorrection {
   notes: string;
   status: "pending" | "approved" | "rejected";
   createdAtMs: number;
+  createdByUid?: string;
 }
 
 export interface EnvFeature {

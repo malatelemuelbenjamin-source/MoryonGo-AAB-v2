@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useMoryon } from "../../context/MoryonContext";
 import { useWeather } from "../../context/WeatherContext";
-import type { AuditLogEntry } from "../../types/moryon";
 import { validateAuthPassword, validatePasswordConfirmation } from "../../utils/emailAuthValidation";
 import {
   deleteAdminContentItem,
@@ -97,6 +96,17 @@ export const AdminDashboardScreen: React.FC = () => {
     () => content.find((c) => c.id === selectedId) || null,
     [content, selectedId]
   );
+
+  // Dashboard audits and context audit logs now both come from Firestore
+  // (adminAuditLog); merge by id so no entry shows twice.
+  const activityEntries = useMemo(() => {
+    const map = new Map<string, AdminAuditRecord>();
+    for (const entry of audit) map.set(entry.id, entry);
+    for (const entry of moryon.auditLogs) {
+      if (!map.has(entry.id)) map.set(entry.id, entry);
+    }
+    return [...map.values()].sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, 50);
+  }, [audit, moryon.auditLogs]);
 
   useEffect(() => {
     if (selected) {
@@ -1046,30 +1056,11 @@ export const AdminDashboardScreen: React.FC = () => {
           <div className="title-md">{fil ? "Activity History" : "Activity History"}</div>
           {dataState === "loading" ? (
             <div className="body-sm">{fil ? "Nilo-load…" : "Loading…"}</div>
-          ) : [...audit, ...moryon.auditLogs.map((a: AuditLogEntry) => ({
-            id: a.id,
-            action: a.action,
-            entityType: a.entityType,
-            entityId: a.entityId,
-            summary: a.summary,
-            actor: a.actor,
-            createdAtMs: a.createdAtMs
-          }))].length === 0 ? (
+          ) : activityEntries.length === 0 ? (
             <div className="body-sm">{fil ? "Walang aktibidad." : "No activity yet."}</div>
           ) : (
             <div className="stack-6">
-              {[...audit, ...moryon.auditLogs.map((a: AuditLogEntry) => ({
-                id: a.id,
-                action: a.action,
-                entityType: a.entityType,
-                entityId: a.entityId,
-                summary: a.summary,
-                actor: a.actor,
-                createdAtMs: a.createdAtMs
-              }))]
-                .sort((a, b) => b.createdAtMs - a.createdAtMs)
-                .slice(0, 50)
-                .map((e) => (
+              {activityEntries.map((e) => (
                   <div key={e.id} className="body-sm" style={{ padding: "6px 0", borderBottom: "1px solid var(--line)" }}>
                     <div className="row-between">
                       <strong>{e.action}</strong>

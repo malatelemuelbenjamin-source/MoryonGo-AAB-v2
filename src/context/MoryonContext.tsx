@@ -1,6 +1,23 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { onAuthStateChanged } from "firebase/auth";
+import { onAuthStateChanged, onIdTokenChanged } from "firebase/auth";
 import { auth } from "../firebase";
+import { isAdminEmail } from "../constants/admin";
+import {
+  appendAdminAuditRecord,
+  deleteAdminPlaceRecord,
+  deleteCommunityPostRecord,
+  deleteFareReportRecord,
+  deleteRideReportRecord,
+  deleteRouteIssueRecord,
+  loadSharedAdminData,
+  saveAdminPlaceRecord,
+  saveCommunityPostRecord,
+  saveFareReportRecord,
+  savePlaceCorrectionRecord,
+  saveRideReportRecord,
+  saveRouteIssueRecord
+} from "../services/adminDataService";
+import { mergeLoadedRecords } from "../utils/adminDataStore";
 import {
   DEFAULT_PREFS,
   OSM_CELL_SIZE,
@@ -826,12 +843,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Places & Env Layers
   const [osmPlaces, setOsmPlaces] = useState<MarinduquePlace[]>([]);
-  const [adminPlaces, setAdminPlaces] = useState<MarinduquePlace[]>(() =>
-    readJson<MarinduquePlace[]>(STORAGE_KEYS.adminPlaces, [])
-  );
-  const [placeCorrections, setPlaceCorrections] = useState<PlaceCorrection[]>(() =>
-    readJson<PlaceCorrection[]>(STORAGE_KEYS.placeCorrections, [])
-  );
+  const [adminPlaces, setAdminPlaces] = useState<MarinduquePlace[]>([]);
+  const [placeCorrections, setPlaceCorrections] = useState<PlaceCorrection[]>([]);
   const [selectedPlace, setSelectedPlace] = useState<MarinduquePlace | null>(null);
   const [selectedFareZoneId, setSelectedFareZoneId] = useState<string>(
     () => initialLoc.fareZoneId || ILAYA_II_ZONE_ID
@@ -856,12 +869,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const d = readJson<DriverProfile | null>(STORAGE_KEYS.driver, null);
     return d && isAllowedMode(d.vehicleType) ? d : null;
   });
-  const [fareReports, setFareReports] = useState<FareReport[]>(() =>
-    (readJson<FareReport[]>(STORAGE_KEYS.fares, []) || []).filter(
-      (f) => f && f.fareRegular > 0 && isAllowedMode(f.vehicleType)
-    )
-  );
-  const [posts, setPosts] = useState<CommunityPost[]>(() => readJson<CommunityPost[]>(STORAGE_KEYS.posts, []));
+  const [fareReports, setFareReports] = useState<FareReport[]>([]);
+  const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>(() =>
     readJson<SavedPlace[]>(STORAGE_KEYS.savedPlaces, [])
   );
@@ -877,12 +886,8 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [recentDestinations, setRecentDestinations] = useState<RecentDestination[]>(() =>
     readJson<RecentDestination[]>(STORAGE_KEYS.recentDestinations, []) || []
   );
-  const [rideReports, setRideReports] = useState<RideReport[]>(() =>
-    readJson<RideReport[]>(STORAGE_KEYS.rideReports, [])
-  );
-  const [routeIssues, setRouteIssues] = useState<RouteIssue[]>(() =>
-    readJson<RouteIssue[]>(STORAGE_KEYS.routeIssues, [])
-  );
+  const [rideReports, setRideReports] = useState<RideReport[]>([]);
+  const [routeIssues, setRouteIssues] = useState<RouteIssue[]>([]);
   const [adminRoutes, setAdminRoutes] = useState<RouteData[]>(() =>
     (readJson<RouteData[]>(STORAGE_KEYS.adminRoutes, []) || []).filter((r) => r && isAllowedMode(r.mode || "jeepney"))
   );
@@ -891,9 +896,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       (t) => t && isAllowedMode(t.mode || "jeepney")
     )
   );
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
-    readJson<AuditLogEntry[]>(STORAGE_KEYS.auditLogs, [])
-  );
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [tricycleFareZones, setTricycleFareZones] = useState<TricycleFareZone[]>(() => {
     const raw = readJson<TricycleFareZone[] | null>(STORAGE_KEYS.tricycleFareZones, null);
     const normalized = normalizeZonesNonDestructive(raw);
@@ -2473,9 +2476,62 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [pinPickTarget, originPoint, planAndFocusTrip, showToast]);
 
+  // Shared Admin Dashboard data lives in Firestore so admin edits sync across
+  // devices. Legacy on-device copies are migrated once after sign-in.
+  useEffect(() => {
+    let active = true;
+    let loadedUid: string | null = null;
+    const resetSharedData = () => {
+      setAdminPlaces([]);
+      setPlaceCorrections([]);
+      setPosts([]);
+      setFareReports([]);
+      setRideReports([]);
+      setRouteIssues([]);
+      setAuditLogs([]);
+    };
+    const unsub = onIdTokenChanged(auth, (fbUser) => {
+      const nextUid = fbUser?.uid ?? null;
+      if (!fbUser || !fbUser.emailVerified) {
+        if (loadedUid !== null) {
+          loadedUid = null;
+          resetSharedData();
+        }
+        return;
+      }
+      if (loadedUid === nextUid) return;
+      const admin = isAdminEmail(fbUser.email);
+      loadedUid = nextUid;
+      const uid = fbUser.uid;
+      void loadSharedAdminData(uid, admin)
+        .then((data) => {
+          if (!active || loadedUid !== uid) return;
+          setAdminPlaces((prev) => mergeLoadedRecords(prev, data.adminPlaces));
+          setPlaceCorrections((prev) => mergeLoadedRecords(prev, data.placeCorrections));
+          setPosts((prev) => mergeLoadedRecords(prev, data.posts));
+          setFareReports((prev) =>
+            mergeLoadedRecords(prev, data.fareReports).filter(
+              (f) => f && f.fareRegular > 0 && isAllowedMode(f.vehicleType)
+            )
+          );
+          setRideReports((prev) => mergeLoadedRecords(prev, data.rideReports));
+          setRouteIssues((prev) => mergeLoadedRecords(prev, data.routeIssues));
+          setAuditLogs((prev) => mergeLoadedRecords(prev, data.auditLogs));
+        })
+        .catch(() => {
+          // Keep the current state; data loads again on the next sign-in.
+        });
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
   // Audit Log helper
   const appendAuditLog = useCallback(
     (action: string, entityType: string, entityId: string, summary: string) => {
+      const uid = auth.currentUser?.uid;
       const entry: AuditLogEntry = {
         id: "aud_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
         action,
@@ -2483,12 +2539,12 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         entityId,
         summary,
         actor: driverProfile ? driverProfile.driverName : "Web Admin",
-        createdAtMs: Date.now()
+        createdAtMs: Date.now(),
+        ...(uid ? { actorUid: uid } : {})
       };
-      setAuditLogs((prev) => {
-        const next = [entry, ...prev].slice(0, 200);
-        writeJson(STORAGE_KEYS.auditLogs, next);
-        return next;
+      setAuditLogs((prev) => [entry, ...prev].slice(0, 200));
+      void appendAdminAuditRecord(entry).catch(() => {
+        // The action itself reports its own save error; a missed log entry is skipped.
       });
     },
     [driverProfile]
@@ -4148,26 +4204,31 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         id: "fare_" + Date.now(),
         createdAt: new Date().toISOString()
       };
-      setFareReports((prev) => {
-        const next = [nextRec, ...prev];
-        writeJson(STORAGE_KEYS.fares, next);
-        return next;
-      });
-      showToast(`Published ${formatPeso(nextRec.fareRegular)} for ${nextRec.routeName}`);
+      setFareReports((prev) => [nextRec, ...prev]);
+      void saveFareReportRecord(nextRec)
+        .then(() => showToast(`Published ${formatPeso(nextRec.fareRegular)} for ${nextRec.routeName}`))
+        .catch(() => {
+          setFareReports((prev) => prev.filter((f) => f.id !== nextRec.id));
+          showToast("Fare report was not saved. Check your connection and Firestore rules.");
+        });
     },
     [showToast]
   );
 
   const deleteFareReport = useCallback(
     (id: string) => {
-      setFareReports((prev) => {
-        const next = prev.filter((f) => f.id !== id);
-        writeJson(STORAGE_KEYS.fares, next);
-        return next;
-      });
-      showToast("Fare report removed");
+      const removed = fareReports.find((f) => f.id === id) || null;
+      setFareReports((prev) => prev.filter((f) => f.id !== id));
+      void deleteFareReportRecord(id)
+        .then(() => showToast("Fare report removed"))
+        .catch(() => {
+          if (removed) {
+            setFareReports((prev) => (prev.some((f) => f.id === id) ? prev : [removed, ...prev]));
+          }
+          showToast("Fare report was not removed. Check your connection and Firestore rules.");
+        });
     },
-    [showToast]
+    [fareReports, showToast]
   );
 
   // Community
@@ -4183,57 +4244,81 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         comments: [],
         createdAt: new Date().toISOString()
       };
-      setPosts((prev) => {
-        const next = [post, ...prev];
-        writeJson(STORAGE_KEYS.posts, next);
-        return next;
-      });
-      showToast("Community post published");
+      setPosts((prev) => [post, ...prev]);
+      void saveCommunityPostRecord(post)
+        .then(() => showToast("Community post published"))
+        .catch(() => {
+          setPosts((prev) => prev.filter((p) => p.id !== post.id));
+          showToast("Community post was not saved. Check your connection and Firestore rules.");
+        });
     },
     [showToast]
   );
 
-  const deleteCommunityPost = useCallback((id: string) => {
-    setPosts((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      writeJson(STORAGE_KEYS.posts, next);
-      return next;
-    });
-    showToast("Community post removed");
-  }, [showToast]);
+  const deleteCommunityPost = useCallback(
+    (id: string) => {
+      const removed = posts.find((p) => p.id === id) || null;
+      setPosts((prev) => prev.filter((p) => p.id !== id));
+      void deleteCommunityPostRecord(id)
+        .then(() => showToast("Community post removed"))
+        .catch(() => {
+          if (removed) {
+            setPosts((prev) => (prev.some((p) => p.id === id) ? prev : [removed, ...prev]));
+          }
+          showToast("Community post was not removed. Check your connection and Firestore rules.");
+        });
+    },
+    [posts, showToast]
+  );
 
-  const upvotePost = useCallback((id: string) => {
-    setPosts((prev) => {
-      const next = prev.map((p) => (p.id === id ? { ...p, score: (p.score || 0) + 1 } : p));
-      writeJson(STORAGE_KEYS.posts, next);
-      return next;
-    });
-  }, []);
+  const upvotePost = useCallback(
+    (id: string) => {
+      const target = posts.find((p) => p.id === id);
+      if (!target) return;
+      const updated: CommunityPost = { ...target, score: (target.score || 0) + 1 };
+      setPosts((prev) => prev.map((p) => (p.id === id ? updated : p)));
+      void saveCommunityPostRecord(updated).catch(() => {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === id && p.score === updated.score ? { ...p, score: target.score } : p
+          )
+        );
+        showToast("Vote was not saved. Check your connection and Firestore rules.");
+      });
+    },
+    [posts, showToast]
+  );
 
-  const addPostComment = useCallback((postId: string, text: string) => {
-    const clean = text.trim();
-    if (!clean) return;
-    setPosts((prev) => {
-      const next = prev.map((p) =>
-        p.id === postId
-          ? {
-              ...p,
-              comments: [
-                ...(p.comments || []),
-                {
-                  id: "c_" + Date.now(),
-                  authorName: "Commuter",
-                  text: clean,
-                  createdAt: new Date().toISOString()
-                }
-              ]
-            }
-          : p
-      );
-      writeJson(STORAGE_KEYS.posts, next);
-      return next;
-    });
-  }, []);
+  const addPostComment = useCallback(
+    (postId: string, text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      const target = posts.find((p) => p.id === postId);
+      if (!target) return;
+      const comment = {
+        id: "c_" + Date.now(),
+        authorName: "Commuter",
+        text: clean,
+        createdAt: new Date().toISOString()
+      };
+      const updated: CommunityPost = {
+        ...target,
+        comments: [...(target.comments || []), comment]
+      };
+      setPosts((prev) => prev.map((p) => (p.id === postId ? updated : p)));
+      void saveCommunityPostRecord(updated).catch(() => {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId
+              ? { ...p, comments: (p.comments || []).filter((c) => c.id !== comment.id) }
+              : p
+          )
+        );
+        showToast("Comment was not saved. Check your connection and Firestore rules.");
+      });
+    },
+    [posts, showToast]
+  );
 
   // Saved Places / Routes / Trips
   const addSavedPlace = useCallback(
@@ -4518,47 +4603,62 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         source: "MoryonGo Admin Directory",
         lastVerifiedDate: new Date().toLocaleDateString()
       };
-      setAdminPlaces((prev) => {
-        const next = [created, ...prev];
-        writeJson(STORAGE_KEYS.adminPlaces, next);
-        return next;
-      });
+      setAdminPlaces((prev) => [created, ...prev]);
       appendAuditLog("CREATE_PLACE", "place", created.id, `Added curated place ${created.name}`);
-      showToast("Curated place saved");
+      void saveAdminPlaceRecord(created)
+        .then(() => showToast("Curated place saved"))
+        .catch(() => {
+          setAdminPlaces((prev) => prev.filter((p) => p.id !== created.id));
+          showToast("Curated place was not saved. Check your connection and Firestore rules.");
+        });
     },
     [appendAuditLog, showToast]
   );
 
   const deleteAdminPlace = useCallback(
     (placeId: string) => {
-      setAdminPlaces((prev) => {
-        const next = prev.filter((p) => p.id !== placeId);
-        writeJson(STORAGE_KEYS.adminPlaces, next);
-        return next;
-      });
+      const removed = adminPlaces.find((p) => p.id === placeId) || null;
+      setAdminPlaces((prev) => prev.filter((p) => p.id !== placeId));
+      void deleteAdminPlaceRecord(placeId)
+        .then(() => showToast("Removed curated place"))
+        .catch(() => {
+          if (removed) {
+            setAdminPlaces((prev) =>
+              prev.some((p) => p.id === placeId) ? prev : [removed, ...prev]
+            );
+          }
+          showToast("Curated place was not removed. Check your connection and Firestore rules.");
+        });
       appendAuditLog("DELETE_PLACE", "place", placeId, `Removed curated place ${placeId}`);
-      showToast("Removed curated place");
     },
-    [appendAuditLog, showToast]
+    [adminPlaces, appendAuditLog, showToast]
   );
 
   const deduplicateAdminPlaces = useCallback(() => {
-    setAdminPlaces((prev) => {
-      const seen = new Set<string>();
-      const deduped: MarinduquePlace[] = [];
-      for (const p of prev) {
-        const key = `${p.name.trim().toLowerCase()}_${p.lat.toFixed(4)}_${p.lng.toFixed(4)}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          deduped.push(p);
-        }
+    const seen = new Set<string>();
+    const kept: MarinduquePlace[] = [];
+    const removedIds: string[] = [];
+    for (const p of adminPlaces) {
+      const key = `${p.name.trim().toLowerCase()}_${p.lat.toFixed(4)}_${p.lng.toFixed(4)}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        kept.push(p);
+      } else {
+        removedIds.push(p.id);
       }
-      const removed = prev.length - deduped.length;
-      writeJson(STORAGE_KEYS.adminPlaces, deduped);
-      showToast(removed > 0 ? `Removed ${removed} duplicate curated place(s)` : "No duplicate places found");
-      return deduped;
+    }
+    if (removedIds.length === 0) {
+      showToast("No duplicate places found");
+      return;
+    }
+    setAdminPlaces(kept);
+    showToast(`Removed ${removedIds.length} duplicate curated place(s)`);
+    void Promise.allSettled(removedIds.map((id) => deleteAdminPlaceRecord(id))).then((results) => {
+      if (results.some((result) => result.status === "rejected")) {
+        showToast("Some duplicates were not removed. Check your connection and Firestore rules.");
+      }
     });
-  }, [showToast]);
+  }, [adminPlaces, showToast]);
 
   const verifyOsmPlace = useCallback(
     (placeId: string, status: MarinduquePlace["verificationStatus"]) => {
@@ -4569,19 +4669,22 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         verificationStatus: status,
         lastVerifiedDate: new Date().toLocaleDateString()
       };
-      setAdminPlaces((prev) => {
-        const next = [promoted, ...prev.filter((p) => p.id !== placeId)];
-        writeJson(STORAGE_KEYS.adminPlaces, next);
-        return next;
-      });
+      const previous = adminPlaces;
+      setAdminPlaces((prev) => [promoted, ...prev.filter((p) => p.id !== placeId)]);
       appendAuditLog("VERIFY_PLACE", "place", placeId, `Marked "${found.name}" as ${status}`);
-      showToast(`Place marked ${status}`);
+      void saveAdminPlaceRecord(promoted)
+        .then(() => showToast(`Place marked ${status}`))
+        .catch(() => {
+          setAdminPlaces(previous);
+          showToast("Place verification was not saved. Check your connection and Firestore rules.");
+        });
     },
-    [mergedPlaces, appendAuditLog, showToast]
+    [mergedPlaces, adminPlaces, appendAuditLog, showToast]
   );
 
   const submitPlaceCorrection = useCallback(
     (place: MarinduquePlace, issueType: string, notes: string) => {
+      const uid = auth.currentUser?.uid;
       const corr: PlaceCorrection = {
         id: "corr_" + Date.now(),
         placeId: place.id,
@@ -4590,29 +4693,37 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         issueType,
         notes,
         status: "pending",
-        createdAtMs: Date.now()
+        createdAtMs: Date.now(),
+        ...(uid ? { createdByUid: uid } : {})
       };
-      setPlaceCorrections((prev) => {
-        const next = [corr, ...prev];
-        writeJson(STORAGE_KEYS.placeCorrections, next);
-        return next;
-      });
-      showToast("Place correction submitted for review");
+      setPlaceCorrections((prev) => [corr, ...prev]);
+      void savePlaceCorrectionRecord(corr)
+        .then(() => showToast("Place correction submitted for review"))
+        .catch(() => {
+          setPlaceCorrections((prev) => prev.filter((c) => c.id !== corr.id));
+          showToast("Correction was not submitted. Sign in and check your connection.");
+        });
     },
     [showToast]
   );
 
   const resolvePlaceCorrection = useCallback(
     (corrId: string, decision: "approved" | "rejected") => {
-      setPlaceCorrections((prev) => {
-        const next = prev.map((c) => (c.id === corrId ? { ...c, status: decision } : c));
-        writeJson(STORAGE_KEYS.placeCorrections, next);
-        return next;
-      });
+      const target = placeCorrections.find((c) => c.id === corrId);
+      if (!target) return;
+      const updated: PlaceCorrection = { ...target, status: decision };
+      setPlaceCorrections((prev) => prev.map((c) => (c.id === corrId ? updated : c)));
       appendAuditLog("RESOLVE_CORRECTION", "place_correction", corrId, `Correction ${decision}`);
-      showToast(`Correction ${decision}`);
+      void savePlaceCorrectionRecord(updated)
+        .then(() => showToast(`Correction ${decision}`))
+        .catch(() => {
+          setPlaceCorrections((prev) =>
+            prev.map((c) => (c.id === corrId && c.status === decision ? target : c))
+          );
+          showToast("Correction was not saved. Check your connection and Firestore rules.");
+        });
     },
-    [appendAuditLog, showToast]
+    [placeCorrections, appendAuditLog, showToast]
   );
 
   // Tricycle Fare Matrix Portal CRUD (Authorized Monitor only)
@@ -5563,46 +5674,62 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const addRideReport = useCallback(
     (rep: Omit<RideReport, "id" | "createdAtMs">) => {
       const created: RideReport = { ...rep, id: "rr_" + Date.now(), createdAtMs: Date.now() };
-      setRideReports((prev) => {
-        const next = [created, ...prev];
-        writeJson(STORAGE_KEYS.rideReports, next);
-        return next;
-      });
-      showToast("Ride report saved");
+      setRideReports((prev) => [created, ...prev]);
+      void saveRideReportRecord(created)
+        .then(() => showToast("Ride report saved"))
+        .catch(() => {
+          setRideReports((prev) => prev.filter((r) => r.id !== created.id));
+          showToast("Ride report was not saved. Check your connection and Firestore rules.");
+        });
     },
     [showToast]
   );
 
-  const deleteRideReport = useCallback((id: string) => {
-    setRideReports((prev) => {
-      const next = prev.filter((r) => r.id !== id);
-      writeJson(STORAGE_KEYS.rideReports, next);
-      return next;
-    });
-    showToast("Ride report removed");
-  }, [showToast]);
+  const deleteRideReport = useCallback(
+    (id: string) => {
+      const removed = rideReports.find((r) => r.id === id) || null;
+      setRideReports((prev) => prev.filter((r) => r.id !== id));
+      void deleteRideReportRecord(id)
+        .then(() => showToast("Ride report removed"))
+        .catch(() => {
+          if (removed) {
+            setRideReports((prev) => (prev.some((r) => r.id === id) ? prev : [removed, ...prev]));
+          }
+          showToast("Ride report was not removed. Check your connection and Firestore rules.");
+        });
+    },
+    [rideReports, showToast]
+  );
 
   const addRouteIssue = useCallback(
     (issue: Omit<RouteIssue, "id" | "createdAtMs">) => {
       const created: RouteIssue = { ...issue, id: "ri_" + Date.now(), createdAtMs: Date.now() };
-      setRouteIssues((prev) => {
-        const next = [created, ...prev];
-        writeJson(STORAGE_KEYS.routeIssues, next);
-        return next;
-      });
-      showToast("Route issue report submitted");
+      setRouteIssues((prev) => [created, ...prev]);
+      void saveRouteIssueRecord(created)
+        .then(() => showToast("Route issue report submitted"))
+        .catch(() => {
+          setRouteIssues((prev) => prev.filter((r) => r.id !== created.id));
+          showToast("Route issue was not saved. Check your connection and Firestore rules.");
+        });
     },
     [showToast]
   );
 
-  const deleteRouteIssue = useCallback((id: string) => {
-    setRouteIssues((prev) => {
-      const next = prev.filter((r) => r.id !== id);
-      writeJson(STORAGE_KEYS.routeIssues, next);
-      return next;
-    });
-    showToast("Route issue removed");
-  }, [showToast]);
+  const deleteRouteIssue = useCallback(
+    (id: string) => {
+      const removed = routeIssues.find((r) => r.id === id) || null;
+      setRouteIssues((prev) => prev.filter((r) => r.id !== id));
+      void deleteRouteIssueRecord(id)
+        .then(() => showToast("Route issue removed"))
+        .catch(() => {
+          if (removed) {
+            setRouteIssues((prev) => (prev.some((r) => r.id === id) ? prev : [removed, ...prev]));
+          }
+          showToast("Route issue was not removed. Check your connection and Firestore rules.");
+        });
+    },
+    [routeIssues, showToast]
+  );
 
   const sendSaniMessage = useCallback(
     (text: string) => {

@@ -252,6 +252,276 @@ service cloud.firestore {
         data.grantedAt is timestamp;
     }
 
+    function isValidAuditEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id',
+          'action',
+          'entityType',
+          'entityId',
+          'summary',
+          'actor',
+          'createdAtMs'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'action',
+          'entityType',
+          'entityId',
+          'summary',
+          'actor',
+          'createdAtMs',
+          'actorUid'
+        ]) &&
+        isValidId(entryId) &&
+        data.id == entryId &&
+        isNonEmptyString(data.action, 1, 60) &&
+        isNonEmptyString(data.entityType, 1, 60) &&
+        isNonEmptyString(data.entityId, 1, 120) &&
+        isNonEmptyString(data.summary, 1, 500) &&
+        isNonEmptyString(data.actor, 1, 200) &&
+        isFiniteNumber(data.createdAtMs) && data.createdAtMs > 0 && data.createdAtMs <= 4102444800000 &&
+        (!('actorUid' in data) || isValidUid(data.actorUid));
+    }
+
+    function isValidAdminPlace(data, placeId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'category',
+          'subCategory',
+          'municipality',
+          'barangay',
+          'address',
+          'lat',
+          'lng',
+          'verificationStatus',
+          'source',
+          'lastVerifiedDate'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'name',
+          'category',
+          'subCategory',
+          'municipality',
+          'barangay',
+          'address',
+          'lat',
+          'lng',
+          'openingHours',
+          'contactPhone',
+          'website',
+          'verificationStatus',
+          'source',
+          'lastVerifiedDate',
+          'stopId'
+        ]) &&
+        isValidId(placeId) &&
+        data.id == placeId &&
+        isNonEmptyString(data.name, 1, 160) &&
+        isOptionalString(data, 'category', 80) &&
+        isOptionalString(data, 'subCategory', 80) &&
+        isOptionalString(data, 'municipality', 80) &&
+        isOptionalString(data, 'barangay', 120) &&
+        isOptionalString(data, 'address', 240) &&
+        isValidLat(data.lat) &&
+        isValidLng(data.lng) &&
+        isOptionalString(data, 'openingHours', 120) &&
+        isOptionalString(data, 'contactPhone', 40) &&
+        isOptionalString(data, 'website', 300) &&
+        data.verificationStatus in ['verified', 'imported_unverified', 'community_submitted', 'needs_review', 'inactive', 'unavailable'] &&
+        isOptionalString(data, 'source', 120) &&
+        isOptionalString(data, 'lastVerifiedDate', 60) &&
+        isOptionalString(data, 'stopId', 120);
+    }
+
+    function isValidPlaceCorrection(data, correctionId) {
+      return data.keys().hasAll([
+          'id',
+          'placeId',
+          'placeName',
+          'municipality',
+          'issueType',
+          'notes',
+          'status',
+          'createdAtMs'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'placeId',
+          'placeName',
+          'municipality',
+          'issueType',
+          'notes',
+          'status',
+          'createdAtMs',
+          'createdByUid'
+        ]) &&
+        isValidId(correctionId) &&
+        data.id == correctionId &&
+        isValidId(data.placeId) &&
+        isNonEmptyString(data.placeName, 1, 160) &&
+        isOptionalString(data, 'municipality', 80) &&
+        isOptionalString(data, 'issueType', 60) &&
+        isOptionalString(data, 'notes', 1000) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        isFiniteNumber(data.createdAtMs) && data.createdAtMs > 0 && data.createdAtMs <= 4102444800000 &&
+        (!('createdByUid' in data) || isValidUid(data.createdByUid));
+    }
+
+    function isValidAdminAnnouncement(data, announcementId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'message',
+          'municipality',
+          'createdAtMs',
+          'author',
+          'isOfficialWeather'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'title',
+          'message',
+          'municipality',
+          'createdAtMs',
+          'author',
+          'isOfficialWeather'
+        ]) &&
+        isValidId(announcementId) &&
+        data.id == announcementId &&
+        isNonEmptyString(data.title, 1, 120) &&
+        isNonEmptyString(data.message, 1, 360) &&
+        data.municipality in ['All', 'Boac', 'Mogpog', 'Gasan', 'Buenavista', 'Torrijos', 'Santa Cruz'] &&
+        isFiniteNumber(data.createdAtMs) && data.createdAtMs > 0 && data.createdAtMs <= 4102444800000 &&
+        isNonEmptyString(data.author, 1, 120) &&
+        data.isOfficialWeather == false;
+    }
+
+    function isValidCommunityPost(data, postId) {
+      return data.keys().hasAll([
+          'id',
+          'kind',
+          'title',
+          'body',
+          'authorName',
+          'score',
+          'comments'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'kind',
+          'title',
+          'body',
+          'authorName',
+          'score',
+          'comments',
+          'createdAt'
+        ]) &&
+        isValidId(postId) &&
+        data.id == postId &&
+        data.kind in ['route', 'terminal', 'question', 'general'] &&
+        isNonEmptyString(data.title, 1, 200) &&
+        isNonEmptyString(data.body, 1, 4000) &&
+        isNonEmptyString(data.authorName, 1, 100) &&
+        isFiniteNumber(data.score) && data.score >= 0 && data.score <= 1000000 &&
+        data.comments is list && data.comments.size() <= 200 &&
+        isOptionalString(data, 'createdAt', 40);
+    }
+
+    function isValidFareReport(data, reportId) {
+      return data.keys().hasAll([
+          'id',
+          'routeId',
+          'routeCode',
+          'routeName',
+          'vehicleType',
+          'driverBodyNumber',
+          'fareRegular',
+          'note',
+          'authorName',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'routeId',
+          'routeCode',
+          'routeName',
+          'vehicleType',
+          'driverBodyNumber',
+          'fareRegular',
+          'note',
+          'authorName',
+          'createdAt'
+        ]) &&
+        isValidId(reportId) &&
+        data.id == reportId &&
+        isOptionalString(data, 'routeId', 120) &&
+        isOptionalString(data, 'routeCode', 40) &&
+        isNonEmptyString(data.routeName, 1, 160) &&
+        data.vehicleType in ['jeepney', 'tricycle', 'ferry'] &&
+        isOptionalString(data, 'driverBodyNumber', 60) &&
+        isFiniteNumber(data.fareRegular) && data.fareRegular > 0 && data.fareRegular <= 100000 &&
+        isOptionalString(data, 'note', 600) &&
+        isOptionalString(data, 'authorName', 100) &&
+        isNonEmptyString(data.createdAt, 1, 40);
+    }
+
+    function isValidRideReport(data, reportId) {
+      return data.keys().hasAll([
+          'id',
+          'kind',
+          'bodyNumber',
+          'routeName',
+          'location',
+          'description',
+          'createdAtMs'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'kind',
+          'bodyNumber',
+          'routeName',
+          'location',
+          'description',
+          'createdAtMs'
+        ]) &&
+        isValidId(reportId) &&
+        data.id == reportId &&
+        isNonEmptyString(data.kind, 1, 60) &&
+        isOptionalString(data, 'bodyNumber', 60) &&
+        isOptionalString(data, 'routeName', 160) &&
+        isOptionalString(data, 'location', 200) &&
+        isNonEmptyString(data.description, 1, 1000) &&
+        isFiniteNumber(data.createdAtMs) && data.createdAtMs > 0 && data.createdAtMs <= 4102444800000;
+    }
+
+    function isValidRouteIssue(data, issueId) {
+      return data.keys().hasAll([
+          'id',
+          'routeId',
+          'routeName',
+          'category',
+          'message',
+          'createdAtMs'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'routeId',
+          'routeName',
+          'category',
+          'message',
+          'createdAtMs'
+        ]) &&
+        isValidId(issueId) &&
+        data.id == issueId &&
+        (!('routeId' in data) || data.routeId == null || (data.routeId is string && data.routeId.size() <= 120)) &&
+        isOptionalString(data, 'routeName', 160) &&
+        isNonEmptyString(data.category, 1, 60) &&
+        isNonEmptyString(data.message, 1, 1000) &&
+        isFiniteNumber(data.createdAtMs) && data.createdAtMs > 0 && data.createdAtMs <= 4102444800000;
+    }
+
     // ===============================================================
     // /admins/{userId} — Admin Allowlist (Admin-Only)
     // ===============================================================
@@ -383,12 +653,115 @@ service cloud.firestore {
     }
 
     // ===============================================================
-    // /adminAuditLog/{entryId} — Admin Activity History
+    // /adminAuditLog/{entryId} — Admin Activity History + Context Audit Log
+    // Admins can read everything and add any valid entry. Verified users can
+    // append their own entries (actorUid must be their own uid). No edits/deletes.
     // ===============================================================
     match /adminAuditLog/{entryId} {
       allow get, list: if isAdmin();
-      allow create: if isAdmin();
+      allow create: if isValidAuditEntry(incoming(), entryId) && (
+        isAdmin() ||
+        (isVerified() &&
+          'actorUid' in incoming() &&
+          incoming().actorUid == request.auth.uid)
+      );
       allow update, delete: if false;
+    }
+
+    // ===============================================================
+    // /adminPlaces/{placeId} — Admin Curated Places (read: verified users)
+    // ===============================================================
+    match /adminPlaces/{placeId} {
+      allow get, list: if isVerified();
+      allow create, update: if isAdmin() && isValidAdminPlace(incoming(), placeId);
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /placeCorrections/{correctionId} — Commuter Place Submissions
+    // Verified users can create their own pending correction. Only admins can
+    // read, approve/decline, or delete.
+    // ===============================================================
+    match /placeCorrections/{correctionId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidPlaceCorrection(incoming(), correctionId) && (
+        isAdmin() ||
+        (isVerified() &&
+          incoming().status == 'pending' &&
+          'createdByUid' in incoming() &&
+          incoming().createdByUid == request.auth.uid)
+      );
+      allow update: if isAdmin() &&
+        isValidPlaceCorrection(incoming(), correctionId) &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().placeId == existing().placeId;
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /adminAnnouncements/{announcementId} — Admin Weather Notices
+    // Readable by verified users; only admins can post or delete.
+    // ===============================================================
+    match /adminAnnouncements/{announcementId} {
+      allow get, list: if isVerified();
+      allow create, update: if isAdmin() && isValidAdminAnnouncement(incoming(), announcementId);
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /communityPosts/{postId} — Community Updates
+    // Verified users can create posts and only bump score (+1) or append one
+    // comment. Only admins can delete posts.
+    // ===============================================================
+    match /communityPosts/{postId} {
+      allow get, list: if isVerified();
+      allow create: if isValidCommunityPost(incoming(), postId) && (
+        isAdmin() ||
+        (isVerified() && incoming().score == 1 && incoming().comments.size() == 0)
+      );
+      allow update: if isValidCommunityPost(incoming(), postId) && (
+        (isVerified() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['score']) &&
+          incoming().score == existing().score + 1) ||
+        (isVerified() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['comments']) &&
+          incoming().comments.size() == existing().comments.size() + 1) ||
+        isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /fareReports/{reportId} — Driver Published Fare Reports
+    // Readable by verified users; created by verified users; deleted by admin.
+    // ===============================================================
+    match /fareReports/{reportId} {
+      allow get, list: if isVerified();
+      allow create: if isVerified() && isValidFareReport(incoming(), reportId);
+      allow update: if isAdmin() && isValidFareReport(incoming(), reportId);
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /rideReports/{reportId} — Commuter Ride Reports
+    // Readable and created by verified users; only admins can update/delete.
+    // ===============================================================
+    match /rideReports/{reportId} {
+      allow get, list: if isVerified();
+      allow create: if isVerified() && isValidRideReport(incoming(), reportId);
+      allow update: if isAdmin() && isValidRideReport(incoming(), reportId);
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /routeIssues/{issueId} — Commuter Route Issue Reports
+    // Readable and created by verified users; only admins can update/delete.
+    // ===============================================================
+    match /routeIssues/{issueId} {
+      allow get, list: if isVerified();
+      allow create: if isVerified() && isValidRouteIssue(incoming(), issueId);
+      allow update: if isAdmin() && isValidRouteIssue(incoming(), issueId);
+      allow delete: if isAdmin();
     }
 
     // ===============================================================

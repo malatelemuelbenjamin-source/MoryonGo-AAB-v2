@@ -8,11 +8,13 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const readSrc = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 
 test("admin allowlist recognizes exactly the two admin emails", () => {
+  const constants = readSrc("src/constants/admin.ts");
   const auth = readSrc("src/context/AuthContext.tsx");
   assert.match(
-    auth,
-    /const ADMIN_EMAILS = \["lemuelbenjamin\.malate@gmail\.com", "malate\.lemuelbenjamin@marsu\.edu\.ph"\];/
+    constants,
+    /export const ADMIN_EMAILS = \["lemuelbenjamin\.malate@gmail\.com", "malate\.lemuelbenjamin@marsu\.edu\.ph"\];/
   );
+  assert.match(auth, /import \{ ADMIN_EMAILS \} from "\.\.\/constants\/admin";/);
   assert.match(auth, /const isAdmin =\s*!!user &&\s*ADMIN_EMAILS\.includes\(resolvedAuthEmail\);/);
 });
 

@@ -691,7 +691,7 @@ export const WeatherDashboardScreen: React.FC = () => {
               </div>
               {adminAnnouncements.length > 0 && (
                 <div className="label-xs" style={{ color: "var(--ink-soft)" }}>
-                  + {adminAnnouncements.length} local admin notice(s) (view in Alerts tab)
+                  + {adminAnnouncements.length} admin notice(s) (view in Alerts tab)
                 </div>
               )}
             </div>
