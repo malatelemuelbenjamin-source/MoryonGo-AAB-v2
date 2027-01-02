@@ -5,18 +5,18 @@ import {
   formatDurationHoursMinutes,
   resolvePermissionSafeSolarCoords,
   solarAzimuthToCompass
-} from "/tmp/solarPositionEngine.bundle.mjs";
+} from "./.bundles/solarPositionEngine.bundle.mjs";
 import {
   classifySolarConditionState,
   classifySolarIntensityTier,
   getSolarIntensityOverlayColor,
   parseOpenMeteoSolarResponse,
   resolveSolarSample
-} from "/tmp/solarVisionValidation.bundle.mjs";
+} from "./.bundles/solarVisionValidation.bundle.mjs";
 import {
   buildAllMunicipalitiesSolarUrl,
   buildPointSolarUrl
-} from "/tmp/solarVisionService.bundle.mjs";
+} from "./.bundles/solarVisionService.bundle.mjs";
 
 function phtMs(isoWithoutOffset) {
   return Date.parse(`${isoWithoutOffset}+08:00`);

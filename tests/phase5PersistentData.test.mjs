@@ -7,11 +7,11 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const readSrc = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 
-const saved = await import("/tmp/savedDataSync.bundle.mjs");
-const queue = await import("/tmp/accountDeletionQueue.bundle.mjs");
-const persistence = await import("/tmp/accountPersistence.bundle.mjs");
-const syncMeta = await import("/tmp/accountSyncMeta.bundle.mjs");
-const scope = await import("/tmp/accountStorageScope.bundle.mjs");
+const saved = await import("./.bundles/savedDataSync.bundle.mjs");
+const queue = await import("./.bundles/accountDeletionQueue.bundle.mjs");
+const persistence = await import("./.bundles/accountPersistence.bundle.mjs");
+const syncMeta = await import("./.bundles/accountSyncMeta.bundle.mjs");
+const scope = await import("./.bundles/accountStorageScope.bundle.mjs");
 
 function installStorage() {
   const map = new Map();

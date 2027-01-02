@@ -4,12 +4,12 @@ import {
   BASELINE_VERIFIED_HUBS,
   BASELINE_VERIFIED_PLACES,
   BASELINE_ENV_FEATURES
-} from "/tmp/legendData.bundle.mjs";
+} from "./.bundles/legendData.bundle.mjs";
 import {
   collectVerifiedHubs,
   getMergedPlaces,
   mergeEnvFeatureLists
-} from "/tmp/osmService.bundle.mjs";
+} from "./.bundles/osmService.bundle.mjs";
 
 const MARINDUQUE_BOUNDS = {
   minLat: 13.15,

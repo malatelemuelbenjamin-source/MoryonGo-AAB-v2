@@ -4,9 +4,9 @@ import test from "node:test";
 
 // Pure helper bundles prepared with the project's esbuild (see docs/phase-04-manage-account-audit.md).
 // These are simulated unit tests in Node with a localStorage stub. They are not live Firebase tests.
-const persistence = await import("/tmp/accountPersistence.bundle.mjs");
-const form = await import("/tmp/profileFormValidation.bundle.mjs");
-const avatar = await import("/tmp/avatarUpload.bundle.mjs");
+const persistence = await import("./.bundles/accountPersistence.bundle.mjs");
+const form = await import("./.bundles/profileFormValidation.bundle.mjs");
+const avatar = await import("./.bundles/avatarUpload.bundle.mjs");
 
 if (typeof globalThis.window === "undefined") {
   const store = new Map();
@@ -22,8 +22,8 @@ if (typeof globalThis.window === "undefined") {
     }
   };
 }
-const syncMeta = await import("/tmp/accountSyncMeta.bundle.mjs");
-const scope = await import("/tmp/accountStorageScope.bundle.mjs");
+const syncMeta = await import("./.bundles/accountSyncMeta.bundle.mjs");
+const scope = await import("./.bundles/accountStorageScope.bundle.mjs");
 
 const readSrc = (rel) => fs.readFileSync(rel, "utf8");
 

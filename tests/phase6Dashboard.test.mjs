@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const readSrc = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 
-const dashboard = await import("/tmp/dashboardData.bundle.mjs");
+const dashboard = await import("./.bundles/dashboardData.bundle.mjs");
 
 const FIL = true;
 const EN = false;
@@ -122,10 +122,10 @@ test("phase6: AuthModal renders the new professional dashboard and keeps legacy 
   assert.match(modal, /data-testid="auth_edit_profile_btn"/);
   assert.match(modal, /data-testid="auth_dashboard_signout_btn"/);
   assert.match(modal, /data-testid="auth_profile_avatar"/);
-  assert.match(modal, /data-testid="dashboard_guest_title"/);
+  assert.match(modal, /data-testid="auth_signin_required"/);
   assert.match(modal, /data-testid="auth_google_signin_btn"/);
-  assert.match(modal, /data-testid="auth_guest_dashboard"/);
-  assert.match(modal, /Continue as Guest/);
+  assert.equal(modal.includes("Continue as Guest"), false);
+  assert.equal(modal.includes("data-testid=\"auth_guest_dashboard\""), false);
   assert.match(modal, /All changes synchronized\./);
   assert.match(modal, /Changes saved locally\. Waiting for connection\./);
 });
@@ -146,7 +146,7 @@ test("phase6: dashboard components and persistence protections are wired", () =>
   assert.equal(modal.includes("localStorage.clear"), false);
 });
 
-test("phase6: guest and signed-in dashboards keep synchronization status visible", () => {
+test("phase6: signed-in dashboard keeps synchronization status visible", () => {
   const modal = readSrc("src/components/modals/AuthModal.tsx");
   assert.match(modal, /SavedDataSyncBanner context=\"preferences\"/);
   assert.match(modal, /dashboardSyncLabel/);

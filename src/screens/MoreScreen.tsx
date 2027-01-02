@@ -191,9 +191,7 @@ export const MoreScreen: React.FC = () => {
                   ? authProfile?.email || authUser.email || ""
                   : driverProfile
                     ? `Registered ${modeLabel(driverProfile.vehicleType)} Operator · #${driverProfile.bodyNumber}`
-                    : fil
-                      ? "Guest mode · Mag-sign in para sa cloud backup"
-                      : "Guest mode · Sign in to back up places & rides"}
+                    : "MoryonGo Marinduque"}
               </div>
               <div className="row" style={{ marginTop: 4, gap: 6, flexWrap: "wrap" }}>
                 <span className="mode-badge tricycle">
@@ -205,39 +203,25 @@ export const MoreScreen: React.FC = () => {
             </div>
           </div>
           <div className="row" style={{ gap: 8, marginTop: 10 }}>
-            {authUser ? (
-              <>
-                <button
-                  type="button"
-                  className="outline-btn grow"
-                  data-testid="more_account_manage_btn"
-                  style={{ minHeight: 34, fontSize: "0.78rem" }}
-                  onClick={() => setActiveModal({ type: "auth" })}
-                >
-                  {fil ? "Account & Profile" : "Manage Account"}
-                </button>
-                <button
-                  type="button"
-                  className="crimson-btn"
-                  data-testid="more_account_sync_btn"
-                  disabled={isSyncing}
-                  style={{ width: "auto", minHeight: 34, padding: "0 12px", fontSize: "0.78rem" }}
-                  onClick={() => void syncCloudData(false)}
-                >
-                  {isSyncing ? (fil ? "Syncing…" : "Syncing…") : (fil ? "↻ Sync" : "↻ Sync Cloud")}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="crimson-btn"
-                data-testid="more_google_signin_btn"
-                style={{ minHeight: 36, fontSize: "0.82rem" }}
-                onClick={() => setActiveModal({ type: "auth" })}
-              >
-                {fil ? "🔐 Mag-sign in gamit ang Google" : "🔐 Sign in with Google"}
-              </button>
-            )}
+            <button
+              type="button"
+              className="outline-btn grow"
+              data-testid="more_account_manage_btn"
+              style={{ minHeight: 34, fontSize: "0.78rem" }}
+              onClick={() => setActiveModal({ type: "auth" })}
+            >
+              {fil ? "Account & Profile" : "Manage Account"}
+            </button>
+            <button
+              type="button"
+              className="crimson-btn"
+              data-testid="more_account_sync_btn"
+              disabled={isSyncing}
+              style={{ width: "auto", minHeight: 34, padding: "0 12px", fontSize: "0.78rem" }}
+              onClick={() => void syncCloudData(false)}
+            >
+              {isSyncing ? (fil ? "Syncing…" : "Syncing…") : (fil ? "↻ Sync" : "↻ Sync Cloud")}
+            </button>
           </div>
         </div>
       </header>

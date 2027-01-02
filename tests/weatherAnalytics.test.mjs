@@ -21,7 +21,7 @@ import {
   parseOpenMeteoAirQualityResponse,
   parseOpenMeteoArchiveResponse,
   parseOpenMeteoMarineResponse
-} from "/tmp/weatherAnalytics.bundle.mjs";
+} from "./.bundles/weatherAnalytics.bundle.mjs";
 
 const NOW = Date.UTC(2026, 6, 15, 4, 0, 0); // 2026-07-15 12:00 Asia/Manila (UTC+8)
 

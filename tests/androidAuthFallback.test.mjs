@@ -7,7 +7,7 @@ import {
   buildBrowserAuthIntentUrl,
   detectPopupBlockedAuthError,
   invokeAndroidBrowserAuthFallback
-} from "/tmp/androidAuthFallback.bundle.mjs";
+} from "./.bundles/androidAuthFallback.bundle.mjs";
 
 test("detectPopupBlockedAuthError catches popup-blocked, disallowed_useragent, and native APK auth fallbacks", () => {
   const popupErr = detectPopupBlockedAuthError(

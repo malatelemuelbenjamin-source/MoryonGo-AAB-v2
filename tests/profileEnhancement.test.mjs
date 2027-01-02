@@ -3,7 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 
 // Pure helper bundle prepared with the project's esbuild (see docs/phase-03-profile-enhancement.md).
-const form = await import("/tmp/profileFormValidation.bundle.mjs");
+const form = await import("./.bundles/profileFormValidation.bundle.mjs");
 
 const baseDraft = {
   displayName: "Maria Peña",
@@ -263,7 +263,7 @@ test("GPS permission denied, unavailable, and timeout produce distinct user mess
 });
 
 test("avatar upload validation rejects unsupported formats and oversized files", async () => {
-  const avatar = await import("/tmp/avatarUpload.bundle.mjs");
+  const avatar = await import("./.bundles/avatarUpload.bundle.mjs");
   const svg = avatar.validateAvatarFile({ type: "image/svg+xml", size: 100, name: "x.svg" });
   assert.equal(svg.ok, false);
   assert.match(svg.errorEn, /JPG, PNG, or WebP/);
@@ -394,9 +394,10 @@ test("AuthModal save flow sends only changed fields through the Phase 2 pipeline
   assert.equal(modal.includes("updateDoc("), false);
   assert.equal(modal.includes("setDoc("), false);
   assert.equal(modal.includes("email:"), false);
-  // Guest mode sign-in screen still exists unchanged.
+  // Sign-in is required; guest mode has been removed.
   assert.match(modal, /data-testid="auth_google_signin_btn"/);
-  assert.match(modal, /Continue as Guest/);
+  assert.match(modal, /data-testid="auth_signin_required"/);
+  assert.equal(modal.includes("Continue as Guest"), false);
 });
 
 test("profile form helper does not duplicate location data or introduce schema fields", () => {

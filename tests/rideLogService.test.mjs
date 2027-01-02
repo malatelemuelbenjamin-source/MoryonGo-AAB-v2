@@ -13,7 +13,7 @@ import {
   readRideLogsFromStorage,
   sanitizeRideLogEntry,
   writeRideLogsToStorage
-} from "/tmp/rideLogService.bundle.mjs";
+} from "./.bundles/rideLogService.bundle.mjs";
 
 function installMockLocalStorage() {
   const store = new Map();

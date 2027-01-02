@@ -4,7 +4,7 @@ import {
   DEFAULT_NIGHT_VISION_PREFS,
   evaluateSolarState,
   sanitizeNightVisionPrefs
-} from "/tmp/nightVisionEngine.bundle.mjs";
+} from "./.bundles/nightVisionEngine.bundle.mjs";
 import {
   SUNRISE_TIMING_PRESETS,
   VERIFIED_MIST_VISIBILITY_M,
@@ -16,7 +16,7 @@ import {
   isMistSupportedByWeather,
   isRainyReading,
   resolveSunriseConfig
-} from "/tmp/sunriseAtmosphereEngine.bundle.mjs";
+} from "./.bundles/sunriseAtmosphereEngine.bundle.mjs";
 
 function phtMs(isoWithoutOffset) {
   return Date.parse(`${isoWithoutOffset}+08:00`);

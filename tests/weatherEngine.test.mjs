@@ -15,7 +15,7 @@ import {
   parsePagasaAtomFeedXml,
   pickForecastForTimestamp,
   validateWeatherCoord
-} from "/tmp/weatherValidation.bundle.mjs";
+} from "./.bundles/weatherValidation.bundle.mjs";
 
 const NOW = Date.UTC(2026, 6, 15, 4, 0, 0); // 2026-07-15 12:00 Asia/Manila
 

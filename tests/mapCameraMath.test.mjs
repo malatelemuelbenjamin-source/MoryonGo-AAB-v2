@@ -29,8 +29,8 @@ import {
   touchLruEntry,
   transformCameraAroundAnchor,
   worldDeltaToScreen
-} from "/tmp/mapCameraMath.bundle.mjs";
-import { latToWorldY, lngToWorldX } from "/tmp/geoMath.bundle.mjs";
+} from "./.bundles/mapCameraMath.bundle.mjs";
+import { latToWorldY, lngToWorldX } from "./.bundles/geoMath.bundle.mjs";
 
 const BOAC_POSE = {
   lat: 13.4463,

@@ -3,13 +3,13 @@ import { describe, it } from "node:test";
 import {
   DEFAULT_NIGHT_VISION_PREFS,
   evaluateSolarState
-} from "/tmp/nightVisionEngine.bundle.mjs";
-import { evaluateMorningAtmosphere } from "/tmp/sunriseAtmosphereEngine.bundle.mjs";
+} from "./.bundles/nightVisionEngine.bundle.mjs";
+import { evaluateMorningAtmosphere } from "./.bundles/sunriseAtmosphereEngine.bundle.mjs";
 import {
   ENV_ANIMATION_CATALOG,
   buildEnvironmentalPreviewState,
   evaluateCoordinatedEnvironment
-} from "/tmp/environmentalAnimationEngine.bundle.mjs";
+} from "./.bundles/environmentalAnimationEngine.bundle.mjs";
 import {
   applySmartRideGpsFix,
   computeVerifiedRoutePreviewDistanceKm,
@@ -17,20 +17,20 @@ import {
   estimatePreviewDistanceKm,
   evaluateSmartRideDirection,
   validateAndBuildDestination
-} from "/tmp/smartRideEngine.bundle.mjs";
+} from "./.bundles/smartRideEngine.bundle.mjs";
 import {
   PassengerDiscountResolver,
   SmartFareEngine,
   assessVehicleFareEligibility,
   isFareResultDistanceDependent
-} from "/tmp/smartFareEngine.bundle.mjs";
+} from "./.bundles/smartFareEngine.bundle.mjs";
 import {
   DEFAULT_TRICYCLE_FARE_ZONES,
   ILAYA_II_SEED_RECORDS,
   ILAYA_II_ZONE_ID
-} from "/tmp/tricycleFareMatrixService.bundle.mjs";
-import { createInitialGpsFilterState } from "/tmp/gpsEngine.bundle.mjs";
-import { haversineKm } from "/tmp/geoMath.bundle.mjs";
+} from "./.bundles/tricycleFareMatrixService.bundle.mjs";
+import { createInitialGpsFilterState } from "./.bundles/gpsEngine.bundle.mjs";
+import { haversineKm } from "./.bundles/geoMath.bundle.mjs";
 
 const BASE_WEATHER_LAYERS = {
   animatedEffects: true,

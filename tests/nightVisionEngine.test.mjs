@@ -19,8 +19,8 @@ import {
   sanitizeNightVisionPrefs,
   selectVisibleLightsForZoom,
   validateLightingRecordInput
-} from "/tmp/nightVisionEngine.bundle.mjs";
-import { parseOsmStreetLampResponse } from "/tmp/nightLightingService.bundle.mjs";
+} from "./.bundles/nightVisionEngine.bundle.mjs";
+import { parseOsmStreetLampResponse } from "./.bundles/nightLightingService.bundle.mjs";
 
 function phtMs(isoWithoutOffset) {
   return Date.parse(`${isoWithoutOffset}+08:00`);

@@ -18,8 +18,7 @@ test("phase7: AuthModal exposes organized account settings sections", () => {
     "auth_data_management_section",
     "auth_sync_center",
     "auth_privacy_section",
-    "auth_account_deletion_section",
-    "auth_guest_account_settings"
+    "auth_account_deletion_section"
   ]) {
     assert.match(modal, new RegExp(`data-testid="${id}"`));
   }
@@ -65,10 +64,12 @@ test("phase7: sync center exposes retry and privacy/deletion safeguards", () => 
   assert.match(modal, /data-testid="auth_account_deletion_unavailable_btn"/);
 });
 
-test("phase7: guest settings preserve guest data and offer sign-in", () => {
+test("phase7: guest mode is removed and sign-in is required", () => {
   const modal = readSrc("src/components/modals/AuthModal.tsx");
-  assert.match(modal, /data-testid="auth_guest_account_settings"/);
-  assert.match(modal, /data-testid="auth_guest_status"/);
-  assert.match(modal, /data-testid="auth_guest_cloud_benefits"/);
-  assert.match(modal, /data-testid="auth_guest_signin_btn"/);
+  const app = readSrc("src/App.tsx");
+  assert.match(modal, /data-testid="auth_signin_required"/);
+  assert.equal(modal.includes("data-testid=\"auth_guest_account_settings\""), false);
+  assert.equal(modal.includes("Continue as Guest"), false);
+  assert.match(app, /data-testid="auth_gate"/);
+  assert.match(app, /Guest mode is no longer available\./);
 });

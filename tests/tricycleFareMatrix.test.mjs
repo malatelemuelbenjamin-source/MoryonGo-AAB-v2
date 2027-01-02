@@ -66,7 +66,7 @@ import {
   updateTricycleFareRecord,
   updateTricycleFareZone,
   validateFareCoordinates
-} from "/tmp/tricycleFareMatrixService.bundle.mjs";
+} from "./.bundles/tricycleFareMatrixService.bundle.mjs";
 
 test("ILAYA II ZONE seed contains exact 13 destinations, regular fares, Senior Citizen/PWD Student fares, and official notices", () => {
   assert.equal(DEFAULT_TRICYCLE_FARE_ZONES.length, 7);

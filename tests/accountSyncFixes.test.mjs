@@ -3,8 +3,8 @@ import fs from "node:fs";
 import test from "node:test";
 
 // Pure helper bundles prepared with the project's esbuild (see docs/phase-02-account-sync-fixes.md).
-const scopeCode = await import("/tmp/accountStorageScope.bundle.mjs");
-const policyCode = await import("/tmp/profileSyncPolicy.bundle.mjs");
+const scopeCode = await import("./.bundles/accountStorageScope.bundle.mjs");
+const policyCode = await import("./.bundles/profileSyncPolicy.bundle.mjs");
 
 // Minimal window.localStorage stub so profileStorage helpers can be tested in Node.
 if (typeof globalThis.window === "undefined") {
@@ -21,7 +21,7 @@ if (typeof globalThis.window === "undefined") {
     }
   };
 }
-const storageCode = await import("/tmp/profileStorage.bundle.mjs");
+const storageCode = await import("./.bundles/profileStorage.bundle.mjs");
 
 test("account storage keys are isolated per UID and guest keeps legacy keys", () => {
   const guest = scopeCode.getAccountScopedStorageKeys(null);

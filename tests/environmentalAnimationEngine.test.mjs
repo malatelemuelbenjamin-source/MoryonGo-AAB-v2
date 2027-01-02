@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_NIGHT_VISION_PREFS,
   evaluateSolarState
-} from "/tmp/nightVisionEngine.bundle.mjs";
-import { evaluateMorningAtmosphere } from "/tmp/sunriseAtmosphereEngine.bundle.mjs";
+} from "./.bundles/nightVisionEngine.bundle.mjs";
+import { evaluateMorningAtmosphere } from "./.bundles/sunriseAtmosphereEngine.bundle.mjs";
 import {
   AUTO_WIND_PARTICLE_MIN_KMH,
   HEAT_HAZE_MIN_APPARENT_C,
@@ -21,7 +21,7 @@ import {
   formatDataBasisBadge,
   isWeatherBundleFreshForLiveAnimation,
   updateRainTransitionMemory
-} from "/tmp/environmentalAnimationEngine.bundle.mjs";
+} from "./.bundles/environmentalAnimationEngine.bundle.mjs";
 
 const ALL_MUNICIPALITIES = [
   "Boac",

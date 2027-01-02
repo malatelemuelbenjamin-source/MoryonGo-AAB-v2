@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { computeRegionTileCoords, downloadOfflineRegion } from "/tmp/offlineService.bundle.mjs";
-import { nearestStops } from "/tmp/tripPlanner.bundle.mjs";
-import { resolveFareCalculatorDistanceKm } from "/tmp/smartRideEngine.bundle.mjs";
-import { haversineKm, isWithinMarinduqueBounds } from "/tmp/geoMath.bundle.mjs";
-import { BASELINE_MARINDUQUE_SETTLEMENTS } from "/tmp/marinduqueSettlements.bundle.mjs";
+import { computeRegionTileCoords, downloadOfflineRegion } from "./.bundles/offlineService.bundle.mjs";
+import { nearestStops } from "./.bundles/tripPlanner.bundle.mjs";
+import { resolveFareCalculatorDistanceKm } from "./.bundles/smartRideEngine.bundle.mjs";
+import { haversineKm, isWithinMarinduqueBounds } from "./.bundles/geoMath.bundle.mjs";
+import { BASELINE_MARINDUQUE_SETTLEMENTS } from "./.bundles/marinduqueSettlements.bundle.mjs";
 
 describe("Zero fake content & coordinate integrity", () => {
   it("downloadOfflineRegion never fabricates bytes or marks failed fetches downloaded", async () => {

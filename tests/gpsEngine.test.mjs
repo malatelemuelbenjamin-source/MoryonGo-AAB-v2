@@ -27,7 +27,7 @@ import {
   validateCoordinate,
   validateLatitude,
   validateLongitude
-} from "/tmp/gpsEngine.bundle.mjs";
+} from "./.bundles/gpsEngine.bundle.mjs";
 
 // Real verified Marinduque WGS84 reference coordinates
 const BOAC_TOWN = { lat: 13.44661, lng: 121.84173 };

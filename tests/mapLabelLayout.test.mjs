@@ -4,7 +4,7 @@ import {
   computeMarkerLabelLayouts,
   formatMapDestinationLabel,
   rectsOverlap
-} from "/tmp/mapLabelLayout.bundle.mjs";
+} from "./.bundles/mapLabelLayout.bundle.mjs";
 
 test("formatMapDestinationLabel formats uppercase destinations cleanly without truncating important acronyms", () => {
   assert.equal(formatMapDestinationLabel("CAPITOL"), "Capitol");

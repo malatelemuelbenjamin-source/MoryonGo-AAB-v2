@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_HEAT_VISION_THRESHOLDS,
   HEAT_INDEX_THRESHOLDS
-} from "/tmp/heatVisionTypes.bundle.mjs";
+} from "./.bundles/heatVisionTypes.bundle.mjs";
 import {
   classifyHeatVisionLevel,
   computeIdwScalar,
@@ -12,12 +12,12 @@ import {
   interpolateHeatVisionAtCoordinate,
   interpolateHeatVisionRgb,
   resolveHeatVisionSample
-} from "/tmp/heatVisionEngine.bundle.mjs";
+} from "./.bundles/heatVisionEngine.bundle.mjs";
 import {
   MARINDUQUE_MUNICIPALITY_COORDS,
   parseOpenMeteoLocationResponse
-} from "/tmp/weatherValidation.bundle.mjs";
-import { buildOpenMeteoUrl } from "/tmp/weatherService.bundle.mjs";
+} from "./.bundles/weatherValidation.bundle.mjs";
+import { buildOpenMeteoUrl } from "./.bundles/weatherService.bundle.mjs";
 
 function phtMs(isoWithoutOffset) {
   return Date.parse(`${isoWithoutOffset}+08:00`);

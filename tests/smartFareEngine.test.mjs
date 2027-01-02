@@ -14,12 +14,12 @@ import {
   getManilaHour,
   isManilaNightWindow,
   validateSmartFareRuleInput
-} from "/tmp/smartFareEngine.bundle.mjs";
+} from "./.bundles/smartFareEngine.bundle.mjs";
 import {
   DEFAULT_TRICYCLE_FARE_ZONES,
   ILAYA_II_SEED_RECORDS,
   ILAYA_II_ZONE_ID
-} from "/tmp/tricycleFareMatrixService.bundle.mjs";
+} from "./.bundles/tricycleFareMatrixService.bundle.mjs";
 
 const NOW_DAY_PHT = Date.parse("2026-06-15T10:00:00+08:00");
 const NOW_NIGHT_PHT = Date.parse("2026-06-15T22:30:00+08:00");

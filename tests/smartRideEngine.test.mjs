@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createInitialGpsFilterState } from "/tmp/gpsEngine.bundle.mjs";
+import { createInitialGpsFilterState } from "./.bundles/gpsEngine.bundle.mjs";
 import {
   SMART_RIDE_THRESHOLDS,
   applySmartRideGpsFix,
@@ -11,7 +11,7 @@ import {
   finalizeSmartRideSession,
   resolveFareCalculatorDistanceKm,
   validateAndBuildDestination
-} from "/tmp/smartRideEngine.bundle.mjs";
+} from "./.bundles/smartRideEngine.bundle.mjs";
 
 const MUNI_DESTINATIONS = [
   { name: "Boac Cathedral", municipality: "Boac", lat: 13.4466, lng: 121.8417 },

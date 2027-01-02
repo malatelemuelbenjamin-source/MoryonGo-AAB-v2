@@ -4,8 +4,8 @@ import {
   KALMAN_MODE_PRESETS,
   KalmanLocationFilter,
   SessionKalmanRegistry
-} from "/tmp/kalmanLocationFilter.bundle.mjs";
-import { buildLogicalLocationRecord, calculateDistance } from "/tmp/gpsEngine.bundle.mjs";
+} from "./.bundles/kalmanLocationFilter.bundle.mjs";
+import { buildLogicalLocationRecord, calculateDistance } from "./.bundles/gpsEngine.bundle.mjs";
 
 // Real Marinduque WGS84 reference coordinates (Boac Capitol / Plaza)
 const BOAC_LAT = 13.4463;

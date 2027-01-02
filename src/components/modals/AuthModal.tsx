@@ -1116,157 +1116,37 @@ export const AuthModal: React.FC = () => {
             </div>
           </div>
         ) : !user ? (
-          <div className="dash-root stack-12" data-testid="auth_guest_dashboard">
-            <section className="dash-card dash-guest-hero dash-anim">
-              <div className="dash-guest-top">
-                <div className="dash-avatar dash-avatar-guest" data-testid="auth_guest_avatar" aria-hidden="true">
-                  G
-                </div>
-                <div className="grow" style={{ minWidth: 0 }}>
-                  <div className="dash-eyebrow">{fil ? "GUEST MODE" : "GUEST MODE"}</div>
-                  <h3 className="dash-profile-name" data-testid="dashboard_guest_title">
-                    {fil ? "Guest Commuter" : "Guest Commuter"}
-                  </h3>
-                  <div className="dash-profile-email">MoryonGo Marinduque</div>
-                </div>
-              </div>
-              <div className="dash-guest-benefits">
-                <div className="dash-guest-benefit">
-                  <span aria-hidden="true">☁️</span>
-                  <div>
-                    <strong>{fil ? "Automatic cloud backup" : "Automatic cloud backup"}</strong>
-                    <span>
-                      {fil
-                        ? "I-save ang profile, preferences, saved places, at ride history sa iyong Google account."
-                        : "Save your profile, preferences, saved places, and ride history to your Google account."}
-                    </span>
-                  </div>
-                </div>
-                <div className="dash-guest-benefit">
-                  <span aria-hidden="true">📱</span>
-                  <div>
-                    <strong>{fil ? "Restore sa ibang device" : "Restore on another device"}</strong>
-                    <span>
-                      {fil
-                        ? "Mag-sign in gamit ang parehong account para makuha muli ang iyong data."
-                        : "Sign in with the same account to restore your data on another device."}
-                    </span>
-                  </div>
-                </div>
-                <div className="dash-guest-benefit">
-                  <span aria-hidden="true">🔒</span>
-                  <div>
-                    <strong>{fil ? "Pribado at ligtas" : "Private and secure"}</strong>
-                    <span>
-                      {fil
-                        ? "Ikaw lang ang makakakita ng iyong personal na data. Mananatili ang guest data sa device na ito."
-                        : "Only you can see your personal data. Guest data stays on this device."}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div className="dash-chip-row">
-                <span className="dash-chip">📍 {savedPlaces.length} {fil ? "saved places" : "saved places"}</span>
-                <span className="dash-chip">🧾 {rideLogs.length} {fil ? "ride logs" : "ride logs"}</span>
-              </div>
-              <div className="stack-8">
-                <button
-                  type="button"
-                  data-testid="auth_google_signin_btn"
-                  className="auth-google-btn"
-                  disabled={isSigningIn}
-                  onClick={() => void signInWithGoogle()}
-                >
-                  <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                    <path
-                      fill="#EA4335"
-                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                    />
-                    <path
-                      fill="#4285F4"
-                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.0 24.0 0 0 0 0 21.56l7.98-6.19z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                    />
-                  </svg>
-                  <span>
-                    {isSigningIn
-                      ? fil
-                        ? "Nag-sa-sign in…"
-                        : "Signing in…"
-                      : fil
-                        ? "Magpatuloy gamit ang Google"
-                        : "Continue with Google"}
-                  </span>
-                </button>
-                {!isAndroidApk && isEmbeddedIframe && typeof window !== "undefined" && (
-                  <a
-                    href={resolvedBrowserAuthUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="auth-inline-fallback-link"
-                  >
-                    {fil
-                      ? "Na-block ang popup sa preview? Buksan sa bagong tab para mag-sign in ↗"
-                      : "Popup blocked in preview? Open in a new tab to sign in ↗"}
-                  </a>
-                )}
-              </div>
-              <p className="dash-guest-note">
+          <div className="stack-12" data-testid="auth_signin_required">
+            <section className="dash-card pad-14 stack-10 dash-anim">
+              <div className="dash-eyebrow">{fil ? "Account required" : "Account required"}</div>
+              <h3 className="dash-profile-name">
+                {fil ? "Mag-sign in para magpatuloy" : "Sign in to continue"}
+              </h3>
+              <p className="body-sm">
                 {fil
-                  ? "Hindi awtomatikong pinagsasama o pinapalitan ang guest records kapag nag-sign in. Mananatili ang guest data sa device na ito."
-                  : "Signing in does not automatically merge or overwrite guest records. Guest data stays on this device."}
+                  ? "Hindi na available ang guest mode. Gamitin ang iyong Google account para gamitin ang MoryonGo."
+                  : "Guest mode is no longer available. Use your Google account to use MoryonGo."}
               </p>
-            </section>
-            <section className="dash-card dash-preview dash-anim">
-              <div className="dash-section-head">
-                <div>
-                  <h3 className="dash-section-title">{fil ? "Available kahit walang account" : "Available without an account"}</h3>
-                  <p className="dash-section-sub">
-                    {fil ? "Gamitin ang MoryonGo offline o online bilang guest." : "Use MoryonGo offline or online as a guest."}
-                  </p>
-                </div>
-              </div>
-              <div className="dash-chip-row">
-                {[
-                  fil ? "Routes at pasahe" : "Routes & fares",
-                  fil ? "Offline maps" : "Offline maps",
-                  "Smart Ride",
-                  fil ? "Fare Calculator" : "Fare Calculator",
-                  fil ? "Komunidad" : "Community reports",
-                  fil ? "Saved places at ride logs sa device" : "Saved places & ride logs on this device"
-                ].map((feature) => (
-                  <span key={feature} className="dash-chip">
-                    {feature}
-                  </span>
-                ))}
-              </div>
-            </section>
-            <section className="dash-card dash-preview dash-anim" data-testid="auth_guest_account_settings" aria-label={fil ? "Guest settings" : "Guest settings"}>
-              <div className="dash-section-head">
-                <h3 className="dash-section-title">{fil ? "Guest Settings" : "Guest Settings"}</h3>
-              </div>
-              <div className="dash-sync-rows">
-                <div className="dash-pref-row"><dt>{fil ? "Status" : "Status"}</dt><dd data-testid="auth_guest_status">{fil ? "Guest Commuter" : "Guest Commuter"}</dd></div>
-                <div className="dash-pref-row"><dt>{fil ? "Naka-save na preferences" : "Saved preferences"}</dt><dd data-testid="auth_guest_preferences_count">{Object.keys(prefs || {}).length}</dd></div>
-                <div className="dash-pref-row"><dt>{fil ? "Saved places" : "Saved places"}</dt><dd data-testid="auth_guest_saved_places_count">{savedPlaces.length}</dd></div>
-                <div className="dash-pref-row"><dt>{fil ? "Ride logs" : "Ride logs"}</dt><dd data-testid="auth_guest_ride_logs_count">{rideLogs.length}</dd></div>
-              </div>
-              <p className="body-sm" style={{ fontSize: "0.72rem", color: "var(--ink-soft)" }} data-testid="auth_guest_cloud_benefits">
-                {fil ? "Mag-sign in gamit ang Google para ma-backup at ma-restore ang data sa ibang device." : "Sign in with Google to back up and restore your data on another device."}
-              </p>
-              <button type="button" className="dash-btn dash-btn-primary" data-testid="auth_guest_signin_btn" onClick={() => void signInWithGoogle()}>
-                {fil ? "Mag-sign in gamit ang Google" : "Sign in with Google"}
+              <button
+                type="button"
+                data-testid="auth_google_signin_btn"
+                className="auth-google-btn"
+                disabled={isSigningIn}
+                onClick={() => void signInWithGoogle()}
+              >
+                <span>
+                  {isSigningIn
+                    ? fil
+                      ? "Nag-sa-sign in…"
+                      : "Signing in…"
+                    : fil
+                      ? "Mag-sign in gamit ang Google"
+                      : "Sign in with Google"}
+                </span>
               </button>
             </section>
             <button type="button" className="outline-btn" onClick={handleClose}>
-              {fil ? "Kanselahin (Ituloy bilang Guest)" : "Cancel (Continue as Guest)"}
+              {fil ? "Isara" : "Close"}
             </button>
           </div>
         ) : (
@@ -1700,8 +1580,8 @@ export const AuthModal: React.FC = () => {
                     <li data-testid="auth_privacy_stored_data">{fil ? "Naka-store: profile, preferences, saved places, ride history, routes, trips, aliases, at recent destinations." : "Stored: profile, preferences, saved places, ride history, routes, trips, aliases, and recent destinations."}</li>
                     <li data-testid="auth_privacy_sync">{fil ? "Naka-sync ang saved commuter data sa iyong Google/Firestore account kapag signed in." : "Saved commuter data syncs to your Google/Firestore account when signed in."}</li>
                     <li data-testid="auth_privacy_location">{fil ? "Ginagamit ang location permission lang kapag pinindot mo ang GPS button o Smart Ride." : "Location permission is used only when you tap the GPS button or Smart Ride."}</li>
-                    <li data-testid="auth_privacy_guest">{fil ? "Guest data ay nasa device lang. Signed-in data ay naka-scope sa iyong UID." : "Guest data stays on this device. Signed-in data is scoped to your UID."}</li>
-                    <li data-testid="auth_privacy_signout">{fil ? "Pag mag-sign out, naka-clear ang session at babalik sa guest/local data." : "Signing out clears the session and returns to guest/local data."}</li>
+                    <li data-testid="auth_privacy_scope">{fil ? "Naka-scope ang data sa iyong Google account UID." : "Data is scoped to your Google account UID."}</li>
+                    <li data-testid="auth_privacy_signout">{fil ? "Pag mag-sign out, naka-clear ang session sa device na ito at kailangan muli ang sign-in." : "Signing out clears the session on this device and requires sign-in again."}</li>
                     <li data-testid="auth_privacy_account_change">{fil ? "Pag palit ng account, hindi nahahalo ang data ng ibang account." : "Changing accounts does not mix data between accounts."}</li>
                   </ul>
                 </section>

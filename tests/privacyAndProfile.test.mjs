@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 
-const avatarCode = await import("/tmp/avatarUpload.bundle.mjs");
-const homeOriginCode = await import("/tmp/homeOrigin.bundle.mjs");
+const avatarCode = await import("./.bundles/avatarUpload.bundle.mjs");
+const homeOriginCode = await import("./.bundles/homeOrigin.bundle.mjs");
 
 test("avatar upload validator rejects non-image and oversized files", () => {
   assert.equal(avatarCode.validateAvatarFile({ type: "image/svg+xml", size: 512 }).ok, false);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseOsmCellData } from "/tmp/osmService.bundle.mjs";
+import { parseOsmCellData } from "./.bundles/osmService.bundle.mjs";
 
 test("parseOsmCellData extracts named and unnamed roads, sitios, relation barangays, POIs, and strips residential PII", () => {
   const sample = {

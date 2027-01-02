@@ -24,7 +24,7 @@ const {
   publishLiveSessionUpdate,
   readOfflineSyncQueue,
   subscribeRemoteSharedSessions
-} = await import("/tmp/liveSyncService.bundle.mjs");
+} = await import("./.bundles/liveSyncService.bundle.mjs");
 
 describe("Live GPS Privacy Lock (Signed-In Owner Only)", () => {
   it("never publishes live user coordinates or direction to shared storage or subscribers", () => {

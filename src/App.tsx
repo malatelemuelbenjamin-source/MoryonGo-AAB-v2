@@ -2,7 +2,7 @@ import React from "react";
 import { BottomNav } from "./components/BottomNav";
 import { useTransitionSlot } from "./components/SmoothPresence";
 import { ModalHost } from "./components/modals/ModalHost";
-import { AuthProvider } from "./context/AuthContext";
+import { AuthProvider, useAuth } from "./context/AuthContext";
 import { MoryonProvider, useMoryon } from "./context/MoryonContext";
 import { NightVisionProvider } from "./context/NightVisionContext";
 import { WeatherProvider } from "./context/WeatherContext";
@@ -239,6 +239,103 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, Er
   }
 }
 
+const AppAuthGate: React.FC = () => {
+  const { prefs } = useMoryon();
+  const { user, authReady, isSigningIn, authError, browserFallbackUrl, signInWithGoogle } =
+    useAuth();
+  const fil = prefs.language === "fil";
+
+  if (!authReady) {
+    return (
+      <div
+        data-testid="auth_gate_loading"
+        style={{
+          minHeight: "100dvh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 20,
+          background: "var(--bg)",
+          color: "var(--ink)"
+        }}
+      >
+        <div className="moryon-card pad-14" style={{ maxWidth: 360, textAlign: "center" }}>
+          {fil ? "Tinitingnan ang session…" : "Checking account session…"}
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div
+        data-testid="auth_gate"
+        style={{
+          minHeight: "100dvh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 20,
+          background: "var(--bg)",
+          color: "var(--ink)"
+        }}
+      >
+        <div
+          className="moryon-card pad-14 stack-12"
+          style={{ width: "100%", maxWidth: 380, textAlign: "center" }}
+        >
+          <div style={{ fontSize: "1.8rem" }} aria-hidden="true">
+            🛵
+          </div>
+          <div className="title-md">MoryonGo</div>
+          <div className="body-sm">
+            {fil
+              ? "Mag-sign in gamit ang iyong Google account para magpatuloy. Hindi na available ang guest mode."
+              : "Sign in with your Google account to continue. Guest mode is no longer available."}
+          </div>
+          {authError && (
+            <div className="gps-warning-box danger" role="alert" style={{ fontSize: "0.78rem" }}>
+              {authError}
+            </div>
+          )}
+          <button
+            type="button"
+            data-testid="auth_gate_signin_btn"
+            className="auth-google-btn"
+            disabled={isSigningIn}
+            onClick={() => void signInWithGoogle()}
+          >
+            <span>
+              {isSigningIn
+                ? fil
+                  ? "Nag-sa-sign in…"
+                  : "Signing in…"
+                : fil
+                  ? "Mag-sign in gamit ang Google"
+                  : "Sign in with Google"}
+            </span>
+          </button>
+          {browserFallbackUrl && (
+            <a
+              href={browserFallbackUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="auth-inline-fallback-link"
+              data-testid="auth_gate_fallback_link"
+            >
+              {fil
+                ? "Buksan ang sign-in page sa bagong tab ↗"
+                : "Open the sign-in page in a new tab ↗"}
+            </a>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return <AppShellContent />;
+};
+
 export const App: React.FC = () => {
   return (
     <AppErrorBoundary>
@@ -246,7 +343,7 @@ export const App: React.FC = () => {
         <AuthProvider>
           <WeatherProvider>
             <NightVisionProvider>
-              <AppShellContent />
+              <AppAuthGate />
             </NightVisionProvider>
           </WeatherProvider>
         </AuthProvider>
