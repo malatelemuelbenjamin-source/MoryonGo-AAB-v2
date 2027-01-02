@@ -4,13 +4,20 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!robots\\.txt|sitemap\\.xml|assets/|data/|fonts/|favicon\\.svg|moryongo_badge\\.jpg).*)",
+      "source": "/((?!app-ads\\.txt|robots\\.txt|sitemap\\.xml|assets/|data/|fonts/|favicon\\.svg|moryongo_badge\\.jpg).*)",
       "destination": "/index.html"
     }
   ],
   "headers": [
     {
       "source": "/robots.txt",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    },
+    {
+      "source": "/app-ads.txt",
       "headers": [
         { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
         { "key": "Cache-Control", "value": "public, max-age=3600" }
