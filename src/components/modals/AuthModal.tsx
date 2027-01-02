@@ -430,7 +430,7 @@ export const AuthModal: React.FC = () => {
         setAvatarError(
           fil
             ? "Hindi ma-save ang bagong photo ngayon. Naka-preserve ang dating photo. Subukan muli."
-            : "Could not save the new photo right now. Your current photo is preserved. Please try again."
+            : `Could not save the new photo right now. Your current photo is preserved. Please try again. ${ACCOUNT_SYNC_USER_MESSAGES.profilePhotoSaveFailed}`
         );
       } else if (result === "conflict") {
         setPendingAvatarPreview(null);
@@ -659,10 +659,25 @@ export const AuthModal: React.FC = () => {
   const providerIds = (user?.providerData ?? [])
     .map((provider) => provider.providerId)
     .filter((id): id is string => Boolean(id));
-  const accountProviderLabel =
-    providerIds.length === 0 || providerIds.includes("google.com")
-      ? "Google Sign-In"
-      : providerIds.join(", ");
+  const resolvedAccountEmail =
+    profile?.email ||
+    user?.email ||
+    (user?.providerData ?? []).find((provider) => Boolean(provider?.email))?.email ||
+    "";
+  // User-friendly account synchronization messages (Phase 15.7).
+  const ACCOUNT_SYNC_USER_MESSAGES = {
+    unableToConnect: "Unable to connect. Check your internet connection.",
+    sessionExpired: "Your session has expired. Please sign in again.",
+    changesSavedPending: "Changes saved locally. Cloud synchronization is pending.",
+    profilePhotoSaveFailed: "Profile photo could not be saved. Please retry."
+  } as const;
+  const accountProviderLabel = providerIds.includes("google.com")
+    ? "Google Sign-In"
+    : providerIds.includes("password")
+      ? "Email and password"
+      : providerIds.length > 0
+        ? providerIds.join(", ")
+        : "Unknown";
   const accountStatusLabel = fil ? "Naka-sign in" : "Signed in";
   const accountCreatedAtMs =
     profile?.createdAtMs ??
@@ -674,7 +689,7 @@ export const AuthModal: React.FC = () => {
   const googleConnected = providerIds.includes("google.com");
   const profileDisplayName =
     profile?.displayName || user?.displayName || (fil ? "Marinduque Commuter" : "Marinduque Commuter");
-  const profileEmail = profile?.email || user?.email || "";
+  const profileEmail = resolvedAccountEmail || "";
   const dashboardStats = computeDashboardStats({
     savedPlaces,
     rideLogs,

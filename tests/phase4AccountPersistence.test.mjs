@@ -258,11 +258,11 @@ test("9. guest mode stays local and guest data is never auto-merged or uploaded"
   const auth = readSrc("src/context/AuthContext.tsx");
   // Both profile pushes and preference pushes stop when there is no signed-in account.
   assert.match(auth, /if \(!currentUser\) return "unauthenticated";/);
-  assert.match(auth, /const currentUser = auth\.currentUser;\s*\n\s*if \(!currentUser \|\| !currentUser\.emailVerified\) return null;/);
+  assert.match(auth, /const currentUser = auth\.currentUser;\s*\n\s*if \(!currentUser \|\| \(!currentUser\.emailVerified && !isGoogleAuthUser\)\) return null;/);
   assert.match(auth, /if \(!fbUser\) \{[\s\S]*?applyAccountScope\(null\);/);
   // Preference upload watcher requires an authenticated, verified, scope-matched user.
   const watcher = auth.slice(auth.indexOf("Persist commuter preference changes"), auth.indexOf("const updateProfileSettings"));
-  assert.match(watcher, /if \(!user\?\.uid \|\| !user\.emailVerified\) return;/);
+  assert.match(watcher, /if \(!user\?\.uid \|\| \(!user\.emailVerified && !isGoogleAuthUser\)\) return;/);
   assert.match(watcher, /if \(accountScopeUid !== user\.uid\) return;/);
 });
 

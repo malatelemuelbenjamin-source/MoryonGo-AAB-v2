@@ -449,3 +449,11 @@ export function formatAccountDate(
     return date.toISOString().slice(0, 10);
   }
 }
+
+// Phase 15.7 user-friendly account synchronization messages.
+export const ACCOUNT_SYNC_USER_MESSAGES = {
+  unableToConnect: "Unable to connect. Check your internet connection.",
+  sessionExpired: "Your session has expired. Please sign in again.",
+  changesSavedPending: "Changes saved locally. Cloud synchronization is pending.",
+  profilePhotoSaveFailed: "Profile photo could not be saved. Please retry."
+} as const;

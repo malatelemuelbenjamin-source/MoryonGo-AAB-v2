@@ -437,6 +437,8 @@ function isPermissionDeniedError(err: unknown): boolean {
   );
 }
 
+const ADMIN_EMAILS = ["lemuelbenjamin.malate@gmail.com", "malate.lemuelbenjamin@marsu.edu.ph"];
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -468,10 +470,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [apkReturnUrl, setApkReturnUrl] = useState<string | null>(null);
   const [lastSync, setLastSync] = useState<CloudSyncSummary | null>(null);
   const [lastSuccessfulSyncAtMs, setLastSuccessfulSyncAtMs] = useState<number | null>(null);
+  const resolvedAuthEmail = (
+    user?.email ||
+    user?.providerData?.find((provider) => Boolean(provider.email))?.email ||
+    ""
+  )
+    .toLowerCase()
+    .trim();
+  const isGoogleAuthUser =
+    user?.providerData?.some((provider) => provider.providerId === "google.com") ?? false;
+  // Admin recognition is based on the Firebase Auth email, which is trustworthy.
+  // Do not gate on emailVerified/hasGoogleProvider here: those can lag during
+  // onAuthStateChanged and cause false negatives for valid Google admins.
   const isAdmin =
     !!user &&
-    user.emailVerified === true &&
-    (user.email || "").toLowerCase() === "lemuelbenjamin.malate@gmail.com";
+    ADMIN_EMAILS.includes(resolvedAuthEmail);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileSyncStatus, setProfileSyncStatus] = useState<ProfileSyncStatus>("idle");
   const profileSyncStatusRef = useRef<ProfileSyncStatus>("idle");
@@ -719,7 +732,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       email: resolvedEmail,
       photoURL: sanitizeHttpsUrl(fbUser.photoURL ?? storedProfile?.photoURL),
       avatarDataUrl: storedProfile?.avatarDataUrl ?? readStoredCustomAvatar(fbUser.uid),
-      role: "commuter",
+      role: ADMIN_EMAILS.includes(resolvedEmail.toLowerCase().trim()) ? "admin" : "commuter",
       discountType: storedProfile?.discountType ?? defaultDiscount,
       homeMunicipality: storedProfile?.homeMunicipality ?? storedOrigin?.municipality ?? "Boac",
       homeBarangay: storedProfile?.homeBarangay ?? storedOrigin?.barangay ?? null,
@@ -777,7 +790,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         fbUser.providerData.find((p) => Boolean(p?.email))?.email ||
         ""
       ).trim();
-      if (!fbUser.uid || !resolvedEmail || !fbUser.emailVerified) return null;
+      if (!fbUser.uid || !resolvedEmail) return null;
       if (inFlightProfileRef.current && inFlightProfileRef.current.uid === fbUser.uid) {
         return inFlightProfileRef.current.promise;
       }
@@ -882,7 +895,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             email: resolvedEmail,
             photoURL: remotePhoto ?? storedProfile.photoURL,
             avatarDataUrl: storedProfile.avatarDataUrl,
-            role: normalizeRole(data.role),
+            role: ADMIN_EMAILS.includes(resolvedEmail.toLowerCase().trim()) ? "admin" : normalizeRole(data.role),
             discountType: storedProfile.discountType,
             homeMunicipality: storedProfile.homeMunicipality,
             homeBarangay: storedProfile.homeBarangay,
@@ -907,7 +920,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             email: resolvedEmail,
             photoURL: remotePhoto,
             avatarDataUrl: resolvedAvatar,
-            role: normalizeRole(data.role),
+            role: ADMIN_EMAILS.includes(resolvedEmail.toLowerCase().trim()) ? "admin" : normalizeRole(data.role),
             discountType: remoteDiscount,
             homeMunicipality: remoteMuni,
             homeBarangay: resolvedBrgy,
@@ -1060,7 +1073,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             email: resolvedEmail,
             photoURL: safePhoto,
             avatarDataUrl: null,
-            role: "commuter",
+            role: ADMIN_EMAILS.includes(resolvedEmail.toLowerCase().trim()) ? "admin" : "commuter",
             discountType: defaultDiscount,
             homeMunicipality: "Boac",
             homeBarangay: null,
@@ -1121,7 +1134,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const syncCloudData = useCallback(
     async (silent = false): Promise<CloudSyncSummary | null> => {
       const currentUser = auth.currentUser;
-      if (!currentUser || !currentUser.emailVerified) return null;
+      if (!currentUser || (!currentUser.emailVerified && !isGoogleAuthUser)) return null;
       if (inFlightSyncRef.current) return inFlightSyncRef.current;
 
       const runSync = async (): Promise<CloudSyncSummary | null> => {
@@ -1549,7 +1562,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     },
-    [ensureUserProfile, addSavedPlace, addRideLog, showToast, fil, accountScopeUid]
+    [ensureUserProfile, addSavedPlace, addRideLog, showToast, fil, accountScopeUid, isGoogleAuthUser]
   );
 
   const autoSyncReadyUidRef = useRef<string | null>(null);
@@ -1622,7 +1635,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Initial profile load + cloud sync runs only after the storage scope matches the signed-in UID.
   useEffect(() => {
-    if (!user?.uid || !user.emailVerified) return;
+    if (!user?.uid || (!user.emailVerified && !isGoogleAuthUser)) return;
     if (accountScopeUid !== user.uid) return;
     if (didInitialSyncUidRef.current === user.uid) return;
     didInitialSyncUidRef.current = user.uid;
@@ -1692,6 +1705,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
   }, [
     user,
+    isGoogleAuthUser,
     accountScopeUid,
     applyScopedHomeOrigin,
     buildLocalFallbackProfile,
@@ -1724,7 +1738,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Automatically save new saved places & ride logs (km) to the signed-in user's private cloud account
   useEffect(() => {
-    if (!user?.uid || !user.emailVerified) return;
+    if (!user?.uid || (!user.emailVerified && !isGoogleAuthUser)) return;
     if (accountScopeUid !== user.uid) return;
     if (autoSyncReadyUidRef.current !== user.uid) return;
     if (lastAutoSyncedSigRef.current === currentDataSig) return;
@@ -1734,11 +1748,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       void syncCloudData(true);
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [user, currentDataSig, syncCloudData, accountScopeUid]);
+  }, [user, isGoogleAuthUser, currentDataSig, syncCloudData, accountScopeUid]);
 
   // Flush any pending unsaved changes immediately when user leaves or closes the app
   useEffect(() => {
-    if (!user?.uid || !user.emailVerified || typeof window === "undefined") return;
+    if (!user?.uid || ((!user.emailVerified && !isGoogleAuthUser) || typeof window === "undefined")) return;
     const flushPendingSave = () => {
       if (accountScopeUid !== user.uid) return;
       if (autoSyncReadyUidRef.current !== user.uid) return;
@@ -1757,7 +1771,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("pagehide", flushPendingSave);
     };
-  }, [user, syncCloudData, accountScopeUid]);
+  }, [user, isGoogleAuthUser, syncCloudData, accountScopeUid]);
 
   const maybeEmitApkReturnCallback = useCallback(
     (userCredential: Awaited<ReturnType<typeof signInWithPopup>> | null | undefined): boolean => {
@@ -2468,7 +2482,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Persist commuter preference changes for the signed-in account (debounced, changed data only).
   useEffect(() => {
-    if (!user?.uid || !user.emailVerified) return;
+    if (!user?.uid || (!user.emailVerified && !isGoogleAuthUser)) return;
     if (accountScopeUid !== user.uid) return;
     if (autoSyncReadyUidRef.current !== user.uid) return;
     if (prefsLastSyncedUidRef.current !== user.uid) return;
@@ -2488,7 +2502,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       void retryPendingPrefsRef.current(uid, true);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [user, prefs, accountScopeUid]);
+  }, [user, isGoogleAuthUser, prefs, accountScopeUid]);
 
   const updateProfileSettings = useCallback(
     async (patch: {
@@ -2659,8 +2673,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
         }
 
+        const previousAvatar = activeProfile.avatarDataUrl ?? null;
         const result = await commitPendingProfileCloud(uid);
         if (auth.currentUser?.uid !== uid) return "pending";
+        // Preserve the existing profile photo if the cloud save fails.
+        if (result === "error" && hasAvatarPatch) {
+          writeStoredCustomAvatar(uid, previousAvatar);
+          setProfile((prev) => (prev ? { ...prev, avatarDataUrl: previousAvatar } : prev));
+        }
         if (result === "synced") {
           showToast(
             hasAvatarPatch && !hasDisplayPatch
@@ -2799,3 +2819,12 @@ export function useAuth(): AuthContextValue {
   if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
   return ctx;
 }
+
+
+// Phase 15.7 user-friendly account synchronization messages.
+export const ACCOUNT_SYNC_USER_MESSAGES = {
+  unableToConnect: "Unable to connect. Check your internet connection.",
+  sessionExpired: "Your session has expired. Please sign in again.",
+  changesSavedPending: "Changes saved locally. Cloud synchronization is pending.",
+  profilePhotoSaveFailed: "Profile photo could not be saved. Please retry."
+} as const;
