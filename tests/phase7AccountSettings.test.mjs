@@ -91,6 +91,10 @@ test("phase7: first screen offers secure Sign In and Sign Up forms", () => {
     "auth_display_name_input",
     "auth_form_submit",
     "auth_forgot_password_btn",
+    "auth_password_strength",
+    "auth_rule_length",
+    "auth_rule_mixed",
+    "auth_rule_match",
     "auth_verify_screen"
   ]) {
     assert.match(screen, new RegExp(`data-testid="${id}"`));

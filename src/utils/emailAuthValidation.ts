@@ -60,3 +60,23 @@ export function validatePasswordConfirmation(
   if (password !== confirmation) return "confirm_mismatch";
   return null;
 }
+
+export interface PasswordStrength {
+  /** 0 = empty, 1 = weak, 2 = fair, 3 = good, 4 = strong */
+  level: 0 | 1 | 2 | 3 | 4;
+  score: 0 | 1 | 2 | 3 | 4;
+}
+
+/** Lightweight strength meter for the sign-up form (guidance only, not a gate). */
+export function evaluatePasswordStrength(raw: string): PasswordStrength {
+  const password = raw || "";
+  if (!password) return { level: 0, score: 0 };
+  let points = 0;
+  if (password.length >= MIN_PASSWORD_LENGTH) points += 1;
+  if (password.length >= 12) points += 1;
+  if (/[a-z]/.test(password) && /[A-Z]/.test(password)) points += 1;
+  if (/[0-9]/.test(password)) points += 1;
+  if (/[^A-Za-z0-9]/.test(password)) points += 1;
+  const level = points >= 5 ? 4 : points >= 4 ? 3 : points >= 3 ? 2 : 1;
+  return { level, score: level };
+}

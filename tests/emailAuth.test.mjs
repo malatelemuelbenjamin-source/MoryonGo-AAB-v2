@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  evaluatePasswordStrength,
   normalizeAuthEmail,
   normalizeDisplayName,
   validateAuthEmail,
@@ -40,4 +41,16 @@ test("email auth: password confirmation must match", () => {
   assert.equal(validatePasswordConfirmation("Passw0rd", ""), "confirm_required");
   assert.equal(validatePasswordConfirmation("Passw0rd", "Passw0rd2"), "confirm_mismatch");
   assert.equal(validatePasswordConfirmation("Passw0rd", "Passw0rd"), null);
+});
+
+test("email auth: password strength meter is bounded 0-4", () => {
+  assert.equal(evaluatePasswordStrength("").level, 0);
+  assert.equal(evaluatePasswordStrength("abcdefgh").level, 1);
+  assert.equal(evaluatePasswordStrength("Passw0rd").level, 2);
+  assert.equal(evaluatePasswordStrength("Passw0rd!2026").level, 4);
+  for (const sample of ["", "abc", "Passw0rd", "Passw0rd!2026Strong"]) {
+    const result = evaluatePasswordStrength(sample);
+    assert.ok(result.level >= 0 && result.level <= 4);
+    assert.equal(result.score, result.level);
+  }
 });
