@@ -1,0 +1,6 @@
+{
+  "firestore": {
+    "database": "ai-studio-moryongoaabv2-9fa575e1-cb70-411a-b029-47ca0641948c",
+    "rules": "firestore.rules"
+  }
+}
