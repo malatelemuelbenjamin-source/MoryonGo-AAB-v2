@@ -108,3 +108,23 @@ test("phase7: first screen offers secure Sign In and Sign Up forms", () => {
   // Passwords are never stored by app code.
   assert.equal(auth.includes("localStorage.setItem(") && /password/i.test(auth), false);
 });
+
+test("phase7: sign-in session is saved and verification refreshes the token", () => {
+  const auth = readSrc("src/context/AuthContext.tsx");
+  const firebase = readSrc("src/firebase.ts");
+  // Session persistence keeps users signed in after refresh or reopen.
+  assert.match(firebase, /setPersistence\(auth, browserLocalPersistence\)/);
+  // After email verification, refresh the ID token so Firestore rules see email_verified.
+  const refreshBlock = auth.slice(
+    auth.indexOf("const refreshEmailVerification"),
+    auth.indexOf("const sendPasswordReset")
+  );
+  assert.ok(refreshBlock.indexOf("await refreshed.getIdToken(true)") > -1);
+  assert.ok(
+    refreshBlock.indexOf("await refreshed.getIdToken(true)") <
+      refreshBlock.indexOf("setUser(refreshed)")
+  );
+  // Initial sync and auto-save effects must re-run when email verification flips to true.
+  assert.ok(auth.includes("user?.emailVerified"));
+  assert.match(auth, /user\?\.emailVerified,\s*isGoogleAuthUser/);
+});

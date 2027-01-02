@@ -418,6 +418,11 @@ function friendlyAuthError(err: unknown, fil: boolean): string {
       ? "Hindi pa naka-enable ang sign-in method na ito sa Firebase Authentication. Buksan ang Firebase Console > Authentication > Sign-in method."
       : "This sign-in method is not enabled in Firebase Authentication yet. Open Firebase Console > Authentication > Sign-in method.";
   }
+  if (code === "auth/user-token-expired" || code === "auth/requires-recent-login") {
+    return fil
+      ? "Nag-expire ang session mo. Mag-sign in muli para magpatuloy."
+      : "Your session expired. Please sign in again to continue.";
+  }
   if (code === "auth/too-many-requests" || code === "resource-exhausted") {
     return fil
       ? "Masyadong maraming subok ngayon. Maghintay ng ilang sandali bago subukan muli."
@@ -1741,6 +1746,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
   }, [
     user,
+    user?.emailVerified,
     isGoogleAuthUser,
     accountScopeUid,
     applyScopedHomeOrigin,
@@ -1784,7 +1790,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       void syncCloudData(true);
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [user, isGoogleAuthUser, currentDataSig, syncCloudData, accountScopeUid]);
+  }, [user, user?.emailVerified, isGoogleAuthUser, currentDataSig, syncCloudData, accountScopeUid]);
 
   // Flush any pending unsaved changes immediately when user leaves or closes the app
   useEffect(() => {
@@ -1807,7 +1813,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("pagehide", flushPendingSave);
     };
-  }, [user, isGoogleAuthUser, syncCloudData, accountScopeUid]);
+  }, [user, user?.emailVerified, isGoogleAuthUser, syncCloudData, accountScopeUid]);
 
   const maybeEmitApkReturnCallback = useCallback(
     (userCredential: Awaited<ReturnType<typeof signInWithPopup>> | null | undefined): boolean => {
@@ -2310,6 +2316,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         );
         return false;
       }
+      // reload() updates the user record, but the cached ID token still has the
+      // old email_verified claim. Force a token refresh so Firestore rules
+      // accept profile creation and cloud saves right away.
+      await refreshed.getIdToken(true);
       setUser(refreshed);
       let profileSynced = true;
       try {
@@ -2348,7 +2358,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await sendPasswordResetEmail(auth, email.trim().toLowerCase());
         return true;
       } catch (err) {
-        setAuthErrorCode(errorCodeOf(err));
+        const code = errorCodeOf(err);
+        // Do not reveal whether an account exists for this email.
+        if (code === "auth/user-not-found") return true;
+        setAuthErrorCode(code);
         setAuthError(friendlyAuthError(err, fil));
         return false;
       } finally {
@@ -2732,7 +2745,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       void retryPendingPrefsRef.current(uid, true);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [user, isGoogleAuthUser, prefs, accountScopeUid]);
+  }, [user, user?.emailVerified, isGoogleAuthUser, prefs, accountScopeUid]);
 
   const updateProfileSettings = useCallback(
     async (patch: {

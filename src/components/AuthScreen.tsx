@@ -325,7 +325,7 @@ export const AuthScreen: React.FC<LocaleProps> = ({ fil }) => {
                 autoComplete="name"
                 placeholder={fil ? "Hal. Juan Dela Cruz" : "e.g. Juan Dela Cruz"}
                 value={displayName}
-                maxLength={80}
+                maxLength={60}
                 aria-invalid={Boolean(fieldErrors.displayName)}
                 data-testid="auth_display_name_input"
                 onChange={(e) => {

@@ -1,11 +1,19 @@
 import { initializeApp } from "firebase/app";
-import { GoogleAuthProvider, getAuth } from "firebase/auth";
+import { GoogleAuthProvider, browserLocalPersistence, getAuth, setPersistence } from "firebase/auth";
 import { doc, getDocFromServer, getFirestore } from "firebase/firestore";
 import firebaseConfig from "../firebase-applet-config.json";
 
 export const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+// Save the signed-in session on this device so users stay signed in after a
+// page refresh or after reopening the app. If storage is blocked, Firebase
+// falls back to its default in-memory session.
+if (typeof window !== "undefined") {
+  void setPersistence(auth, browserLocalPersistence).catch((err) => {
+    console.warn("[MoryonGo] Saved sign-in session is unavailable on this device:", err);
+  });
+}
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 
