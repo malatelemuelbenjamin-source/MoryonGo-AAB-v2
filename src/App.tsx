@@ -30,8 +30,26 @@ import {
 } from "./screens/sub/SecondarySubScreens";
 
 const AppShellContent: React.FC = () => {
-  const { tab, subScreen, isMapFullscreen, isOffline, prefs, toastMessage, setActiveModal } =
-    useMoryon();
+  const {
+    tab,
+    subScreen,
+    isMapFullscreen,
+    isOffline,
+    prefs,
+    toastMessage,
+    setActiveModal,
+    openSubScreen
+  } = useMoryon();
+  const { isAdmin } = useAuth();
+  const adminLandingDoneRef = React.useRef(false);
+
+  // Admins go straight to their private dashboard after sign-in.
+  React.useEffect(() => {
+    if (!isAdmin || adminLandingDoneRef.current) return;
+    adminLandingDoneRef.current = true;
+    setActiveModal(null);
+    openSubScreen("admin_dashboard");
+  }, [isAdmin, openSubScreen, setActiveModal]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -58,13 +76,13 @@ const AppShellContent: React.FC = () => {
         window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
         return;
       }
-      if (!hasSeenWelcomeGuide()) {
+      if (!isAdmin && !hasSeenWelcomeGuide()) {
         setActiveModal({ type: "welcome_guide" });
       }
     } catch {
       // Ignore malformed URLs
     }
-  }, [setActiveModal]);
+  }, [setActiveModal, isAdmin]);
 
   React.useEffect(() => {
     if (typeof document === "undefined" || typeof window === "undefined") return;

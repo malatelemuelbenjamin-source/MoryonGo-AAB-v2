@@ -3,6 +3,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useMoryon } from "../../context/MoryonContext";
 import { useWeather } from "../../context/WeatherContext";
 import type { AuditLogEntry } from "../../types/moryon";
+import { validateAuthPassword, validatePasswordConfirmation } from "../../utils/emailAuthValidation";
 
 interface ContentVersion {
   title: string;
@@ -69,7 +70,15 @@ type Tab =
   | "activity";
 
 export const AdminDashboardScreen: React.FC = () => {
-  const { isAdmin, user } = useAuth();
+  const {
+    isAdmin,
+    user,
+    hasPasswordProvider,
+    setAccountPassword,
+    isSigningIn,
+    authError,
+    clearAuthError
+  } = useAuth();
   const moryon = useMoryon();
   const weather = useWeather();
   const fil = moryon.prefs.language === "fil";
@@ -89,6 +98,10 @@ export const AdminDashboardScreen: React.FC = () => {
     label: string;
     onConfirm: () => void;
   } | null>(null);
+  const [adminPassword, setAdminPassword] = useState("");
+  const [adminPasswordConfirm, setAdminPasswordConfirm] = useState("");
+  const [adminPasswordError, setAdminPasswordError] = useState<string | null>(null);
+  const [adminPasswordSaved, setAdminPasswordSaved] = useState(false);
 
   const selected = useMemo(
     () => content.find((c) => c.id === selectedId) || null,
@@ -228,6 +241,59 @@ export const AdminDashboardScreen: React.FC = () => {
         }
       }
     });
+  };
+
+  const handleSetAdminPassword = async () => {
+    if (isSigningIn) return;
+    setAdminPasswordSaved(false);
+    setAdminPasswordError(null);
+    clearAuthError();
+    const passwordErr = validateAuthPassword(adminPassword);
+    if (passwordErr) {
+      setAdminPasswordError(
+        passwordErr === "password_required"
+          ? fil
+            ? "Ilagay ang bagong password."
+            : "Enter a new password."
+          : passwordErr === "password_short"
+            ? fil
+              ? "Kailangan ng hindi bababa sa 8 character."
+              : "Use at least 8 characters."
+            : passwordErr === "password_long"
+              ? fil
+                ? "Masyadong mahaba ang password (max 128)."
+                : "Password is too long (max 128 characters)."
+              : fil
+                ? "Gumamit ng kahit isang letra at isang numero."
+                : "Include at least one letter and one number."
+      );
+      return;
+    }
+    const confirmErr = validatePasswordConfirmation(adminPassword, adminPasswordConfirm);
+    if (confirmErr) {
+      setAdminPasswordError(
+        confirmErr === "confirm_required"
+          ? fil
+            ? "Ulitin ang password."
+            : "Re-enter the password."
+          : fil
+            ? "Hindi tugma ang mga password."
+            : "Passwords do not match."
+      );
+      return;
+    }
+    const ok = await setAccountPassword(adminPassword);
+    if (ok) {
+      setAdminPassword("");
+      setAdminPasswordConfirm("");
+      setAdminPasswordSaved(true);
+      appendAudit(
+        "security",
+        "admin_account",
+        user?.uid || "admin",
+        "Updated admin email sign-in password."
+      );
+    }
   };
 
   const counts = useMemo(() => {
@@ -573,21 +639,45 @@ export const AdminDashboardScreen: React.FC = () => {
           {moryon.adminPlaces.length > 0 && (
             <div className="stack-6" style={{ marginTop: 8 }}>
               {moryon.adminPlaces.map((p) => (
-                <div key={p.id} className="row-between" style={{ gap: 8 }}>
-                  <div className="body-sm" style={{ flex: 1 }}>
-                    {p.name} · {p.municipality}
+                <div key={p.id} className="moryon-card pad-10 stack-6">
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="title-sm">{p.name}</span>
+                    <span className="status-pill draft">{p.verificationStatus.replace(/_/g, " ").toUpperCase()}</span>
                   </div>
-                  <button
-                    type="button"
-                    className="outline-btn danger"
-                    style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.72rem" }}
-                    onClick={() => {
-                      moryon.deleteAdminPlace(p.id);
-                      appendAudit("delete", "place", p.id, `Deleted admin place ${p.name}.`);
-                    }}
-                  >
-                    {fil ? "Tanggalin" : "Delete"}
-                  </button>
+                  <div className="body-sm">
+                    {p.category} · {p.municipality} · {p.barangay}
+                  </div>
+                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="outline-btn"
+                      style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.72rem" }}
+                      onClick={() => {
+                        const nextStatus = p.verificationStatus === "verified" ? "needs_review" : "verified";
+                        moryon.verifyOsmPlace(p.id, nextStatus);
+                        appendAudit("update", "place", p.id, `Marked ${p.name} as ${nextStatus}.`);
+                      }}
+                    >
+                      {p.verificationStatus === "verified"
+                        ? fil
+                          ? "I-mark na i-review"
+                          : "Mark needs review"
+                        : fil
+                          ? "I-verify"
+                          : "Mark verified"}
+                    </button>
+                    <button
+                      type="button"
+                      className="outline-btn danger"
+                      style={{ width: "auto", minHeight: 28, padding: "0 8px", fontSize: "0.72rem" }}
+                      onClick={() => {
+                        moryon.deleteAdminPlace(p.id);
+                        appendAudit("delete", "place", p.id, `Deleted admin place ${p.name}.`);
+                      }}
+                    >
+                      {fil ? "Tanggalin" : "Delete"}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -688,20 +778,97 @@ export const AdminDashboardScreen: React.FC = () => {
       )}
 
       {tab === "settings" && (
-        <div className="moryon-card pad-14 stack-10">
-          <div className="title-md">{fil ? "App Settings" : "App Settings"}</div>
-          <div className="row-between">
-            <span>{fil ? "Pangalan ng app" : "App name"}</span>
-            <strong>MoryonGo</strong>
+        <div className="stack-12">
+          <div className="moryon-card pad-14 stack-10">
+            <div className="title-md">{fil ? "App Settings" : "App Settings"}</div>
+            <div className="row-between">
+              <span>{fil ? "Pangalan ng app" : "App name"}</span>
+              <strong>MoryonGo</strong>
+            </div>
+            <div className="row-between">
+              <span>{fil ? "Bersyon" : "Version"}</span>
+              <strong>2.9.0</strong>
+            </div>
+            <div className="body-sm" style={{ color: "var(--ink-soft)", marginTop: 8 }}>
+              {fil
+                ? "Pangkalahatang impormasyon ng app. Ang mga karagdagang setting ay pinamamahalaan sa Preferences."
+                : "General app information. Other settings are managed in Preferences."}
+            </div>
           </div>
-          <div className="row-between">
-            <span>{fil ? "Bersyon" : "Version"}</span>
-            <strong>2.9.0</strong>
-          </div>
-          <div className="body-sm" style={{ color: "var(--ink-soft)", marginTop: 8 }}>
-            {fil
-              ? "Pangkalahatang impormasyon ng app. Ang mga karagdagang setting ay pinamamahalaan sa Preferences."
-              : "General app information. Other settings are managed in Preferences."}
+          <div className="moryon-card pad-14 stack-10" data-testid="admin_password_section">
+            <div className="title-md">{fil ? "Admin sign-in password" : "Admin sign-in password"}</div>
+            <div className="body-sm">
+              {hasPasswordProvider
+                ? fil
+                  ? "May email sign-in password na ang admin account na ito. Pwede kang mag-sign in gamit ang email at password, bukod sa Google Sign-In."
+                  : "This admin account already has an email sign-in password. You can sign in with your email and password, in addition to Google Sign-In."
+                : fil
+                  ? "Mag-sign in muna gamit ang Google, pagkatapos mag-set ng password dito para makapag-sign in gamit ang email at password. Hindi naka-save sa app ang password."
+                  : "Sign in with Google first, then set a password here so you can also sign in with email and password. The password is never stored in the app."}
+            </div>
+            <input
+              className="field-input"
+              type="password"
+              autoComplete="new-password"
+              data-testid="admin_new_password"
+              placeholder={fil ? "Bagong password (8+ character, letra at numero)" : "New password (8+ characters, letter and number)"}
+              value={adminPassword}
+              onChange={(e) => {
+                setAdminPassword(e.target.value);
+                setAdminPasswordError(null);
+                setAdminPasswordSaved(false);
+                if (authError) clearAuthError();
+              }}
+            />
+            <input
+              className="field-input"
+              type="password"
+              autoComplete="new-password"
+              data-testid="admin_confirm_password"
+              placeholder={fil ? "Ulitin ang password" : "Confirm password"}
+              value={adminPasswordConfirm}
+              onChange={(e) => {
+                setAdminPasswordConfirm(e.target.value);
+                setAdminPasswordError(null);
+                setAdminPasswordSaved(false);
+              }}
+            />
+            {adminPasswordError && (
+              <div className="gps-warning-box danger" role="alert" style={{ fontSize: "0.78rem" }}>
+                {adminPasswordError}
+              </div>
+            )}
+            {authError && !adminPasswordError && (
+              <div className="gps-warning-box danger" role="alert" data-testid="admin_password_error">
+                {authError}
+              </div>
+            )}
+            {adminPasswordSaved && !authError && (
+              <div className="body-sm" role="status" data-testid="admin_password_saved" style={{ color: "var(--leaf)" }}>
+                {fil
+                  ? "Naka-set na ang password. Pwede ka nang mag-sign in gamit ang email at password."
+                  : "Password set. You can now sign in with your email and password."}
+              </div>
+            )}
+            <button
+              type="button"
+              className="crimson-btn"
+              data-testid="admin_set_password_btn"
+              disabled={isSigningIn}
+              onClick={() => void handleSetAdminPassword()}
+            >
+              {isSigningIn
+                ? fil
+                  ? "Sine-save…"
+                  : "Saving…"
+                : hasPasswordProvider
+                  ? fil
+                    ? "Palitan ang password"
+                    : "Update password"
+                  : fil
+                    ? "I-set ang password"
+                    : "Set password"}
+            </button>
           </div>
         </div>
       )}

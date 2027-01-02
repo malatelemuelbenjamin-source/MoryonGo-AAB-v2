@@ -8,10 +8,12 @@ import React, {
   useState
 } from "react";
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
   type User,
   createUserWithEmailAndPassword,
   getRedirectResult,
+  linkWithCredential,
   onAuthStateChanged,
   reload,
   sendEmailVerification,
@@ -21,6 +23,7 @@ import {
   signInWithPopup,
   signInWithRedirect,
   signOut as firebaseSignOut,
+  updatePassword,
   updateProfile
 } from "firebase/auth";
 import firebaseConfig from "../../firebase-applet-config.json";
@@ -158,6 +161,7 @@ interface AuthContextValue {
   lastSuccessfulSyncAtMs: number | null;
   isAdmin: boolean;
   needsEmailVerification: boolean;
+  hasPasswordProvider: boolean;
   isSavingProfile: boolean;
   profileSyncStatus: ProfileSyncStatus;
   profileSyncErrorKind: AccountSyncErrorKind | null;
@@ -175,6 +179,7 @@ interface AuthContextValue {
   resendVerificationEmail: () => Promise<boolean>;
   refreshEmailVerification: () => Promise<boolean>;
   sendPasswordReset: (email: string) => Promise<boolean>;
+  setAccountPassword: (newPassword: string) => Promise<boolean>;
   openBrowserAuthFallback: () => boolean;
   signOutUser: () => Promise<void>;
   updateProfileSettings: (patch: {
@@ -526,6 +531,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Email/password accounts must verify their email before using cloud data.
   // Google accounts are verified by Google, so they are never blocked here.
   const needsEmailVerification = !!user && !user.emailVerified && !isGoogleAuthUser;
+  const hasPasswordProvider =
+    user?.providerData?.some((provider) => provider.providerId === "password") ?? false;
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileSyncStatus, setProfileSyncStatus] = useState<ProfileSyncStatus>("idle");
   const profileSyncStatusRef = useRef<ProfileSyncStatus>("idle");
@@ -2371,6 +2378,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [fil]
   );
 
+  const setAccountPassword = useCallback(
+    async (newPassword: string): Promise<boolean> => {
+      const current = auth.currentUser;
+      if (!current || !current.email) {
+        setAuthError(fil ? "Mag-sign in muna bago mag-set ng password." : "Sign in first before setting a password.");
+        return false;
+      }
+      setIsSigningIn(true);
+      setAuthError(null);
+      setAuthErrorCode(null);
+      try {
+        const alreadyHasPassword = current.providerData.some(
+          (provider) => provider.providerId === "password"
+        );
+        if (alreadyHasPassword) {
+          await updatePassword(current, newPassword);
+        } else {
+          // Link an email/password credential to this verified account. The
+          // password is never stored in app code or local storage.
+          await linkWithCredential(current, EmailAuthProvider.credential(current.email, newPassword));
+        }
+        setUser(auth.currentUser ?? current);
+        showToast(
+          fil
+            ? "Naka-set na ang email sign-in password. Pwede ka nang mag-sign in gamit ang email at password."
+            : "Email sign-in password is set. You can now sign in with your email and password."
+        );
+        return true;
+      } catch (err) {
+        const code = errorCodeOf(err);
+        setAuthErrorCode(code);
+        if (code === "auth/requires-recent-login") {
+          setAuthError(
+            fil
+              ? "Para sa security, mag-sign out at mag-sign in ulit gamit ang Google, pagkatapos i-set muli ang password."
+              : "For security, sign out and sign in again with Google, then set the password again."
+          );
+        } else if (code === "auth/provider-already-linked" || code === "auth/credential-already-in-use") {
+          setAuthError(
+            fil
+              ? "Hindi ma-link ang password sa account na ito."
+              : "A password cannot be linked to this account."
+          );
+        } else {
+          setAuthError(friendlyAuthError(err, fil));
+        }
+        return false;
+      } finally {
+        setIsSigningIn(false);
+      }
+    },
+    [showToast, fil]
+  );
+
   const openBrowserAuthFallback = useCallback((): boolean => {
     const isApk = isBundledAndroidWebView();
     const targetUrl =
@@ -3001,6 +3062,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       lastSuccessfulSyncAtMs,
       isAdmin,
       needsEmailVerification,
+      hasPasswordProvider,
       isSavingProfile,
       profileSyncStatus,
       profileSyncErrorKind,
@@ -3018,6 +3080,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       resendVerificationEmail,
       refreshEmailVerification,
       sendPasswordReset,
+      setAccountPassword,
       openBrowserAuthFallback,
       signOutUser,
       updateProfileSettings,
@@ -3040,6 +3103,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       lastSuccessfulSyncAtMs,
       isAdmin,
       needsEmailVerification,
+      hasPasswordProvider,
       isSavingProfile,
       profileSyncStatus,
       profileSyncErrorKind,
@@ -3057,6 +3121,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       resendVerificationEmail,
       refreshEmailVerification,
       sendPasswordReset,
+      setAccountPassword,
       openBrowserAuthFallback,
       signOutUser,
       updateProfileSettings,

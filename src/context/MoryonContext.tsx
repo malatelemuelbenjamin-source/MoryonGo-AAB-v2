@@ -1881,6 +1881,7 @@ export const MoryonProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       fare_guide: "/fare",
       tricycle_fare_matrix: "/tricycle-fare-matrix",
       driver_portal: "/driver",
+      admin_dashboard: "/admin",
       live_dashboard: "/dashboard",
       weather_dashboard: "/weather",
       heat_effects_portal: "/heat-effects",
