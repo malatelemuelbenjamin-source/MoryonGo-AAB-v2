@@ -10,6 +10,7 @@ const bundles = {
   accountPersistence: "src/utils/accountPersistence.ts",
   accountStorageScope: "src/utils/accountStorageScope.ts",
   accountSyncMeta: "src/utils/accountSyncMeta.ts",
+  adminContentStore: "src/utils/adminContentStore.ts",
   androidAuthFallback: "src/services/androidAuthFallback.ts",
   avatarUpload: "src/utils/avatarUpload.ts",
   dashboardData: "src/utils/dashboardData.ts",

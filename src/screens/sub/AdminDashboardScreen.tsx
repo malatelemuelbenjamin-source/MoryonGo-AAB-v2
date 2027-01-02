@@ -4,57 +4,48 @@ import { useMoryon } from "../../context/MoryonContext";
 import { useWeather } from "../../context/WeatherContext";
 import type { AuditLogEntry } from "../../types/moryon";
 import { validateAuthPassword, validatePasswordConfirmation } from "../../utils/emailAuthValidation";
-
-interface ContentVersion {
-  title: string;
-  body: string;
-  savedAt: number;
-}
-
-interface ContentItem {
-  id: string;
-  title: string;
-  body: string;
-  status: "draft" | "published" | "archived";
-  versions: ContentVersion[];
-  createdAt: number;
-  updatedAt: number;
-}
-
-interface AdminAuditEntry {
-  id: string;
-  action: string;
-  entityType: string;
-  entityId: string;
-  summary: string;
-  actor: string;
-  createdAtMs: number;
-}
-
-const CONTENT_KEY = "moryongo_admin_content_v1";
-const AUDIT_KEY = "moryongo_admin_audit_v1";
-
-function readStored<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeStored(key: string, value: unknown): boolean {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-    return true;
-  } catch {
-    return false;
-  }
-}
+import {
+  deleteAdminContentItem,
+  loadAdminData,
+  saveAdminAuditEntry,
+  saveAdminContentItem
+} from "../../services/adminContentService";
+import type {
+  AdminAuditRecord,
+  AdminContentItem,
+  AdminContentVersion
+} from "../../utils/adminContentStore";
 
 function newId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function adminDataErrorMessage(err: unknown, fil: boolean): string {
+  const code =
+    typeof err === "object" && err !== null && "code" in err
+      ? String((err as { code?: unknown }).code ?? "").toLowerCase()
+      : "";
+  const text = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
+  const offline =
+    code.includes("unavailable") ||
+    code.includes("deadline-exceeded") ||
+    code.includes("admin/timeout") ||
+    text.includes("offline") ||
+    text.includes("timeout") ||
+    (typeof navigator !== "undefined" && navigator.onLine === false);
+  if (offline) {
+    return fil
+      ? "Walang koneksyon. Kailangan ng internet para mag-load at mag-save ng admin data."
+      : "No connection. Admin data needs the internet to load and save.";
+  }
+  if (code.includes("permission-denied") || text.includes("permission") || text.includes("insufficient")) {
+    return fil
+      ? "Hindi awtorisado. Siguraduhing naka-deploy ang Firestore rules at admin ang account na ito."
+      : "Not authorized. Make sure the Firestore rules are deployed and this account is an admin.";
+  }
+  return fil
+    ? "Hindi ma-load o ma-save ang admin data. Subukan muli."
+    : "Admin data could not be loaded or saved. Please try again.";
 }
 
 type Tab =
@@ -84,12 +75,11 @@ export const AdminDashboardScreen: React.FC = () => {
   const fil = moryon.prefs.language === "fil";
 
   const [tab, setTab] = useState<Tab>("overview");
-  const [content, setContent] = useState<ContentItem[]>(() =>
-    readStored<ContentItem[]>(CONTENT_KEY, [])
-  );
-  const [audit, setAudit] = useState<AdminAuditEntry[]>(() =>
-    readStored<AdminAuditEntry[]>(AUDIT_KEY, [])
-  );
+  const [content, setContent] = useState<AdminContentItem[]>([]);
+  const [audit, setAudit] = useState<AdminAuditRecord[]>([]);
+  const [dataState, setDataState] = useState<"loading" | "ready" | "error">("loading");
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftBody, setDraftBody] = useState("");
@@ -118,8 +108,32 @@ export const AdminDashboardScreen: React.FC = () => {
     }
   }, [selected]);
 
+  // Drafts and audit history live in Firestore (adminContent / adminAuditLog)
+  // so every admin device sees the same data. Legacy local copies migrate once.
+  useEffect(() => {
+    if (!isAdmin) return;
+    let active = true;
+    setDataState("loading");
+    setDataError(null);
+    void loadAdminData()
+      .then(({ content: items, audit: entries }) => {
+        if (!active) return;
+        setContent(items);
+        setAudit(entries);
+        setDataState("ready");
+      })
+      .catch((err) => {
+        if (!active) return;
+        setDataError(adminDataErrorMessage(err, fil));
+        setDataState("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, reloadSeq, fil]);
+
   const appendAudit = (action: string, entityType: string, entityId: string, summary: string) => {
-    const entry: AdminAuditEntry = {
+    const entry: AdminAuditRecord = {
       id: newId("audit"),
       action,
       entityType,
@@ -128,32 +142,34 @@ export const AdminDashboardScreen: React.FC = () => {
       actor: user?.email || "admin",
       createdAtMs: Date.now()
     };
-    const next = [entry, ...audit].slice(0, 200);
-    setAudit(next);
-    writeStored(AUDIT_KEY, next);
+    setAudit((prev) => [entry, ...prev].slice(0, 200));
+    void saveAdminAuditEntry(entry).catch(() => {
+      moryon.showToast(
+        fil ? "Hindi na-save ang activity log." : "Activity log was not saved."
+      );
+    });
   };
 
-  const persistContent = (next: ContentItem[]) => {
-    setContent(next);
-    return writeStored(CONTENT_KEY, next);
-  };
-
-  const handleCreateDraft = () => {
-    const item: ContentItem = {
+  const handleCreateDraft = async () => {
+    if (dataState !== "ready") return;
+    const now = Date.now();
+    const item: AdminContentItem = {
       id: newId("content"),
       title: fil ? "Bagong draft" : "New draft",
       body: "",
       status: "draft",
       versions: [],
-      createdAt: Date.now(),
-      updatedAt: Date.now()
+      createdAt: now,
+      updatedAt: now
     };
-    const next = [item, ...content];
-    if (persistContent(next)) {
+    setSaveState("saving");
+    try {
+      await saveAdminContentItem(item);
+      setContent((prev) => [item, ...prev]);
       appendAudit("create", "content", item.id, "Created new draft content item.");
       setSelectedId(item.id);
       setSaveState("saved");
-    } else {
+    } catch {
       setSaveState("error");
     }
   };
@@ -162,64 +178,66 @@ export const AdminDashboardScreen: React.FC = () => {
     if (!selected) return;
     setSaveState("saving");
     try {
-      const version: ContentVersion = {
+      const version: AdminContentVersion = {
         title: draftTitle.trim() || selected.title,
         body: draftBody,
         savedAt: Date.now()
       };
-      const next = content.map((c) =>
-        c.id === selected.id
-          ? {
-              ...c,
-              title: version.title,
-              body: version.body,
-              versions: [version, ...c.versions].slice(0, 20),
-              updatedAt: Date.now()
-            }
-          : c
-      );
-      const ok = persistContent(next);
-      if (!ok) throw new Error("storage write failed");
-      appendAudit("update", "content", selected.id, "Saved draft version.");
+      const updated: AdminContentItem = {
+        ...selected,
+        title: version.title,
+        body: version.body,
+        versions: [version, ...selected.versions].slice(0, 20),
+        updatedAt: Date.now()
+      };
+      await saveAdminContentItem(updated);
+      setContent((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      appendAudit("update", "content", updated.id, "Saved draft version.");
       setSaveState("saved");
     } catch {
       setSaveState("error");
     }
   };
 
-  const changeStatus = (id: string, status: ContentItem["status"], action: string) => {
+  const changeStatus = async (
+    id: string,
+    status: AdminContentItem["status"],
+    action: string
+  ) => {
     setConfirmAction(null);
-    const next = content.map((c) =>
-      c.id === id ? { ...c, status, updatedAt: Date.now() } : c
-    );
-    const ok = persistContent(next);
-    if (ok) {
+    const target = content.find((c) => c.id === id);
+    if (!target) return;
+    const updated: AdminContentItem = { ...target, status, updatedAt: Date.now() };
+    setSaveState("saving");
+    try {
+      await saveAdminContentItem(updated);
+      setContent((prev) => prev.map((c) => (c.id === id ? updated : c)));
       appendAudit(action, "content", id, `${action} content item.`);
       setSaveState("saved");
-    } else {
+    } catch {
       setSaveState("error");
     }
   };
 
   const handlePublish = (id: string) => {
-    changeStatus(id, "published", "publish");
+    void changeStatus(id, "published", "publish");
   };
 
   const handleUnpublish = (id: string) => {
     setConfirmAction({
       label: fil ? "I-unpublish ang content na ito?" : "Unpublish this content?",
-      onConfirm: () => changeStatus(id, "draft", "unpublish")
+      onConfirm: () => void changeStatus(id, "draft", "unpublish")
     });
   };
 
   const handleArchive = (id: string) => {
     setConfirmAction({
       label: fil ? "I-archive ang content na ito?" : "Archive this content?",
-      onConfirm: () => changeStatus(id, "archived", "archive")
+      onConfirm: () => void changeStatus(id, "archived", "archive")
     });
   };
 
-  const handleRevert = (version: ContentVersion) => {
+  const handleRevert = (version: AdminContentVersion) => {
     if (!selected) return;
     setDraftTitle(version.title);
     setDraftBody(version.body);
@@ -230,15 +248,15 @@ export const AdminDashboardScreen: React.FC = () => {
       label: fil ? "Tanggalin ang content na ito?" : "Delete this content item?",
       onConfirm: () => {
         setConfirmAction(null);
-        const next = content.filter((c) => c.id !== id);
-        const ok = persistContent(next);
-        if (ok) {
-          if (selectedId === id) setSelectedId(null);
-          appendAudit("delete", "content", id, "Deleted content item.");
-          setSaveState("saved");
-        } else {
-          setSaveState("error");
-        }
+        setSaveState("saving");
+        void deleteAdminContentItem(id)
+          .then(() => {
+            setContent((prev) => prev.filter((c) => c.id !== id));
+            if (selectedId === id) setSelectedId(null);
+            appendAudit("delete", "content", id, "Deleted content item.");
+            setSaveState("saved");
+          })
+          .catch(() => setSaveState("error"));
       }
     });
   };
@@ -395,6 +413,25 @@ export const AdminDashboardScreen: React.FC = () => {
         </div>
       )}
 
+      {dataState === "loading" && (
+        <div className="body-sm" data-testid="admin_data_loading" role="status">
+          {fil ? "Nilo-load ang admin data mula sa Firestore…" : "Loading admin data from Firestore…"}
+        </div>
+      )}
+      {dataState === "error" && (
+        <div className="moryon-card pad-14 stack-8" data-testid="admin_data_error" role="alert">
+          <div className="body-sm">{dataError}</div>
+          <button
+            type="button"
+            className="outline-btn"
+            data-testid="admin_data_retry"
+            onClick={() => setReloadSeq((n) => n + 1)}
+          >
+            {fil ? "Subukan muli" : "Try again"}
+          </button>
+        </div>
+      )}
+
       {confirmAction && (
         <div className="moryon-card pad-14 stack-8">
           <div className="body-sm">{confirmAction.label}</div>
@@ -460,13 +497,24 @@ export const AdminDashboardScreen: React.FC = () => {
       {tab === "content" && (
         <div className="stack-12">
           <div className="row" style={{ gap: 8 }}>
-            <button type="button" className="crimson-btn" onClick={handleCreateDraft}>
+            <button
+              type="button"
+              className="crimson-btn"
+              disabled={dataState !== "ready"}
+              onClick={() => void handleCreateDraft()}
+            >
               {fil ? "Bagong draft" : "New draft"}
             </button>
           </div>
           <div className="moryon-card pad-14 stack-8">
             <div className="title-md">{fil ? "Mga content" : "Content items"}</div>
-            {content.length === 0 ? (
+            {dataState === "loading" ? (
+              <div className="body-sm">{fil ? "Nilo-load…" : "Loading…"}</div>
+            ) : dataState === "error" ? (
+              <div className="body-sm">
+                {fil ? "Hindi available habang may error." : "Unavailable until the load error is fixed."}
+              </div>
+            ) : content.length === 0 ? (
               <div className="body-sm">
                 {fil ? "Walang content." : "No content items yet."}
               </div>
@@ -996,7 +1044,9 @@ export const AdminDashboardScreen: React.FC = () => {
       {tab === "activity" && (
         <div className="moryon-card pad-14 stack-10">
           <div className="title-md">{fil ? "Activity History" : "Activity History"}</div>
-          {[...audit, ...moryon.auditLogs.map((a: AuditLogEntry) => ({
+          {dataState === "loading" ? (
+            <div className="body-sm">{fil ? "Nilo-load…" : "Loading…"}</div>
+          ) : [...audit, ...moryon.auditLogs.map((a: AuditLogEntry) => ({
             id: a.id,
             action: a.action,
             entityType: a.entityType,
