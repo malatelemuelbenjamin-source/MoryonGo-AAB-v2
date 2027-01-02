@@ -10,12 +10,18 @@ import React, {
 import {
   GoogleAuthProvider,
   type User,
+  createUserWithEmailAndPassword,
   getRedirectResult,
   onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithCredential,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
-  signOut as firebaseSignOut
+  signOut as firebaseSignOut,
+  updateProfile
 } from "firebase/auth";
 import firebaseConfig from "../../firebase-applet-config.json";
 import {
@@ -151,6 +157,7 @@ interface AuthContextValue {
   lastSync: CloudSyncSummary | null;
   lastSuccessfulSyncAtMs: number | null;
   isAdmin: boolean;
+  needsEmailVerification: boolean;
   isSavingProfile: boolean;
   profileSyncStatus: ProfileSyncStatus;
   profileSyncErrorKind: AccountSyncErrorKind | null;
@@ -163,6 +170,11 @@ interface AuthContextValue {
   retryPendingPrefsSync: () => Promise<boolean>;
   signInWithGoogle: () => Promise<boolean>;
   signInWithGoogleRedirect: () => Promise<boolean>;
+  signInWithEmail: (email: string, password: string) => Promise<boolean>;
+  signUpWithEmail: (displayName: string, email: string, password: string) => Promise<boolean>;
+  resendVerificationEmail: () => Promise<boolean>;
+  refreshEmailVerification: () => Promise<boolean>;
+  sendPasswordReset: (email: string) => Promise<boolean>;
   openBrowserAuthFallback: () => boolean;
   signOutUser: () => Promise<void>;
   updateProfileSettings: (patch: {
@@ -367,23 +379,44 @@ function friendlyAuthError(err: unknown, fil: boolean): string {
   }
   if (code === "auth/account-exists-with-different-credential") {
     return fil
-      ? "May existing account na para sa email na ito gamit ang ibang sign-in method."
-      : "An account already exists with this email using another sign-in provider.";
+      ? "May existing account na para sa email na ito gamit ang ibang sign-in method. Gamitin ang Google kung ito ay Google account, o i-reset ang password."
+      : "An account already exists with this email using another sign-in provider. Use Continue with Google if this is a Google account, or reset your password.";
+  }
+  if (code === "auth/invalid-email") {
+    return fil
+      ? "Hindi wasto ang email address."
+      : "Enter a valid email address.";
+  }
+  if (code === "auth/missing-email") {
+    return fil ? "Ilagay ang iyong email." : "Enter your email address.";
+  }
+  if (code === "auth/missing-password") {
+    return fil ? "Ilagay ang iyong password." : "Enter your password.";
+  }
+  if (code === "auth/wrong-password" || code === "auth/user-not-found" || code === "auth/invalid-credential" || code === "auth/invalid-id-token") {
+    return fil
+      ? "Mali ang email o password. Subukan muli o gamitin ang Forgot password."
+      : "Wrong email or password. Try again or use Forgot password.";
+  }
+  if (code === "auth/email-already-in-use") {
+    return fil
+      ? "May account na para sa email na ito. Mag-sign in na lang, o gamitin ang Continue with Google kung ito ay Google account."
+      : "An account already exists for this email. Sign in instead, or use Continue with Google if this is a Google account.";
+  }
+  if (code === "auth/weak-password") {
+    return fil
+      ? "Mahina ang password. Gamitin ang hindi bababa sa 8 character na may letra at numero."
+      : "Weak password. Use at least 8 characters with a letter and a number.";
   }
   if (code === "auth/user-disabled") {
     return fil
-      ? "Naka-disable ang Google account na ito sa Firebase Authentication."
+      ? "Naka-disable ang account na ito sa Firebase Authentication."
       : "This account has been disabled. Contact support for assistance.";
   }
   if (code === "auth/operation-not-allowed") {
     return fil
-      ? "Hindi pa naka-enable ang Google Sign-In sa Firebase Authentication."
-      : "Google Sign-In provider is not yet enabled in Firebase Authentication.";
-  }
-  if (code === "auth/invalid-credential" || code === "auth/invalid-id-token") {
-    return fil
-      ? "Nag-expire o hindi valid ang Google token. Pindutin muli ang Continue with Google."
-      : "Google session token expired or invalid. Please tap Continue with Google again.";
+      ? "Hindi pa naka-enable ang sign-in method na ito sa Firebase Authentication. Buksan ang Firebase Console > Authentication > Sign-in method."
+      : "This sign-in method is not enabled in Firebase Authentication yet. Open Firebase Console > Authentication > Sign-in method.";
   }
   if (code === "auth/too-many-requests" || code === "resource-exhausted") {
     return fil
@@ -485,6 +518,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isAdmin =
     !!user &&
     ADMIN_EMAILS.includes(resolvedAuthEmail);
+  // Email/password accounts must verify their email before using cloud data.
+  // Google accounts are verified by Google, so they are never blocked here.
+  const needsEmailVerification = !!user && !user.emailVerified && !isGoogleAuthUser;
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileSyncStatus, setProfileSyncStatus] = useState<ProfileSyncStatus>("idle");
   const profileSyncStatusRef = useRef<ProfileSyncStatus>("idle");
@@ -2128,6 +2164,200 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [fil]);
 
+  const errorCodeOf = (err: unknown): string | null =>
+    typeof err === "object" && err !== null && "code" in err
+      ? String((err as { code?: unknown }).code ?? "")
+      : null;
+
+  const signInWithEmail = useCallback(
+    async (email: string, password: string): Promise<boolean> => {
+      setIsSigningIn(true);
+      setAuthError(null);
+      setAuthErrorCode(null);
+      setPopupBlockedDetected(false);
+      setBrowserFallbackUrl(null);
+      try {
+        const cred = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+        const signedInUser = cred.user;
+        setUser(signedInUser);
+        if (!signedInUser.emailVerified) {
+          showToast(
+            fil
+              ? "Kumpirmahin muna ang iyong email para magpatuloy."
+              : "Verify your email first to continue."
+          );
+          return true;
+        }
+        let profileSynced = true;
+        try {
+          await ensureUserProfile(signedInUser);
+        } catch (profileErr) {
+          profileSynced = false;
+          setProfile(buildLocalFallbackProfile(signedInUser));
+          if (!isTransientFirestoreError(profileErr)) {
+            setAuthError(
+              fil
+                ? "Naka-sign in ka na, pero may problema sa cloud profile sync. Pindutin ang Sync button para subukan muli."
+                : "Signed in, but cloud profile sync hit a permission or network issue. Tap Sync to retry."
+            );
+          }
+        }
+        showToast(
+          profileSynced
+            ? fil
+              ? `Maligayang pagdating, ${signedInUser.displayName || "Commuter"}!`
+              : `Signed in as ${signedInUser.displayName || signedInUser.email}`
+            : fil
+              ? "Naka-sign in ka na! I-si-sync ang profile kapag online."
+              : "Signed in! Cloud profile will sync automatically when online."
+        );
+        if (profileSynced) void syncCloudData(true);
+        return true;
+      } catch (err) {
+        setAuthErrorCode(errorCodeOf(err));
+        setAuthError(friendlyAuthError(err, fil));
+        return false;
+      } finally {
+        setIsSigningIn(false);
+      }
+    },
+    [buildLocalFallbackProfile, ensureUserProfile, syncCloudData, showToast, fil]
+  );
+
+  const signUpWithEmail = useCallback(
+    async (displayName: string, email: string, password: string): Promise<boolean> => {
+      setIsSigningIn(true);
+      setAuthError(null);
+      setAuthErrorCode(null);
+      setPopupBlockedDetected(false);
+      setBrowserFallbackUrl(null);
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+        const createdUser = cred.user;
+        const cleanName = displayName.replace(/\s+/g, " ").trim().slice(0, 60);
+        if (cleanName) {
+          try {
+            await updateProfile(createdUser, { displayName: cleanName });
+          } catch {
+            // The verification flow still works without a display name.
+          }
+        }
+        setUser(auth.currentUser ?? createdUser);
+        try {
+          await sendEmailVerification(auth.currentUser ?? createdUser);
+          showToast(
+            fil
+              ? "Nagawa ang account. Buksan ang verification link sa iyong email."
+              : "Account created. Open the verification link in your email."
+          );
+        } catch (verifyErr) {
+          setAuthErrorCode(errorCodeOf(verifyErr));
+          setAuthError(
+            fil
+              ? "Nagawa ang account, pero hindi naipadala ang verification email. Pindutin ang Resend."
+              : "Account created, but the verification email could not be sent. Tap Resend email."
+          );
+        }
+        return true;
+      } catch (err) {
+        setAuthErrorCode(errorCodeOf(err));
+        setAuthError(friendlyAuthError(err, fil));
+        return false;
+      } finally {
+        setIsSigningIn(false);
+      }
+    },
+    [showToast, fil]
+  );
+
+  const resendVerificationEmail = useCallback(async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    setIsSigningIn(true);
+    setAuthError(null);
+    setAuthErrorCode(null);
+    try {
+      await sendEmailVerification(current);
+      showToast(fil ? "Naipadala muli ang verification email." : "Verification email sent again.");
+      return true;
+    } catch (err) {
+      setAuthErrorCode(errorCodeOf(err));
+      setAuthError(friendlyAuthError(err, fil));
+      return false;
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [showToast, fil]);
+
+  const refreshEmailVerification = useCallback(async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    setIsSigningIn(true);
+    setAuthError(null);
+    setAuthErrorCode(null);
+    try {
+      await reload(current);
+      const refreshed = auth.currentUser;
+      if (!refreshed) {
+        setAuthError(fil ? "Walang aktibong session. Mag-sign in muli." : "No active session. Please sign in again.");
+        return false;
+      }
+      if (!refreshed.emailVerified) {
+        setAuthError(
+          fil
+            ? "Hindi pa verified ang email. Buksan ang link sa iyong inbox, pagkatapos subukan muli."
+            : "Email is not verified yet. Open the link in your inbox, then try again."
+        );
+        return false;
+      }
+      setUser(refreshed);
+      let profileSynced = true;
+      try {
+        await ensureUserProfile(refreshed);
+        void syncCloudData(true);
+      } catch (profileErr) {
+        profileSynced = false;
+        setProfile(buildLocalFallbackProfile(refreshed));
+        if (!isTransientFirestoreError(profileErr)) {
+          setAuthError(
+            fil
+              ? "Verified na ang email, pero may problema sa cloud profile sync. Pindutin ang Sync button."
+              : "Email verified, but cloud profile sync hit a permission or network issue. Tap Sync to retry."
+          );
+        }
+      }
+      if (profileSynced) {
+        showToast(fil ? "Verified! Maligayang pagdating." : "Email verified. Welcome!");
+      }
+      return true;
+    } catch (err) {
+      setAuthErrorCode(errorCodeOf(err));
+      setAuthError(friendlyAuthError(err, fil));
+      return false;
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [buildLocalFallbackProfile, ensureUserProfile, syncCloudData, showToast, fil]);
+
+  const sendPasswordReset = useCallback(
+    async (email: string): Promise<boolean> => {
+      setIsSigningIn(true);
+      setAuthError(null);
+      setAuthErrorCode(null);
+      try {
+        await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+        return true;
+      } catch (err) {
+        setAuthErrorCode(errorCodeOf(err));
+        setAuthError(friendlyAuthError(err, fil));
+        return false;
+      } finally {
+        setIsSigningIn(false);
+      }
+    },
+    [fil]
+  );
+
   const openBrowserAuthFallback = useCallback((): boolean => {
     const isApk = isBundledAndroidWebView();
     const targetUrl =
@@ -2757,6 +2987,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       lastSync,
       lastSuccessfulSyncAtMs,
       isAdmin,
+      needsEmailVerification,
       isSavingProfile,
       profileSyncStatus,
       profileSyncErrorKind,
@@ -2769,6 +3000,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       retryPendingPrefsSync,
       signInWithGoogle,
       signInWithGoogleRedirect,
+      signInWithEmail,
+      signUpWithEmail,
+      resendVerificationEmail,
+      refreshEmailVerification,
+      sendPasswordReset,
       openBrowserAuthFallback,
       signOutUser,
       updateProfileSettings,
@@ -2790,6 +3026,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       lastSync,
       lastSuccessfulSyncAtMs,
       isAdmin,
+      needsEmailVerification,
       isSavingProfile,
       profileSyncStatus,
       profileSyncErrorKind,
@@ -2802,6 +3039,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       retryPendingPrefsSync,
       signInWithGoogle,
       signInWithGoogleRedirect,
+      signInWithEmail,
+      signUpWithEmail,
+      resendVerificationEmail,
+      refreshEmailVerification,
+      sendPasswordReset,
       openBrowserAuthFallback,
       signOutUser,
       updateProfileSettings,

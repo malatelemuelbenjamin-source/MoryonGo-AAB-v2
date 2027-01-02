@@ -6919,3 +6919,318 @@ textarea:focus-visible,
 }
 
 /* High-contrast focus for dark mode already covered by outline */
+
+/* =============================================================
+   First-screen authentication (Sign In / Sign Up / Verify)
+   Branded background at all times so no white screen can show.
+   ============================================================= */
+.authv-screen {
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  background: radial-gradient(circle at 50% 0%, var(--surface) 0%, var(--bg) 52%, var(--bg-deep) 100%);
+  color: var(--ink);
+}
+
+.authv-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: var(--shadow-md);
+  padding: 22px 18px 20px;
+  text-align: left;
+}
+
+.authv-loading-card {
+  max-width: 320px;
+  text-align: center;
+  padding: 26px 18px;
+}
+
+.authv-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  margin-bottom: 14px;
+}
+
+.authv-logo {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  object-fit: cover;
+  box-shadow: var(--shadow-sm);
+}
+
+.authv-title {
+  margin: 0;
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.authv-sub {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+
+.authv-verify-icon {
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.authv-verify-email {
+  margin: 2px 0 0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  word-break: break-all;
+  color: var(--primary);
+}
+
+.authv-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  background: var(--surface-2);
+  border-radius: 12px;
+  margin-bottom: 14px;
+}
+
+.authv-tab {
+  min-height: 42px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.authv-tab[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.authv-tab:focus-visible,
+.authv-link-btn:focus-visible,
+.authv-toggle:focus-visible,
+.authv-submit:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.authv-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.authv-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.authv-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.authv-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.authv-input {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 16px;
+  outline: none;
+}
+
+.authv-input.has-toggle {
+  padding-right: 78px;
+}
+
+.authv-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.authv-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.authv-toggle {
+  position: absolute;
+  right: 6px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 0;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.authv-hint {
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+.authv-field-error {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.authv-alert {
+  border-radius: 11px;
+  padding: 9px 11px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid transparent;
+}
+
+.authv-alert.error {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-deep);
+}
+
+[data-theme="dark"] .authv-alert.error {
+  color: #ffd4d8;
+}
+
+.authv-alert.ok {
+  background: var(--leaf-soft);
+  border-color: var(--leaf);
+  color: var(--leaf);
+}
+
+.authv-console-link {
+  display: block;
+  margin-top: 4px;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.authv-submit {
+  min-height: 50px;
+  width: 100%;
+  border-radius: 12px;
+  border: 0;
+  background: linear-gradient(135deg, var(--primary) 0%, var(--primary-bright) 100%);
+  color: var(--on-primary);
+  font-weight: 800;
+  font-size: 0.95rem;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  touch-action: manipulation;
+  transition: transform 130ms ease, box-shadow 130ms ease;
+}
+
+.authv-submit:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.authv-submit:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.authv-link-btn {
+  align-self: flex-start;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 0.78rem;
+  padding: 6px 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.authv-link-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.authv-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+  color: var(--ink-soft);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.authv-divider::before,
+.authv-divider::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+}
+
+.authv-footer-note {
+  margin: 12px 0 0;
+  text-align: center;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.authv-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 3px solid var(--line);
+  border-top-color: var(--primary);
+  margin: 0 auto 10px;
+  animation: authvSpin 0.9s linear infinite;
+}
+
+@keyframes authvSpin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .authv-spinner { animation: none; }
+  .authv-submit { transition: none; }
+}
+
+@media (max-width: 360px) {
+  .authv-card { padding: 18px 14px 16px; }
+  .authv-title { font-size: 1.3rem; }
+}

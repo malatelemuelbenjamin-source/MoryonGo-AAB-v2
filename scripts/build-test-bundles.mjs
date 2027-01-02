@@ -13,6 +13,7 @@ const bundles = {
   androidAuthFallback: "src/services/androidAuthFallback.ts",
   avatarUpload: "src/utils/avatarUpload.ts",
   dashboardData: "src/utils/dashboardData.ts",
+  emailAuthValidation: "src/utils/emailAuthValidation.ts",
   environmentalAnimationEngine: "src/services/environmentalAnimationEngine.ts",
   geoMath: "src/utils/geoMath.ts",
   gpsEngine: "src/utils/gpsEngine.ts",

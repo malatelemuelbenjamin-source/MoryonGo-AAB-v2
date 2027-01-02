@@ -3,6 +3,7 @@ import { BottomNav } from "./components/BottomNav";
 import { useTransitionSlot } from "./components/SmoothPresence";
 import { ModalHost } from "./components/modals/ModalHost";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { AuthGateLoading, AuthScreen, EmailVerificationScreen } from "./components/AuthScreen";
 import { MoryonProvider, useMoryon } from "./context/MoryonContext";
 import { NightVisionProvider } from "./context/NightVisionContext";
 import { WeatherProvider } from "./context/WeatherContext";
@@ -241,94 +242,31 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, Er
 
 const AppAuthGate: React.FC = () => {
   const { prefs } = useMoryon();
-  const { user, authReady, isSigningIn, authError, browserFallbackUrl, signInWithGoogle } =
-    useAuth();
+  const { user, authReady, needsEmailVerification } = useAuth();
   const fil = prefs.language === "fil";
 
+  // Every first-screen state renders on the branded background, so the app
+  // never shows a white or empty screen while the session loads.
   if (!authReady) {
     return (
-      <div
-        data-testid="auth_gate_loading"
-        style={{
-          minHeight: "100dvh",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 20,
-          background: "var(--bg)",
-          color: "var(--ink)"
-        }}
-      >
-        <div className="moryon-card pad-14" style={{ maxWidth: 360, textAlign: "center" }}>
-          {fil ? "Tinitingnan ang session…" : "Checking account session…"}
-        </div>
+      <div data-testid="auth_gate" data-auth-state="loading" className="authv-screen">
+        <AuthGateLoading fil={fil} />
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div
-        data-testid="auth_gate"
-        style={{
-          minHeight: "100dvh",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 20,
-          background: "var(--bg)",
-          color: "var(--ink)"
-        }}
-      >
-        <div
-          className="moryon-card pad-14 stack-12"
-          style={{ width: "100%", maxWidth: 380, textAlign: "center" }}
-        >
-          <div style={{ fontSize: "1.8rem" }} aria-hidden="true">
-            🛵
-          </div>
-          <div className="title-md">MoryonGo</div>
-          <div className="body-sm">
-            {fil
-              ? "Mag-sign in gamit ang iyong Google account para magpatuloy. Hindi na available ang guest mode."
-              : "Sign in with your Google account to continue. Guest mode is no longer available."}
-          </div>
-          {authError && (
-            <div className="gps-warning-box danger" role="alert" style={{ fontSize: "0.78rem" }}>
-              {authError}
-            </div>
-          )}
-          <button
-            type="button"
-            data-testid="auth_gate_signin_btn"
-            className="auth-google-btn"
-            disabled={isSigningIn}
-            onClick={() => void signInWithGoogle()}
-          >
-            <span>
-              {isSigningIn
-                ? fil
-                  ? "Nag-sa-sign in…"
-                  : "Signing in…"
-                : fil
-                  ? "Mag-sign in gamit ang Google"
-                  : "Sign in with Google"}
-            </span>
-          </button>
-          {browserFallbackUrl && (
-            <a
-              href={browserFallbackUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="auth-inline-fallback-link"
-              data-testid="auth_gate_fallback_link"
-            >
-              {fil
-                ? "Buksan ang sign-in page sa bagong tab ↗"
-                : "Open the sign-in page in a new tab ↗"}
-            </a>
-          )}
-        </div>
+      <div data-testid="auth_gate" data-auth-state="signed_out" className="authv-screen">
+        <AuthScreen fil={fil} />
+      </div>
+    );
+  }
+
+  if (needsEmailVerification) {
+    return (
+      <div data-testid="auth_gate" data-auth-state="verify_email" className="authv-screen">
+        <EmailVerificationScreen fil={fil} email={user.email || ""} />
       </div>
     );
   }

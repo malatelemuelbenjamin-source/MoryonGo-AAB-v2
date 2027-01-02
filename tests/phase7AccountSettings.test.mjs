@@ -67,9 +67,40 @@ test("phase7: sync center exposes retry and privacy/deletion safeguards", () => 
 test("phase7: guest mode is removed and sign-in is required", () => {
   const modal = readSrc("src/components/modals/AuthModal.tsx");
   const app = readSrc("src/App.tsx");
+  const authScreen = readSrc("src/components/AuthScreen.tsx");
   assert.match(modal, /data-testid="auth_signin_required"/);
   assert.equal(modal.includes("data-testid=\"auth_guest_account_settings\""), false);
   assert.equal(modal.includes("Continue as Guest"), false);
   assert.match(app, /data-testid="auth_gate"/);
-  assert.match(app, /Guest mode is no longer available\./);
+  assert.match(app, /data-auth-state="signed_out"/);
+  assert.match(authScreen, /Guest mode is no longer available\./);
+});
+
+test("phase7: first screen offers secure Sign In and Sign Up forms", () => {
+  const app = readSrc("src/App.tsx");
+  const screen = readSrc("src/components/AuthScreen.tsx");
+  const auth = readSrc("src/context/AuthContext.tsx");
+  assert.match(app, /<AuthScreen fil=\{fil\} \/>/);
+  assert.match(app, /<EmailVerificationScreen fil=\{fil\} email=\{user\.email \|\| ""\} \/>/);
+  for (const id of [
+    "auth_signin_tab",
+    "auth_signup_tab",
+    "auth_email_input",
+    "auth_password_input",
+    "auth_confirm_password_input",
+    "auth_display_name_input",
+    "auth_form_submit",
+    "auth_forgot_password_btn",
+    "auth_verify_screen"
+  ]) {
+    assert.match(screen, new RegExp(`data-testid="${id}"`));
+  }
+  // Real Firebase email/password auth, verification and reset; no client-side admin bypass.
+  assert.match(auth, /signInWithEmailAndPassword\(auth,/);
+  assert.match(auth, /createUserWithEmailAndPassword\(auth,/);
+  assert.match(auth, /sendEmailVerification\(/);
+  assert.match(auth, /sendPasswordResetEmail\(auth,/);
+  assert.match(auth, /const needsEmailVerification = !!user && !user\.emailVerified && !isGoogleAuthUser;/);
+  // Passwords are never stored by app code.
+  assert.equal(auth.includes("localStorage.setItem(") && /password/i.test(auth), false);
 });

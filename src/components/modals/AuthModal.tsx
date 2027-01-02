@@ -1124,8 +1124,8 @@ export const AuthModal: React.FC = () => {
               </h3>
               <p className="body-sm">
                 {fil
-                  ? "Hindi na available ang guest mode. Gamitin ang iyong Google account para gamitin ang MoryonGo."
-                  : "Guest mode is no longer available. Use your Google account to use MoryonGo."}
+                  ? "Hindi na available ang guest mode. Mag-sign in gamit ang iyong email at password, o gamitin ang Google account para gamitin ang MoryonGo."
+                  : "Guest mode is no longer available. Sign in with your email and password, or use your Google account, to use MoryonGo."}
               </p>
               <button
                 type="button"
